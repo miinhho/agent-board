@@ -9,8 +9,8 @@ permissions:
   contents: read
 
 jobs:
-  go-checks:
-    name: go-checks
+  pr-gate:
+    name: pr-gate
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:

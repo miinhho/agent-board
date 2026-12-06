@@ -15,15 +15,15 @@ import (
 )
 
 func TestBootstrapHealthAndShutdown(t *testing.T) {
-	options, err := Options(Config{Role: All, Listen: "127.0.0.1:0"}, nil)
+	configured, err := options(Config{Role: All, Listen: "127.0.0.1:0"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := fx.ValidateApp(options); err != nil {
+	if err := fx.ValidateApp(configured); err != nil {
 		t.Fatal(err)
 	}
 	var transport *transport
-	application := fx.New(options, fx.Populate(&transport), fx.NopLogger)
+	application := fx.New(configured, fx.Populate(&transport), fx.NopLogger)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	if err := application.Start(ctx); err != nil {
@@ -59,6 +59,19 @@ func TestBootstrapHealthAndShutdown(t *testing.T) {
 	_, err = client.Check(ctx, &healthpb.HealthCheckRequest{Service: "execution"})
 	if status.Code(err) != codes.NotFound {
 		t.Fatalf("unregistered service health error = %v; want NotFound", err)
+	}
+
+	// The watch must outlive the stop deadline, or the client could mask a
+	// server that waits for the watch to close instead of cancelling it.
+	watchCtx, cancelWatch := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancelWatch()
+	watch, err := client.Watch(watchCtx, &healthpb.HealthCheckRequest{Service: bootstrapService})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err = watch.Recv()
+	if err != nil || response.GetStatus() != healthpb.HealthCheckResponse_SERVING {
+		t.Fatalf("initial watch health = %v, %v", response, err)
 	}
 
 	if err := application.Stop(ctx); err != nil {

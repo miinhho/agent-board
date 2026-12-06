@@ -17,10 +17,8 @@ func main() {
 		os.Exit(2)
 	}
 
-	options, err := app.Options(app.Config{Role: app.Role(*role), Listen: *listen}, nil)
-	if err != nil {
+	if err := app.Run(app.Config{Role: app.Role(*role), Listen: *listen}); err != nil {
 		slog.Error("invalid configuration", "error", err)
 		os.Exit(2)
 	}
-	app.Run(options)
 }

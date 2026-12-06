@@ -20,9 +20,10 @@ var transportModule = fx.Module("transport",
 )
 
 type transport struct {
-	server   *grpc.Server
-	health   *health.Server
-	listener net.Listener
+	server        *grpc.Server
+	health        *health.Server
+	listener      net.Listener
+	cancelWatches context.CancelFunc
 }
 
 func newTransport(server *grpc.Server) *transport {
@@ -30,9 +31,32 @@ func newTransport(server *grpc.Server) *transport {
 	// Only the named bootstrap health check is available. It is not a
 	// readiness assertion for any domain service.
 	status.SetServingStatus("", healthpb.HealthCheckResponse_NOT_SERVING)
-	healthpb.RegisterHealthServer(server, status)
-	return &transport{server: server, health: status}
+	watches, cancel := context.WithCancel(context.Background())
+	healthpb.RegisterHealthServer(server, healthService{Server: status, watches: watches})
+	return &transport{server: server, health: status, cancelWatches: cancel}
 }
+
+// healthService closes watches at shutdown so health clients do not hold up
+// the graceful drain of application RPCs.
+type healthService struct {
+	*health.Server
+	watches context.Context
+}
+
+func (s healthService) Watch(request *healthpb.HealthCheckRequest, stream healthpb.Health_WatchServer) error {
+	ctx, cancel := context.WithCancel(stream.Context())
+	stop := context.AfterFunc(s.watches, cancel)
+	defer stop()
+	defer cancel()
+	return s.Server.Watch(request, healthWatch{Health_WatchServer: stream, ctx: ctx})
+}
+
+type healthWatch struct {
+	healthpb.Health_WatchServer
+	ctx context.Context
+}
+
+func (w healthWatch) Context() context.Context { return w.ctx }
 
 func registerTransport(lc fx.Lifecycle, shutdown fx.Shutdowner, cfg Config, t *transport) {
 	lc.Append(fx.Hook{
@@ -57,6 +81,7 @@ func registerTransport(lc fx.Lifecycle, shutdown fx.Shutdowner, cfg Config, t *t
 		},
 		OnStop: func(ctx context.Context) error {
 			t.health.Shutdown()
+			t.cancelWatches()
 			done := make(chan struct{})
 			go func() {
 				t.server.GracefulStop()

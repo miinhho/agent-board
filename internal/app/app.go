@@ -27,9 +27,9 @@ type Config struct {
 	Listen string
 }
 
-// Options assembles the shared transport and the component modules enabled by cfg.
+// options assembles the transport and the component modules enabled by cfg.
 // Component registrations are keyed by role; disabled modules are not added to Fx.
-func Options(cfg Config, components map[Role]fx.Option) (fx.Option, error) {
+func options(cfg Config, components map[Role]fx.Option) (fx.Option, error) {
 	if cfg.Role != All && !slices.Contains(componentRoles[:], cfg.Role) {
 		return nil, fmt.Errorf("unknown role %q", cfg.Role)
 	}
@@ -60,6 +60,11 @@ func Options(cfg Config, components map[Role]fx.Option) (fx.Option, error) {
 }
 
 // Run starts the configured application and waits for shutdown.
-func Run(options fx.Option) {
-	fx.New(options).Run()
+func Run(cfg Config) error {
+	configured, err := options(cfg, nil)
+	if err != nil {
+		return err
+	}
+	fx.New(configured).Run()
+	return nil
 }
