@@ -68,7 +68,7 @@ jobs:
         run: |
           sudo install -m 0644 /root/.local/share/mkcert/rootCA.pem /usr/local/share/ca-certificates/cube-test.crt
           sudo update-ca-certificates
-          "$RUNNER_TEMP/workspace.test" -test.v -test.run '^TestLiveCubeSandbox$' -test.count=1 -test.timeout=8m | tee "$RUNNER_TEMP/result"
+          "$RUNNER_TEMP/workspace.test" -test.v -test.run '^TestLiveCubeSandbox$' -test.count=3 -test.timeout=8m | tee "$RUNNER_TEMP/result"
           for scenario in attempt-cancellation restart-ownership-and-cleanup bounded-private-output; do
-            grep -Fq -- "--- PASS: TestLiveCubeSandbox/$scenario (" "$RUNNER_TEMP/result"
+            test "$(grep -Fc -- "--- PASS: TestLiveCubeSandbox/$scenario (" "$RUNNER_TEMP/result")" -eq 3
           done
