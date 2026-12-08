@@ -705,17 +705,34 @@ func TestRecurringTaskWakesFromPersistedCadence(t *testing.T) {
 	recurring.Schedule = Schedule{Kind: ScheduleRecurring, At: time.Now().Add(700 * time.Millisecond), Every: 10 * time.Second}
 	recurring.RunTimeout = 600 * time.Millisecond
 	task := makeTask(t, s, "recurring", recurring)
+	immediate := spec()
+	immediate.Schedule.Kind = ScheduleImmediate
+	probe := makeTask(t, s, "probe", immediate)
 	check(t, s.Close())
 
 	started := make(chan AttemptInput, 1)
 	s = testOpen(t, path, func(cfg *Config) {
 		cfg.PollInterval = 5 * time.Second
-		cfg.Runner = programFunc(func(_ context.Context, in AttemptInput) (Outcome, error) {
-			started <- in
+		cfg.MaxConcurrent = 2
+		cfg.Runner = programFunc(func(ctx context.Context, in AttemptInput) (Outcome, error) {
+			select {
+			case started <- in:
+			case <-ctx.Done():
+				return Outcome{}, ctx.Err()
+			}
+			// The probe must not finish and wake the scheduler during the claim window.
+			if in.Run.TaskID == probe.ID {
+				<-ctx.Done()
+				return Outcome{}, ctx.Err()
+			}
 			return Outcome{}, nil
 		})
 	})
 	check(t, s.Start(t.Context()))
+	early := awaitAttempt(t, started)
+	if early.Run.ID != probe.InitialRunID || !early.Attempt.StartedAt.Before(task.Spec.Schedule.At) {
+		t.Fatalf("restart did not process the probe before the recurrence: %+v", early)
+	}
 	in := awaitAttempt(t, started)
 	if in.Run.TaskID != task.ID || !in.Run.ReadyAt.Equal(task.Spec.Schedule.At) ||
 		in.Attempt.StartedAt.Before(in.Run.ReadyAt) || !in.Attempt.StartedAt.Before(in.Run.Deadline) {
