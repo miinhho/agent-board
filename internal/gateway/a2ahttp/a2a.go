@@ -1,4 +1,4 @@
-// Package a2ahttp exposes a configured unary A2A profile over JSON-RPC/HTTP.
+// Package a2ahttp exposes caller-scoped A2A over JSON-RPC/HTTP.
 package a2ahttp
 
 import (
@@ -10,9 +10,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"iter"
 	"net/http"
 	"slices"
+	"time"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/a2aproject/a2a-go/v2/a2asrv"
@@ -31,6 +31,10 @@ func NewHandler(svc *gateway.Service, capabilityID string, resolve gateway.Princ
 // NewHandlerWithTransport applies the Gateway HTTP policy to transport for
 // requests sent by this handler. A nil transport uses the default.
 func NewHandlerWithTransport(svc *gateway.Service, capabilityID string, resolve gateway.PrincipalResolver, transport http.RoundTripper) (http.Handler, error) {
+	return newHandler(svc, capabilityID, resolve, transport, nil)
+}
+
+func newHandler(svc *gateway.Service, capabilityID string, resolve gateway.PrincipalResolver, transport http.RoundTripper, push *PushRelay) (http.Handler, error) {
 	if err := gateway.ValidateID(capabilityID); err != nil {
 		return nil, err
 	}
@@ -41,6 +45,7 @@ func NewHandlerWithTransport(svc *gateway.Service, capabilityID string, resolve 
 		capabilityID: capabilityID,
 		service:      svc,
 		upstream:     upstreamhttp.NewClient(transport),
+		push:         push,
 	})
 	return ingress.Authenticate(resolve, func(ctx context.Context, p identity.Principal) error {
 		_, err := svc.ResolveA2A(ctx, p, capabilityID)
@@ -60,7 +65,7 @@ func projectMessage(req *a2a.SendMessageRequest) (*a2a.SendMessageRequest, error
 		(message.TaskID == "" && message.ContextID != "") || len(message.ReferenceTasks) != 0 {
 		return nil, fmt.Errorf("%w: expected user-role content for a new or owned task", gateway.ErrInvalid)
 	}
-	if c := req.Config; c != nil && (c.ReturnImmediately || c.PushConfig != nil || (c.HistoryLength != nil && *c.HistoryLength < 0)) {
+	if c := req.Config; c != nil && (c.PushConfig != nil || (c.HistoryLength != nil && *c.HistoryLength < 0)) {
 		return nil, fmt.Errorf("%w: unsupported A2A message configuration", gateway.ErrInvalid)
 	}
 	var parts a2a.ContentParts
@@ -150,15 +155,22 @@ type messageEndpoint struct {
 	capabilityID string
 	service      *gateway.Service
 	upstream     *http.Client
+	push         *PushRelay
 }
 
-func (h *messageEndpoint) SendMessage(ctx context.Context, req *a2a.SendMessageRequest) (a2a.SendMessageResult, error) {
+type taskScope struct {
+	id      a2a.TaskID
+	route   gateway.A2ATaskRoute
+	history *int
+}
+
+func (h *messageEndpoint) prepareSend(ctx context.Context, req *a2a.SendMessageRequest) (*a2a.SendMessageRequest, taskScope, error) {
 	req, err := projectMessage(req)
 	if err != nil {
-		return nil, a2a.ErrInvalidParams
+		return nil, taskScope{}, a2a.ErrInvalidParams
 	}
 	if err := restoreDataNumbers(ctx, req.Message.Parts); err != nil {
-		return nil, a2a.ErrInvalidParams
+		return nil, taskScope{}, a2a.ErrInvalidParams
 	}
 	p := ingress.Principal(ctx)
 	taskID := req.Message.TaskID
@@ -169,10 +181,10 @@ func (h *messageEndpoint) SendMessage(ctx context.Context, req *a2a.SendMessageR
 		route, err = h.service.ResolveA2ATask(ctx, p, h.capabilityID, string(taskID))
 	}
 	if err != nil {
-		return nil, publicError(err)
+		return nil, taskScope{}, publicError(err)
 	}
 	if req.Message.ContextID != "" && req.Message.ContextID != route.ContextID {
-		return nil, a2a.ErrInvalidParams
+		return nil, taskScope{}, a2a.ErrInvalidParams
 	}
 
 	// An upstream may deduplicate by message ID. Preserve the stable scope for
@@ -190,36 +202,111 @@ func (h *messageEndpoint) SendMessage(ctx context.Context, req *a2a.SendMessageR
 	message.TaskID, message.ContextID = a2a.TaskID(route.UpstreamID), route.ContextID
 	out := *req
 	out.Message = &message
-	result, err := h.sendUnary(ctx, route.Endpoint, &out)
+	scope := taskScope{id: taskID, route: route}
+	if out.Config != nil {
+		scope.history = out.Config.HistoryLength
+	}
+	return &out, scope, nil
+}
+
+func (h *messageEndpoint) SendMessage(ctx context.Context, req *a2a.SendMessageRequest) (a2a.SendMessageResult, error) {
+	ctx, cancel := context.WithTimeout(ctx, upstreamhttp.Timeout)
+	defer cancel()
+	out, scope, err := h.prepareSend(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	result, err := h.sendUnary(ctx, scope.route.Endpoint, out)
 	if err != nil {
 		return nil, publicError(err)
 	}
-	var historyLength *int
-	if out.Config != nil {
-		historyLength = out.Config.HistoryLength
-	}
-	switch result := result.(type) {
-	case *a2a.Task:
-		if taskID == "" {
-			id, err := h.service.BindA2ATask(ctx, p, h.capabilityID, gateway.A2ATaskRoute{
-				Endpoint: route.Endpoint, UpstreamID: string(result.ID), ContextID: result.ContextID,
-			})
-			if err != nil {
-				return nil, publicError(err)
-			}
-			taskID = a2a.TaskID(id)
-		} else if !matchesTask(result, route) {
-			return nil, a2a.ErrInternalError
-		}
-		projectTask(result, taskID, historyLength)
+	switch v := result.(type) {
 	case *a2a.Message:
-		if taskID != "" && ((result.TaskID != "" && string(result.TaskID) != route.UpstreamID) ||
-			(result.ContextID != "" && result.ContextID != route.ContextID)) {
-			return nil, a2a.ErrInternalError
+		if err := scope.projectMessage(v); err != nil {
+			return nil, err
 		}
-		projectReplyMessage(result, a2a.TaskID(route.UpstreamID), taskID, route.ContextID)
+		return v, nil
+	case *a2a.Task:
+		if err := h.mapTask(ctx, &scope, v); err != nil {
+			return nil, err
+		}
+		if out.Config != nil && out.Config.ReturnImmediately {
+			return v, nil
+		}
+		for !v.Status.State.Terminal() && !interrupted(v.Status.State) {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(200 * time.Millisecond):
+			}
+			v, err = h.GetTask(ctx, &a2a.GetTaskRequest{ID: scope.id, HistoryLength: scope.history})
+			if err != nil {
+				return nil, err
+			}
+		}
+		return v, nil
+	default:
+		return nil, a2a.ErrInternalError
 	}
-	return result, nil
+}
+
+func interrupted(s a2a.TaskState) bool {
+	return s == a2a.TaskStateInputRequired || s == a2a.TaskStateAuthRequired
+}
+
+func (h *messageEndpoint) mapTask(ctx context.Context, s *taskScope, t *a2a.Task) error {
+	if s.id == "" {
+		s.route.UpstreamID, s.route.ContextID = string(t.ID), t.ContextID
+		id, err := h.service.BindA2ATask(ctx, ingress.Principal(ctx), h.capabilityID, s.route)
+		if err != nil {
+			return publicError(err)
+		}
+		s.id = a2a.TaskID(id)
+	} else if !matchesTask(t, s.route) {
+		return a2a.ErrInternalError
+	}
+	projectTask(t, s.id, s.history)
+	return nil
+}
+
+func (s taskScope) projectMessage(m *a2a.Message) error {
+	if m.Role != a2a.MessageRoleAgent {
+		return a2a.ErrInternalError
+	}
+	if s.id != "" && ((m.TaskID != "" && string(m.TaskID) != s.route.UpstreamID) || (m.ContextID != "" && m.ContextID != s.route.ContextID)) {
+		return a2a.ErrInternalError
+	}
+	projectReplyMessage(m, a2a.TaskID(s.route.UpstreamID), s.id, s.route.ContextID)
+	return nil
+}
+
+func (h *messageEndpoint) taskScope(ctx context.Context, tenant string, id a2a.TaskID) (taskScope, error) {
+	if tenant != "" || id == "" {
+		return taskScope{}, a2a.ErrInvalidParams
+	}
+	route, err := h.service.ResolveA2ATask(ctx, ingress.Principal(ctx), h.capabilityID, string(id))
+	if err != nil {
+		return taskScope{}, publicError(err)
+	}
+	return taskScope{id: id, route: route}, nil
+}
+
+func projectUpdate(s taskScope, ev a2a.Event) error {
+	if info := ev.TaskInfo(); s.id == "" || string(info.TaskID) != s.route.UpstreamID || info.ContextID != s.route.ContextID {
+		return a2a.ErrInternalError
+	}
+	switch e := ev.(type) {
+	case *a2a.TaskStatusUpdateEvent:
+		e.TaskID = s.id
+		projectReplyMessage(e.Status.Message, a2a.TaskID(s.route.UpstreamID), s.id, s.route.ContextID)
+	case *a2a.TaskArtifactUpdateEvent:
+		e.TaskID = s.id
+	case *a2a.Task:
+		projectTask(e, s.id, s.history)
+	case *a2a.Message:
+		return s.projectMessage(e)
+	}
+	return nil
 }
 
 func publicError(err error) error {
@@ -230,6 +317,8 @@ func publicError(err error) error {
 		return a2a.ErrTaskNotFound
 	case errors.Is(err, a2a.ErrTaskNotCancelable):
 		return a2a.ErrTaskNotCancelable
+	case errors.Is(err, a2a.ErrPushNotificationNotSupported):
+		return a2a.ErrPushNotificationNotSupported
 	case errors.Is(err, a2a.ErrUnsupportedOperation):
 		return a2a.ErrUnsupportedOperation
 	default:
@@ -261,32 +350,6 @@ func (h *messageEndpoint) CancelTask(ctx context.Context, req *a2a.CancelTaskReq
 		return nil, publicError(err)
 	}
 	return h.taskUnary(ctx, route, req.ID, methodCancelTask, &a2a.CancelTaskRequest{ID: a2a.TaskID(route.UpstreamID)}, nil)
-}
-
-func (*messageEndpoint) SubscribeToTask(context.Context, *a2a.SubscribeToTaskRequest) iter.Seq2[a2a.Event, error] {
-	return unsupportedStream
-}
-
-func (*messageEndpoint) SendStreamingMessage(context.Context, *a2a.SendMessageRequest) iter.Seq2[a2a.Event, error] {
-	return unsupportedStream
-}
-
-func unsupportedStream(yield func(a2a.Event, error) bool) { yield(nil, a2a.ErrUnsupportedOperation) }
-
-func (*messageEndpoint) GetTaskPushConfig(context.Context, *a2a.GetTaskPushConfigRequest) (*a2a.PushConfig, error) {
-	return nil, a2a.ErrUnsupportedOperation
-}
-
-func (*messageEndpoint) ListTaskPushConfigs(context.Context, *a2a.ListTaskPushConfigRequest) (*a2a.ListTaskPushConfigResponse, error) {
-	return nil, a2a.ErrUnsupportedOperation
-}
-
-func (*messageEndpoint) CreateTaskPushConfig(context.Context, *a2a.PushConfig) (*a2a.PushConfig, error) {
-	return nil, a2a.ErrUnsupportedOperation
-}
-
-func (*messageEndpoint) DeleteTaskPushConfig(context.Context, *a2a.DeleteTaskPushConfigRequest) error {
-	return a2a.ErrUnsupportedOperation
 }
 
 func (*messageEndpoint) GetExtendedAgentCard(context.Context, *a2a.GetExtendedAgentCardRequest) (*a2a.AgentCard, error) {

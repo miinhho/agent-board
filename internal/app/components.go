@@ -168,7 +168,7 @@ type gatewayHTTP struct {
 
 func newGatewayHTTP(shutdown fx.Shutdowner, cfg *gatewaySettings, files tlsFiles, service *gateway.Service, secured *auth.Credentials, commands *commandRouter, protocols gatewayProtocols) (*gatewayHTTP, error) {
 	if cfg.HTTPListen == "" {
-		if len(cfg.MCP)+len(cfg.A2A) != 0 {
+		if len(cfg.MCP)+len(cfg.A2A)+len(cfg.A2ACards) != 0 || cfg.A2APush != nil {
 			return nil, errors.New("protocol paths require gateway.http_listen")
 		}
 		return nil, nil
@@ -188,11 +188,30 @@ func newGatewayHTTP(shutdown fx.Shutdowner, cfg *gatewaySettings, files tlsFiles
 		}
 		routes[path] = protocols.tel.handler("mcp", secured.HTTP(handler))
 	}
+	a2aTransport := protocols.tel.upstreamTransport("a2a")
+	var relay *a2ahttp.PushRelay
+	if cfg.A2APush != nil {
+		var err error
+		relay, err = a2ahttp.NewPushRelay(service, *cfg.A2APush, a2aTransport)
+		if err != nil {
+			return nil, err
+		}
+		if routes[relay.Path()] != nil {
+			return nil, errors.New("duplicate A2A callback path")
+		}
+		routes[relay.Path()] = relay
+	}
 	for path, id := range cfg.A2A {
 		if path == "" || path[0] != '/' || routes[path] != nil {
 			return nil, fmt.Errorf("invalid or duplicate A2A path %q", path)
 		}
-		handler, err := a2ahttp.NewHandlerWithTransport(service, id, auth.Principal, protocols.tel.upstreamTransport("a2a"))
+		var handler http.Handler
+		var err error
+		if relay != nil {
+			handler, err = relay.Handler(id, auth.Principal)
+		} else {
+			handler, err = a2ahttp.NewHandlerWithTransport(service, id, auth.Principal, a2aTransport)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -208,6 +227,11 @@ func newGatewayHTTP(shutdown fx.Shutdowner, cfg *gatewaySettings, files tlsFiles
 	bound := new(gatewayHTTP)
 	bound.Hook = fx.Hook{
 		OnStart: func(ctx context.Context) error {
+			for _, card := range cfg.A2ACards {
+				if err := service.RegisterA2ACard(ctx, card, a2aTransport); err != nil {
+					return fmt.Errorf("register A2A Agent Card %q: %w", card.UpstreamID, err)
+				}
+			}
 			var listen net.ListenConfig
 			listener, err := listen.Listen(ctx, "tcp", cfg.HTTPListen)
 			if err != nil {

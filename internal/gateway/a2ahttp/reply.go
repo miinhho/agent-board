@@ -25,6 +25,22 @@ const (
 func callUnary[T any](ctx context.Context, client *http.Client, endpoint, method string, params any) (*T, error) {
 	ctx, cancel := upstreamhttp.Context(ctx)
 	defer cancel()
+	resp, id, err := requestRPC(ctx, client, endpoint, method, params, "application/json")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.ContentLength > maxReplyBytes {
+		return nil, errors.New("A2A reply exceeds byte limit")
+	}
+	body, err := boundedBody(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+	return decodeReply[T](body, id, resp.StatusCode)
+}
+
+func requestRPC(ctx context.Context, client *http.Client, endpoint, method string, params any, accept string) (*http.Response, string, error) {
 	id := a2a.NewMessageID()
 	payload, err := json.Marshal(struct {
 		JSONRPC string `json:"jsonrpc"`
@@ -33,31 +49,31 @@ func callUnary[T any](ctx context.Context, client *http.Client, endpoint, method
 		Params  any    `json:"params"`
 	}{"2.0", id, method, params})
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", accept)
 	req.Header.Set("A2A-Version", string(a2a.Version))
 	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = resp.Body.Close() }()
+	return resp, id, err
+}
 
-	if resp.ContentLength > maxReplyBytes {
-		return nil, errors.New("A2A reply exceeds byte limit")
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxReplyBytes+1))
+func boundedBody(r io.Reader) ([]byte, error) {
+	body, err := io.ReadAll(io.LimitReader(r, maxReplyBytes+1))
 	if err != nil {
 		return nil, err
 	}
 	if len(body) > maxReplyBytes {
 		return nil, errors.New("A2A reply exceeds byte limit")
 	}
+	return body, nil
+}
 
+func decodeReply[T any](body []byte, id string, status int) (*T, error) {
 	var reply struct {
 		JSONRPC string
 		ID      string
@@ -86,14 +102,16 @@ func callUnary[T any](ctx context.Context, client *http.Client, endpoint, method
 			return nil, a2a.ErrTaskNotFound
 		case -32002:
 			return nil, a2a.ErrTaskNotCancelable
+		case -32003:
+			return nil, a2a.ErrPushNotificationNotSupported
 		case -32004:
 			return nil, a2a.ErrUnsupportedOperation
 		default:
 			return nil, errors.New("unsuccessful A2A reply")
 		}
 	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("unexpected A2A HTTP status %d", resp.StatusCode)
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("unexpected A2A HTTP status %d", status)
 	}
 	if reply.Result == nil {
 		return nil, errors.New("A2A reply is missing a result")
@@ -158,7 +176,9 @@ func projectReplyMessage(message *a2a.Message, upstreamID, id a2a.TaskID, contex
 	switch {
 	case upstreamID != "" && message.TaskID == upstreamID:
 		message.TaskID = id
-		message.ContextID = contextID
+		if contextID != "" {
+			message.ContextID = contextID
+		}
 	default:
 		message.TaskID = ""
 	}
@@ -197,8 +217,7 @@ func (p *exactParts) UnmarshalJSON(raw []byte) error {
 	parts := make(exactParts, 0, len(wire))
 	for _, part := range wire {
 		if part == nil {
-			parts = append(parts, nil)
-			continue
+			return errors.New("null A2A part")
 		}
 		var content a2a.PartContent
 		n := 0
@@ -238,6 +257,22 @@ type wireMessage struct {
 	Parts exactParts `json:"parts"`
 }
 
+func (m *wireMessage) UnmarshalJSON(b []byte) error {
+	type plain wireMessage
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
+	if err := dec.Decode((*plain)(m)); err != nil {
+		return err
+	}
+	if m.ID == "" || (m.Role != a2a.MessageRoleAgent && m.Role != a2a.MessageRoleUser) || len(m.Parts) == 0 {
+		return errors.New("A2A message requires a messageId, a sender role and content parts")
+	}
+	if m.Role == a2a.MessageRoleAgent && m.ContextID == "" {
+		return errors.New("A2A agent message requires a contextId")
+	}
+	return nil
+}
+
 func (m *wireMessage) message() *a2a.Message {
 	if m == nil {
 		return nil
@@ -272,6 +307,9 @@ func (t *wireTask) task() (*a2a.Task, error) {
 	if len(t.History) != 0 {
 		t.Task.History = make([]*a2a.Message, len(t.History))
 		for i, m := range t.History {
+			if m == nil {
+				return nil, errors.New("null message in task history")
+			}
 			t.Task.History[i] = m.message()
 		}
 	}

@@ -72,9 +72,9 @@ func TestSendMessageScopesForwardingAndRevocation(t *testing.T) {
 		if r.URL.Path != "/provider" && r.URL.Path != "/task" {
 			t.Errorf("unexpected upstream URL: %s", r.URL)
 		}
-		result := `{"message":{"messageId":"reply","role":"ROLE_AGENT","parts":[{"text":"received"},{"data":{"id":9007199254740999,"magnitude":1e400}}]}}`
+		result := `{"message":{"contextId":"conversation","messageId":"reply","role":"ROLE_AGENT","parts":[{"text":"received"},{"data":{"id":9007199254740999,"magnitude":1e400}}]}}`
 		if r.URL.Path == "/task" {
-			result = `{"task":{"id":"task","contextId":"context","status":{"state":"TASK_STATE_COMPLETED","message":{"parts":[{"data":9007199254741001}]}},"history":[{"parts":[{"data":9007199254741003}]}],"artifacts":[{"artifactId":"artifact","parts":[{"data":{"id":9007199254741005,"magnitude":1e400}}]}]}}`
+			result = `{"task":{"id":"task","contextId":"context","status":{"state":"TASK_STATE_COMPLETED","message":{"contextId":"context","messageId":"status","role":"ROLE_AGENT","parts":[{"data":9007199254741001}]}},"history":[{"messageId":"request","role":"ROLE_USER","parts":[{"data":9007199254741003}]}],"artifacts":[{"artifactId":"artifact","parts":[{"data":{"id":9007199254741005,"magnitude":1e400}}]}]}}`
 		}
 		_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":%s}`, call.ID, result)
 	}))
@@ -127,10 +127,11 @@ func TestSendMessageScopesForwardingAndRevocation(t *testing.T) {
 		}
 		if status == http.StatusOK {
 			var response struct {
-				Error *struct{ Code int }
+				Error  *struct{ Code int }
+				Result json.RawMessage
 			}
 			must(t, json.Unmarshal(w.Body.Bytes(), &response))
-			if response.Error == nil && rpcCode != 0 || response.Error != nil && response.Error.Code != rpcCode {
+			if response.Error == nil && rpcCode != 0 || response.Error != nil && (response.Error.Code != rpcCode || response.Result != nil) {
 				t.Fatalf("%s expected RPC code %d: %s", method, rpcCode, w.Body)
 			}
 		}
@@ -268,7 +269,7 @@ func TestSendMessageScopesForwardingAndRevocation(t *testing.T) {
 func TestSendMessageBoundsUpstreamReply(t *testing.T) {
 	const limit = 4 << 20
 	const exact = `{"id":9007199254740993,"magnitude":1e400}`
-	const message = `{"message":{"messageId":"reply","role":"ROLE_AGENT","parts":[{"data":` + exact + `}]}}`
+	const message = `{"message":{"contextId":"conversation","messageId":"reply","role":"ROLE_AGENT","parts":[{"data":` + exact + `}]}}`
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct{ ID json.RawMessage }
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -343,27 +344,29 @@ func TestSendMessageBoundsUpstreamReply(t *testing.T) {
 			handler.ServeHTTP(w, r)
 			var response struct {
 				Error  *struct{ Code int }
-				Result struct {
-					Message struct {
-						Parts []struct{ Data json.RawMessage }
-					}
-				}
+				Result json.RawMessage
 			}
 			must(t, json.Unmarshal(w.Body.Bytes(), &response))
 			if w.Code != http.StatusOK {
 				t.Fatalf("HTTP status = %d, want 200", w.Code)
 			}
-			parts := response.Result.Message.Parts
+			var result struct {
+				Message struct {
+					Parts []struct{ Data json.RawMessage }
+				}
+			}
 			if tc.code == 0 {
+				must(t, json.Unmarshal(response.Result, &result))
+				parts := result.Message.Parts
 				if response.Error != nil || len(parts) != 1 || string(parts[0].Data) != exact {
 					t.Fatalf("reply at byte limit lost exact data: %s", w.Body)
 				}
-			} else if response.Error == nil || response.Error.Code != tc.code || len(parts) != 0 || strings.Contains(w.Body.String(), "private upstream detail") {
+			} else if response.Error == nil || response.Error.Code != tc.code || response.Result != nil || strings.Contains(w.Body.String(), "private upstream detail") {
 				got := 0
 				if response.Error != nil {
 					got = response.Error.Code
 				}
-				t.Fatalf("expected sanitized RPC error %d without result, got code %d and %d parts", tc.code, got, len(parts))
+				t.Fatalf("expected sanitized RPC error %d without result, got code %d, result present: %t", tc.code, got, response.Result != nil)
 			}
 		})
 	}

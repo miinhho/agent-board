@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/miinhho/agent-board/internal/gateway"
+	"github.com/miinhho/agent-board/internal/gateway/a2ahttp"
 	"github.com/miinhho/agent-board/internal/platform/auth"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/miinhho/agent-board/internal/toolruntime"
@@ -41,6 +43,8 @@ type gatewaySettings struct {
 	HTTPListen         string                       `json:"http_listen"`
 	MCP                map[string]string            `json:"mcp_paths"`
 	A2A                map[string]string            `json:"a2a_paths"`
+	A2ACards           []gateway.CardRegistration   `json:"a2a_cards"`
+	A2APush            *a2ahttp.PushPolicy          `json:"a2a_push"`
 	Commands           []remoteCommandSettings      `json:"commands"`
 	CommandWorkloads   map[string]workload          `json:"command_workloads"`
 	RegisteredRuntimes []registeredRuntimeSettings  `json:"registered_runtimes"`

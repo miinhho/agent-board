@@ -34,11 +34,17 @@ var defaultClient = &http.Client{
 // tracestate and all other ingress values. SDKs can still attach their own
 // outbound context values.
 func Context(parent context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(StreamContext(parent), Timeout)
+}
+
+// StreamContext preserves cancellation and the caller's deadline without imposing
+// the unary timeout on a healthy long-lived response.
+func StreamContext(parent context.Context) context.Context {
 	var ctx context.Context = noValues{parent}
 	if span := trace.SpanContextFromContext(parent); span.IsValid() {
 		ctx = trace.ContextWithSpanContext(ctx, span.WithTraceState(trace.TraceState{}))
 	}
-	return context.WithTimeout(ctx, Timeout)
+	return ctx
 }
 
 type noValues struct{ context.Context }

@@ -36,11 +36,44 @@ the native blocks even when the upstream also returns a structured result.
 
 ## A2A task calls
 
-Keep the Task ID from the original A2A reply. Poll, cancel, or send a
-follow-up on the configured route as the same caller. Use the
-[A2A 1.0 operation definitions](https://a2a-protocol.org/v1.0.0/specification/#3-a2a-protocol-operations)
-for request shapes; Agent Board exposes a configured unary profile, not
-Agent Card discovery or streaming.
+Keep the Task ID from the Gateway reply. Poll, cancel, subscribe, or send a
+follow-up on the same route as the same caller. `SendMessage` waits for a
+terminal state or a request for input or authentication. Use `returnImmediately`
+to obtain a Task for polling, or `SendStreamingMessage` for progress over SSE.
+See the [A2A 1.0 operations](https://a2a-protocol.org/v1.0.0/specification/#3-a2a-protocol-operations).
+
+Keep using `PutUpstream` for known URLs. For startup discovery, add an entry to
+`gateway.a2a_cards` with a configured `operator`, `upstream_id`, the full
+`card_url` (usually `/.well-known/agent-card.json`), and `approved_endpoints`.
+Use `require_streaming` or `require_push` to reject cards missing a needed
+feature. The Gateway selects an approved A2A 1.0 JSON-RPC interface before
+serving traffic. Register the capability and grants as for a manual upstream.
+
+Push delivery is off unless `gateway.a2a_push` defines a public `relay_url`
+and `destinations`. Each entry pins a `tenant`, `capability`, `upstream` URL,
+destination `url`, and destination-specific `bearer`. Use HTTPS; only literal
+loopback addresses may use HTTP. Protect the configuration as a secret. Neither
+card retrieval nor delivery follows redirects. The provider receives a separate
+per-registration bearer for the relay, never the destination's credential.
+
+Call `CreateTaskPushNotificationConfig` with an owned Task ID and an approved
+URL; omit `authentication` or specify `Bearer` without credentials. Inline push
+configuration on a send is not accepted. Configure the receiver to validate its
+bearer and local Task ID, tolerate duplicate notifications, and return 2xx
+after accepting a `StreamResponse`. Remove a registration with
+`DeleteTaskPushNotificationConfig`. Revoking the caller's grant or removing a
+destination from deployment policy stops delivery even for existing registrations.
+
+If registration is interrupted, retry the same request. Without an ID, the
+same Task, destination and notification token identify one registration, even
+if you missed the success response. Use distinct IDs for independent callbacks.
+The Gateway checks whether the provider already accepted an interrupted request.
+While a request is in flight, a concurrent retry can receive a temporary error;
+after a Gateway crash, its claim expires within 30 seconds. Unconfirmed
+registrations are neither listed nor authorized to deliver. If the provider
+rejects the initial Create, correct the parameters and reuse the ID. After an
+uncertain result, keep retrying with the original parameters: a retry rejection
+does not rule out a late success for the first request.
 
 Before changing an upstream URL, finish the Tasks you still need on the old
 route. The new endpoint is not a migration target for their IDs. Configure
