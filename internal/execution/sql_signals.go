@@ -18,7 +18,7 @@ type wakeTrace struct {
 func (s *sqlStore) CommitSignal(ctx context.Context, task Task, messageID string, signal Signal, origin RunOrigin) (SignalCommit, error) {
 	var accepted SignalCommit
 	err := s.write(ctx, func(tx queries) error {
-		if err := tx.lockTask(ctx, task.ID); err != nil {
+		if err := tx.checkTaskOwner(ctx, task.Owner, task.ID, true); err != nil {
 			return err
 		}
 		var err error

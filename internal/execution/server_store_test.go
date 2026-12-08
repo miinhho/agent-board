@@ -97,6 +97,10 @@ func serverReplay(t *testing.T, f *serverFixture) {
 	other.SubjectID = "operator\x00é\\x00"
 	_, err := stores[1].GetTask(ctx, other, task.ID)
 	wantError(t, err, ErrNotFound)
+	forged := task
+	forged.Owner = other
+	_, err = stores[1].CommitSignal(ctx, forged, "foreign", Signal{}, nil)
+	wantError(t, err, ErrNotFound)
 	bindings, err := stores[0].InboxBindings(ctx)
 	check(t, err)
 	if !slices.Equal(bindings, []InboxBinding{{TaskID: task.ID, Owner: owner, Subscription: request.SignalSubscriptionID}}) {

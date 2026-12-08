@@ -152,8 +152,17 @@ func asNotFound(err error) error {
 	return err
 }
 
+// Lock only the authorized aggregate, never a different owner's task with the same supplied ID.
+func (q queries) taskRow(ctx context.Context, actor identity.Principal, id, columns string, forUpdate bool) *sql.Row {
+	stmt := "SELECT " + columns + " FROM execution_tasks WHERE id = ? AND tenant = ? AND owner = ?"
+	if forUpdate {
+		stmt += q.lock("", false)
+	}
+	return q.QueryRowContext(ctx, stmt, q.value(id), q.value(actor.TenantID), q.value(actor.SubjectID))
+}
+
 func ownerTask(ctx context.Context, db queries, actor identity.Principal, id string) (Task, error) {
-	return scanTask(db.QueryRowContext(ctx, `SELECT `+taskColumns+` FROM execution_tasks WHERE id = ? AND tenant = ? AND owner = ?`, db.value(id), db.value(actor.TenantID), db.value(actor.SubjectID)))
+	return scanTask(db.taskRow(ctx, actor, id, taskColumns, false))
 }
 
 func replayTask(ctx context.Context, db queries, key string, raw []byte, task Task) (Task, error) {
@@ -280,14 +289,6 @@ func lockedRun(ctx context.Context, tx queries, actor identity.Principal, id str
 	return ownerRun(ctx, tx, actor, id)
 }
 
-func (q queries) lockTask(ctx context.Context, id string) error {
-	if q.driver == "" {
-		return nil
-	}
-	var locked string
-	return asNotFound(q.QueryRowContext(ctx, `SELECT id FROM execution_tasks WHERE id = ? FOR UPDATE`, q.value(id)).Scan(&locked))
-}
-
 func ownerRun(ctx context.Context, db queries, actor identity.Principal, id string) (storedRun, error) {
 	return scanRun(db.QueryRowContext(ctx, runView+` WHERE r.id = ? AND t.tenant = ? AND t.owner = ?`, db.value(id), db.value(actor.TenantID), db.value(actor.SubjectID)))
 }
@@ -310,13 +311,13 @@ func (s *sqlStore) GetRunPayload(ctx context.Context, actor identity.Principal, 
 	return data, asNotFound(err)
 }
 
-func (s *sqlStore) checkTaskOwner(ctx context.Context, actor identity.Principal, id string) error {
+func (q queries) checkTaskOwner(ctx context.Context, actor identity.Principal, id string, forUpdate bool) error {
 	var found int
-	return asNotFound(s.QueryRowContext(ctx, `SELECT 1 FROM execution_tasks WHERE id = ? AND tenant = ? AND owner = ?`, s.value(id), s.value(actor.TenantID), s.value(actor.SubjectID)).Scan(&found))
+	return asNotFound(q.taskRow(ctx, actor, id, "1", forUpdate).Scan(&found))
 }
 
 func (s *sqlStore) ListRunIDs(ctx context.Context, actor identity.Principal, taskID, after string, pageSize int) ([]string, string, error) {
-	if err := s.checkTaskOwner(ctx, actor, taskID); err != nil {
+	if err := s.checkTaskOwner(ctx, actor, taskID, false); err != nil {
 		return nil, "", err
 	}
 	var position int64
@@ -349,7 +350,7 @@ func (s *sqlStore) ListRunIDs(ctx context.Context, actor identity.Principal, tas
 }
 
 func (s *sqlStore) ListRuns(ctx context.Context, actor identity.Principal, taskID string) ([]Run, error) {
-	if err := s.checkTaskOwner(ctx, actor, taskID); err != nil {
+	if err := s.checkTaskOwner(ctx, actor, taskID, false); err != nil {
 		return nil, err
 	}
 	rows, err := s.QueryContext(ctx, runView+` WHERE r.task_id = ? ORDER BY r.created_at, r.id`, s.value(taskID))
@@ -372,10 +373,7 @@ func (s *sqlStore) ListRuns(ctx context.Context, actor identity.Principal, taskI
 func (s *sqlStore) StartRun(ctx context.Context, actor identity.Principal, taskID, key string, input []byte, origin RunOrigin) (Run, error) {
 	var run Run
 	err := s.write(ctx, func(tx queries) error {
-		if err := tx.lockTask(ctx, taskID); err != nil {
-			return err
-		}
-		task, err := ownerTask(ctx, tx, actor, taskID)
+		task, err := scanTask(tx.taskRow(ctx, actor, taskID, taskColumns, true))
 		if err != nil {
 			return err
 		}
