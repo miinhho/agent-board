@@ -1,0 +1,31 @@
+name: Bug report
+description: Report behavior that differs from what you expected.
+body:
+  - type: markdown
+    attributes:
+      value: Do not paste bearer tokens, provider keys, database connection strings, or private payloads. Replace sensitive values in examples and logs.
+  - type: textarea
+    id: observed
+    attributes:
+      label: What happened?
+      description: Describe what you saw and how it affected the task you were trying to complete.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect instead?
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How did you encounter it?
+      description: Give the smallest example or sequence you know. If the failure is intermittent, describe the conditions you observed.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Relevant environment or diagnostics
+      description: Include the version or commit, service role, SDK, provider, storage backend, or a short redacted error only if it helps reproduce the problem.
