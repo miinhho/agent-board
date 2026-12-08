@@ -3,6 +3,7 @@ module github.com/miinhho/agent-board
 go 1.26.0
 
 require (
+	connectrpc.com/connect v1.21.1
 	github.com/a2aproject/a2a-go/v2 v2.9.0
 	github.com/alibaba/OpenSandbox/sdks/sandbox/go v1.3.0
 	github.com/go-sql-driver/mysql v1.11.0

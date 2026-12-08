@@ -34,6 +34,10 @@ CREATE TABLE IF NOT EXISTS workspace_attempt_commands (
 	stopping INTEGER NOT NULL DEFAULT 0,
 	exited INTEGER NOT NULL DEFAULT 0,
 	PRIMARY KEY (workspace_id, attempt_id)
+);
+CREATE TABLE IF NOT EXISTS workspace_provider (
+	id INTEGER PRIMARY KEY CHECK (id = 1),
+	name TEXT NOT NULL
 )`
 
 const recordColumns = `id, tenant_id, owner_id, operation_id, requested_image,
@@ -68,6 +72,23 @@ func OpenSQLite(ctx context.Context, path string) (*SQLiteStore, error) {
 }
 
 func (s *SQLiteStore) Close() error { return s.db.Close() }
+
+// SetProvider permanently associates a workspace database (including pending
+// reservations) with its provider. Old records predate provider selection.
+func (s *SQLiteStore) SetProvider(ctx context.Context, name string) error {
+	if _, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO workspace_provider(id, name)
+		VALUES (1, CASE WHEN EXISTS(SELECT 1 FROM workspaces) THEN 'opensandbox' ELSE ? END)`, name); err != nil {
+		return err
+	}
+	var actual string
+	if err := s.db.QueryRowContext(ctx, `SELECT name FROM workspace_provider WHERE id=1`).Scan(&actual); err != nil {
+		return err
+	}
+	if actual != name {
+		return fmt.Errorf("workspace store belongs to %s, not %s; use a separate store", actual, name)
+	}
+	return nil
+}
 
 func (s *SQLiteStore) FindOperation(ctx context.Context, actor identity.Principal, operationID string) (Record, error) {
 	return scanRecord(s.db.QueryRowContext(ctx, `SELECT `+recordColumns+` FROM workspaces

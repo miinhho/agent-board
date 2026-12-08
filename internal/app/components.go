@@ -23,7 +23,6 @@ import (
 	"github.com/miinhho/agent-board/internal/platform/auth"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/miinhho/agent-board/internal/workspace"
-	"github.com/miinhho/agent-board/internal/workspace/opensandbox"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
@@ -284,7 +283,7 @@ func workspaceModule(settings serviceSettings, delegation, commandDelegation *au
 	cfg := settings.Workspace
 	return fx.Module("workspace",
 		fx.Provide(func(lifecycle fx.Lifecycle, resources *buildResources) (*workspace.Service, error) {
-			provider, err := opensandbox.New(opensandbox.Config{URL: cfg.URL, APIKey: cfg.APIKey})
+			name, provider, err := cfg.provider()
 			if err != nil {
 				return nil, err
 			}
@@ -299,6 +298,9 @@ func workspaceModule(settings serviceSettings, delegation, commandDelegation *au
 			store, err := workspace.OpenSQLite(context.Background(), settings.database("workspace"))
 			if err != nil {
 				return nil, err
+			}
+			if err := store.SetProvider(context.Background(), name); err != nil {
+				return nil, errors.Join(err, store.Close())
 			}
 			service, err := workspace.NewService(store, provider, workspace.Config{DefaultImage: cfg.DefaultImage, AllowedImages: cfg.AllowedImages, DefaultTTL: ttl, MaxTTL: maxTTL})
 			if err != nil {
