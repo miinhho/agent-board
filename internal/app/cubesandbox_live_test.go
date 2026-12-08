@@ -3,8 +3,11 @@ package app
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
+	"net/http"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -81,6 +84,7 @@ func TestLiveCubeSandbox(t *testing.T) {
 		record, err := store.FindWorkspace(ctx, user, id)
 		mustWork(t, err)
 		mustWork(t, store.Close())
+		verifyCubeProxyRequiresToken(t, ctx, cfg.Cube, record.ProviderID)
 		_, err = client.DeleteWorkspace(owner, deletion)
 		mustWork(t, err)
 		awaitLiveSandbox(t, ctx, "CubeAPI to report deletion", func() bool {
@@ -116,4 +120,36 @@ func TestLiveCubeSandbox(t *testing.T) {
 			t.Fatal("approved output was not rejected atomically at its limit")
 		}
 	})
+}
+
+// An actual successful command followed by 403 on the same guest route
+// distinguishes private ingress from a missing guest or a misrouted proxy.
+func verifyCubeProxyRequiresToken(t *testing.T, ctx context.Context, cfg *cubeSettings, opaque string) {
+	t.Helper()
+	var guest struct {
+		ID string `json:"sandboxID"`
+	}
+	mustWork(t, json.Unmarshal([]byte(opaque), &guest))
+	domain := cfg.Domain
+	if domain == "" {
+		domain = "cube.app"
+	}
+	host := "49983-" + guest.ID + "." + domain
+	origin := cfg.ProxyURL
+	if origin == "" {
+		origin = "https://" + host
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(origin, "/")+"/process.Process/List", strings.NewReader("{}"))
+	mustWork(t, err)
+	request.Host = host
+	request.SetBasicAuth("user", "")
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Connect-Protocol-Version", "1")
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	response, err := client.Do(request)
+	mustWork(t, err)
+	mustWork(t, response.Body.Close())
+	if response.StatusCode != http.StatusForbidden {
+		t.Fatalf("unauthenticated guest route returned HTTP %d, want 403", response.StatusCode)
+	}
 }
