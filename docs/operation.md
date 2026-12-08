@@ -64,6 +64,11 @@ after accepting a `StreamResponse`. Remove a registration with
 `DeleteTaskPushNotificationConfig`. Revoking the caller's grant or removing a
 destination from deployment policy stops delivery even for existing registrations.
 
+If registration is interrupted, retry the same request. The Gateway checks
+whether the provider already accepted it before creating another callback.
+Until the provider confirms it, the registration is neither listed nor
+authorized to deliver notifications.
+
 Before changing an upstream URL, finish the Tasks you still need on the old
 route. The new endpoint is not a migration target for their IDs. Configure
 one URL per upstream Task namespace rather than registering aliases.

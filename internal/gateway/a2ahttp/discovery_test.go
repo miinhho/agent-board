@@ -33,6 +33,10 @@ func TestDiscoveryRequiresOperatorApprovedCompatibleCard(t *testing.T) {
 	old := *approved
 	old.ProtocolVersion = "0.3"
 	card("/old", &old, false)
+	badPatch := *approved
+	badPatch.ProtocolVersion = "1.0.bad"
+	card("/bad-patch", &badPatch, false)
+	approved.ProtocolVersion = "1.0.7"
 	card("/binding", a2a.NewAgentInterface(endpoint, a2a.TransportProtocolHTTPJSON), false)
 	card("/auth", approved, true)
 	card("/card", approved, false)
@@ -45,7 +49,7 @@ func TestDiscoveryRequiresOperatorApprovedCompatibleCard(t *testing.T) {
 		t.Fatalf("nonoperator: %v", err)
 	}
 	spec.Operator = admin(alice.TenantID)
-	for _, path := range []string{"/unapproved", "/old", "/binding", "/auth", "/redirect"} {
+	for _, path := range []string{"/unapproved", "/old", "/bad-patch", "/binding", "/auth", "/redirect"} {
 		spec.CardURL = server.URL + path
 		if err := s.RegisterA2ACard(t.Context(), spec, nil); err == nil {
 			t.Fatalf("accepted incompatible card %s", path)

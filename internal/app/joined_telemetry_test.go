@@ -132,7 +132,7 @@ func TestGatewayInboxOTLP(t *testing.T) {
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
-			if _, err := fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"message":{"messageId":"reply","role":"ROLE_AGENT","parts":[{"text":"a2a published"}]}}}`, call.ID); err != nil {
+			if _, err := fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"message":{"contextId":"conversation","messageId":"reply","role":"ROLE_AGENT","parts":[{"text":"a2a published"}]}}}`, call.ID); err != nil {
 				t.Error(err)
 			}
 		default:

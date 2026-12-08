@@ -157,16 +157,25 @@ func (h *messageEndpoint) stream(ctx context.Context, s taskScope, method string
 				return
 			}
 		}
+		// Once a terminal status is sent, the only remaining event allowed is
+		// the provider's final snapshot of that same state and task.
+		if state.Terminal() {
+			t, ok := ev.(*a2a.Task)
+			if !ok || t.Status.State != state {
+				yield(nil, a2a.ErrInternalError)
+				return
+			}
+		}
 		done := false
 		switch v := ev.(type) {
 		case *a2a.Task:
-			if !first {
+			if !first && !v.Status.State.Terminal() && !interrupted(v.Status.State) {
 				err = a2a.ErrInternalError
 			} else {
 				err = h.mapTask(ctx, &s, v)
 			}
 			state = v.Status.State
-			done = state.Terminal()
+			done = state.Terminal() || (!first && interrupted(state))
 		case *a2a.Message:
 			if !first || method == "SubscribeToTask" {
 				err = a2a.ErrInternalError
@@ -182,7 +191,10 @@ func (h *messageEndpoint) stream(ctx context.Context, s taskScope, method string
 			}
 			if u, ok := ev.(*a2a.TaskStatusUpdateEvent); ok {
 				state = u.Status.State
-				done = state.Terminal()
+				if state.Terminal() {
+					timer.Reset(upstreamhttp.Timeout)
+					defer timer.Stop()
+				}
 			}
 		}
 		if err != nil {
@@ -194,7 +206,7 @@ func (h *messageEndpoint) stream(ctx context.Context, s taskScope, method string
 			return
 		}
 	}
-	if !interrupted(state) && ctx.Err() == nil {
+	if !state.Terminal() && !interrupted(state) && ctx.Err() == nil {
 		yield(nil, a2a.ErrInternalError)
 	}
 }

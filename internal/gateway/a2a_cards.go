@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"strings"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/miinhho/agent-board/internal/gateway/internal/upstreamhttp"
@@ -31,6 +32,16 @@ CREATE TABLE IF NOT EXISTS gateway_a2a_push (
     credential_hash BLOB NOT NULL UNIQUE,
     destination TEXT NOT NULL,
     notification_token TEXT NOT NULL,
+    PRIMARY KEY (task_id, id)
+);
+CREATE TABLE IF NOT EXISTS gateway_a2a_push_pending (
+    task_id TEXT NOT NULL REFERENCES gateway_a2a_tasks(id),
+    id TEXT NOT NULL,
+    remote_id TEXT NOT NULL UNIQUE,
+    credential TEXT NOT NULL,
+    destination TEXT NOT NULL,
+    notification_token TEXT NOT NULL,
+    generated_id INTEGER NOT NULL,
     PRIMARY KEY (task_id, id)
 );
 `
@@ -127,7 +138,7 @@ func (s *Service) RegisterA2ACard(ctx context.Context, spec CardRegistration, tr
 		}
 	}
 	for _, iface := range card.SupportedInterfaces {
-		if iface == nil || iface.Tenant != "" || iface.ProtocolVersion != a2a.Version || iface.ProtocolBinding != a2a.TransportProtocolJSONRPC {
+		if iface == nil || iface.Tenant != "" || !compatibleVersion(iface.ProtocolVersion) || iface.ProtocolBinding != a2a.TransportProtocolJSONRPC {
 			continue
 		}
 		for _, approved := range spec.ApprovedEndpoints {
@@ -137,6 +148,14 @@ func (s *Service) RegisterA2ACard(ctx context.Context, spec CardRegistration, tr
 		}
 	}
 	return fmt.Errorf("%w: no approved A2A 1.0 JSON-RPC interface", ErrInvalid)
+}
+
+func compatibleVersion(v a2a.ProtocolVersion) bool {
+	if v == a2a.Version {
+		return true
+	}
+	patch, ok := strings.CutPrefix(string(v), string(a2a.Version)+".")
+	return ok && patch != "" && strings.Trim(patch, "0123456789") == ""
 }
 
 func (s *SQLiteStore) RegisterA2AInterface(ctx context.Context, tenant, id, endpoint string, streaming, push bool) error {

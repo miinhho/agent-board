@@ -176,7 +176,9 @@ func projectReplyMessage(message *a2a.Message, upstreamID, id a2a.TaskID, contex
 	switch {
 	case upstreamID != "" && message.TaskID == upstreamID:
 		message.TaskID = id
-		message.ContextID = contextID
+		if contextID != "" {
+			message.ContextID = contextID
+		}
 	default:
 		message.TaskID = ""
 	}
@@ -264,6 +266,9 @@ func (m *wireMessage) UnmarshalJSON(b []byte) error {
 	}
 	if m.ID == "" || (m.Role != a2a.MessageRoleAgent && m.Role != a2a.MessageRoleUser) || len(m.Parts) == 0 {
 		return errors.New("A2A message requires a messageId, a sender role and content parts")
+	}
+	if m.Role == a2a.MessageRoleAgent && m.ContextID == "" {
+		return errors.New("A2A agent message requires a contextId")
 	}
 	return nil
 }

@@ -110,24 +110,35 @@ func (h *messageEndpoint) CreateTaskPushConfig(ctx context.Context, req *a2a.Pus
 	if h.push.approved[destinationKey{p.TenantID, h.capabilityID, t.Endpoint, req.URL}] == "" || (req.ID != "" && gateway.ValidateID(req.ID) != nil) || (req.Token != "" && !safeHeaderToken(req.Token)) || req.Auth != nil && (!strings.EqualFold(req.Auth.Scheme, "Bearer") || req.Auth.Credentials != "") {
 		return nil, a2a.ErrInvalidParams
 	}
-	b, secret, err := t.Reserve(ctx, gateway.PushBinding{ID: req.ID, Destination: req.URL, Token: req.Token})
+	r, err := t.Reserve(ctx, gateway.PushBinding{ID: req.ID, Destination: req.URL, Token: req.Token})
 	if err != nil {
 		return nil, publicError(err)
 	}
-	upstream := &a2a.PushConfig{TaskID: a2a.TaskID(t.UpstreamID), ID: b.RemoteID, URL: h.push.relayURL, Auth: &a2a.PushAuthInfo{Scheme: "Bearer", Credentials: secret}}
-	result, err := callUnary[a2a.PushConfig](ctx, h.upstream, t.Endpoint, "CreateTaskPushNotificationConfig", upstream)
-	if err == nil && (result.ID != b.RemoteID || result.TaskID != upstream.TaskID || result.URL != upstream.URL) {
+	if r.Credential == "" {
+		return config(req.TaskID, r.PushBinding), nil
+	}
+	upstream := &a2a.PushConfig{TaskID: a2a.TaskID(t.UpstreamID), ID: r.RemoteID, URL: h.push.relayURL, Auth: &a2a.PushAuthInfo{Scheme: "Bearer", Credentials: r.Credential}}
+	var result *a2a.PushConfig
+	if r.Retry {
+		// The earlier Create may have succeeded before its acknowledgement was lost.
+		result, err = callUnary[a2a.PushConfig](ctx, h.upstream, t.Endpoint, "GetTaskPushNotificationConfig", &a2a.GetTaskPushConfigRequest{TaskID: upstream.TaskID, ID: r.RemoteID})
+		if err != nil && !errors.Is(err, a2a.ErrTaskNotFound) {
+			return nil, publicError(err)
+		}
+	}
+	if result == nil {
+		result, err = callUnary[a2a.PushConfig](ctx, h.upstream, t.Endpoint, "CreateTaskPushNotificationConfig", upstream)
+	}
+	if err == nil && (result.ID != r.RemoteID || result.TaskID != upstream.TaskID || result.URL != upstream.URL) {
 		err = a2a.ErrInternalError
 	}
 	if err != nil {
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), upstreamhttp.Timeout)
-		defer cancel()
-		if e := t.Remove(cleanup, b); e != nil {
-			return nil, a2a.ErrInternalError
-		}
 		return nil, publicError(err)
 	}
-	return config(req.TaskID, b), nil
+	if err = t.Activate(ctx, r); err != nil {
+		return nil, publicError(err)
+	}
+	return config(req.TaskID, r.PushBinding), nil
 }
 func (h *messageEndpoint) GetTaskPushConfig(ctx context.Context, req *a2a.GetTaskPushConfigRequest) (*a2a.PushConfig, error) {
 	if req == nil || req.ID == "" {
@@ -202,13 +213,19 @@ func (r *PushRelay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
-	d, err := r.service.ResolvePushDelivery(req.Context(), auth)
-	if err != nil {
-		if errors.Is(err, gateway.ErrNotFound) {
-			w.WriteHeader(http.StatusUnauthorized)
-		} else {
-			w.WriteHeader(http.StatusServiceUnavailable)
+	authorize := func() (gateway.PushDelivery, bool) {
+		d, err := r.service.ResolvePushDelivery(req.Context(), auth)
+		if err != nil {
+			if errors.Is(err, gateway.ErrNotFound) {
+				w.WriteHeader(http.StatusUnauthorized)
+			} else {
+				w.WriteHeader(http.StatusServiceUnavailable)
+			}
 		}
+		return d, err == nil
+	}
+	d, ok := authorize()
+	if !ok {
 		return
 	}
 	bearer := r.approved[destinationKey{d.Owner.TenantID, d.Capability, d.Endpoint, d.Destination}]
@@ -249,6 +266,11 @@ func (r *PushRelay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	out.Header.Set("Content-Type", "application/json")
 	if d.Token != "" {
 		out.Header.Set("X-A2A-Notification-Token", d.Token)
+	}
+	// Reading the body may outlive the registration or its owner's grant.
+	// A credential names one immutable binding; never use an earlier decision.
+	if _, ok := authorize(); !ok {
+		return
 	}
 	resp, err := r.client.Do(out)
 	if err != nil {

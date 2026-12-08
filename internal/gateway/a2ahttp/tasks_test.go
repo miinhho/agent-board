@@ -134,8 +134,8 @@ func TestTaskLifecycleAcrossGatewayReopen(t *testing.T) {
 			return
 		}
 		task := fmt.Sprintf(`{"id":%q,"contextId":%q,"status":{"state":%q,"message":{"messageId":"update","role":"ROLE_AGENT","taskId":%q,"contextId":"unrelated","referenceTaskIds":[%q,"unrelated"],"parts":[{"data":%s}]}},`+
-			`"history":[{"messageId":"older","role":"ROLE_USER","parts":[{"text":"old"}]},{"messageId":"recent","role":"ROLE_AGENT","taskId":%q,"parts":[{"data":%s}]}]}`,
-			taskID, taskContext, state, upstreamID, upstreamID, exact, upstreamID, exact)
+			`"history":[{"messageId":"older","role":"ROLE_USER","parts":[{"text":"old"}]},{"messageId":"recent","contextId":%q,"role":"ROLE_AGENT","taskId":%q,"parts":[{"data":%s}]}]}`,
+			taskID, taskContext, state, upstreamID, upstreamID, exact, taskContext, upstreamID, exact)
 		if state == "TASK_STATE_COMPLETED" {
 			task = strings.TrimSuffix(task, "}") + `,"artifacts":[{"artifactId":"answer","parts":[{"text":"finished"}]}]}`
 		}

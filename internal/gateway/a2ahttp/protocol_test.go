@@ -101,7 +101,13 @@ func (p *eventProvider) SendStreamingMessage(ctx context.Context, r *a2a.SendMes
 			return
 		case <-p.complete:
 		}
-		yield(a2a.NewStatusUpdateEvent(&p.task, a2a.TaskStateCompleted, nil), nil)
+		if !yield(a2a.NewStatusUpdateEvent(&p.task, a2a.TaskStateCompleted, nil), nil) {
+			return
+		}
+		final := p.task
+		final.Status.State = a2a.TaskStateCompleted
+		final.Artifacts = []*a2a.Artifact{{ID: "final", Parts: a2a.ContentParts{a2a.NewTextPart("final answer")}}}
+		yield(&final, nil)
 	}
 }
 func (p *eventProvider) SubscribeToTask(ctx context.Context, r *a2a.SubscribeToTaskRequest) iter.Seq2[a2a.Event, error] {
@@ -282,10 +288,30 @@ func TestDiscoveredAgentStreamSubscriptionAndPush(t *testing.T) {
 		t.Fatal("followed unapproved redirect")
 	}
 	grant := gateway.Grant{Kind: alice.Kind, SubjectID: alice.SubjectID, Permission: "send"}
+	whileReading := func(change func()) {
+		t.Helper()
+		body, err := json.Marshal(a2a.StreamResponse{Event: a2a.NewStatusUpdateEvent(&p.task, a2a.TaskStateWorking, nil)})
+		must(t, err)
+		reader := bytes.NewReader(body)
+		req := httptest.NewRequest(http.MethodPost, relay.Path(), readFunc(func(p []byte) (int, error) {
+			if reader.Len() == len(body) {
+				change()
+			}
+			return reader.Read(p)
+		}))
+		req.Header.Set("Authorization", "Bearer "+remote.Auth.Credentials)
+		w := httptest.NewRecorder()
+		relay.ServeHTTP(w, req)
+		if reader.Len() != 0 || w.Code != http.StatusUnauthorized {
+			t.Fatalf("callback after authority changed: unread=%d status=%d", reader.Len(), w.Code)
+		}
+	}
+	whileReading(func() { must(t, svc.SetGrant(ctx, admin(alice.TenantID), grant, false)) })
+	must(t, svc.SetGrant(ctx, admin(alice.TenantID), grant, true))
 	must(t, svc.SetGrant(ctx, admin(alice.TenantID), grant, false))
 	notify(remote.Auth.Credentials, p.task.ID, 401)
 	must(t, svc.SetGrant(ctx, admin(alice.TenantID), grant, true))
-	invokeRPC(t, local, "DeleteTaskPushNotificationConfig", lookup, 0)
+	whileReading(func() { invokeRPC(t, local, "DeleteTaskPushNotificationConfig", lookup, 0) })
 	if d := <-p.deleted; d.ID != remote.ID || d.TaskID != p.task.ID {
 		t.Fatal("deleted wrong provider config")
 	}
@@ -299,6 +325,10 @@ func TestDiscoveredAgentStreamSubscriptionAndPush(t *testing.T) {
 	if status.TaskID != task.ID || status.Status.State != a2a.TaskStateCompleted {
 		t.Fatalf("unexpected status: %+v", status)
 	}
+	final := nextEvent(t, scanner).(*a2a.Task)
+	if final.ID != task.ID || final.ContextID != task.ContextID || final.Status.State != a2a.TaskStateCompleted || len(final.Artifacts) != 1 || len(final.Artifacts[0].Parts) != 1 || final.Artifacts[0].Parts[0].Content != a2a.Text("final answer") {
+		t.Fatalf("wrong projected final snapshot: %+v", final)
+	}
 	for scanner.Scan() {
 		if strings.HasPrefix(scanner.Text(), "data:") {
 			t.Fatal("data after terminal event")
@@ -306,6 +336,10 @@ func TestDiscoveredAgentStreamSubscriptionAndPush(t *testing.T) {
 	}
 	must(t, scanner.Err())
 }
+
+type readFunc func([]byte) (int, error)
+
+func (f readFunc) Read(p []byte) (int, error) { return f(p) }
 
 func TestRejectInvalidReplyMessages(t *testing.T) {
 	svc := registry(t)
@@ -316,8 +350,10 @@ func TestRejectInvalidReplyMessages(t *testing.T) {
 			return
 		}
 		path := strings.Split(strings.TrimPrefix(r.URL.Path, "/"), "/")
-		m := `{"messageId":"reply","role":"ROLE_AGENT","parts":[{"text":"ok"}]}`
+		m := `{"contextId":"context","messageId":"reply","role":"ROLE_AGENT","parts":[{"text":"ok"}]}`
 		switch path[1] {
+		case "context":
+			m = strings.Replace(m, `"contextId":"context",`, "", 1)
 		case "id":
 			m = strings.Replace(m, `"messageId":"reply",`, "", 1)
 		case "role":
@@ -342,7 +378,7 @@ func TestRejectInvalidReplyMessages(t *testing.T) {
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 	for _, kind := range []string{"message", "status", "history"} {
-		fields := []string{"id", "role", "unknown"}
+		fields := []string{"id", "role", "unknown", "context"}
 		if kind == "message" {
 			fields = append(fields, "user")
 		}
@@ -418,39 +454,5 @@ func TestBlockingSendCancellation(t *testing.T) {
 	}
 	if err := <-finished; !errors.Is(err, context.Canceled) {
 		t.Errorf("request error = %v, want canceled", err)
-	}
-}
-
-func TestPushRegistrationReopensWithCurrentAuthority(t *testing.T) {
-	ctx := t.Context()
-	path := filepath.Join(t.TempDir(), "restart.sqlite")
-	open := func() (*gateway.Service, *gateway.SQLiteStore) {
-		db, err := gateway.OpenSQLite(ctx, path)
-		must(t, err)
-		return gateway.NewService(db, func(p identity.Principal) bool { return p == admin(alice.TenantID) }), db
-	}
-	s, db := open()
-	op := admin(alice.TenantID)
-	up := gateway.Upstream{ID: "provider", Protocol: gateway.A2A, Endpoint: "https://fixture.example/a2a"}
-	must(t, s.PutUpstream(ctx, op, up))
-	allowAgent(t, s, alice)
-	local, err := s.BindA2ATask(ctx, alice, "agent", gateway.A2ATaskRoute{Endpoint: up.Endpoint, UpstreamID: "remote", ContextID: "context"})
-	must(t, err)
-	task, err := s.ResolvePushTask(ctx, alice, "agent", local)
-	must(t, err)
-	b, credential, err := task.Reserve(ctx, gateway.PushBinding{Destination: "https://receiver.example/update"})
-	must(t, err)
-	must(t, db.Close())
-	s, db = open()
-	t.Cleanup(func() { must(t, db.Close()) })
-	d, err := s.ResolvePushDelivery(ctx, credential)
-	must(t, err)
-	if d.Owner != alice || d.Task != local || d.UpstreamID != "remote" || d.Destination != b.Destination {
-		t.Fatalf("wrong reopened notification route: %+v", d)
-	}
-	up.Endpoint += "/replacement"
-	must(t, s.PutUpstream(ctx, op, up))
-	if _, err := s.ResolvePushDelivery(ctx, credential); !errors.Is(err, gateway.ErrNotFound) {
-		t.Fatalf("accepted credential after route replaced: %v", err)
 	}
 }
