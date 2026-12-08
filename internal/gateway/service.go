@@ -95,6 +95,7 @@ type PrincipalResolver func(context.Context) (identity.Principal, bool)
 // Discovery and route resolution with a principal must use its current grants;
 // a route hidden from that principal is indistinguishable from a missing route.
 type Store interface {
+	A2ATransportStore
 	PutUpstream(ctx context.Context, tenant string, upstream Upstream) error
 	PutCapability(ctx context.Context, tenant string, capability Capability) error
 	SetGrant(ctx context.Context, tenant string, grant Grant, allowed bool) error

@@ -176,16 +176,20 @@ func initializeSQLite(ctx context.Context, db *sql.DB) error {
 			return fmt.Errorf("migrate gateway registry: %w", err)
 		}
 	}
+	if _, err := tx.ExecContext(ctx, a2aSchema); err != nil {
+		return fmt.Errorf("create A2A schema: %w", err)
+	}
 	return tx.Commit()
 }
 
 func (s *SQLiteStore) Close() error { return s.db.Close() }
 
-func (s *SQLiteStore) PutUpstream(ctx context.Context, tenant string, upstream Upstream) error {
-	res, err := s.db.ExecContext(ctx, `
-INSERT INTO gateway_upstreams(tenant, id, protocol, endpoint) VALUES (?, ?, ?, ?)
+const putUpstreamSQL = `INSERT INTO gateway_upstreams(tenant, id, protocol, endpoint) VALUES (?, ?, ?, ?)
 ON CONFLICT(tenant, id) DO UPDATE SET endpoint = excluded.endpoint
-WHERE protocol = excluded.protocol`, tenant, upstream.ID, upstream.Protocol, upstream.Endpoint)
+WHERE protocol = excluded.protocol`
+
+func (s *SQLiteStore) PutUpstream(ctx context.Context, tenant string, upstream Upstream) error {
+	res, err := s.db.ExecContext(ctx, putUpstreamSQL, tenant, upstream.ID, upstream.Protocol, upstream.Endpoint)
 	return requireChange(res, err, ErrConflict)
 }
 
