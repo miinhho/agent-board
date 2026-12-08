@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+if not __debug__:
+    raise SystemExit("SDK verification requires assertions; disable Python optimization")
+
 import os
 from urllib.request import urlopen
 from uuid import uuid4

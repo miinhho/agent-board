@@ -56,6 +56,8 @@ func main() {
 		delivery.GetPublisherKind() == "user" && lease.GetSubscriptionId() == sub && lease.GetToken() != "",
 		"Inbox returned incorrect claimed delivery: %v", delivery)
 	must(inbox.Ack(worker, &inboxv1.AckRequest{Lease: lease}))
+	_, err = inbox.Ack(worker, &inboxv1.AckRequest{Lease: lease})
+	require(status.Code(err) == codes.FailedPrecondition, "Inbox accepted a settled lease or returned the wrong status: %v", err)
 	require(must(inbox.Claim(worker, &inboxv1.ClaimRequest{SubscriptionId: sub})).GetDelivery() == nil,
 		"Inbox redelivered after acknowledging")
 	log.Println("Inbox: raw bytes, publisher, and lease round-trip")

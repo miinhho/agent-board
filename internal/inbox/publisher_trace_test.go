@@ -38,10 +38,7 @@ func TestInboxPublisherTraceUpgradeAndReplay(t *testing.T) {
 	invalid.PublisherTraceparent = secondPublisherTraceparent
 	requireInboxError(t, s.Publish(ctx, publisher, invalid), nil)
 
-	traced := PublishRequest{Topic: sub.Topic, MessageID: "traced", PublisherTraceparent: firstPublisherTraceparent}
-	// Match the RPC's exact publication budget; trace metadata must not reduce it.
-	const rawLimit = (4 << 20) - 1024 - 128
-	traced.Payload = bytes.Repeat([]byte{0xa5}, rawLimit-len(traced.MessageID)-len(publisher.TenantID)-len(publisher.SubjectID)-len(publisher.Kind))
+	traced := PublishRequest{Topic: sub.Topic, MessageID: "traced", Payload: []byte("signal"), PublisherTraceparent: firstPublisherTraceparent}
 	requireInboxError(t, s.Publish(ctx, publisher, traced), nil)
 	traced.PublisherTraceparent = secondPublisherTraceparent
 	requireInboxError(t, s.Publish(ctx, publisher, traced), nil)

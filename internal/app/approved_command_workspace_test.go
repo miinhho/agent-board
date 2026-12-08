@@ -138,7 +138,7 @@ func checkWorkspaceApprovedCommand(t *testing.T, tlsDir string) {
 	}
 	mustWork(t, json.Unmarshal(response.GetResultJson(), &result))
 	if result.IsError || string(result.StructuredContent) != output || creates.Load() != 1 || deletes.Load() != 1 {
-		t.Fatalf("isolated tool result = %s, created = %d, deleted = %d", response.GetResultJson(), creates.Load(), deletes.Load())
+		t.Fatalf("isolated tool result = %s, create requests = %d, deletion requests = %d", response.GetResultJson(), creates.Load(), deletes.Load())
 	}
 	outsideOutputSchema.Store(true)
 	response, err = client.CallTool(ctx, req)
@@ -146,7 +146,7 @@ func checkWorkspaceApprovedCommand(t *testing.T, tlsDir string) {
 	result.StructuredContent = nil
 	mustWork(t, json.Unmarshal(response.GetResultJson(), &result))
 	if !result.IsError || result.StructuredContent != nil || creates.Load() != 2 || deletes.Load() != 2 {
-		t.Fatalf("out-of-schema result was exposed or not cleaned up: %s", response.GetResultJson())
+		t.Fatalf("out-of-schema result was exposed or deletion was not requested: %s", response.GetResultJson())
 	}
 	_, err = client.SetGrant(ctx, &gatewayv1.SetGrantRequest{Grant: grant})
 	mustWork(t, err)

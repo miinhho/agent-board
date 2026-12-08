@@ -1,6 +1,7 @@
 package workspace_test
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/url"
@@ -9,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/miinhho/agent-board/internal/workspace"
 )
 
@@ -148,9 +150,32 @@ func TestAmbiguousCreateReconcilesAcrossRestart(t *testing.T) {
 	}
 }
 
+type lookupMissBarrier struct {
+	workspace.Store
+	missed  chan<- struct{}
+	proceed <-chan struct{}
+}
+
+func (b lookupMissBarrier) FindOperation(ctx context.Context, actor identity.Principal, id string) (workspace.Record, error) {
+	record, err := b.Store.FindOperation(ctx, actor, id)
+	if errors.Is(err, workspace.ErrNotFound) {
+		select {
+		case b.missed <- struct{}{}:
+		case <-ctx.Done():
+			return workspace.Record{}, ctx.Err()
+		}
+		select {
+		case <-b.proceed:
+		case <-ctx.Done():
+			return workspace.Record{}, ctx.Err()
+		}
+	}
+	return record, err
+}
+
 func TestConcurrentCreateDoesNotResubmitMutation(t *testing.T) {
 	ctx := testContext(t)
-	started := make(chan struct{})
+	started := make(chan string, 1)
 	release := make(chan struct{})
 	var creates atomic.Int32
 	mux := http.NewServeMux()
@@ -160,7 +185,7 @@ func TestConcurrentCreateDoesNotResubmitMutation(t *testing.T) {
 			http.Error(w, "duplicate", http.StatusConflict)
 			return
 		}
-		close(started)
+		started <- readCreate(t, r, policy.DefaultImage, 60)
 		select {
 		case <-release:
 			writeSandbox(t, w, http.StatusCreated, "Running", time.Now().UTC().Add(time.Minute))
@@ -170,27 +195,63 @@ func TestConcurrentCreateDoesNotResubmitMutation(t *testing.T) {
 	mux.HandleFunc("GET "+lifecycleURL, func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(t, w, http.StatusOK, map[string]any{"items": []any{}})
 	})
-	_, service := openWorkspace(t, filepath.Join(t.TempDir(), "concurrent.db"), newProvider(t, mux))
+	provider := newProvider(t, mux)
+	path := filepath.Join(t.TempDir(), "concurrent.db")
+	missed, proceed := make(chan struct{}), make(chan struct{})
 	req := workspace.CreateRequest{OperationID: "identical-create"}
-	first := make(chan error, 1)
-	go func() {
-		got, err := service.Create(ctx, owner, req)
-		if err == nil && got.ID == "" {
-			err = errors.New("successful create omitted workspace ID")
+	type result struct {
+		space workspace.Workspace
+		err   error
+	}
+	results := make(chan result, 2)
+	var stores [2]*workspace.SQLiteStore
+	for i := range stores {
+		store, err := workspace.OpenSQLite(ctx, path)
+		requireError(t, err, nil)
+		t.Cleanup(func() { closeWorkspace(t, store) })
+		stores[i] = store
+		service, err := workspace.NewService(lookupMissBarrier{store, missed, proceed}, provider, policy)
+		requireError(t, err, nil)
+		go func() {
+			space, err := service.Create(ctx, owner, req)
+			results <- result{space, err}
+		}()
+	}
+	for range stores {
+		select {
+		case <-missed:
+		case <-ctx.Done():
+			t.Fatal("both callers did not miss the initial lookup:", ctx.Err())
 		}
-		first <- err
-	}()
+	}
+	close(proceed)
+	var providerReference string
 	select {
-	case <-started:
-	case err := <-first:
-		t.Fatalf("first creation returned before reaching provider: %v", err)
+	case providerReference = <-started:
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
-	_, err := service.Create(ctx, owner, req)
-	requireError(t, err, workspace.ErrCreateUnknown)
+	select {
+	case loser := <-results:
+		requireError(t, loser.err, workspace.ErrCreateUnknown)
+	case <-ctx.Done():
+		t.Fatal("competing reservation did not return while provider create was pending:", ctx.Err())
+	}
 	close(release)
-	if err := <-first; err != nil {
-		t.Fatal(err)
+	var winner result
+	select {
+	case winner = <-results:
+		requireError(t, winner.err, nil)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	for _, store := range stores {
+		closeWorkspace(t, store)
+	}
+	reopened, _ := openWorkspace(t, path, provider)
+	record, err := reopened.FindOperation(ctx, owner, req.OperationID)
+	requireError(t, err, nil)
+	if creates.Load() != 1 || record.ID != providerReference || record.ID != winner.space.ID || record.ProviderID != providerID {
+		t.Fatalf("mutation count=%d reference=%q winner=%+v durable record=%+v", creates.Load(), providerReference, winner.space, record)
 	}
 }

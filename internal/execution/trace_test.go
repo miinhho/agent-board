@@ -210,6 +210,50 @@ func TestRunTraceMarksRolledBackOrigin(t *testing.T) {
 	}
 }
 
+func TestAcceptedSignalReportsRecordedPublisherLink(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		sampler sdktrace.Sampler
+		linked  bool
+	}{
+		{"recorded", sdktrace.AlwaysSample(), true},
+		{"not recorded", sdktrace.NeverSample(), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			provider := sdktrace.NewTracerProvider(sdktrace.WithSampler(tc.sampler))
+			t.Cleanup(func() { check(t, provider.Shutdown(context.Background())) })
+			deliveries := make(chan Delivery, 1)
+			var acked bool
+			inbox := traceAckInbox{queuedInbox: deliveries, onAck: func() error { acked = true; return nil }}
+			var observedID string
+			s := testOpen(t, "", func(cfg *Config) {
+				cfg.Tracer = provider.Tracer("test-inbox")
+				cfg.InboxFor = func(identity.Principal) Inbox { return inbox }
+				cfg.DecodeSignal = func(d Delivery) (Signal, error) { return Signal{Payload: d.Payload}, nil }
+				cfg.ObserveSignal = func(_ context.Context, runID, outcome string, linked bool) {
+					observedID = runID
+					if outcome != "event" || linked != tc.linked {
+						t.Errorf("accepted signal: outcome=%q publisher_link=%t", outcome, linked)
+					}
+				}
+			})
+			spec := signalSpec()
+			spec.Schedule.Kind = ScheduleEvent
+			task := makeTask(t, s, "event", spec)
+			delivery := event(task, "publication")
+			delivery.PublisherTraceparent = "00-89abcdef0123456789abcdef01234567-0123456789abcdef-01"
+			delivery.Payload = []byte("accepted")
+			deliveries <- delivery
+			check(t, s.consumeInbox(t.Context(), inbox, bindingForTask(task)))
+			runs, err := s.ListRuns(t.Context(), testOwner, task.ID)
+			check(t, err)
+			if !acked || len(runs) != 1 || observedID != runs[0].ID || string(runs[0].Input) != "accepted" {
+				t.Fatalf("ACK=%t observed run=%q committed runs=%v", acked, observedID, runs)
+			}
+		})
+	}
+}
+
 func TestRunTraceSettlesInboxBeforeExport(t *testing.T) {
 	for _, kind := range []string{"event", "resume"} {
 		t.Run(kind, func(t *testing.T) {

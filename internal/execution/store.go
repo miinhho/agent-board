@@ -197,10 +197,11 @@ func normalizeSpec(actor identity.Principal, spec TaskSpec) (TaskSpec, error) {
 	}
 	switch spec.Schedule.Kind {
 	case ScheduleOnce, ScheduleRecurring:
-		if spec.Schedule.At.IsZero() || spec.Schedule.At.UnixMicro() == 0 || spec.Schedule.At.Year() < 1 || spec.Schedule.At.Year() > 9999 {
+		at := spec.Schedule.At
+		if at.IsZero() || at.UnixMicro() == 0 || at.Year() < 1 || at.Add(spec.RunTimeout).Year() > 9999 {
 			return TaskSpec{}, ErrInvalid
 		}
-		if spec.Schedule.Kind == ScheduleRecurring && spec.Schedule.Every < time.Microsecond {
+		if spec.Schedule.Kind == ScheduleRecurring && (spec.Schedule.Every <= 0 || spec.Schedule.Every%time.Microsecond != 0) {
 			return TaskSpec{}, ErrInvalid
 		}
 	case ScheduleManual, ScheduleImmediate, ScheduleEvent:

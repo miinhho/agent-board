@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -16,6 +18,7 @@ import (
 	workspacev1 "github.com/miinhho/agent-board/gen/go/workspace/v1"
 	"github.com/miinhho/agent-board/internal/platform/auth"
 	"github.com/miinhho/agent-board/internal/platform/identity"
+	"go.uber.org/fx"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -23,6 +26,46 @@ import (
 )
 
 const externalCommandID, externalCommandRevision = "increment", "v1"
+
+func TestApprovedCommandSchemaReferencesAtStartup(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "value.json")
+	mustWork(t, os.WriteFile(file, []byte(`{"type":"integer"}`), 0600))
+	fileURL := (&url.URL{Scheme: "file", Path: "/" + strings.TrimPrefix(filepath.ToSlash(file), "/")}).String()
+	schema := func(ref string) json.RawMessage {
+		return json.RawMessage(fmt.Sprintf(`{"type":"object","$defs":{"value":{"type":"integer"}},"properties":{"n":{"$ref":%q}}}`, ref))
+	}
+	for _, external := range []string{"none", "input", "output"} {
+		t.Run(external, func(t *testing.T) {
+			policy := exampleCommandPolicy("tenant")
+			policy.InputSchema, policy.OutputSchema = schema("#/$defs/value"), schema("#/$defs/value")
+			switch external {
+			case "input":
+				policy.InputSchema = schema(fileURL)
+			case "output":
+				policy.OutputSchema = schema(fileURL)
+			}
+			cfg := serviceSettings{
+				DataDir: t.TempDir(), Credentials: []auth.Credential{{Token: strings.Repeat("u", 32),
+					Principal: identity.Principal{TenantID: "tenant", SubjectID: "owner", Kind: identity.User}}},
+				Workspace: &workspaceSettings{URL: "http://127.0.0.1:1", DefaultImage: "unused", Commands: []workspaceCommandSettings{{
+					Policy: policy, Image: "image@sha256:" + strings.Repeat("a", 64), Argv: []string{"program"},
+				}}},
+			}
+			options, err := configuredOptions(Config{Role: Workspace, Listen: "127.0.0.1:0", ConfigFile: writeTestSettings(t, cfg)})
+			mustWork(t, err)
+			app := fx.New(options, fx.NopLogger)
+			err = app.Start(t.Context())
+			if err == nil {
+				t.Cleanup(func() { mustWork(t, app.Stop(context.Background())) })
+			}
+			if external == "none" {
+				mustWork(t, err)
+			} else if err == nil || !strings.Contains(err.Error(), external+" schema") {
+				t.Fatalf("startup with external %s reference: %v", external, err)
+			}
+		})
+	}
+}
 
 func TestRegisteredExternalCommandWithoutWorkspace(t *testing.T) {
 	owner := identity.Principal{TenantID: "tenant", SubjectID: "owner", Kind: identity.User}
