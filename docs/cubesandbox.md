@@ -6,7 +6,15 @@ OpenSandbox remains the default. Select `cubesandbox` to use [TencentCloud/CubeS
 
 Use a dedicated Linux host. The upstream [v0.8.0 deployment guide](https://github.com/TencentCloud/CubeSandbox/blob/v0.8.0/docs/guide/quickstart.md) requires KVM (or its supported PVM host kernel), root, and XFS with reflink support at `/data/cubelet`. Budget at least 4 CPUs, 8 GiB memory and 50 GB available storage. A Docker daemon or an E2B SDK by itself is not a CubeSandbox deployment. Follow upstream's [network hardening guide](https://github.com/TencentCloud/CubeSandbox/blob/v0.8.0/docs/guide/network-hardening.md): keep management ports and guest host-port mappings inaccessible to callers and guests. Configure real control-plane authentication; an API key placeholder does not secure a cluster with authentication disabled.
 
-Build a READY template from a trusted, digest-pinned OCI image. The [upstream base image](https://github.com/TencentCloud/CubeSandbox/blob/v0.8.0/docker/Dockerfile.cube-base) includes envd and the `user` account used to execute commands. Expose and probe port 49983. For example, on the Cube control host:
+Build a READY template from a trusted, digest-pinned OCI image with the [upstream envd tag-selection fix](https://github.com/e2b-dev/infra/commit/67b318240f4b6acc497411aa968b817b338f62e6). **The stock Cube v0.8.0 base image contains envd 2026.16 and cannot reliably stop one of several concurrent commands.** The [compatible guest Dockerfile](../scripts/cube-template.Dockerfile) keeps the pinned Cube base, entrypoint and `user` account, replacing only envd with that fixed upstream revision. Build it on the template architecture, put it in a registry accessible to Cube, and use the pushed manifest digest, not a mutable tag:
+
+```sh
+docker build -t "$REGISTRY/agent-board-cube:verified" - < scripts/cube-template.Dockerfile
+docker push "$REGISTRY/agent-board-cube:verified"
+IMAGE_AT_DIGEST=$(docker image inspect --format '{{index .RepoDigests 0}}' "$REGISTRY/agent-board-cube:verified")
+```
+
+Expose and probe port 49983. On the Cube control host:
 
 ```sh
 cubemastercli tpl create-from-image --image "$IMAGE_AT_DIGEST" \
@@ -42,7 +50,7 @@ Workspace enforces its own wall-clock expiry. Cube's `timeout` is an **idle** ti
 
 Stopping an attempt attaches to its private envd process tag, checks the originally observed PID, and signals that tag. A successful signal request, lost stream, missing process, or sandbox delete acknowledgment is not confirmation. Only a terminal event for that process, or a previously recorded process exit, confirms the stop. This is evidence about the command leader, not all processes it may have launched.
 
-In the upstream [envd 2026.16 tag lookup](https://github.com/e2b-dev/infra/blob/2026.16/packages/envd/internal/services/process/service.go), an unrelated process can cause a false “not found.” Workspace retries the tagged operation only if the guest's process list still contains the original tag **and** PID. It never falls back to signaling a PID.
+If an incompatible guest cannot resolve a process tag, Workspace leaves the stop unconfirmed. It does not retry the broken lookup, signal by PID alone, or infer an exit from the absence of a command.
 
 ## Verify a disposable deployment
 

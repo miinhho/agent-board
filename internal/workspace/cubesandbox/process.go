@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"connectrpc.com/connect"
 	"github.com/miinhho/agent-board/internal/workspace"
@@ -224,64 +223,6 @@ func (p *Provider) RunApproved(ctx context.Context, id string, argv []string, li
 	return out.bytes, nil
 }
 
-type processList struct {
-	Processes []struct {
-		PID uint32 `json:"pid"`
-		Tag string `json:"tag"`
-	} `json:"processes"`
-}
-
-var errNotListed = errors.New("original CubeSandbox process is not listed")
-
-// envd 2026.16 can stop its tag scan at the first unrelated tagged process.
-// Retry *only* when List contradicts that NotFound for the exact durable
-// identity. Neither a missing entry nor a signal acknowledgment proves exit.
-func (g *guest) withTag(ctx context.Context, tag string, pid uint32, call func() error) error {
-	delay := 10 * time.Millisecond
-	for {
-		err := call()
-		if err == nil || connect.CodeOf(err) != connect.CodeNotFound {
-			return err
-		}
-		list := connect.NewClient[struct{}, processList](g, g.url+"List", connect.WithCodec(&jsonCodec{}), connect.WithReadMaxBytes(1<<20))
-		resp, listErr := list.CallUnary(ctx, connect.NewRequest(&struct{}{}))
-		if listErr != nil {
-			return fmt.Errorf("list CubeSandbox processes: %w", listErr)
-		}
-		found := false
-		for _, p := range resp.Msg.Processes {
-			if p.PID == pid && p.Tag == tag {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return errNotListed
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(delay):
-			delay = min(2*delay, 100*time.Millisecond)
-		}
-	}
-}
-
-func (g *guest) signalTagged(ctx context.Context, tag string, pid uint32) error {
-	signal := controlRequest{Process: selector{Tag: tag}, Signal: 9}
-	client := connect.NewClient[controlRequest, struct{}](g, g.url+"SendSignal", connect.WithCodec(&jsonCodec{}), connect.WithReadMaxBytes(4096))
-	err := g.withTag(ctx, tag, pid, func() error {
-		_, err := client.CallUnary(ctx, connect.NewRequest(&signal))
-		return err
-	})
-	// An already attached process may have exited before the signal. Keep
-	// reading the attached stream; only its terminal event can confirm this.
-	if errors.Is(err, errNotListed) {
-		return nil
-	}
-	return err
-}
-
 func (p *Provider) StopCommand(ctx context.Context, id, handle string) (bool, error) {
 	tag, pidText, ok := strings.Cut(handle, ":")
 	pid, err := strconv.ParseUint(pidText, 10, 32)
@@ -295,17 +236,18 @@ func (p *Provider) StopCommand(ctx context.Context, id, handle string) (bool, er
 	req := controlRequest{Process: selector{Tag: tag}}
 	// Subscribe before signaling: envd drops the process record after exit. It
 	// may recycle PIDs, so always signal the private random tag, never a bare PID.
-	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
-	defer cancel()
-	err = g.withTag(ctx, tag, uint32(pid), func() error {
-		_, err := observe(ctx, g, "Connect", &req, func(attached uint32) error {
-			if attached != uint32(pid) {
-				return errors.New("envd attached to a different process")
-			}
-			return g.signalTagged(ctx, tag, attached)
-		}, nil)
-		return err
-	})
+	_, err = observe(ctx, g, "Connect", &req, func(attached uint32) error {
+		if attached != uint32(pid) {
+			return errors.New("envd attached to a different process")
+		}
+		signal := controlRequest{Process: req.Process, Signal: 9}
+		client := connect.NewClient[controlRequest, struct{}](g, g.url+"SendSignal", connect.WithCodec(&jsonCodec{}), connect.WithReadMaxBytes(4096))
+		_, err := client.CallUnary(ctx, connect.NewRequest(&signal))
+		if err != nil && connect.CodeOf(err) != connect.CodeNotFound {
+			return fmt.Errorf("interrupt CubeSandbox process: %w", err)
+		}
+		return nil
+	}, nil)
 	if err != nil {
 		return false, err
 	}

@@ -103,74 +103,24 @@ func TestStopNeedsEndFromExactTaggedProcess(t *testing.T) {
 	}
 }
 
-func TestTagLookupUsesPositiveEvidenceBeforeRetry(t *testing.T) {
-	for _, tc := range []struct {
-		name, entries, code string
-		found               bool
-	}{
-		{"false-negative", `[{"pid":20,"tag":"other"},{"pid":19,"tag":"unique"}]`, "not_found", true},
-		{"pid-reused", `[{"pid":19,"tag":"other"},{"pid":20,"tag":"unique"}]`, "not_found", false},
-		{"absent", `[]`, "not_found", false},
-		{"unavailable", `[]`, "unavailable", false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var attaches, signals, lists atomic.Int32
-			signaled := make(chan struct{})
+func TestMissingOrUnavailableStopTargetRemainsUnconfirmed(t *testing.T) {
+	for _, code := range []string{"not_found", "unavailable"} {
+		t.Run(code, func(t *testing.T) {
+			var requests atomic.Int32
 			p, id := fixture(t, func(w http.ResponseWriter, r *http.Request) {
-				switch r.URL.Path {
-				case "/process.Process/Connect":
-					w.Header().Set("Content-Type", "application/connect+json")
-					if attaches.Add(1) == 1 {
-						envelope(w, 2, `{"error":{"code":"`+tc.code+`","message":"lookup failed"}}`)
-						return
-					}
-					if !tc.found {
-						t.Error("retried attachment without matching evidence")
-						envelope(w, 2, "{}")
-						return
-					}
-					envelope(w, 0, `{"event":{"start":{"pid":19}}}`)
-					w.(http.Flusher).Flush()
-					select {
-					case <-r.Context().Done():
-						return
-					case <-signaled:
-					}
-					envelope(w, 0, `{"event":{"end":{"exitCode":-1,"status":"signal: killed"}}}`)
-					envelope(w, 2, "{}")
-				case "/process.Process/List":
-					lists.Add(1)
-					w.Header().Set("Content-Type", "application/json")
-					_, _ = io.WriteString(w, `{"processes":`+tc.entries+`}`)
-				case "/process.Process/SendSignal":
-					var q controlRequest
-					if json.NewDecoder(r.Body).Decode(&q) != nil || q.Process.Tag != "unique" || q.Signal != 9 {
-						t.Error("signal did not select original tag")
-					}
-					w.Header().Set("Content-Type", "application/json")
-					if signals.Add(1) == 1 {
-						w.WriteHeader(http.StatusNotFound)
-						_, _ = io.WriteString(w, `{"code":"not_found","message":"lookup failed"}`)
-						return
-					}
-					close(signaled)
-					_, _ = io.WriteString(w, `{}`)
-				default:
-					http.NotFound(w, r)
+				if requests.Add(1) != 1 || r.URL.Path != "/process.Process/Connect" {
+					t.Error("retried or signaled without an exact attachment")
 				}
+				w.Header().Set("Content-Type", "application/connect+json")
+				envelope(w, 2, `{"error":{"code":"`+code+`","message":"lookup failed"}}`)
 			})
-			start := time.Now()
-			ok, err := p.StopCommand(t.Context(), id, "unique:19")
-			if tc.found {
-				if err != nil || !ok || lists.Load() != 2 || time.Since(start) < 20*time.Millisecond {
-					t.Fatalf("stop=%t err=%v list checks=%d elapsed=%s", ok, err, lists.Load(), time.Since(start))
-				}
-			} else if ok || err == nil || attaches.Load() != 1 || signals.Load() != 0 || (lists.Load() > 0) != (tc.code == "not_found") {
-				t.Fatalf("stop=%t err=%v attaches=%d lists=%d signals=%d", ok, err, attaches.Load(), lists.Load(), signals.Load())
+			if ok, err := p.StopCommand(t.Context(), id, "unique:19"); ok || err == nil {
+				t.Fatalf("stop=%t err=%v", ok, err)
 			}
 		})
 	}
 }
+
 func TestApprovedProcessOutputIsAtomic(t *testing.T) {
 	for _, tc := range []struct {
 		name, end string
