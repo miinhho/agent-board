@@ -63,6 +63,13 @@ func (p *Provider) Create(ctx context.Context, reference, image string, ttl time
 		ResourceLimits: sdk.DefaultResourceLimits,
 	})
 	if err != nil {
+		var apiErr *sdk.APIError
+		if errors.As(err, &apiErr) {
+			switch apiErr.StatusCode {
+			case http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusUnprocessableEntity:
+				return workspace.Runtime{}, fmt.Errorf("%w: %w", workspace.ErrCreateRejected, err)
+			}
+		}
 		return workspace.Runtime{}, fmt.Errorf("create OpenSandbox sandbox: %w", err)
 	}
 	return runtime(info)

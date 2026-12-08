@@ -109,6 +109,15 @@ func (s *SQLiteStore) Reserve(ctx context.Context, record Record) (bool, error) 
 	return n == 1, nil
 }
 
+func (s *SQLiteStore) ReleaseReservation(ctx context.Context, id string) error {
+	err := s.db.QueryRowContext(ctx, `DELETE FROM workspaces
+		WHERE id = ? AND provider_id = '' AND deleted = 0 RETURNING id`, id).Scan(&id)
+	if err != nil {
+		return fmt.Errorf("release workspace create reservation: %w", err)
+	}
+	return nil
+}
+
 func (s *SQLiteStore) Bind(ctx context.Context, id string, runtime Runtime) (time.Time, error) {
 	// A lost response can race the original caller. Both can bind the same
 	// sandbox, but neither can change the other caller's expiration or ID.

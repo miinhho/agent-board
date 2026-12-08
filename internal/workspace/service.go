@@ -17,11 +17,13 @@ var (
 	ErrNotFound        = errors.New("workspace not found")
 	ErrInvalidArgument = errors.New("invalid workspace argument")
 	ErrCreateConflict  = errors.New("workspace create operation ID already used with different arguments")
+	ErrCreateRejected  = errors.New("workspace provider rejected creation without creating a sandbox")
 	ErrCreateUnknown   = errors.New("workspace creation outcome unknown; reuse the same operation ID to check")
 )
 
 // Provider resolves and operates on an external sandbox. Create must set a
 // finite provider TTL and associate the reference with the resulting sandbox.
+// Create returns ErrCreateRejected only when no sandbox was created.
 // Find returns ErrNotFound when the provider cannot locate that reference.
 // Get, Delete, and Run return ErrNotFound for an absent sandbox.
 // A cancelled Run call does not imply that the program stopped.
@@ -44,6 +46,7 @@ type Runtime struct {
 type Store interface {
 	FindOperation(ctx context.Context, actor identity.Principal, operationID string) (Record, error)
 	Reserve(ctx context.Context, record Record) (bool, error)
+	ReleaseReservation(ctx context.Context, id string) error
 	Bind(ctx context.Context, id string, runtime Runtime) (time.Time, error)
 	FindWorkspace(ctx context.Context, actor identity.Principal, id string) (Record, error)
 	MarkDeleted(ctx context.Context, id string) error
@@ -106,8 +109,8 @@ func NewService(store Store, provider Provider, cfg Config) (*Service, error) {
 	if cfg.DefaultImage == "" || !safeText(cfg.DefaultImage) {
 		return nil, fmt.Errorf("%w: a default image is required", ErrInvalidArgument)
 	}
-	if cfg.DefaultTTL < time.Second || cfg.DefaultTTL%time.Second != 0 || cfg.MaxTTL%time.Second != 0 || cfg.MaxTTL < cfg.DefaultTTL {
-		return nil, fmt.Errorf("%w: configure positive whole-second TTLs with default at most maximum", ErrInvalidArgument)
+	if cfg.DefaultTTL < time.Minute || cfg.DefaultTTL%time.Second != 0 || cfg.MaxTTL%time.Second != 0 || cfg.MaxTTL < cfg.DefaultTTL {
+		return nil, fmt.Errorf("%w: configure whole-second TTLs with default at least 60 seconds and at most maximum", ErrInvalidArgument)
 	}
 	images := make(map[string]struct{}, len(cfg.AllowedImages)+1)
 	images[cfg.DefaultImage] = struct{}{}
@@ -146,25 +149,41 @@ func (s *Service) Create(ctx context.Context, actor identity.Principal, req Crea
 	if ttl == 0 {
 		ttl = s.defaultTTL
 	}
-	if ttl < time.Second || ttl > s.maxTTL || ttl%time.Second != 0 {
-		return Workspace{}, fmt.Errorf("%w: TTL must be positive whole seconds within the configured maximum", ErrInvalidArgument)
+	if ttl < time.Minute || ttl > s.maxTTL || ttl%time.Second != 0 {
+		return Workspace{}, fmt.Errorf("%w: TTL must be whole seconds from 60 seconds through the configured maximum", ErrInvalidArgument)
 	}
 
 	record = Record{ID: rand.Text(), Owner: actor, Request: req, Image: image}
-	reserved, err := s.store.Reserve(ctx, record)
-	if err != nil {
-		return Workspace{}, err
-	}
-	if !reserved {
-		record, err = s.store.FindOperation(ctx, actor, req.OperationID)
+	for {
+		reserved, err := s.store.Reserve(ctx, record)
 		if err != nil {
 			return Workspace{}, err
 		}
-		return s.replayCreate(ctx, record, req)
+		if reserved {
+			break
+		}
+		existing, err := s.store.FindOperation(ctx, actor, req.OperationID)
+		if errors.Is(err, ErrNotFound) {
+			// The competing create was rejected and released its reservation.
+			continue
+		}
+		if err != nil {
+			return Workspace{}, err
+		}
+		return s.replayCreate(ctx, existing, req)
 	}
 
 	// Never resubmit an ambiguous create; the provider TTL bounds orphan lifetime.
 	runtime, err := s.provider.Create(ctx, record.ID, record.Image, ttl)
+	if errors.Is(err, ErrCreateRejected) {
+		// Persist a known rejection even if the request was canceled after the reply.
+		releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if releaseErr := s.store.ReleaseReservation(releaseCtx, record.ID); releaseErr != nil {
+			return Workspace{}, fmt.Errorf("provider rejected workspace creation (%v), but reservation release failed: %w", err, releaseErr)
+		}
+		return Workspace{}, err
+	}
 	if err != nil {
 		return Workspace{}, fmt.Errorf("%w: %w", ErrCreateUnknown, err)
 	}

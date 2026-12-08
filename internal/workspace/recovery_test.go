@@ -12,6 +12,67 @@ import (
 	"github.com/miinhho/agent-board/internal/workspace"
 )
 
+func TestRejectedCreateCanRetryAcrossRestart(t *testing.T) {
+	ctx := testContext(t)
+	var creates atomic.Int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST "+lifecycleURL, func(w http.ResponseWriter, r *http.Request) {
+		readCreate(t, r, policy.DefaultImage, 60)
+		if creates.Add(1) == 1 {
+			writeJSON(t, w, http.StatusUnauthorized, map[string]string{"code": "UNAUTHORIZED", "message": "invalid control credential"})
+			return
+		}
+		writeSandbox(t, w, http.StatusCreated, "Running", time.Now().UTC().Add(time.Minute))
+	})
+	mux.HandleFunc("GET "+lifecycleURL, func(w http.ResponseWriter, r *http.Request) {
+		t.Error("retry after rejection searched for a sandbox that was never created")
+		http.Error(w, "unexpected reconciliation", http.StatusInternalServerError)
+	})
+	provider := newProvider(t, mux)
+	path := filepath.Join(t.TempDir(), "rejection.db")
+	store, service := openWorkspace(t, path, provider)
+	req := workspace.CreateRequest{OperationID: "retry-rejected-create"}
+	_, err := service.Create(ctx, owner, req)
+	requireError(t, err, workspace.ErrCreateRejected)
+	closeWorkspace(t, store)
+
+	_, service = openWorkspace(t, path, provider)
+	got, err := service.Create(ctx, owner, req)
+	if err != nil || got.ID == "" || creates.Load() != 2 {
+		t.Fatalf("retry after reopening database = %+v, %v; provider creates = %d, want 2", got, err, creates.Load())
+	}
+}
+
+func TestCreateTTLMinimumDoesNotConsumeOperation(t *testing.T) {
+	ctx := testContext(t)
+	var creates atomic.Int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST "+lifecycleURL, func(w http.ResponseWriter, r *http.Request) {
+		creates.Add(1)
+		readCreate(t, r, policy.DefaultImage, 60)
+		writeSandbox(t, w, http.StatusCreated, "Running", time.Now().UTC().Add(time.Minute))
+	})
+	provider := newProvider(t, mux)
+	store, service := openWorkspace(t, filepath.Join(t.TempDir(), "ttl.db"), provider)
+	config := policy
+	config.DefaultTTL = 59 * time.Second
+	_, err := workspace.NewService(store, provider, config)
+	requireError(t, err, workspace.ErrInvalidArgument)
+
+	req := workspace.CreateRequest{OperationID: "correct-short-ttl", TTL: 59 * time.Second}
+	_, err = service.Create(ctx, owner, req)
+	requireError(t, err, workspace.ErrInvalidArgument)
+	if creates.Load() != 0 {
+		t.Fatal("invalid TTL reached the provider")
+	}
+
+	req.TTL = time.Minute
+	got, err := service.Create(ctx, owner, req)
+	if err != nil || got.ID == "" || creates.Load() != 1 {
+		t.Fatalf("create with corrected TTL = %+v, %v; provider creates = %d, want 1", got, err, creates.Load())
+	}
+}
+
 func TestAmbiguousCreateReconcilesAcrossRestart(t *testing.T) {
 	ctx := testContext(t)
 	expiry := time.Now().UTC().Add(time.Minute)
