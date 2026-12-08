@@ -44,6 +44,7 @@ func TestCalendarSchedulePublicContract(t *testing.T) {
 		{"empty list member", &executionv1.Schedule{Kind: recurring, Cron: "0,,15 0 * * *"}},
 		{"anchor with cron", &executionv1.Schedule{Kind: recurring, At: timestamppb.Now(), Cron: "0 0 * * *"}},
 		{"interval with cron", &executionv1.Schedule{Kind: recurring, Every: durationpb.New(time.Minute), Cron: "0 0 * * *"}},
+		{"present zero interval with cron", &executionv1.Schedule{Kind: recurring, Every: durationpb.New(0), Cron: "0 0 * * *"}},
 		{"wrong kind", &executionv1.Schedule{Kind: executionv1.ScheduleKind_SCHEDULE_KIND_MANUAL, Cron: "0 0 * * *"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -56,9 +57,22 @@ func TestCalendarSchedulePublicContract(t *testing.T) {
 	mustWork(t, err)
 	got, err := client.GetTask(ctx, &executionv1.GetTaskRequest{TaskId: created.GetTask().GetId()})
 	mustWork(t, err)
-	schedule := got.GetTask().GetSpec().GetSchedule()
-	if schedule.GetKind() != recurring || schedule.GetCron() != "0 0 29 2 *" ||
-		schedule.GetAt() != nil || schedule.GetEvery().AsDuration() != 0 || got.GetTask().GetInitialRunId() != "" {
-		t.Fatalf("cron Task was not persisted and returned as a calendar schedule: %v", got)
+	for _, task := range []*executionv1.Task{created.GetTask(), got.GetTask()} {
+		schedule := task.GetSpec().GetSchedule()
+		if schedule.GetKind() != recurring || schedule.GetCron() != "0 0 29 2 *" ||
+			schedule.GetAt() != nil || schedule.GetEvery() != nil || task.GetInitialRunId() != "" {
+			t.Fatalf("expected only a calendar schedule: %v", task)
+		}
+	}
+	interval := &executionv1.Schedule{Kind: recurring, At: timestamppb.New(time.Now().Add(time.Hour)), Every: durationpb.New(time.Minute)}
+	created, err = create("interval-task", interval)
+	mustWork(t, err)
+	got, err = client.GetTask(ctx, &executionv1.GetTaskRequest{TaskId: created.GetTask().GetId()})
+	mustWork(t, err)
+	for _, task := range []*executionv1.Task{created.GetTask(), got.GetTask()} {
+		schedule := task.GetSpec().GetSchedule()
+		if schedule.GetCron() != "" || schedule.GetEvery().AsDuration() != time.Minute {
+			t.Fatalf("expected configured interval: %v", task)
+		}
 	}
 }

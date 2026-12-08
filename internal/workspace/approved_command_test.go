@@ -1,10 +1,13 @@
 package workspace_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -28,22 +31,39 @@ var approvedDefinition = workspace.ApprovedCommandDefinition{
 
 const approvedInput = `{"body":"; $(touch marker) ' \"","enabled":true}`
 
+type reservationObserver struct {
+	workspace.Store
+	reserved atomic.Bool
+}
+
+func (s *reservationObserver) Reserve(ctx context.Context, record workspace.Record) (bool, error) {
+	reserved, err := s.Store.Reserve(ctx, record)
+	if reserved {
+		s.reserved.Store(true)
+	}
+	return reserved, err
+}
+
 func TestApprovedCommandExactResultAndPrivateFreshSandbox(t *testing.T) {
 	mux := http.NewServeMux()
-	var creates, runs, deletes atomic.Int32
+	ids := [...]string{"private-first", "private-second"}
+	var creates atomic.Int32
+	var runs, deletes [len(ids)]atomic.Int32
 	references := make(chan string, 2)
 	mux.HandleFunc("POST "+lifecycleURL, func(w http.ResponseWriter, r *http.Request) {
-		creates.Add(1)
-		ref := readCreate(t, r, approvedDefinition.Image, 60)
-		select {
-		case references <- ref:
-		default:
-			t.Error("more than one sandbox created per invocation")
+		index := int(creates.Add(1)) - 1
+		if index >= len(ids) {
+			t.Error("unexpected extra create")
+			w.WriteHeader(http.StatusConflict)
+			return
 		}
-		writeSandbox(t, w, http.StatusCreated, "Pending", time.Now().Add(time.Minute))
+		ref := readCreate(t, r, approvedDefinition.Image, 60)
+		references <- ref
+		writeJSON(t, w, http.StatusCreated, map[string]any{
+			"id": ids[index], "status": map[string]string{"state": "Pending"}, "expiresAt": time.Now().Add(time.Minute),
+		})
 	})
-	approvedExecdFixture(t, mux, func(w http.ResponseWriter, r *http.Request) {
-		runs.Add(1)
+	run := func(w http.ResponseWriter, r *http.Request) {
 		var wire struct {
 			Shell      string            `json:"command"`
 			Argv       []string          `json:"argv"`
@@ -65,25 +85,49 @@ func TestApprovedCommandExactResultAndPrivateFreshSandbox(t *testing.T) {
 		writeEvent(t, w, `{"type":"stdout","text":"  \"fixture\": [2, true]"}`)
 		writeEvent(t, w, `{"type":"stdout","text":"}"}`)
 		writeEvent(t, w, `{"type":"execution_complete","exit_code":0}`)
-	})
-	mux.HandleFunc("DELETE "+lifecycleURL+"/"+providerID, func(w http.ResponseWriter, r *http.Request) {
-		checkControl(t, r)
-		deletes.Add(1)
-		w.WriteHeader(http.StatusNoContent)
-	})
+	}
+	for i, id := range ids {
+		approvedExecdFixture(t, mux, id, func(w http.ResponseWriter, r *http.Request) {
+			runs[i].Add(1)
+			run(w, r)
+		})
+		mux.HandleFunc("DELETE "+lifecycleURL+"/"+id, func(w http.ResponseWriter, r *http.Request) {
+			checkControl(t, r)
+			deletes[i].Add(1)
+			w.WriteHeader(http.StatusNoContent)
+		})
+	}
 
-	_, service := openWorkspace(t, filepath.Join(t.TempDir(), "workspaces.db"), newProvider(t, mux))
+	provider := newProvider(t, mux)
+	db, err := workspace.OpenSQLite(t.Context(), filepath.Join(t.TempDir(), "workspaces.db"))
+	requireError(t, err, nil)
+	t.Cleanup(func() { closeWorkspace(t, db) })
+	store := &reservationObserver{Store: db}
+	service, err := workspace.NewService(store, provider, policy)
+	requireError(t, err, nil)
 	ctx := testContext(t)
-	for _, caller := range []identity.Principal{owner, {Kind: identity.User, TenantID: "other-tenant", SubjectID: owner.SubjectID}} {
+	for i, caller := range []identity.Principal{owner, {Kind: identity.User, TenantID: "other-tenant", SubjectID: owner.SubjectID}} {
 		got, err := service.RunApprovedCommand(ctx, caller, approvedDefinition, json.RawMessage(approvedInput))
 		if err != nil || string(got) != "{\n  \"fixture\": [2, true]\n}" {
 			t.Fatalf("result = %q, %v", got, err)
 		}
-		_, err = service.Run(ctx, caller, providerID, workspace.Command{Argv: []string{"anything"}})
+		if creates.Load() != int32(i+1) {
+			t.Fatalf("after invocation %d: %d creates", i, creates.Load())
+		}
+		for j, id := range ids {
+			var want int32
+			if j <= i {
+				want = 1
+			}
+			if runs[j].Load() != want || deletes[j].Load() != want {
+				t.Fatalf("after invocation %d, sandbox %s: commands=%d deletion requests=%d, want %d each", i, id, runs[j].Load(), deletes[j].Load(), want)
+			}
+		}
+		_, err = service.Run(ctx, caller, ids[i], workspace.Command{Argv: []string{"anything"}})
 		requireError(t, err, workspace.ErrNotFound)
 	}
-	if creates.Load() != 2 || runs.Load() != 2 || deletes.Load() != 2 {
-		t.Fatalf("expected fresh, deleted sandbox per invocation: creates=%d runs=%d deletes=%d", creates.Load(), runs.Load(), deletes.Load())
+	if store.reserved.Load() {
+		t.Fatal("private command reserved a public Workspace")
 	}
 	if a, b := <-references, <-references; a == "" || b == "" || a == b {
 		t.Fatalf("expected distinct sandbox references per invocation: %q, %q", a, b)
@@ -116,7 +160,7 @@ func TestApprovedCommandRejectsInvalidInputBeforeOpenSandbox(t *testing.T) {
 	}
 }
 
-func TestApprovedCommandReturnsNoPartialResultAndDeletesSandbox(t *testing.T) {
+func TestApprovedCommandReturnsNoPartialResultAndRequestsDeletion(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		write func(*testing.T, http.ResponseWriter)
@@ -151,7 +195,7 @@ func TestApprovedCommandReturnsNoPartialResultAndDeletesSandbox(t *testing.T) {
 				readCreate(t, r, approvedDefinition.Image, 60)
 				writeSandbox(t, w, http.StatusCreated, "Pending", time.Now().Add(time.Minute))
 			})
-			approvedExecdFixture(t, mux, func(w http.ResponseWriter, _ *http.Request) { tc.write(t, w) })
+			approvedExecdFixture(t, mux, providerID, func(w http.ResponseWriter, _ *http.Request) { tc.write(t, w) })
 			var deletes atomic.Int32
 			mux.HandleFunc("DELETE "+lifecycleURL+"/"+providerID, func(w http.ResponseWriter, r *http.Request) {
 				checkControl(t, r)
@@ -168,13 +212,13 @@ func TestApprovedCommandReturnsNoPartialResultAndDeletesSandbox(t *testing.T) {
 				requireError(t, err, context.DeadlineExceeded)
 			}
 			if got != nil || deletes.Load() != 1 {
-				t.Fatalf("failed command returned %q, deleted %d sandboxes", got, deletes.Load())
+				t.Fatalf("failed command returned %q, sent %d deletion requests", got, deletes.Load())
 			}
 		})
 	}
 }
 
-func TestApprovedCommandCancellationDeletesSandbox(t *testing.T) {
+func TestApprovedCommandCancellationRequestsDeletion(t *testing.T) {
 	ctx, cancel := context.WithCancel(testContext(t))
 	defer cancel()
 	mux := http.NewServeMux()
@@ -182,7 +226,7 @@ func TestApprovedCommandCancellationDeletesSandbox(t *testing.T) {
 		readCreate(t, r, approvedDefinition.Image, 60)
 		writeSandbox(t, w, http.StatusCreated, "Pending", time.Now().Add(time.Minute))
 	})
-	approvedExecdFixture(t, mux, func(w http.ResponseWriter, r *http.Request) {
+	approvedExecdFixture(t, mux, providerID, func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
 		writeEvent(t, w, `{"type":"stdout","text":"{}"}`)
 		w.(http.Flusher).Flush()
@@ -202,7 +246,62 @@ func TestApprovedCommandCancellationDeletesSandbox(t *testing.T) {
 	got, err := service.RunApprovedCommand(ctx, owner, approvedDefinition, json.RawMessage(approvedInput))
 	requireError(t, err, context.Canceled)
 	if got != nil || deletes.Load() != 1 {
-		t.Fatalf("canceled command returned %q, deleted %d sandboxes", got, deletes.Load())
+		t.Fatalf("canceled command returned %q, sent %d deletion requests", got, deletes.Load())
+	}
+}
+
+func TestApprovedCommandReportsLifecycleOutcomeWithoutConfirmingRuntimeExit(t *testing.T) {
+	for _, tc := range []struct {
+		status  int
+		outcome string
+		wantErr error
+	}{
+		{http.StatusNoContent, "accepted", nil},
+		{http.StatusNotFound, "not_found", nil},
+		{http.StatusServiceUnavailable, "unconfirmed", workspace.ErrCommandCleanup},
+	} {
+		t.Run(tc.outcome, func(t *testing.T) {
+			var logs bytes.Buffer
+			prev := slog.Default()
+			writer, flags := log.Writer(), log.Flags()
+			slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+			t.Cleanup(func() {
+				slog.SetDefault(prev)
+				log.SetOutput(writer)
+				log.SetFlags(flags)
+			})
+			mux := http.NewServeMux()
+			var ref atomic.Pointer[string]
+			mux.HandleFunc("POST "+lifecycleURL, func(w http.ResponseWriter, r *http.Request) {
+				reference := readCreate(t, r, approvedDefinition.Image, 60)
+				ref.Store(&reference)
+				writeSandbox(t, w, http.StatusCreated, "Running", time.Now().Add(time.Minute))
+			})
+			approvedExecdFixture(t, mux, providerID, func(w http.ResponseWriter, _ *http.Request) {
+				approvedEvents(`{"type":"execution_complete","exit_code":0}`)(t, w)
+			})
+			mux.HandleFunc("DELETE "+lifecycleURL+"/"+providerID, func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tc.status)
+			})
+			service, err := workspace.NewService(nil, newProvider(t, mux), policy)
+			requireError(t, err, nil)
+			result, err := service.RunApprovedCommand(testContext(t), owner, approvedDefinition, json.RawMessage(approvedInput))
+			requireError(t, err, tc.wantErr)
+			if (tc.wantErr == nil && string(result) != "{}") || (tc.wantErr != nil && result != nil) {
+				t.Fatalf("unexpected command result %q", result)
+			}
+			var record struct {
+				Reference       string
+				DeletionRequest string `json:"deletion_request"`
+				RuntimeExit     string `json:"runtime_exit"`
+			}
+			if err := json.Unmarshal(logs.Bytes(), &record); err != nil {
+				t.Fatalf("invalid cleanup diagnostic: %q: %v", logs.String(), err)
+			}
+			if want := ref.Load(); want == nil || record.Reference != *want || record.DeletionRequest != tc.outcome || record.RuntimeExit != "unconfirmed" {
+				t.Fatalf("incorrect cleanup diagnostic: %s", logs.String())
+			}
+		})
 	}
 }
 
@@ -258,28 +357,29 @@ func TestApprovedCommandReconcilesAmbiguousCreateForCleanup(t *testing.T) {
 	}
 }
 
-func approvedExecdFixture(t *testing.T, mux *http.ServeMux, run http.HandlerFunc) {
+func approvedExecdFixture(t *testing.T, mux *http.ServeMux, id string, run http.HandlerFunc) {
 	t.Helper()
-	mux.HandleFunc("GET "+endpointURL, func(w http.ResponseWriter, r *http.Request) {
+	dataPath := "/execd/" + id
+	mux.HandleFunc("GET "+lifecycleURL+"/"+id+"/endpoints/44772", func(w http.ResponseWriter, r *http.Request) {
 		checkControl(t, r)
 		if r.URL.Query().Get("use_server_proxy") != "false" {
 			t.Error("expected direct sandbox endpoint")
 		}
 		writeJSON(t, w, http.StatusOK, map[string]any{
-			"endpoint": "http://" + r.Host + "/execd",
-			"headers":  map[string]string{"X-Sandbox-Access": "test-sandbox-token", "open-sandbox-api-key": providerKey},
+			"endpoint": "http://" + r.Host + dataPath,
+			"headers":  map[string]string{"X-Sandbox-Access": "token-" + id, "open-sandbox-api-key": providerKey},
 		})
 	})
 	checkSandboxHeader := func(r *http.Request) {
-		if r.Header.Get("OPEN-SANDBOX-API-KEY") != "" || r.Header.Get("X-Sandbox-Access") != "test-sandbox-token" {
+		if r.Header.Get("OPEN-SANDBOX-API-KEY") != "" || r.Header.Get("X-Sandbox-Access") != "token-"+id {
 			t.Error("execd did not receive only sandbox-scoped credentials")
 		}
 	}
-	mux.HandleFunc("GET /execd/ping", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET "+dataPath+"/ping", func(w http.ResponseWriter, r *http.Request) {
 		checkSandboxHeader(r)
 		w.WriteHeader(http.StatusOK)
 	})
-	mux.HandleFunc("POST /execd/command", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST "+dataPath+"/command", func(w http.ResponseWriter, r *http.Request) {
 		checkSandboxHeader(r)
 		run(w, r)
 	})

@@ -150,6 +150,9 @@ func incomingTaskSpec(actor identity.Principal, spec *executionv1.TaskSpec) (exe
 		return execution.TaskSpec{}, err
 	}
 	schedule := spec.GetSchedule()
+	if schedule.GetCron() != "" && (schedule.GetEvery() != nil || schedule.GetAt() != nil) {
+		return execution.TaskSpec{}, status.Error(codes.InvalidArgument, "cron cannot be combined with at or every")
+	}
 	every, err := incomingDuration(schedule.GetEvery())
 	if err != nil {
 		return execution.TaskSpec{}, err
@@ -177,10 +180,12 @@ func asProtoTask(task execution.Task) *executionv1.Task {
 	spec := task.Spec
 	result := &executionv1.TaskSpec{
 		WorkspaceId: spec.WorkspaceID, Argv: spec.Argv, SignalSubscriptionId: spec.SignalSubscriptionID,
-		Schedule: &executionv1.Schedule{Kind: protoScheduleKind(spec.Schedule.Kind), At: optionalTime(spec.Schedule.At),
-			Every: durationpb.New(spec.Schedule.Every), Cron: spec.Schedule.Cron},
+		Schedule:   &executionv1.Schedule{Kind: protoScheduleKind(spec.Schedule.Kind), At: optionalTime(spec.Schedule.At), Cron: spec.Schedule.Cron},
 		RunTimeout: durationpb.New(spec.RunTimeout), AttemptTimeout: durationpb.New(spec.AttemptTimeout),
 		RetryDelay: durationpb.New(spec.RetryDelay), MaxFailures: int32(spec.MaxFailures),
+	}
+	if spec.Schedule.Cron == "" {
+		result.Schedule.Every = durationpb.New(spec.Schedule.Every)
 	}
 	if spec.SignalPublisher.SubjectID != "" {
 		result.SignalPublisher = &executionv1.Publisher{SubjectId: spec.SignalPublisher.SubjectID, Kind: string(spec.SignalPublisher.Kind)}

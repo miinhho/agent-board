@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+if not __debug__:
+    raise SystemExit("SDK verification requires assertions; disable Python optimization")
+
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from importlib.resources import files

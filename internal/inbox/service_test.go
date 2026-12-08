@@ -181,8 +181,20 @@ func TestInboxLongLeaseDoesNotExpireEarly(t *testing.T) {
 	requireInboxError(t, s.Subscribe(ctx, actor, sub), nil)
 	requireInboxError(t, s.Publish(ctx, actor, PublishRequest{Topic: sub.Topic, MessageID: "message"}), nil)
 	d := claimTestDelivery(t, s, actor, sub.SubscriptionID)
+	expiry := now.Add(math.MaxInt64)
+	if !d.ExpiresAt.Equal(expiry) {
+		t.Fatalf("maximum lease expires at %v, want %v", d.ExpiresAt, expiry)
+	}
+	now = expiry.Add(-time.Nanosecond)
 	assertNoInboxDelivery(t, s, actor, sub.SubscriptionID)
-	requireInboxError(t, s.Ack(ctx, actor, d.Lease), nil)
+	now = expiry
+	fresh := claimTestDelivery(t, s, actor, sub.SubscriptionID)
+	if fresh.DeliveryID != d.DeliveryID || fresh.MessageID != d.MessageID || fresh.Token == "" || fresh.Token == d.Token {
+		t.Fatalf("expected redelivery of the original message under a new token: %+v", fresh)
+	}
+	requireInboxError(t, s.Ack(ctx, actor, d.Lease), ErrStaleLease)
+	requireInboxError(t, s.Ack(ctx, actor, fresh.Lease), nil)
+	assertNoInboxDelivery(t, s, actor, sub.SubscriptionID)
 }
 
 func TestInboxConcurrentPublishAndClaim(t *testing.T) {
