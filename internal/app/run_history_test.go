@@ -148,23 +148,9 @@ func TestRunHistoryDefaultSDKAcrossRestart(t *testing.T) {
 		if status.Code(err) != codes.ResourceExhausted {
 			t.Fatalf("oversize unary run: %v", err)
 		}
-		read := func(id string, part executionv1.RunPart) []byte {
-			t.Helper()
-			stream, err := exec.ReadRun(user, &executionv1.ReadRunRequest{RunId: id, Part: part})
-			mustWork(t, err)
-			var data bytes.Buffer
-			for {
-				chunk, err := stream.Recv()
-				if err == io.EOF {
-					return data.Bytes()
-				}
-				mustWork(t, err)
-				data.Write(chunk.Data)
-			}
-		}
 		for _, id := range ids {
 			var run executionv1.Run
-			mustWork(t, proto.Unmarshal(read(id, executionv1.RunPart_RUN_PART_FULL), &run))
+			mustWork(t, proto.Unmarshal(readRunBytes(t, user, exec, id, executionv1.RunPart_RUN_PART_FULL), &run))
 			if run.Id != id || run.TaskId != taskID || run.Deadline == nil || !bytes.Equal(run.Input, input) {
 				t.Fatalf("stream lost state for run %s", id)
 			}
@@ -175,11 +161,11 @@ func TestRunHistoryDefaultSDKAcrossRestart(t *testing.T) {
 		for part, want := range map[executionv1.RunPart][]byte{
 			executionv1.RunPart_RUN_PART_INPUT: input, executionv1.RunPart_RUN_PART_CHECKPOINT: checkpoint, executionv1.RunPart_RUN_PART_SIGNAL_PAYLOAD: signal,
 		} {
-			if got := read(ids[0], part); !bytes.Equal(got, want) {
+			if got := readRunBytes(t, user, exec, ids[0], part); !bytes.Equal(got, want) {
 				t.Errorf("incorrect %s bytes", part)
 			}
 		}
-		if got := read(ids[1], executionv1.RunPart_RUN_PART_CHECKPOINT); len(got) != 0 {
+		if got := readRunBytes(t, user, exec, ids[1], executionv1.RunPart_RUN_PART_CHECKPOINT); len(got) != 0 {
 			t.Error("nonempty checkpoint on untouched run")
 		}
 		for _, invalid := range []*executionv1.ListRunIdsRequest{
@@ -200,4 +186,19 @@ func TestRunHistoryDefaultSDKAcrossRestart(t *testing.T) {
 			t.Fatalf("another owner's input: %v", err)
 		}
 	})
+}
+
+func readRunBytes(t *testing.T, ctx context.Context, client executionv1.ExecutionServiceClient, id string, part executionv1.RunPart) []byte {
+	t.Helper()
+	stream, err := client.ReadRun(ctx, &executionv1.ReadRunRequest{RunId: id, Part: part})
+	mustWork(t, err)
+	var data bytes.Buffer
+	for {
+		chunk, err := stream.Recv()
+		if err == io.EOF {
+			return data.Bytes()
+		}
+		mustWork(t, err)
+		data.Write(chunk.Data)
+	}
 }

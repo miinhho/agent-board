@@ -16,6 +16,7 @@ import (
 	"github.com/miinhho/agent-board/internal/platform/auth"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"google.golang.org/grpc"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 )
 
@@ -151,6 +152,13 @@ func TestCancelRunCancelsWorkspaceProviderStream(t *testing.T) {
 			mustWork(t, err)
 			if retried.GetRun().GetCommandStop() != "confirmed" || retried.GetRun().GetState() != "canceled" {
 				t.Fatalf("retry did not reconcile the fenced Run: %v", retried.GetRun())
+			}
+			current, err := execution.GetRun(ownerCtx, &executionv1.GetRunRequest{RunId: runID})
+			mustWork(t, err)
+			var streamed executionv1.Run
+			mustWork(t, proto.Unmarshal(readRunBytes(t, ownerCtx, execution, runID, executionv1.RunPart_RUN_PART_FULL), &streamed))
+			if current.GetRun().GetCommandStop() != "confirmed" || !proto.Equal(current.GetRun(), &streamed) {
+				t.Fatalf("full stream differs from confirmed cancellation: unary=%v stream=%v", current.GetRun(), &streamed)
 			}
 		})
 	}
