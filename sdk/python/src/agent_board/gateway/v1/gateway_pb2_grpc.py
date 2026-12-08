@@ -79,6 +79,11 @@ class GatewayServiceStub:
                 request_serializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.CallToolRequest.SerializeToString,
                 response_deserializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.CallToolResponse.FromString,
                 _registered_method=True)
+        self.InvokeCapability = channel.unary_unary(
+                '/gateway.v1.GatewayService/InvokeCapability',
+                request_serializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.InvokeCapabilityRequest.SerializeToString,
+                response_deserializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.InvokeCapabilityResponse.FromString,
+                _registered_method=True)
 
 
 class GatewayServiceServicer:
@@ -138,6 +143,12 @@ class GatewayServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def InvokeCapability(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_GatewayServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -185,6 +196,11 @@ def add_GatewayServiceServicer_to_server(servicer, server):
                     servicer.CallTool,
                     request_deserializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.CallToolRequest.FromString,
                     response_serializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.CallToolResponse.SerializeToString,
+            ),
+            'InvokeCapability': grpc.unary_unary_rpc_method_handler(
+                    servicer.InvokeCapability,
+                    request_deserializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.InvokeCapabilityRequest.FromString,
+                    response_serializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.InvokeCapabilityResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -430,6 +446,33 @@ class GatewayService:
             '/gateway.v1.GatewayService/CallTool',
             agent__board_dot_gateway_dot_v1_dot_gateway__pb2.CallToolRequest.SerializeToString,
             agent__board_dot_gateway_dot_v1_dot_gateway__pb2.CallToolResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def InvokeCapability(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/gateway.v1.GatewayService/InvokeCapability',
+            agent__board_dot_gateway_dot_v1_dot_gateway__pb2.InvokeCapabilityRequest.SerializeToString,
+            agent__board_dot_gateway_dot_v1_dot_gateway__pb2.InvokeCapabilityResponse.FromString,
             options,
             channel_credentials,
             insecure,

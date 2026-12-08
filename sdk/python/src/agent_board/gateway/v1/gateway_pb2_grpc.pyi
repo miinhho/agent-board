@@ -40,6 +40,7 @@ class GatewayServiceStub:
     ListVirtualServers: _grpc.UnaryUnaryMultiCallable[_gateway_pb2.ListVirtualServersRequest, _gateway_pb2.ListVirtualServersResponse]
     ListTools: _grpc.UnaryUnaryMultiCallable[_gateway_pb2.ListToolsRequest, _gateway_pb2.ListToolsResponse]
     CallTool: _grpc.UnaryUnaryMultiCallable[_gateway_pb2.CallToolRequest, _gateway_pb2.CallToolResponse]
+    InvokeCapability: _grpc.UnaryUnaryMultiCallable[_gateway_pb2.InvokeCapabilityRequest, _gateway_pb2.InvokeCapabilityResponse]
 
 @_typing.type_check_only
 class GatewayServiceAsyncStub(GatewayServiceStub):
@@ -53,6 +54,7 @@ class GatewayServiceAsyncStub(GatewayServiceStub):
     ListVirtualServers: _aio.UnaryUnaryMultiCallable[_gateway_pb2.ListVirtualServersRequest, _gateway_pb2.ListVirtualServersResponse]  # type: ignore[assignment]
     ListTools: _aio.UnaryUnaryMultiCallable[_gateway_pb2.ListToolsRequest, _gateway_pb2.ListToolsResponse]  # type: ignore[assignment]
     CallTool: _aio.UnaryUnaryMultiCallable[_gateway_pb2.CallToolRequest, _gateway_pb2.CallToolResponse]  # type: ignore[assignment]
+    InvokeCapability: _aio.UnaryUnaryMultiCallable[_gateway_pb2.InvokeCapabilityRequest, _gateway_pb2.InvokeCapabilityResponse]  # type: ignore[assignment]
 
 class GatewayServiceServicer(metaclass=_abc_1.ABCMeta):
     @_abc_1.abstractmethod
@@ -117,5 +119,12 @@ class GatewayServiceServicer(metaclass=_abc_1.ABCMeta):
         request: _gateway_pb2.CallToolRequest,
         context: _ServicerContext,
     ) -> _typing.Union[_gateway_pb2.CallToolResponse, _abc.Awaitable[_gateway_pb2.CallToolResponse]]: ...
+
+    @_abc_1.abstractmethod
+    def InvokeCapability(
+        self,
+        request: _gateway_pb2.InvokeCapabilityRequest,
+        context: _ServicerContext,
+    ) -> _typing.Union[_gateway_pb2.InvokeCapabilityResponse, _abc.Awaitable[_gateway_pb2.InvokeCapabilityResponse]]: ...
 
 def add_GatewayServiceServicer_to_server(servicer: GatewayServiceServicer, server: _typing.Union[_grpc.Server, _aio.Server]) -> None: ...

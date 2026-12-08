@@ -48,12 +48,22 @@ export interface Capability {
   permission: string;
   description: string;
   protocol: Protocol;
-  command: CommandTarget | undefined;
+  command:
+    | CommandTarget
+    | undefined;
+  /**
+   * Public tool contract, independent of the command or upstream revision.
+   * Omitted by legacy clients; an empty revision never selects "latest".
+   */
+  revision: string;
+  inputSchemaJson: Buffer;
+  outputSchemaJson: Buffer;
 }
 
 export interface ToolBinding {
   alias: string;
   capabilityId: string;
+  revision: string;
 }
 
 export interface VirtualServer {
@@ -133,6 +143,17 @@ export interface CallToolRequest {
 
 export interface CallToolResponse {
   resultJson: Buffer;
+}
+
+export interface InvokeCapabilityRequest {
+  capabilityId: string;
+  revision: string;
+  inputJson: Buffer;
+}
+
+export interface InvokeCapabilityResponse {
+  outputJson: Buffer;
+  failed: boolean;
 }
 
 function createBaseUpstream(): Upstream {
@@ -282,7 +303,18 @@ export const CommandTarget: MessageFns<CommandTarget> = {
 };
 
 function createBaseCapability(): Capability {
-  return { id: "", upstreamId: "", upstreamTool: "", permission: "", description: "", protocol: 0, command: undefined };
+  return {
+    id: "",
+    upstreamId: "",
+    upstreamTool: "",
+    permission: "",
+    description: "",
+    protocol: 0,
+    command: undefined,
+    revision: "",
+    inputSchemaJson: Buffer.alloc(0),
+    outputSchemaJson: Buffer.alloc(0),
+  };
 }
 
 export const Capability: MessageFns<Capability> = {
@@ -307,6 +339,15 @@ export const Capability: MessageFns<Capability> = {
     }
     if (message.command !== undefined) {
       CommandTarget.encode(message.command, writer.uint32(58).fork()).join();
+    }
+    if (message.revision !== "") {
+      writer.uint32(66).string(message.revision);
+    }
+    if (message.inputSchemaJson.length !== 0) {
+      writer.uint32(74).bytes(message.inputSchemaJson);
+    }
+    if (message.outputSchemaJson.length !== 0) {
+      writer.uint32(82).bytes(message.outputSchemaJson);
     }
     return writer;
   },
@@ -380,6 +421,30 @@ export const Capability: MessageFns<Capability> = {
             message.command = CommandTarget.decode(reader, reader.uint32());
             continue;
           }
+          case 8: {
+            if (tag !== 66) {
+              break;
+            }
+
+            message.revision = reader.string();
+            continue;
+          }
+          case 9: {
+            if (tag !== 74) {
+              break;
+            }
+
+            message.inputSchemaJson = Buffer.from(reader.bytes());
+            continue;
+          }
+          case 10: {
+            if (tag !== 82) {
+              break;
+            }
+
+            message.outputSchemaJson = Buffer.from(reader.bytes());
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -406,12 +471,15 @@ export const Capability: MessageFns<Capability> = {
     message.command = (object.command !== undefined && object.command !== null)
       ? CommandTarget.fromPartial(object.command)
       : undefined;
+    message.revision = object.revision ?? "";
+    message.inputSchemaJson = object.inputSchemaJson ?? Buffer.alloc(0);
+    message.outputSchemaJson = object.outputSchemaJson ?? Buffer.alloc(0);
     return message;
   },
 };
 
 function createBaseToolBinding(): ToolBinding {
-  return { alias: "", capabilityId: "" };
+  return { alias: "", capabilityId: "", revision: "" };
 }
 
 export const ToolBinding: MessageFns<ToolBinding> = {
@@ -421,6 +489,9 @@ export const ToolBinding: MessageFns<ToolBinding> = {
     }
     if (message.capabilityId !== "") {
       writer.uint32(18).string(message.capabilityId);
+    }
+    if (message.revision !== "") {
+      writer.uint32(26).string(message.revision);
     }
     return writer;
   },
@@ -454,6 +525,14 @@ export const ToolBinding: MessageFns<ToolBinding> = {
             message.capabilityId = reader.string();
             continue;
           }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.revision = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -473,6 +552,7 @@ export const ToolBinding: MessageFns<ToolBinding> = {
     const message = createBaseToolBinding();
     message.alias = object.alias ?? "";
     message.capabilityId = object.capabilityId ?? "";
+    message.revision = object.revision ?? "";
     return message;
   },
 };
@@ -1571,6 +1651,152 @@ export const CallToolResponse: MessageFns<CallToolResponse> = {
   },
 };
 
+function createBaseInvokeCapabilityRequest(): InvokeCapabilityRequest {
+  return { capabilityId: "", revision: "", inputJson: Buffer.alloc(0) };
+}
+
+export const InvokeCapabilityRequest: MessageFns<InvokeCapabilityRequest> = {
+  encode(message: InvokeCapabilityRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.capabilityId !== "") {
+      writer.uint32(10).string(message.capabilityId);
+    }
+    if (message.revision !== "") {
+      writer.uint32(18).string(message.revision);
+    }
+    if (message.inputJson.length !== 0) {
+      writer.uint32(26).bytes(message.inputJson);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): InvokeCapabilityRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseInvokeCapabilityRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.capabilityId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.revision = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.inputJson = Buffer.from(reader.bytes());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<InvokeCapabilityRequest>, I>>(base?: I): InvokeCapabilityRequest {
+    return InvokeCapabilityRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<InvokeCapabilityRequest>, I>>(object: I): InvokeCapabilityRequest {
+    const message = createBaseInvokeCapabilityRequest();
+    message.capabilityId = object.capabilityId ?? "";
+    message.revision = object.revision ?? "";
+    message.inputJson = object.inputJson ?? Buffer.alloc(0);
+    return message;
+  },
+};
+
+function createBaseInvokeCapabilityResponse(): InvokeCapabilityResponse {
+  return { outputJson: Buffer.alloc(0), failed: false };
+}
+
+export const InvokeCapabilityResponse: MessageFns<InvokeCapabilityResponse> = {
+  encode(message: InvokeCapabilityResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.outputJson.length !== 0) {
+      writer.uint32(10).bytes(message.outputJson);
+    }
+    if (message.failed !== false) {
+      writer.uint32(16).bool(message.failed);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): InvokeCapabilityResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseInvokeCapabilityResponse();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.outputJson = Buffer.from(reader.bytes());
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.failed = reader.bool();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<InvokeCapabilityResponse>, I>>(base?: I): InvokeCapabilityResponse {
+    return InvokeCapabilityResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<InvokeCapabilityResponse>, I>>(object: I): InvokeCapabilityResponse {
+    const message = createBaseInvokeCapabilityResponse();
+    message.outputJson = object.outputJson ?? Buffer.alloc(0);
+    message.failed = object.failed ?? false;
+    return message;
+  },
+};
+
 export type GatewayServiceService = typeof GatewayServiceService;
 export const GatewayServiceService = {
   putUpstream: {
@@ -1662,6 +1888,17 @@ export const GatewayServiceService = {
     responseSerialize: (value: CallToolResponse): Buffer => Buffer.from(CallToolResponse.encode(value).finish()),
     responseDeserialize: (value: Buffer): CallToolResponse => CallToolResponse.decode(value),
   },
+  invokeCapability: {
+    path: "/gateway.v1.GatewayService/InvokeCapability" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: InvokeCapabilityRequest): Buffer =>
+      Buffer.from(InvokeCapabilityRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): InvokeCapabilityRequest => InvokeCapabilityRequest.decode(value),
+    responseSerialize: (value: InvokeCapabilityResponse): Buffer =>
+      Buffer.from(InvokeCapabilityResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): InvokeCapabilityResponse => InvokeCapabilityResponse.decode(value),
+  },
 } as const;
 
 export interface GatewayServiceServer extends UntypedServiceImplementation {
@@ -1674,6 +1911,7 @@ export interface GatewayServiceServer extends UntypedServiceImplementation {
   listVirtualServers: handleUnaryCall<ListVirtualServersRequest, ListVirtualServersResponse>;
   listTools: handleUnaryCall<ListToolsRequest, ListToolsResponse>;
   callTool: handleUnaryCall<CallToolRequest, CallToolResponse>;
+  invokeCapability: handleUnaryCall<InvokeCapabilityRequest, InvokeCapabilityResponse>;
 }
 
 export interface GatewayServiceClient extends Client {
@@ -1811,6 +2049,21 @@ export interface GatewayServiceClient extends Client {
     metadata: Metadata,
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: CallToolResponse) => void,
+  ): ClientUnaryCall;
+  invokeCapability(
+    request: InvokeCapabilityRequest,
+    callback: (error: ServiceError | null, response: InvokeCapabilityResponse) => void,
+  ): ClientUnaryCall;
+  invokeCapability(
+    request: InvokeCapabilityRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: InvokeCapabilityResponse) => void,
+  ): ClientUnaryCall;
+  invokeCapability(
+    request: InvokeCapabilityRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: InvokeCapabilityResponse) => void,
   ): ClientUnaryCall;
 }
 

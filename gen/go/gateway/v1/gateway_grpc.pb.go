@@ -28,6 +28,7 @@ const (
 	GatewayService_ListVirtualServers_FullMethodName = "/gateway.v1.GatewayService/ListVirtualServers"
 	GatewayService_ListTools_FullMethodName          = "/gateway.v1.GatewayService/ListTools"
 	GatewayService_CallTool_FullMethodName           = "/gateway.v1.GatewayService/CallTool"
+	GatewayService_InvokeCapability_FullMethodName   = "/gateway.v1.GatewayService/InvokeCapability"
 )
 
 // GatewayServiceClient is the client API for GatewayService service.
@@ -43,6 +44,7 @@ type GatewayServiceClient interface {
 	ListVirtualServers(ctx context.Context, in *ListVirtualServersRequest, opts ...grpc.CallOption) (*ListVirtualServersResponse, error)
 	ListTools(ctx context.Context, in *ListToolsRequest, opts ...grpc.CallOption) (*ListToolsResponse, error)
 	CallTool(ctx context.Context, in *CallToolRequest, opts ...grpc.CallOption) (*CallToolResponse, error)
+	InvokeCapability(ctx context.Context, in *InvokeCapabilityRequest, opts ...grpc.CallOption) (*InvokeCapabilityResponse, error)
 }
 
 type gatewayServiceClient struct {
@@ -143,6 +145,16 @@ func (c *gatewayServiceClient) CallTool(ctx context.Context, in *CallToolRequest
 	return out, nil
 }
 
+func (c *gatewayServiceClient) InvokeCapability(ctx context.Context, in *InvokeCapabilityRequest, opts ...grpc.CallOption) (*InvokeCapabilityResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(InvokeCapabilityResponse)
+	err := c.cc.Invoke(ctx, GatewayService_InvokeCapability_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // GatewayServiceServer is the server API for GatewayService service.
 // All implementations must embed UnimplementedGatewayServiceServer
 // for forward compatibility.
@@ -156,6 +168,7 @@ type GatewayServiceServer interface {
 	ListVirtualServers(context.Context, *ListVirtualServersRequest) (*ListVirtualServersResponse, error)
 	ListTools(context.Context, *ListToolsRequest) (*ListToolsResponse, error)
 	CallTool(context.Context, *CallToolRequest) (*CallToolResponse, error)
+	InvokeCapability(context.Context, *InvokeCapabilityRequest) (*InvokeCapabilityResponse, error)
 	mustEmbedUnimplementedGatewayServiceServer()
 }
 
@@ -192,6 +205,9 @@ func (UnimplementedGatewayServiceServer) ListTools(context.Context, *ListToolsRe
 }
 func (UnimplementedGatewayServiceServer) CallTool(context.Context, *CallToolRequest) (*CallToolResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CallTool not implemented")
+}
+func (UnimplementedGatewayServiceServer) InvokeCapability(context.Context, *InvokeCapabilityRequest) (*InvokeCapabilityResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method InvokeCapability not implemented")
 }
 func (UnimplementedGatewayServiceServer) mustEmbedUnimplementedGatewayServiceServer() {}
 func (UnimplementedGatewayServiceServer) testEmbeddedByValue()                        {}
@@ -376,6 +392,24 @@ func _GatewayService_CallTool_Handler(srv interface{}, ctx context.Context, dec 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _GatewayService_InvokeCapability_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(InvokeCapabilityRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GatewayServiceServer).InvokeCapability(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: GatewayService_InvokeCapability_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GatewayServiceServer).InvokeCapability(ctx, req.(*InvokeCapabilityRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // GatewayService_ServiceDesc is the grpc.ServiceDesc for GatewayService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -418,6 +452,10 @@ var GatewayService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "CallTool",
 			Handler:    _GatewayService_CallTool_Handler,
+		},
+		{
+			MethodName: "InvokeCapability",
+			Handler:    _GatewayService_InvokeCapability_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

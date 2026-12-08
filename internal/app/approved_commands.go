@@ -1,21 +1,18 @@
 package app
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strconv"
-	"strings"
 	"time"
 
 	workspacev1 "github.com/miinhho/agent-board/gen/go/workspace/v1"
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/platform/auth"
 	"github.com/miinhho/agent-board/internal/platform/identity"
+	"github.com/miinhho/agent-board/internal/toolruntime"
 	"github.com/miinhho/agent-board/internal/workspace"
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 	jsonschema "github.com/santhosh-tekuri/jsonschema/v6"
 	"go.uber.org/fx"
 	"google.golang.org/grpc"
@@ -57,7 +54,7 @@ type workspaceCommandSettings struct {
 type commandPolicy struct {
 	target        gateway.CommandTarget
 	allowed       map[string]struct{}
-	tool          mcp.Tool
+	definition    gateway.Definition
 	input, output *jsonschema.Schema
 }
 
@@ -66,9 +63,9 @@ func compileCommandPolicy(cfg approvedCommandPolicy) (*commandPolicy, error) {
 		return nil, errors.New("approved command requires an ID, revision, and allowed tenants")
 	}
 	p := &commandPolicy{
-		target:  gateway.CommandTarget{ID: cfg.ID, Revision: cfg.Revision},
-		allowed: make(map[string]struct{}, len(cfg.Tenants)),
-		tool:    mcp.Tool{Name: cfg.ID, Description: cfg.Description, InputSchema: cfg.InputSchema, OutputSchema: cfg.OutputSchema},
+		target:     gateway.CommandTarget{ID: cfg.ID, Revision: cfg.Revision},
+		allowed:    make(map[string]struct{}, len(cfg.Tenants)),
+		definition: gateway.Definition{Description: cfg.Description, InputSchema: cfg.InputSchema, OutputSchema: cfg.OutputSchema},
 	}
 	for _, tenant := range cfg.Tenants {
 		if tenant == "" {
@@ -77,32 +74,13 @@ func compileCommandPolicy(cfg approvedCommandPolicy) (*commandPolicy, error) {
 		p.allowed[tenant] = struct{}{}
 	}
 	var err error
-	if p.input, err = compileObjectSchema(cfg.InputSchema); err != nil {
+	if p.input, err = gateway.CompileObjectSchema(cfg.InputSchema); err != nil {
 		return nil, fmt.Errorf("command %s input schema: %w", cfg.ID, err)
 	}
-	if p.output, err = compileObjectSchema(cfg.OutputSchema); err != nil {
+	if p.output, err = gateway.CompileObjectSchema(cfg.OutputSchema); err != nil {
 		return nil, fmt.Errorf("command %s output schema: %w", cfg.ID, err)
 	}
 	return p, nil
-}
-
-func compileObjectSchema(raw json.RawMessage) (*jsonschema.Schema, error) {
-	value, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
-	if err != nil {
-		return nil, err
-	}
-	object, ok := value.(map[string]any)
-	if !ok || object["type"] != "object" || !schemaNumbersBounded(object) {
-		return nil, errors.New("schema must describe an object with bounded numeric literals")
-	}
-	const resource = "https://agent-board.invalid/command-schema"
-	compiler := jsonschema.NewCompiler()
-	compiler.DefaultDraft(jsonschema.Draft2020)
-	compiler.UseLoader(jsonschema.SchemeURLLoader{}) // Only resolve resources within this document.
-	if err := compiler.AddResource(resource, object); err != nil {
-		return nil, err
-	}
-	return compiler.Compile(resource)
 }
 
 func (p *commandPolicy) permits(actor identity.Principal) bool {
@@ -111,45 +89,11 @@ func (p *commandPolicy) permits(actor identity.Principal) bool {
 }
 
 func (p *commandPolicy) inputAllowed(raw json.RawMessage) bool {
-	return workspace.ValidateApprovedCommandInput(raw, maxCommandInput) == nil && matchesObject(p.input, raw)
+	return workspace.ValidateApprovedCommandInput(raw, maxCommandInput) == nil && gateway.MatchesObject(p.input, raw)
 }
 
 func (p *commandPolicy) outputAllowed(raw json.RawMessage) bool {
-	return workspace.ValidateApprovedCommandInput(raw, maxCommandOutput) == nil && matchesObject(p.output, raw)
-}
-
-func matchesObject(schema *jsonschema.Schema, raw json.RawMessage) bool {
-	value, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
-	return err == nil && schemaNumbersBounded(value) && schema.Validate(value) == nil
-}
-
-// Bound the work performed by exact rational validation, including expansion
-// of JSON exponents. Leave the decimal values intact for schema comparisons.
-func schemaNumbersBounded(value any) bool {
-	switch v := value.(type) {
-	case json.Number:
-		s := v.String()
-		if len(s) > 128 {
-			return false
-		}
-		if i := strings.IndexAny(s, "eE"); i >= 0 {
-			exp, err := strconv.Atoi(s[i+1:])
-			return err == nil && exp >= -400 && exp <= 400
-		}
-	case map[string]any:
-		for _, item := range v {
-			if !schemaNumbersBounded(item) {
-				return false
-			}
-		}
-	case []any:
-		for _, item := range v {
-			if !schemaNumbersBounded(item) {
-				return false
-			}
-		}
-	}
-	return true
+	return workspace.ValidateApprovedCommandInput(raw, maxCommandOutput) == nil && gateway.MatchesObject(p.output, raw)
 }
 
 type workspaceCommand struct {
@@ -236,15 +180,16 @@ func (r *workspaceCommands) InvokeApprovedCommand(ctx context.Context, req *work
 	return &workspacev1.InvokeApprovedCommandResponse{ResultJson: result}, nil
 }
 
-type remoteCommand struct {
+type commandBackend struct {
 	*commandPolicy
+	program *toolruntime.Program
 	client  workspacev1.ApprovedCommandServiceClient
 	timeout time.Duration
 }
 
 type commandRouter struct {
 	local      *workspaceCommands
-	remote     map[gateway.CommandTarget]remoteCommand
+	backends   map[gateway.CommandTarget]commandBackend
 	delegation *auth.Delegation
 	workloads  map[string]workload
 }
@@ -259,6 +204,12 @@ type commandRouterInputs struct {
 
 func newCommandRouter(in commandRouterInputs, cfg *gatewaySettings, delegation *auth.Delegation) (*commandRouter, error) {
 	r := &commandRouter{local: in.Local, delegation: delegation, workloads: cfg.CommandWorkloads}
+	if n := len(cfg.Commands) + len(cfg.RegisteredRuntimes); n != 0 {
+		r.backends = make(map[gateway.CommandTarget]commandBackend, n)
+	}
+	if err := r.registerRuntimes(in, cfg); err != nil {
+		return nil, err
+	}
 	if len(cfg.Commands) == 0 {
 		return r, nil
 	}
@@ -270,7 +221,6 @@ func newCommandRouter(in commandRouterInputs, cfg *gatewaySettings, delegation *
 			return nil, errors.New("invalid approved command workload")
 		}
 	}
-	r.remote = make(map[gateway.CommandTarget]remoteCommand, len(cfg.Commands))
 	connections := make(map[string]workspacev1.ApprovedCommandServiceClient)
 	for _, item := range cfg.Commands {
 		policy, err := compileCommandPolicy(item.Policy)
@@ -302,49 +252,48 @@ func newCommandRouter(in commandRouterInputs, cfg *gatewaySettings, delegation *
 			client = workspacev1.NewApprovedCommandServiceClient(conn)
 			connections[item.Address] = client
 		}
-		r.remote[policy.target] = remoteCommand{commandPolicy: policy, client: client, timeout: timeout}
+		r.backends[policy.target] = commandBackend{commandPolicy: policy, client: client, timeout: timeout}
 	}
 	return r, nil
 }
 
-func (r *commandRouter) find(target gateway.CommandTarget) (remoteCommand, bool) {
+func (r *commandRouter) find(target gateway.CommandTarget) (commandBackend, bool) {
 	if r.local != nil {
 		if command, ok := r.local.commands[target]; ok {
-			return remoteCommand{commandPolicy: command.commandPolicy}, true
+			return commandBackend{commandPolicy: command.commandPolicy}, true
 		}
 	}
-	command, ok := r.remote[target]
+	command, ok := r.backends[target]
 	return command, ok
 }
 
-func (r *commandRouter) permits(actor identity.Principal, target gateway.CommandTarget) bool {
-	command, ok := r.find(target)
-	return ok && command.permits(actor)
+func (r *commandRouter) permits(actor identity.Principal, binding gateway.CommandBinding) bool {
+	command, ok := r.find(binding.Target)
+	return ok && command.permitsBinding(actor, binding)
 }
 
-func (r *commandRouter) Describe(_ context.Context, actor identity.Principal, target gateway.CommandTarget) (*mcp.Tool, error) {
-	command, ok := r.find(target)
-	if !ok || !command.permits(actor) {
+func (r *commandRouter) Describe(_ context.Context, actor identity.Principal, binding gateway.CommandBinding) (*gateway.Definition, error) {
+	command, ok := r.find(binding.Target)
+	if !ok || !command.permitsBinding(actor, binding) {
 		return nil, gateway.ErrNotFound
 	}
-	tool := command.tool
-	return &tool, nil
+	return &command.definition, nil
 }
 
-func (r *commandRouter) Invoke(ctx context.Context, actor identity.Principal, target gateway.CommandTarget, input json.RawMessage) (*mcp.CallToolResult, error) {
+func (r *commandRouter) Invoke(ctx context.Context, actor identity.Principal, binding gateway.CommandBinding, input json.RawMessage) (*gateway.InvocationResult, error) {
+	target := binding.Target
 	command, ok := r.find(target)
-	if !ok || !command.permits(actor) {
+	if !ok || !command.permitsBinding(actor, binding) {
 		return nil, gateway.ErrNotFound
-	}
-	if len(input) == 0 {
-		input = json.RawMessage(`{}`)
 	}
 	if !command.inputAllowed(input) {
 		return nil, gateway.ErrInvalid
 	}
 	var result json.RawMessage
 	var err error
-	if command.client == nil {
+	if command.program != nil {
+		result, err = command.program.Invoke(ctx, runtimeBinding(binding), actor, input)
+	} else if command.client == nil {
 		result, err = r.local.invoke(ctx, actor, target, input)
 	} else {
 		ctx, cancel := context.WithTimeout(ctx, command.timeout)
@@ -366,13 +315,13 @@ func (r *commandRouter) Invoke(ctx context.Context, actor identity.Principal, ta
 	if !command.outputAllowed(result) {
 		return commandToolFailure(workspace.ErrInvalidCommandOutput)
 	}
-	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(result)}}, StructuredContent: result}, nil
+	return &gateway.InvocationResult{Output: result}, nil
 }
 
-func commandToolFailure(err error) (*mcp.CallToolResult, error) {
+func commandToolFailure(err error) (*gateway.InvocationResult, error) {
 	var message string
 	switch {
-	case errors.Is(err, gateway.ErrNotFound), status.Code(err) == codes.NotFound, status.Code(err) == codes.PermissionDenied:
+	case errors.Is(err, toolruntime.ErrDenied), errors.Is(err, gateway.ErrNotFound), status.Code(err) == codes.NotFound, status.Code(err) == codes.PermissionDenied:
 		return nil, gateway.ErrNotFound
 	case errors.Is(err, gateway.ErrInvalid), errors.Is(err, workspace.ErrInvalidCommandInput), status.Code(err) == codes.InvalidArgument:
 		return nil, gateway.ErrInvalid
@@ -389,5 +338,6 @@ func commandToolFailure(err error) (*mcp.CallToolResult, error) {
 	default:
 		message = "approved command unavailable"
 	}
-	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: message}}, IsError: true}, nil
+	output, err := json.Marshal(message)
+	return &gateway.InvocationResult{Output: output, Failed: true}, err
 }
