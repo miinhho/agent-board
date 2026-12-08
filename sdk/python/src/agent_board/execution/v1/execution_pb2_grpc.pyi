@@ -36,6 +36,9 @@ class ExecutionServiceStub:
     StartRun: _grpc.UnaryUnaryMultiCallable[_execution_pb2.StartRunRequest, _execution_pb2.StartRunResponse]
     GetRun: _grpc.UnaryUnaryMultiCallable[_execution_pb2.GetRunRequest, _execution_pb2.GetRunResponse]
     ListRuns: _grpc.UnaryUnaryMultiCallable[_execution_pb2.ListRunsRequest, _execution_pb2.ListRunsResponse]
+    ReadRun: _grpc.UnaryStreamMultiCallable[_execution_pb2.ReadRunRequest, _execution_pb2.ReadRunResponse]
+    """Bounded alternatives to the full unary GetRun and ListRuns replies."""
+    ListRunIds: _grpc.UnaryUnaryMultiCallable[_execution_pb2.ListRunIdsRequest, _execution_pb2.ListRunIdsResponse]
     ListAttempts: _grpc.UnaryUnaryMultiCallable[_execution_pb2.ListAttemptsRequest, _execution_pb2.ListAttemptsResponse]
     CancelRun: _grpc.UnaryUnaryMultiCallable[_execution_pb2.CancelRunRequest, _execution_pb2.CancelRunResponse]
     SaveCheckpoint: _grpc.UnaryUnaryMultiCallable[_execution_pb2.SaveCheckpointRequest, _execution_pb2.SaveCheckpointResponse]
@@ -50,6 +53,9 @@ class ExecutionServiceAsyncStub(ExecutionServiceStub):
     StartRun: _aio.UnaryUnaryMultiCallable[_execution_pb2.StartRunRequest, _execution_pb2.StartRunResponse]  # type: ignore[assignment]
     GetRun: _aio.UnaryUnaryMultiCallable[_execution_pb2.GetRunRequest, _execution_pb2.GetRunResponse]  # type: ignore[assignment]
     ListRuns: _aio.UnaryUnaryMultiCallable[_execution_pb2.ListRunsRequest, _execution_pb2.ListRunsResponse]  # type: ignore[assignment]
+    ReadRun: _aio.UnaryStreamMultiCallable[_execution_pb2.ReadRunRequest, _execution_pb2.ReadRunResponse]  # type: ignore[assignment]
+    """Bounded alternatives to the full unary GetRun and ListRuns replies."""
+    ListRunIds: _aio.UnaryUnaryMultiCallable[_execution_pb2.ListRunIdsRequest, _execution_pb2.ListRunIdsResponse]  # type: ignore[assignment]
     ListAttempts: _aio.UnaryUnaryMultiCallable[_execution_pb2.ListAttemptsRequest, _execution_pb2.ListAttemptsResponse]  # type: ignore[assignment]
     CancelRun: _aio.UnaryUnaryMultiCallable[_execution_pb2.CancelRunRequest, _execution_pb2.CancelRunResponse]  # type: ignore[assignment]
     SaveCheckpoint: _aio.UnaryUnaryMultiCallable[_execution_pb2.SaveCheckpointRequest, _execution_pb2.SaveCheckpointResponse]  # type: ignore[assignment]
@@ -91,6 +97,21 @@ class ExecutionServiceServicer(metaclass=_abc_1.ABCMeta):
         request: _execution_pb2.ListRunsRequest,
         context: _ServicerContext,
     ) -> _typing.Union[_execution_pb2.ListRunsResponse, _abc.Awaitable[_execution_pb2.ListRunsResponse]]: ...
+
+    @_abc_1.abstractmethod
+    def ReadRun(
+        self,
+        request: _execution_pb2.ReadRunRequest,
+        context: _ServicerContext,
+    ) -> _typing.Union[_abc.Iterator[_execution_pb2.ReadRunResponse], _abc.AsyncIterator[_execution_pb2.ReadRunResponse]]:
+        """Bounded alternatives to the full unary GetRun and ListRuns replies."""
+
+    @_abc_1.abstractmethod
+    def ListRunIds(
+        self,
+        request: _execution_pb2.ListRunIdsRequest,
+        context: _ServicerContext,
+    ) -> _typing.Union[_execution_pb2.ListRunIdsResponse, _abc.Awaitable[_execution_pb2.ListRunIdsResponse]]: ...
 
     @_abc_1.abstractmethod
     def ListAttempts(

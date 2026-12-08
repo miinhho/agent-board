@@ -8,6 +8,7 @@ import (
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
@@ -39,12 +40,40 @@ func (c *Credentials) Unary() grpc.UnaryServerInterceptor {
 		if strings.HasPrefix(info.FullMethod, "/grpc.health.v1.Health/") {
 			return handler(ctx, req)
 		}
-		headers := metadata.ValueFromIncomingContext(ctx, "authorization")
-		if len(headers) == 1 {
-			if actor, err := c.Authenticate(headers[0]); err == nil {
-				return handler(context.WithValue(ctx, principalKey{}, actor), req)
-			}
+		ctx, err := c.verifiedContext(ctx)
+		if err != nil {
+			return nil, err
 		}
-		return nil, status.Error(codes.Unauthenticated, ErrUnauthenticated.Error())
+		return handler(ctx, req)
 	}
 }
+
+func (c *Credentials) verifiedContext(ctx context.Context) (context.Context, error) {
+	headers := metadata.ValueFromIncomingContext(ctx, "authorization")
+	if len(headers) == 1 {
+		if actor, err := c.Authenticate(headers[0]); err == nil {
+			return context.WithValue(ctx, principalKey{}, actor), nil
+		}
+	}
+	return nil, status.Error(codes.Unauthenticated, ErrUnauthenticated.Error())
+}
+
+func (c *Credentials) Stream() grpc.StreamServerInterceptor {
+	return func(srv any, stream grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
+		if info.FullMethod == healthpb.Health_Watch_FullMethodName {
+			return handler(srv, stream)
+		}
+		ctx, err := c.verifiedContext(stream.Context())
+		if err != nil {
+			return err
+		}
+		return handler(srv, verifiedStream{stream, ctx})
+	}
+}
+
+type verifiedStream struct {
+	grpc.ServerStream
+	ctx context.Context
+}
+
+func (s verifiedStream) Context() context.Context { return s.ctx }

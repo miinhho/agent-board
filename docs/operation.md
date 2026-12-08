@@ -88,6 +88,20 @@ If every missed occurrence matters, backfill explicitly: after downtime,
 the scheduler keeps only the latest due occurrence and does not extend
 its deadline.
 
+## Reading large Runs and histories
+
+Use [`ListRunIds`](../api/execution/v1/execution.proto) to page through a
+Task's history without fetching its payloads. Pass each nonempty continuation
+back with the same Task ID. Use `ReadRun` to stream a single payload or a
+complete Run. For a complete Run, concatenate the chunks and decode them as
+one protobuf `Run` only after the stream finishes successfully. If the stream
+fails, discard the partial result and start a new read.
+
+Upgrade the server before using the new SDK methods. They work on existing
+databases without rewriting Runs. `GetRun` and `ListRuns` still return their
+full unary replies; neither silently drops payloads or history entries to
+fit the client's receive limit.
+
 ## TLS between split roles
 
 For a split deployment, provision the receiving servers' certificates before

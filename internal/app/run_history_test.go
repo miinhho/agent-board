@@ -1,0 +1,204 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	executionv1 "github.com/miinhho/agent-board/gen/go/execution/v1"
+	inboxv1 "github.com/miinhho/agent-board/gen/go/inbox/v1"
+	workspacev1 "github.com/miinhho/agent-board/gen/go/workspace/v1"
+	"github.com/miinhho/agent-board/internal/platform/auth"
+	"github.com/miinhho/agent-board/internal/platform/identity"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
+	healthpb "google.golang.org/grpc/health/grpc_health_v1"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+)
+
+func TestRunHistoryDefaultSDKAcrossRestart(t *testing.T) {
+	owner := identity.Principal{TenantID: "tenant", SubjectID: "owner", Kind: identity.User}
+	worker := identity.Principal{TenantID: owner.TenantID, SubjectID: "worker", Kind: identity.Workload}
+	stranger := identity.Principal{TenantID: owner.TenantID, SubjectID: "other", Kind: identity.User}
+	ownerToken, workerToken, otherToken := strings.Repeat("u", 32), strings.Repeat("w", 32), strings.Repeat("s", 32)
+	commands := make(chan workflowCommand, 8)
+	release := make(chan struct{})
+	provider := workflowProvider(t, commands, release, new(atomic.Int64))
+	defer provider.Close()
+	cfg := serviceSettings{
+		DataDir: t.TempDir(), Gateway: &gatewaySettings{}, Inbox: &inboxSettings{},
+		Workspace: &workspaceSettings{URL: provider.URL, DefaultImage: "test:image"},
+		Execution: &executionSettings{Workloads: map[string]map[string]workload{
+			owner.TenantID: {owner.SubjectID: {SubjectID: worker.SubjectID, Token: workerToken}},
+		}},
+		Credentials: []auth.Credential{{Token: ownerToken, Principal: owner}, {Token: workerToken, Principal: worker}, {Token: otherToken, Principal: stranger}},
+	}
+	connect := func(t *testing.T) *grpc.ClientConn {
+		t.Helper()
+		server := startRole(t, All, cfg)
+		conn, err := grpc.NewClient(server.listener.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+		mustWork(t, err)
+		t.Cleanup(func() { mustWork(t, conn.Close()) })
+		return conn
+	}
+	input := bytes.Repeat([]byte("input"), (2<<20)/5+1)
+	checkpoint := bytes.Repeat([]byte("checkpoint"), (2<<20)/10+1)
+	signal := []byte(`{"approved":true}`)
+	var taskID, cursor string
+	var ids []string
+	if !t.Run("write", func(t *testing.T) {
+		conn := connect(t)
+		defer close(release)
+		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+		defer cancel()
+		user := outgoingCredential(ctx, ownerToken)
+		exec := executionv1.NewExecutionServiceClient(conn)
+		inbox := inboxv1.NewInboxServiceClient(conn)
+		_, err := inbox.Subscribe(outgoingCredential(ctx, workerToken), &inboxv1.SubscribeRequest{Topic: "wake", SubscriptionId: "sub"})
+		mustWork(t, err)
+		ws, err := workspacev1.NewWorkspaceServiceClient(conn).CreateWorkspace(user, &workspacev1.CreateWorkspaceRequest{OperationId: "workspace"})
+		mustWork(t, err)
+		task, err := exec.CreateTask(user, &executionv1.CreateTaskRequest{OperationId: "task", Spec: &executionv1.TaskSpec{
+			WorkspaceId: ws.GetWorkspace().GetId(), Argv: []string{"program"}, Schedule: &executionv1.Schedule{Kind: executionv1.ScheduleKind_SCHEDULE_KIND_MANUAL},
+			SignalSubscriptionId: "sub", SignalPublisher: &executionv1.Publisher{SubjectId: owner.SubjectID, Kind: string(identity.User)},
+		}})
+		mustWork(t, err)
+		taskID = task.GetTask().GetId()
+		start := func(key string) string {
+			run, err := exec.StartRun(user, &executionv1.StartRunRequest{TaskId: taskID, OperationId: key, Input: input})
+			mustWork(t, err)
+			return run.GetRun().GetId()
+		}
+		first := start("first")
+		cmd := awaitCommand(t, ctx, commands)
+		attempt := cmd.Env["AGENT_BOARD_ATTEMPT_ID"]
+		// The legacy unary list still includes the payload when it fits.
+		legacy, err := exec.ListRuns(user, &executionv1.ListRunsRequest{TaskId: taskID})
+		mustWork(t, err)
+		if len(legacy.Runs) != 1 || !bytes.Equal(legacy.Runs[0].Input, input) {
+			t.Fatal("legacy list dropped run data")
+		}
+		ids = []string{first, start("second"), start("third")}
+		_, err = exec.ListRuns(user, &executionv1.ListRunsRequest{TaskId: taskID})
+		if status.Code(err) != codes.ResourceExhausted {
+			t.Fatalf("oversize unary history: %v", err)
+		}
+		_, err = exec.SaveCheckpoint(user, &executionv1.SaveCheckpointRequest{RunId: first, AttemptId: attempt, Checkpoint: checkpoint})
+		mustWork(t, err)
+		_, err = exec.PrepareWait(user, &executionv1.PrepareWaitRequest{RunId: first, AttemptId: attempt, Key: "key"})
+		mustWork(t, err)
+		_, err = exec.ParkAttempt(user, &executionv1.ParkAttemptRequest{RunId: first, AttemptId: attempt, Key: "key"})
+		mustWork(t, err)
+		_, err = inbox.Publish(user, &inboxv1.PublishRequest{Topic: "wake", MessageId: "wake", Payload: fmt.Appendf(nil, `{"run_id":%q,"wait_key":"key","payload":%s}`, first, signal)})
+		mustWork(t, err)
+		for {
+			if next := awaitCommand(t, ctx, commands); next.Env["AGENT_BOARD_RUN_ID"] == first && next.Env["AGENT_BOARD_ATTEMPT_ID"] != attempt {
+				break
+			}
+		}
+		page, err := exec.ListRunIds(user, &executionv1.ListRunIdsRequest{TaskId: taskID, PageSize: 1})
+		mustWork(t, err)
+		if !slices.Equal(page.RunIds, ids[:1]) || page.NextAfterRunId == "" {
+			t.Fatalf("first history page: %v", page)
+		}
+		cursor = page.NextAfterRunId
+	}) {
+		return
+	}
+	t.Run("reopen", func(t *testing.T) {
+		conn := connect(t)
+		exec := executionv1.NewExecutionServiceClient(conn)
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		user := outgoingCredential(ctx, ownerToken)
+		watchCtx, stopWatch := context.WithCancel(ctx)
+		defer stopWatch()
+		watch, err := healthpb.NewHealthClient(conn).Watch(watchCtx, &healthpb.HealthCheckRequest{})
+		mustWork(t, err)
+		ready, err := watch.Recv()
+		mustWork(t, err)
+		if ready.GetStatus() != healthpb.HealthCheckResponse_SERVING {
+			t.Fatalf("public health watch: %v", ready)
+		}
+		stopWatch()
+
+		// Don't send a request: the transport must reject unauthorized streams
+		// before the generated handler even tries to receive its input.
+		for _, denied := range []context.Context{ctx, outgoingCredential(ctx, strings.Repeat("x", 32))} {
+			stream, err := conn.NewStream(denied, &grpc.StreamDesc{ServerStreams: true}, executionv1.ExecutionService_ReadRun_FullMethodName)
+			mustWork(t, err)
+			if err := stream.RecvMsg(new(executionv1.ReadRunResponse)); status.Code(err) != codes.Unauthenticated {
+				t.Fatalf("unauthenticated stream: %v", err)
+			}
+		}
+		page, err := exec.ListRunIds(user, &executionv1.ListRunIdsRequest{TaskId: taskID, PageSize: 2, AfterRunId: cursor})
+		mustWork(t, err)
+		if !slices.Equal(page.RunIds, ids[1:]) || page.NextAfterRunId != "" {
+			t.Fatalf("final history page: %v", page)
+		}
+		_, err = exec.GetRun(user, &executionv1.GetRunRequest{RunId: ids[0]})
+		if status.Code(err) != codes.ResourceExhausted {
+			t.Fatalf("oversize unary run: %v", err)
+		}
+		for _, id := range ids {
+			var run executionv1.Run
+			mustWork(t, proto.Unmarshal(readRunBytes(t, user, exec, id, executionv1.RunPart_RUN_PART_FULL), &run))
+			if run.Id != id || run.TaskId != taskID || run.Deadline == nil || !bytes.Equal(run.Input, input) {
+				t.Fatalf("stream lost state for run %s", id)
+			}
+			if id == ids[0] && (!bytes.Equal(run.Checkpoint, checkpoint) || !bytes.Equal(run.SignalPayload, signal)) {
+				t.Fatal("stream lost checkpoint or signal")
+			}
+		}
+		for part, want := range map[executionv1.RunPart][]byte{
+			executionv1.RunPart_RUN_PART_INPUT: input, executionv1.RunPart_RUN_PART_CHECKPOINT: checkpoint, executionv1.RunPart_RUN_PART_SIGNAL_PAYLOAD: signal,
+		} {
+			if got := readRunBytes(t, user, exec, ids[0], part); !bytes.Equal(got, want) {
+				t.Errorf("incorrect %s bytes", part)
+			}
+		}
+		if got := readRunBytes(t, user, exec, ids[1], executionv1.RunPart_RUN_PART_CHECKPOINT); len(got) != 0 {
+			t.Error("nonempty checkpoint on untouched run")
+		}
+		for _, invalid := range []*executionv1.ListRunIdsRequest{
+			{TaskId: taskID, AfterRunId: "unknown"}, {TaskId: taskID, PageSize: -1}, {TaskId: taskID, PageSize: 1001},
+		} {
+			if _, err := exec.ListRunIds(user, invalid); status.Code(err) != codes.InvalidArgument {
+				t.Fatalf("invalid page %v: %v", invalid, err)
+			}
+		}
+		other := outgoingCredential(ctx, otherToken)
+		_, err = exec.ListRunIds(other, &executionv1.ListRunIdsRequest{TaskId: taskID})
+		if status.Code(err) != codes.NotFound {
+			t.Fatalf("another owner's history: %v", err)
+		}
+		stream, err := exec.ReadRun(other, &executionv1.ReadRunRequest{RunId: ids[0], Part: executionv1.RunPart_RUN_PART_INPUT})
+		mustWork(t, err)
+		if _, err := stream.Recv(); status.Code(err) != codes.NotFound {
+			t.Fatalf("another owner's input: %v", err)
+		}
+	})
+}
+
+func readRunBytes(t *testing.T, ctx context.Context, client executionv1.ExecutionServiceClient, id string, part executionv1.RunPart) []byte {
+	t.Helper()
+	stream, err := client.ReadRun(ctx, &executionv1.ReadRunRequest{RunId: id, Part: part})
+	mustWork(t, err)
+	var data bytes.Buffer
+	for {
+		chunk, err := stream.Recv()
+		if err == io.EOF {
+			return data.Bytes()
+		}
+		mustWork(t, err)
+		data.Write(chunk.Data)
+	}
+}

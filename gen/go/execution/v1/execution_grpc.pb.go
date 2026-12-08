@@ -24,6 +24,8 @@ const (
 	ExecutionService_StartRun_FullMethodName       = "/execution.v1.ExecutionService/StartRun"
 	ExecutionService_GetRun_FullMethodName         = "/execution.v1.ExecutionService/GetRun"
 	ExecutionService_ListRuns_FullMethodName       = "/execution.v1.ExecutionService/ListRuns"
+	ExecutionService_ReadRun_FullMethodName        = "/execution.v1.ExecutionService/ReadRun"
+	ExecutionService_ListRunIds_FullMethodName     = "/execution.v1.ExecutionService/ListRunIds"
 	ExecutionService_ListAttempts_FullMethodName   = "/execution.v1.ExecutionService/ListAttempts"
 	ExecutionService_CancelRun_FullMethodName      = "/execution.v1.ExecutionService/CancelRun"
 	ExecutionService_SaveCheckpoint_FullMethodName = "/execution.v1.ExecutionService/SaveCheckpoint"
@@ -40,6 +42,9 @@ type ExecutionServiceClient interface {
 	StartRun(ctx context.Context, in *StartRunRequest, opts ...grpc.CallOption) (*StartRunResponse, error)
 	GetRun(ctx context.Context, in *GetRunRequest, opts ...grpc.CallOption) (*GetRunResponse, error)
 	ListRuns(ctx context.Context, in *ListRunsRequest, opts ...grpc.CallOption) (*ListRunsResponse, error)
+	// Bounded alternatives to the full unary GetRun and ListRuns replies.
+	ReadRun(ctx context.Context, in *ReadRunRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ReadRunResponse], error)
+	ListRunIds(ctx context.Context, in *ListRunIdsRequest, opts ...grpc.CallOption) (*ListRunIdsResponse, error)
 	ListAttempts(ctx context.Context, in *ListAttemptsRequest, opts ...grpc.CallOption) (*ListAttemptsResponse, error)
 	CancelRun(ctx context.Context, in *CancelRunRequest, opts ...grpc.CallOption) (*CancelRunResponse, error)
 	SaveCheckpoint(ctx context.Context, in *SaveCheckpointRequest, opts ...grpc.CallOption) (*SaveCheckpointResponse, error)
@@ -105,6 +110,35 @@ func (c *executionServiceClient) ListRuns(ctx context.Context, in *ListRunsReque
 	return out, nil
 }
 
+func (c *executionServiceClient) ReadRun(ctx context.Context, in *ReadRunRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ReadRunResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &ExecutionService_ServiceDesc.Streams[0], ExecutionService_ReadRun_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[ReadRunRequest, ReadRunResponse]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type ExecutionService_ReadRunClient = grpc.ServerStreamingClient[ReadRunResponse]
+
+func (c *executionServiceClient) ListRunIds(ctx context.Context, in *ListRunIdsRequest, opts ...grpc.CallOption) (*ListRunIdsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListRunIdsResponse)
+	err := c.cc.Invoke(ctx, ExecutionService_ListRunIds_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *executionServiceClient) ListAttempts(ctx context.Context, in *ListAttemptsRequest, opts ...grpc.CallOption) (*ListAttemptsResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListAttemptsResponse)
@@ -164,6 +198,9 @@ type ExecutionServiceServer interface {
 	StartRun(context.Context, *StartRunRequest) (*StartRunResponse, error)
 	GetRun(context.Context, *GetRunRequest) (*GetRunResponse, error)
 	ListRuns(context.Context, *ListRunsRequest) (*ListRunsResponse, error)
+	// Bounded alternatives to the full unary GetRun and ListRuns replies.
+	ReadRun(*ReadRunRequest, grpc.ServerStreamingServer[ReadRunResponse]) error
+	ListRunIds(context.Context, *ListRunIdsRequest) (*ListRunIdsResponse, error)
 	ListAttempts(context.Context, *ListAttemptsRequest) (*ListAttemptsResponse, error)
 	CancelRun(context.Context, *CancelRunRequest) (*CancelRunResponse, error)
 	SaveCheckpoint(context.Context, *SaveCheckpointRequest) (*SaveCheckpointResponse, error)
@@ -193,6 +230,12 @@ func (UnimplementedExecutionServiceServer) GetRun(context.Context, *GetRunReques
 }
 func (UnimplementedExecutionServiceServer) ListRuns(context.Context, *ListRunsRequest) (*ListRunsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListRuns not implemented")
+}
+func (UnimplementedExecutionServiceServer) ReadRun(*ReadRunRequest, grpc.ServerStreamingServer[ReadRunResponse]) error {
+	return status.Error(codes.Unimplemented, "method ReadRun not implemented")
+}
+func (UnimplementedExecutionServiceServer) ListRunIds(context.Context, *ListRunIdsRequest) (*ListRunIdsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListRunIds not implemented")
 }
 func (UnimplementedExecutionServiceServer) ListAttempts(context.Context, *ListAttemptsRequest) (*ListAttemptsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListAttempts not implemented")
@@ -320,6 +363,35 @@ func _ExecutionService_ListRuns_Handler(srv interface{}, ctx context.Context, de
 	return interceptor(ctx, in, info, handler)
 }
 
+func _ExecutionService_ReadRun_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(ReadRunRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(ExecutionServiceServer).ReadRun(m, &grpc.GenericServerStream[ReadRunRequest, ReadRunResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type ExecutionService_ReadRunServer = grpc.ServerStreamingServer[ReadRunResponse]
+
+func _ExecutionService_ListRunIds_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListRunIdsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ExecutionServiceServer).ListRunIds(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ExecutionService_ListRunIds_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ExecutionServiceServer).ListRunIds(ctx, req.(*ListRunIdsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _ExecutionService_ListAttempts_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ListAttemptsRequest)
 	if err := dec(in); err != nil {
@@ -438,6 +510,10 @@ var ExecutionService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _ExecutionService_ListRuns_Handler,
 		},
 		{
+			MethodName: "ListRunIds",
+			Handler:    _ExecutionService_ListRunIds_Handler,
+		},
+		{
 			MethodName: "ListAttempts",
 			Handler:    _ExecutionService_ListAttempts_Handler,
 		},
@@ -458,6 +534,12 @@ var ExecutionService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _ExecutionService_ParkAttempt_Handler,
 		},
 	},
-	Streams:  []grpc.StreamDesc{},
+	Streams: []grpc.StreamDesc{
+		{
+			StreamName:    "ReadRun",
+			Handler:       _ExecutionService_ReadRun_Handler,
+			ServerStreams: true,
+		},
+	},
 	Metadata: "execution/v1/execution.proto",
 }

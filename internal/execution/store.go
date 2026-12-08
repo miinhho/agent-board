@@ -279,11 +279,60 @@ func (s *sqliteStore) GetRun(ctx context.Context, actor identity.Principal, id s
 	return run.Run, err
 }
 
-func (s *sqliteStore) ListRuns(ctx context.Context, actor identity.Principal, taskID string) ([]Run, error) {
+func (s *sqliteStore) GetRunPayload(ctx context.Context, actor identity.Principal, id string, field RunPayload) ([]byte, error) {
+	switch field {
+	case InputPayload, CheckpointPayload, SignalPayload:
+	default:
+		return nil, ErrInvalid
+	}
+	var data []byte
+	err := s.db.QueryRowContext(ctx, `SELECT r.`+string(field)+`
+		FROM execution_runs r JOIN execution_tasks t ON t.id = r.task_id
+		WHERE r.id = ? AND t.tenant = ? AND t.owner = ?`, id, actor.TenantID, actor.SubjectID).Scan(&data)
+	return data, asNotFound(err)
+}
+
+func (s *sqliteStore) checkTaskOwner(ctx context.Context, actor identity.Principal, id string) error {
 	var found int
-	err := s.db.QueryRowContext(ctx, `SELECT 1 FROM execution_tasks WHERE id = ? AND tenant = ? AND owner = ?`, taskID, actor.TenantID, actor.SubjectID).Scan(&found)
+	return asNotFound(s.db.QueryRowContext(ctx, `SELECT 1 FROM execution_tasks WHERE id = ? AND tenant = ? AND owner = ?`, id, actor.TenantID, actor.SubjectID).Scan(&found))
+}
+
+func (s *sqliteStore) ListRunIDs(ctx context.Context, actor identity.Principal, taskID, after string, pageSize int) ([]string, string, error) {
+	if err := s.checkTaskOwner(ctx, actor, taskID); err != nil {
+		return nil, "", err
+	}
+	var position int64
+	if after != "" {
+		err := s.db.QueryRowContext(ctx, `SELECT rowid FROM execution_runs WHERE task_id = ? AND id = ?`, taskID, after).Scan(&position)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, "", ErrInvalid
+		}
+		if err != nil {
+			return nil, "", err
+		}
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM execution_runs WHERE task_id = ? AND rowid > ? ORDER BY rowid LIMIT ?`, taskID, position, pageSize+1)
 	if err != nil {
-		return nil, asNotFound(err)
+		return nil, "", err
+	}
+	defer func() { _ = rows.Close() }()
+	var ids []string
+	for rows.Next() {
+		if len(ids) == pageSize {
+			return ids, ids[len(ids)-1], nil
+		}
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, "", err
+		}
+		ids = append(ids, id)
+	}
+	return ids, "", rows.Err()
+}
+
+func (s *sqliteStore) ListRuns(ctx context.Context, actor identity.Principal, taskID string) ([]Run, error) {
+	if err := s.checkTaskOwner(ctx, actor, taskID); err != nil {
+		return nil, err
 	}
 	rows, err := s.db.QueryContext(ctx, runView+` WHERE r.task_id = ? ORDER BY r.created_at, r.id`, taskID)
 	if err != nil {

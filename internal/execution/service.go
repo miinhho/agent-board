@@ -23,6 +23,8 @@ type Store interface {
 	ReplayTask(ctx context.Context, actor identity.Principal, key string, spec TaskSpec) (Task, error)
 	GetTask(ctx context.Context, actor identity.Principal, id string) (Task, error)
 	GetRun(ctx context.Context, actor identity.Principal, id string) (Run, error)
+	GetRunPayload(ctx context.Context, actor identity.Principal, id string, field RunPayload) ([]byte, error)
+	ListRunIDs(ctx context.Context, actor identity.Principal, taskID, after string, pageSize int) ([]string, string, error)
 	ListRuns(ctx context.Context, actor identity.Principal, taskID string) ([]Run, error)
 	StartRun(ctx context.Context, actor identity.Principal, taskID, key string, input []byte, origin RunOrigin) (Run, error)
 	ListAttempts(ctx context.Context, actor identity.Principal, runID string) ([]Attempt, error)
@@ -195,6 +197,35 @@ func (s *Service) GetRun(ctx context.Context, actor identity.Principal, id strin
 		return Run{}, ErrUnauthorized
 	}
 	return s.store.GetRun(ctx, actor, id)
+}
+
+// RunPayload identifies a byte field without materializing the rest of a Run.
+type RunPayload string
+
+const (
+	InputPayload      RunPayload = "input"
+	CheckpointPayload RunPayload = "checkpoint"
+	SignalPayload     RunPayload = "signal"
+)
+
+func (s *Service) GetRunPayload(ctx context.Context, actor identity.Principal, id string, field RunPayload) ([]byte, error) {
+	if !verifiedUser(actor) {
+		return nil, ErrUnauthorized
+	}
+	return s.store.GetRunPayload(ctx, actor, id, field)
+}
+
+func (s *Service) ListRunIDs(ctx context.Context, actor identity.Principal, taskID, after string, pageSize int) ([]string, string, error) {
+	if !verifiedUser(actor) {
+		return nil, "", ErrUnauthorized
+	}
+	if pageSize == 0 {
+		pageSize = 100
+	}
+	if pageSize < 1 || pageSize > 1000 {
+		return nil, "", ErrInvalid
+	}
+	return s.store.ListRunIDs(ctx, actor, taskID, after, pageSize)
 }
 
 func (s *Service) ListRuns(ctx context.Context, actor identity.Principal, taskID string) ([]Run, error) {

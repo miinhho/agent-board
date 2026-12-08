@@ -11,7 +11,9 @@ import {
   type ChannelCredentials,
   Client,
   type ClientOptions,
+  type ClientReadableStream,
   type ClientUnaryCall,
+  type handleServerStreamingCall,
   type handleUnaryCall,
   makeGenericClientConstructor,
   type Metadata,
@@ -32,6 +34,15 @@ export enum ScheduleKind {
   SCHEDULE_KIND_ONCE = 3,
   SCHEDULE_KIND_RECURRING = 4,
   SCHEDULE_KIND_EVENT = 5,
+  UNRECOGNIZED = -1,
+}
+
+export enum RunPart {
+  RUN_PART_UNSPECIFIED = 0,
+  RUN_PART_FULL = 1,
+  RUN_PART_INPUT = 2,
+  RUN_PART_CHECKPOINT = 3,
+  RUN_PART_SIGNAL_PAYLOAD = 4,
   UNRECOGNIZED = -1,
 }
 
@@ -135,6 +146,34 @@ export interface ListRunsRequest {
 
 export interface ListRunsResponse {
   runs: Run[];
+}
+
+export interface ReadRunRequest {
+  runId: string;
+  part: RunPart;
+}
+
+export interface ReadRunResponse {
+  /**
+   * Concatenate in stream order. FULL is one binary protobuf Run; other
+   * parts are raw bytes. Only successful end-of-stream marks a complete read.
+   */
+  data: Buffer;
+}
+
+export interface ListRunIdsRequest {
+  taskId: string;
+  /** Exclusive cursor from the preceding page of this task. */
+  afterRunId: string;
+  /** Zero selects the default (100); maximum 1000. */
+  pageSize: number;
+}
+
+export interface ListRunIdsResponse {
+  /** In insertion order. Later insertions may appear on subsequent pages. */
+  runIds: string[];
+  /** Empty on the last page. */
+  nextAfterRunId: string;
 }
 
 export interface ListAttemptsRequest {
@@ -1487,6 +1526,274 @@ export const ListRunsResponse: MessageFns<ListRunsResponse> = {
   },
 };
 
+function createBaseReadRunRequest(): ReadRunRequest {
+  return { runId: "", part: 0 };
+}
+
+export const ReadRunRequest: MessageFns<ReadRunRequest> = {
+  encode(message: ReadRunRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.runId !== "") {
+      writer.uint32(10).string(message.runId);
+    }
+    if (message.part !== 0) {
+      writer.uint32(16).int32(message.part);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ReadRunRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseReadRunRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.runId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.part = reader.int32() as any;
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ReadRunRequest>, I>>(base?: I): ReadRunRequest {
+    return ReadRunRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ReadRunRequest>, I>>(object: I): ReadRunRequest {
+    const message = createBaseReadRunRequest();
+    message.runId = object.runId ?? "";
+    message.part = object.part ?? 0;
+    return message;
+  },
+};
+
+function createBaseReadRunResponse(): ReadRunResponse {
+  return { data: Buffer.alloc(0) };
+}
+
+export const ReadRunResponse: MessageFns<ReadRunResponse> = {
+  encode(message: ReadRunResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.data.length !== 0) {
+      writer.uint32(10).bytes(message.data);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ReadRunResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseReadRunResponse();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.data = Buffer.from(reader.bytes());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ReadRunResponse>, I>>(base?: I): ReadRunResponse {
+    return ReadRunResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ReadRunResponse>, I>>(object: I): ReadRunResponse {
+    const message = createBaseReadRunResponse();
+    message.data = object.data ?? Buffer.alloc(0);
+    return message;
+  },
+};
+
+function createBaseListRunIdsRequest(): ListRunIdsRequest {
+  return { taskId: "", afterRunId: "", pageSize: 0 };
+}
+
+export const ListRunIdsRequest: MessageFns<ListRunIdsRequest> = {
+  encode(message: ListRunIdsRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.taskId !== "") {
+      writer.uint32(10).string(message.taskId);
+    }
+    if (message.afterRunId !== "") {
+      writer.uint32(18).string(message.afterRunId);
+    }
+    if (message.pageSize !== 0) {
+      writer.uint32(24).int32(message.pageSize);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ListRunIdsRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseListRunIdsRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.taskId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.afterRunId = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.pageSize = reader.int32();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ListRunIdsRequest>, I>>(base?: I): ListRunIdsRequest {
+    return ListRunIdsRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ListRunIdsRequest>, I>>(object: I): ListRunIdsRequest {
+    const message = createBaseListRunIdsRequest();
+    message.taskId = object.taskId ?? "";
+    message.afterRunId = object.afterRunId ?? "";
+    message.pageSize = object.pageSize ?? 0;
+    return message;
+  },
+};
+
+function createBaseListRunIdsResponse(): ListRunIdsResponse {
+  return { runIds: [], nextAfterRunId: "" };
+}
+
+export const ListRunIdsResponse: MessageFns<ListRunIdsResponse> = {
+  encode(message: ListRunIdsResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.runIds) {
+      writer.uint32(10).string(v!);
+    }
+    if (message.nextAfterRunId !== "") {
+      writer.uint32(18).string(message.nextAfterRunId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ListRunIdsResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseListRunIdsResponse();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.runIds.push(reader.string());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.nextAfterRunId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ListRunIdsResponse>, I>>(base?: I): ListRunIdsResponse {
+    return ListRunIdsResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ListRunIdsResponse>, I>>(object: I): ListRunIdsResponse {
+    const message = createBaseListRunIdsResponse();
+    message.runIds = object.runIds?.map((e) => e) || [];
+    message.nextAfterRunId = object.nextAfterRunId ?? "";
+    return message;
+  },
+};
+
 function createBaseListAttemptsRequest(): ListAttemptsRequest {
   return { runId: "" };
 }
@@ -2120,6 +2427,25 @@ export const ExecutionServiceService = {
     responseSerialize: (value: ListRunsResponse): Buffer => Buffer.from(ListRunsResponse.encode(value).finish()),
     responseDeserialize: (value: Buffer): ListRunsResponse => ListRunsResponse.decode(value),
   },
+  /** Bounded alternatives to the full unary GetRun and ListRuns replies. */
+  readRun: {
+    path: "/execution.v1.ExecutionService/ReadRun" as const,
+    requestStream: false as const,
+    responseStream: true as const,
+    requestSerialize: (value: ReadRunRequest): Buffer => Buffer.from(ReadRunRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): ReadRunRequest => ReadRunRequest.decode(value),
+    responseSerialize: (value: ReadRunResponse): Buffer => Buffer.from(ReadRunResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): ReadRunResponse => ReadRunResponse.decode(value),
+  },
+  listRunIds: {
+    path: "/execution.v1.ExecutionService/ListRunIds" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: ListRunIdsRequest): Buffer => Buffer.from(ListRunIdsRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): ListRunIdsRequest => ListRunIdsRequest.decode(value),
+    responseSerialize: (value: ListRunIdsResponse): Buffer => Buffer.from(ListRunIdsResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): ListRunIdsResponse => ListRunIdsResponse.decode(value),
+  },
   listAttempts: {
     path: "/execution.v1.ExecutionService/ListAttempts" as const,
     requestStream: false as const,
@@ -2176,6 +2502,9 @@ export interface ExecutionServiceServer extends UntypedServiceImplementation {
   startRun: handleUnaryCall<StartRunRequest, StartRunResponse>;
   getRun: handleUnaryCall<GetRunRequest, GetRunResponse>;
   listRuns: handleUnaryCall<ListRunsRequest, ListRunsResponse>;
+  /** Bounded alternatives to the full unary GetRun and ListRuns replies. */
+  readRun: handleServerStreamingCall<ReadRunRequest, ReadRunResponse>;
+  listRunIds: handleUnaryCall<ListRunIdsRequest, ListRunIdsResponse>;
   listAttempts: handleUnaryCall<ListAttemptsRequest, ListAttemptsResponse>;
   cancelRun: handleUnaryCall<CancelRunRequest, CancelRunResponse>;
   saveCheckpoint: handleUnaryCall<SaveCheckpointRequest, SaveCheckpointResponse>;
@@ -2258,6 +2587,28 @@ export interface ExecutionServiceClient extends Client {
     metadata: Metadata,
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: ListRunsResponse) => void,
+  ): ClientUnaryCall;
+  /** Bounded alternatives to the full unary GetRun and ListRuns replies. */
+  readRun(request: ReadRunRequest, options?: Partial<CallOptions>): ClientReadableStream<ReadRunResponse>;
+  readRun(
+    request: ReadRunRequest,
+    metadata?: Metadata,
+    options?: Partial<CallOptions>,
+  ): ClientReadableStream<ReadRunResponse>;
+  listRunIds(
+    request: ListRunIdsRequest,
+    callback: (error: ServiceError | null, response: ListRunIdsResponse) => void,
+  ): ClientUnaryCall;
+  listRunIds(
+    request: ListRunIdsRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: ListRunIdsResponse) => void,
+  ): ClientUnaryCall;
+  listRunIds(
+    request: ListRunIdsRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: ListRunIdsResponse) => void,
   ): ClientUnaryCall;
   listAttempts(
     request: ListAttemptsRequest,

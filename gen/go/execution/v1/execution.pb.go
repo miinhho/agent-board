@@ -81,6 +81,61 @@ func (ScheduleKind) EnumDescriptor() ([]byte, []int) {
 	return file_execution_v1_execution_proto_rawDescGZIP(), []int{0}
 }
 
+type RunPart int32
+
+const (
+	RunPart_RUN_PART_UNSPECIFIED    RunPart = 0
+	RunPart_RUN_PART_FULL           RunPart = 1
+	RunPart_RUN_PART_INPUT          RunPart = 2
+	RunPart_RUN_PART_CHECKPOINT     RunPart = 3
+	RunPart_RUN_PART_SIGNAL_PAYLOAD RunPart = 4
+)
+
+// Enum value maps for RunPart.
+var (
+	RunPart_name = map[int32]string{
+		0: "RUN_PART_UNSPECIFIED",
+		1: "RUN_PART_FULL",
+		2: "RUN_PART_INPUT",
+		3: "RUN_PART_CHECKPOINT",
+		4: "RUN_PART_SIGNAL_PAYLOAD",
+	}
+	RunPart_value = map[string]int32{
+		"RUN_PART_UNSPECIFIED":    0,
+		"RUN_PART_FULL":           1,
+		"RUN_PART_INPUT":          2,
+		"RUN_PART_CHECKPOINT":     3,
+		"RUN_PART_SIGNAL_PAYLOAD": 4,
+	}
+)
+
+func (x RunPart) Enum() *RunPart {
+	p := new(RunPart)
+	*p = x
+	return p
+}
+
+func (x RunPart) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (RunPart) Descriptor() protoreflect.EnumDescriptor {
+	return file_execution_v1_execution_proto_enumTypes[1].Descriptor()
+}
+
+func (RunPart) Type() protoreflect.EnumType {
+	return &file_execution_v1_execution_proto_enumTypes[1]
+}
+
+func (x RunPart) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use RunPart.Descriptor instead.
+func (RunPart) EnumDescriptor() ([]byte, []int) {
+	return file_execution_v1_execution_proto_rawDescGZIP(), []int{1}
+}
+
 type Schedule struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Kind  ScheduleKind           `protobuf:"varint,1,opt,name=kind,proto3,enum=execution.v1.ScheduleKind" json:"kind,omitempty"`
@@ -1043,6 +1098,220 @@ func (x *ListRunsResponse) GetRuns() []*Run {
 	return nil
 }
 
+type ReadRunRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RunId         string                 `protobuf:"bytes,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	Part          RunPart                `protobuf:"varint,2,opt,name=part,proto3,enum=execution.v1.RunPart" json:"part,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReadRunRequest) Reset() {
+	*x = ReadRunRequest{}
+	mi := &file_execution_v1_execution_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReadRunRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReadRunRequest) ProtoMessage() {}
+
+func (x *ReadRunRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_execution_v1_execution_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReadRunRequest.ProtoReflect.Descriptor instead.
+func (*ReadRunRequest) Descriptor() ([]byte, []int) {
+	return file_execution_v1_execution_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *ReadRunRequest) GetRunId() string {
+	if x != nil {
+		return x.RunId
+	}
+	return ""
+}
+
+func (x *ReadRunRequest) GetPart() RunPart {
+	if x != nil {
+		return x.Part
+	}
+	return RunPart_RUN_PART_UNSPECIFIED
+}
+
+type ReadRunResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Concatenate in stream order. FULL is one binary protobuf Run; other
+	// parts are raw bytes. Only successful end-of-stream marks a complete read.
+	Data          []byte `protobuf:"bytes,1,opt,name=data,proto3" json:"data,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReadRunResponse) Reset() {
+	*x = ReadRunResponse{}
+	mi := &file_execution_v1_execution_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReadRunResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReadRunResponse) ProtoMessage() {}
+
+func (x *ReadRunResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_execution_v1_execution_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReadRunResponse.ProtoReflect.Descriptor instead.
+func (*ReadRunResponse) Descriptor() ([]byte, []int) {
+	return file_execution_v1_execution_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *ReadRunResponse) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
+type ListRunIdsRequest struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	TaskId string                 `protobuf:"bytes,1,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+	// Exclusive cursor from the preceding page of this task.
+	AfterRunId string `protobuf:"bytes,2,opt,name=after_run_id,json=afterRunId,proto3" json:"after_run_id,omitempty"`
+	// Zero selects the default (100); maximum 1000.
+	PageSize      int32 `protobuf:"varint,3,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListRunIdsRequest) Reset() {
+	*x = ListRunIdsRequest{}
+	mi := &file_execution_v1_execution_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListRunIdsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListRunIdsRequest) ProtoMessage() {}
+
+func (x *ListRunIdsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_execution_v1_execution_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListRunIdsRequest.ProtoReflect.Descriptor instead.
+func (*ListRunIdsRequest) Descriptor() ([]byte, []int) {
+	return file_execution_v1_execution_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *ListRunIdsRequest) GetTaskId() string {
+	if x != nil {
+		return x.TaskId
+	}
+	return ""
+}
+
+func (x *ListRunIdsRequest) GetAfterRunId() string {
+	if x != nil {
+		return x.AfterRunId
+	}
+	return ""
+}
+
+func (x *ListRunIdsRequest) GetPageSize() int32 {
+	if x != nil {
+		return x.PageSize
+	}
+	return 0
+}
+
+type ListRunIdsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// In insertion order. Later insertions may appear on subsequent pages.
+	RunIds []string `protobuf:"bytes,1,rep,name=run_ids,json=runIds,proto3" json:"run_ids,omitempty"`
+	// Empty on the last page.
+	NextAfterRunId string `protobuf:"bytes,2,opt,name=next_after_run_id,json=nextAfterRunId,proto3" json:"next_after_run_id,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *ListRunIdsResponse) Reset() {
+	*x = ListRunIdsResponse{}
+	mi := &file_execution_v1_execution_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListRunIdsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListRunIdsResponse) ProtoMessage() {}
+
+func (x *ListRunIdsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_execution_v1_execution_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListRunIdsResponse.ProtoReflect.Descriptor instead.
+func (*ListRunIdsResponse) Descriptor() ([]byte, []int) {
+	return file_execution_v1_execution_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *ListRunIdsResponse) GetRunIds() []string {
+	if x != nil {
+		return x.RunIds
+	}
+	return nil
+}
+
+func (x *ListRunIdsResponse) GetNextAfterRunId() string {
+	if x != nil {
+		return x.NextAfterRunId
+	}
+	return ""
+}
+
 type ListAttemptsRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	RunId         string                 `protobuf:"bytes,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
@@ -1052,7 +1321,7 @@ type ListAttemptsRequest struct {
 
 func (x *ListAttemptsRequest) Reset() {
 	*x = ListAttemptsRequest{}
-	mi := &file_execution_v1_execution_proto_msgTypes[16]
+	mi := &file_execution_v1_execution_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1064,7 +1333,7 @@ func (x *ListAttemptsRequest) String() string {
 func (*ListAttemptsRequest) ProtoMessage() {}
 
 func (x *ListAttemptsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_execution_v1_execution_proto_msgTypes[16]
+	mi := &file_execution_v1_execution_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1077,7 +1346,7 @@ func (x *ListAttemptsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListAttemptsRequest.ProtoReflect.Descriptor instead.
 func (*ListAttemptsRequest) Descriptor() ([]byte, []int) {
-	return file_execution_v1_execution_proto_rawDescGZIP(), []int{16}
+	return file_execution_v1_execution_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *ListAttemptsRequest) GetRunId() string {
@@ -1096,7 +1365,7 @@ type ListAttemptsResponse struct {
 
 func (x *ListAttemptsResponse) Reset() {
 	*x = ListAttemptsResponse{}
-	mi := &file_execution_v1_execution_proto_msgTypes[17]
+	mi := &file_execution_v1_execution_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1108,7 +1377,7 @@ func (x *ListAttemptsResponse) String() string {
 func (*ListAttemptsResponse) ProtoMessage() {}
 
 func (x *ListAttemptsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_execution_v1_execution_proto_msgTypes[17]
+	mi := &file_execution_v1_execution_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1121,7 +1390,7 @@ func (x *ListAttemptsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListAttemptsResponse.ProtoReflect.Descriptor instead.
 func (*ListAttemptsResponse) Descriptor() ([]byte, []int) {
-	return file_execution_v1_execution_proto_rawDescGZIP(), []int{17}
+	return file_execution_v1_execution_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *ListAttemptsResponse) GetAttempts() []*Attempt {
@@ -1140,7 +1409,7 @@ type CancelRunRequest struct {
 
 func (x *CancelRunRequest) Reset() {
 	*x = CancelRunRequest{}
-	mi := &file_execution_v1_execution_proto_msgTypes[18]
+	mi := &file_execution_v1_execution_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1152,7 +1421,7 @@ func (x *CancelRunRequest) String() string {
 func (*CancelRunRequest) ProtoMessage() {}
 
 func (x *CancelRunRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_execution_v1_execution_proto_msgTypes[18]
+	mi := &file_execution_v1_execution_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1165,7 +1434,7 @@ func (x *CancelRunRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelRunRequest.ProtoReflect.Descriptor instead.
 func (*CancelRunRequest) Descriptor() ([]byte, []int) {
-	return file_execution_v1_execution_proto_rawDescGZIP(), []int{18}
+	return file_execution_v1_execution_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *CancelRunRequest) GetRunId() string {
@@ -1184,7 +1453,7 @@ type CancelRunResponse struct {
 
 func (x *CancelRunResponse) Reset() {
 	*x = CancelRunResponse{}
-	mi := &file_execution_v1_execution_proto_msgTypes[19]
+	mi := &file_execution_v1_execution_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1196,7 +1465,7 @@ func (x *CancelRunResponse) String() string {
 func (*CancelRunResponse) ProtoMessage() {}
 
 func (x *CancelRunResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_execution_v1_execution_proto_msgTypes[19]
+	mi := &file_execution_v1_execution_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1209,7 +1478,7 @@ func (x *CancelRunResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelRunResponse.ProtoReflect.Descriptor instead.
 func (*CancelRunResponse) Descriptor() ([]byte, []int) {
-	return file_execution_v1_execution_proto_rawDescGZIP(), []int{19}
+	return file_execution_v1_execution_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *CancelRunResponse) GetRun() *Run {
@@ -1230,7 +1499,7 @@ type SaveCheckpointRequest struct {
 
 func (x *SaveCheckpointRequest) Reset() {
 	*x = SaveCheckpointRequest{}
-	mi := &file_execution_v1_execution_proto_msgTypes[20]
+	mi := &file_execution_v1_execution_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1242,7 +1511,7 @@ func (x *SaveCheckpointRequest) String() string {
 func (*SaveCheckpointRequest) ProtoMessage() {}
 
 func (x *SaveCheckpointRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_execution_v1_execution_proto_msgTypes[20]
+	mi := &file_execution_v1_execution_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1255,7 +1524,7 @@ func (x *SaveCheckpointRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SaveCheckpointRequest.ProtoReflect.Descriptor instead.
 func (*SaveCheckpointRequest) Descriptor() ([]byte, []int) {
-	return file_execution_v1_execution_proto_rawDescGZIP(), []int{20}
+	return file_execution_v1_execution_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *SaveCheckpointRequest) GetRunId() string {
@@ -1287,7 +1556,7 @@ type SaveCheckpointResponse struct {
 
 func (x *SaveCheckpointResponse) Reset() {
 	*x = SaveCheckpointResponse{}
-	mi := &file_execution_v1_execution_proto_msgTypes[21]
+	mi := &file_execution_v1_execution_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1299,7 +1568,7 @@ func (x *SaveCheckpointResponse) String() string {
 func (*SaveCheckpointResponse) ProtoMessage() {}
 
 func (x *SaveCheckpointResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_execution_v1_execution_proto_msgTypes[21]
+	mi := &file_execution_v1_execution_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1312,7 +1581,7 @@ func (x *SaveCheckpointResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SaveCheckpointResponse.ProtoReflect.Descriptor instead.
 func (*SaveCheckpointResponse) Descriptor() ([]byte, []int) {
-	return file_execution_v1_execution_proto_rawDescGZIP(), []int{21}
+	return file_execution_v1_execution_proto_rawDescGZIP(), []int{25}
 }
 
 type PrepareWaitRequest struct {
@@ -1326,7 +1595,7 @@ type PrepareWaitRequest struct {
 
 func (x *PrepareWaitRequest) Reset() {
 	*x = PrepareWaitRequest{}
-	mi := &file_execution_v1_execution_proto_msgTypes[22]
+	mi := &file_execution_v1_execution_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1338,7 +1607,7 @@ func (x *PrepareWaitRequest) String() string {
 func (*PrepareWaitRequest) ProtoMessage() {}
 
 func (x *PrepareWaitRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_execution_v1_execution_proto_msgTypes[22]
+	mi := &file_execution_v1_execution_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1351,7 +1620,7 @@ func (x *PrepareWaitRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PrepareWaitRequest.ProtoReflect.Descriptor instead.
 func (*PrepareWaitRequest) Descriptor() ([]byte, []int) {
-	return file_execution_v1_execution_proto_rawDescGZIP(), []int{22}
+	return file_execution_v1_execution_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *PrepareWaitRequest) GetRunId() string {
@@ -1383,7 +1652,7 @@ type PrepareWaitResponse struct {
 
 func (x *PrepareWaitResponse) Reset() {
 	*x = PrepareWaitResponse{}
-	mi := &file_execution_v1_execution_proto_msgTypes[23]
+	mi := &file_execution_v1_execution_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1395,7 +1664,7 @@ func (x *PrepareWaitResponse) String() string {
 func (*PrepareWaitResponse) ProtoMessage() {}
 
 func (x *PrepareWaitResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_execution_v1_execution_proto_msgTypes[23]
+	mi := &file_execution_v1_execution_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1408,7 +1677,7 @@ func (x *PrepareWaitResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PrepareWaitResponse.ProtoReflect.Descriptor instead.
 func (*PrepareWaitResponse) Descriptor() ([]byte, []int) {
-	return file_execution_v1_execution_proto_rawDescGZIP(), []int{23}
+	return file_execution_v1_execution_proto_rawDescGZIP(), []int{27}
 }
 
 type ParkAttemptRequest struct {
@@ -1422,7 +1691,7 @@ type ParkAttemptRequest struct {
 
 func (x *ParkAttemptRequest) Reset() {
 	*x = ParkAttemptRequest{}
-	mi := &file_execution_v1_execution_proto_msgTypes[24]
+	mi := &file_execution_v1_execution_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1434,7 +1703,7 @@ func (x *ParkAttemptRequest) String() string {
 func (*ParkAttemptRequest) ProtoMessage() {}
 
 func (x *ParkAttemptRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_execution_v1_execution_proto_msgTypes[24]
+	mi := &file_execution_v1_execution_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1447,7 +1716,7 @@ func (x *ParkAttemptRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ParkAttemptRequest.ProtoReflect.Descriptor instead.
 func (*ParkAttemptRequest) Descriptor() ([]byte, []int) {
-	return file_execution_v1_execution_proto_rawDescGZIP(), []int{24}
+	return file_execution_v1_execution_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *ParkAttemptRequest) GetRunId() string {
@@ -1479,7 +1748,7 @@ type ParkAttemptResponse struct {
 
 func (x *ParkAttemptResponse) Reset() {
 	*x = ParkAttemptResponse{}
-	mi := &file_execution_v1_execution_proto_msgTypes[25]
+	mi := &file_execution_v1_execution_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1491,7 +1760,7 @@ func (x *ParkAttemptResponse) String() string {
 func (*ParkAttemptResponse) ProtoMessage() {}
 
 func (x *ParkAttemptResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_execution_v1_execution_proto_msgTypes[25]
+	mi := &file_execution_v1_execution_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1504,7 +1773,7 @@ func (x *ParkAttemptResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ParkAttemptResponse.ProtoReflect.Descriptor instead.
 func (*ParkAttemptResponse) Descriptor() ([]byte, []int) {
-	return file_execution_v1_execution_proto_rawDescGZIP(), []int{25}
+	return file_execution_v1_execution_proto_rawDescGZIP(), []int{29}
 }
 
 var File_execution_v1_execution_proto protoreflect.FileDescriptor
@@ -1588,7 +1857,20 @@ const file_execution_v1_execution_proto_rawDesc = "" +
 	"\x0fListRunsRequest\x12\x17\n" +
 	"\atask_id\x18\x01 \x01(\tR\x06taskId\"9\n" +
 	"\x10ListRunsResponse\x12%\n" +
-	"\x04runs\x18\x01 \x03(\v2\x11.execution.v1.RunR\x04runs\",\n" +
+	"\x04runs\x18\x01 \x03(\v2\x11.execution.v1.RunR\x04runs\"R\n" +
+	"\x0eReadRunRequest\x12\x15\n" +
+	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12)\n" +
+	"\x04part\x18\x02 \x01(\x0e2\x15.execution.v1.RunPartR\x04part\"%\n" +
+	"\x0fReadRunResponse\x12\x12\n" +
+	"\x04data\x18\x01 \x01(\fR\x04data\"k\n" +
+	"\x11ListRunIdsRequest\x12\x17\n" +
+	"\atask_id\x18\x01 \x01(\tR\x06taskId\x12 \n" +
+	"\fafter_run_id\x18\x02 \x01(\tR\n" +
+	"afterRunId\x12\x1b\n" +
+	"\tpage_size\x18\x03 \x01(\x05R\bpageSize\"X\n" +
+	"\x12ListRunIdsResponse\x12\x17\n" +
+	"\arun_ids\x18\x01 \x03(\tR\x06runIds\x12)\n" +
+	"\x11next_after_run_id\x18\x02 \x01(\tR\x0enextAfterRunId\",\n" +
 	"\x13ListAttemptsRequest\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\"I\n" +
 	"\x14ListAttemptsResponse\x121\n" +
@@ -1623,14 +1905,23 @@ const file_execution_v1_execution_proto_rawDesc = "" +
 	"\x17SCHEDULE_KIND_IMMEDIATE\x10\x02\x12\x16\n" +
 	"\x12SCHEDULE_KIND_ONCE\x10\x03\x12\x1b\n" +
 	"\x17SCHEDULE_KIND_RECURRING\x10\x04\x12\x17\n" +
-	"\x13SCHEDULE_KIND_EVENT\x10\x052\xb0\x06\n" +
+	"\x13SCHEDULE_KIND_EVENT\x10\x05*\x80\x01\n" +
+	"\aRunPart\x12\x18\n" +
+	"\x14RUN_PART_UNSPECIFIED\x10\x00\x12\x11\n" +
+	"\rRUN_PART_FULL\x10\x01\x12\x12\n" +
+	"\x0eRUN_PART_INPUT\x10\x02\x12\x17\n" +
+	"\x13RUN_PART_CHECKPOINT\x10\x03\x12\x1b\n" +
+	"\x17RUN_PART_SIGNAL_PAYLOAD\x10\x042\xcb\a\n" +
 	"\x10ExecutionService\x12O\n" +
 	"\n" +
 	"CreateTask\x12\x1f.execution.v1.CreateTaskRequest\x1a .execution.v1.CreateTaskResponse\x12F\n" +
 	"\aGetTask\x12\x1c.execution.v1.GetTaskRequest\x1a\x1d.execution.v1.GetTaskResponse\x12I\n" +
 	"\bStartRun\x12\x1d.execution.v1.StartRunRequest\x1a\x1e.execution.v1.StartRunResponse\x12C\n" +
 	"\x06GetRun\x12\x1b.execution.v1.GetRunRequest\x1a\x1c.execution.v1.GetRunResponse\x12I\n" +
-	"\bListRuns\x12\x1d.execution.v1.ListRunsRequest\x1a\x1e.execution.v1.ListRunsResponse\x12U\n" +
+	"\bListRuns\x12\x1d.execution.v1.ListRunsRequest\x1a\x1e.execution.v1.ListRunsResponse\x12H\n" +
+	"\aReadRun\x12\x1c.execution.v1.ReadRunRequest\x1a\x1d.execution.v1.ReadRunResponse0\x01\x12O\n" +
+	"\n" +
+	"ListRunIds\x12\x1f.execution.v1.ListRunIdsRequest\x1a .execution.v1.ListRunIdsResponse\x12U\n" +
 	"\fListAttempts\x12!.execution.v1.ListAttemptsRequest\x1a\".execution.v1.ListAttemptsResponse\x12L\n" +
 	"\tCancelRun\x12\x1e.execution.v1.CancelRunRequest\x1a\x1f.execution.v1.CancelRunResponse\x12[\n" +
 	"\x0eSaveCheckpoint\x12#.execution.v1.SaveCheckpointRequest\x1a$.execution.v1.SaveCheckpointResponse\x12R\n" +
@@ -1649,86 +1940,96 @@ func file_execution_v1_execution_proto_rawDescGZIP() []byte {
 	return file_execution_v1_execution_proto_rawDescData
 }
 
-var file_execution_v1_execution_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_execution_v1_execution_proto_msgTypes = make([]protoimpl.MessageInfo, 26)
+var file_execution_v1_execution_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
+var file_execution_v1_execution_proto_msgTypes = make([]protoimpl.MessageInfo, 30)
 var file_execution_v1_execution_proto_goTypes = []any{
 	(ScheduleKind)(0),              // 0: execution.v1.ScheduleKind
-	(*Schedule)(nil),               // 1: execution.v1.Schedule
-	(*Publisher)(nil),              // 2: execution.v1.Publisher
-	(*TaskSpec)(nil),               // 3: execution.v1.TaskSpec
-	(*Task)(nil),                   // 4: execution.v1.Task
-	(*Run)(nil),                    // 5: execution.v1.Run
-	(*Attempt)(nil),                // 6: execution.v1.Attempt
-	(*CreateTaskRequest)(nil),      // 7: execution.v1.CreateTaskRequest
-	(*CreateTaskResponse)(nil),     // 8: execution.v1.CreateTaskResponse
-	(*GetTaskRequest)(nil),         // 9: execution.v1.GetTaskRequest
-	(*GetTaskResponse)(nil),        // 10: execution.v1.GetTaskResponse
-	(*StartRunRequest)(nil),        // 11: execution.v1.StartRunRequest
-	(*StartRunResponse)(nil),       // 12: execution.v1.StartRunResponse
-	(*GetRunRequest)(nil),          // 13: execution.v1.GetRunRequest
-	(*GetRunResponse)(nil),         // 14: execution.v1.GetRunResponse
-	(*ListRunsRequest)(nil),        // 15: execution.v1.ListRunsRequest
-	(*ListRunsResponse)(nil),       // 16: execution.v1.ListRunsResponse
-	(*ListAttemptsRequest)(nil),    // 17: execution.v1.ListAttemptsRequest
-	(*ListAttemptsResponse)(nil),   // 18: execution.v1.ListAttemptsResponse
-	(*CancelRunRequest)(nil),       // 19: execution.v1.CancelRunRequest
-	(*CancelRunResponse)(nil),      // 20: execution.v1.CancelRunResponse
-	(*SaveCheckpointRequest)(nil),  // 21: execution.v1.SaveCheckpointRequest
-	(*SaveCheckpointResponse)(nil), // 22: execution.v1.SaveCheckpointResponse
-	(*PrepareWaitRequest)(nil),     // 23: execution.v1.PrepareWaitRequest
-	(*PrepareWaitResponse)(nil),    // 24: execution.v1.PrepareWaitResponse
-	(*ParkAttemptRequest)(nil),     // 25: execution.v1.ParkAttemptRequest
-	(*ParkAttemptResponse)(nil),    // 26: execution.v1.ParkAttemptResponse
-	(*timestamppb.Timestamp)(nil),  // 27: google.protobuf.Timestamp
-	(*durationpb.Duration)(nil),    // 28: google.protobuf.Duration
+	(RunPart)(0),                   // 1: execution.v1.RunPart
+	(*Schedule)(nil),               // 2: execution.v1.Schedule
+	(*Publisher)(nil),              // 3: execution.v1.Publisher
+	(*TaskSpec)(nil),               // 4: execution.v1.TaskSpec
+	(*Task)(nil),                   // 5: execution.v1.Task
+	(*Run)(nil),                    // 6: execution.v1.Run
+	(*Attempt)(nil),                // 7: execution.v1.Attempt
+	(*CreateTaskRequest)(nil),      // 8: execution.v1.CreateTaskRequest
+	(*CreateTaskResponse)(nil),     // 9: execution.v1.CreateTaskResponse
+	(*GetTaskRequest)(nil),         // 10: execution.v1.GetTaskRequest
+	(*GetTaskResponse)(nil),        // 11: execution.v1.GetTaskResponse
+	(*StartRunRequest)(nil),        // 12: execution.v1.StartRunRequest
+	(*StartRunResponse)(nil),       // 13: execution.v1.StartRunResponse
+	(*GetRunRequest)(nil),          // 14: execution.v1.GetRunRequest
+	(*GetRunResponse)(nil),         // 15: execution.v1.GetRunResponse
+	(*ListRunsRequest)(nil),        // 16: execution.v1.ListRunsRequest
+	(*ListRunsResponse)(nil),       // 17: execution.v1.ListRunsResponse
+	(*ReadRunRequest)(nil),         // 18: execution.v1.ReadRunRequest
+	(*ReadRunResponse)(nil),        // 19: execution.v1.ReadRunResponse
+	(*ListRunIdsRequest)(nil),      // 20: execution.v1.ListRunIdsRequest
+	(*ListRunIdsResponse)(nil),     // 21: execution.v1.ListRunIdsResponse
+	(*ListAttemptsRequest)(nil),    // 22: execution.v1.ListAttemptsRequest
+	(*ListAttemptsResponse)(nil),   // 23: execution.v1.ListAttemptsResponse
+	(*CancelRunRequest)(nil),       // 24: execution.v1.CancelRunRequest
+	(*CancelRunResponse)(nil),      // 25: execution.v1.CancelRunResponse
+	(*SaveCheckpointRequest)(nil),  // 26: execution.v1.SaveCheckpointRequest
+	(*SaveCheckpointResponse)(nil), // 27: execution.v1.SaveCheckpointResponse
+	(*PrepareWaitRequest)(nil),     // 28: execution.v1.PrepareWaitRequest
+	(*PrepareWaitResponse)(nil),    // 29: execution.v1.PrepareWaitResponse
+	(*ParkAttemptRequest)(nil),     // 30: execution.v1.ParkAttemptRequest
+	(*ParkAttemptResponse)(nil),    // 31: execution.v1.ParkAttemptResponse
+	(*timestamppb.Timestamp)(nil),  // 32: google.protobuf.Timestamp
+	(*durationpb.Duration)(nil),    // 33: google.protobuf.Duration
 }
 var file_execution_v1_execution_proto_depIdxs = []int32{
 	0,  // 0: execution.v1.Schedule.kind:type_name -> execution.v1.ScheduleKind
-	27, // 1: execution.v1.Schedule.at:type_name -> google.protobuf.Timestamp
-	28, // 2: execution.v1.Schedule.every:type_name -> google.protobuf.Duration
-	1,  // 3: execution.v1.TaskSpec.schedule:type_name -> execution.v1.Schedule
-	2,  // 4: execution.v1.TaskSpec.signal_publisher:type_name -> execution.v1.Publisher
-	28, // 5: execution.v1.TaskSpec.run_timeout:type_name -> google.protobuf.Duration
-	28, // 6: execution.v1.TaskSpec.attempt_timeout:type_name -> google.protobuf.Duration
-	28, // 7: execution.v1.TaskSpec.retry_delay:type_name -> google.protobuf.Duration
-	3,  // 8: execution.v1.Task.spec:type_name -> execution.v1.TaskSpec
-	27, // 9: execution.v1.Run.deadline:type_name -> google.protobuf.Timestamp
-	27, // 10: execution.v1.Run.finished_at:type_name -> google.protobuf.Timestamp
-	27, // 11: execution.v1.Attempt.started_at:type_name -> google.protobuf.Timestamp
-	27, // 12: execution.v1.Attempt.finished_at:type_name -> google.protobuf.Timestamp
-	3,  // 13: execution.v1.CreateTaskRequest.spec:type_name -> execution.v1.TaskSpec
-	4,  // 14: execution.v1.CreateTaskResponse.task:type_name -> execution.v1.Task
-	4,  // 15: execution.v1.GetTaskResponse.task:type_name -> execution.v1.Task
-	5,  // 16: execution.v1.StartRunResponse.run:type_name -> execution.v1.Run
-	5,  // 17: execution.v1.GetRunResponse.run:type_name -> execution.v1.Run
-	5,  // 18: execution.v1.ListRunsResponse.runs:type_name -> execution.v1.Run
-	6,  // 19: execution.v1.ListAttemptsResponse.attempts:type_name -> execution.v1.Attempt
-	5,  // 20: execution.v1.CancelRunResponse.run:type_name -> execution.v1.Run
-	7,  // 21: execution.v1.ExecutionService.CreateTask:input_type -> execution.v1.CreateTaskRequest
-	9,  // 22: execution.v1.ExecutionService.GetTask:input_type -> execution.v1.GetTaskRequest
-	11, // 23: execution.v1.ExecutionService.StartRun:input_type -> execution.v1.StartRunRequest
-	13, // 24: execution.v1.ExecutionService.GetRun:input_type -> execution.v1.GetRunRequest
-	15, // 25: execution.v1.ExecutionService.ListRuns:input_type -> execution.v1.ListRunsRequest
-	17, // 26: execution.v1.ExecutionService.ListAttempts:input_type -> execution.v1.ListAttemptsRequest
-	19, // 27: execution.v1.ExecutionService.CancelRun:input_type -> execution.v1.CancelRunRequest
-	21, // 28: execution.v1.ExecutionService.SaveCheckpoint:input_type -> execution.v1.SaveCheckpointRequest
-	23, // 29: execution.v1.ExecutionService.PrepareWait:input_type -> execution.v1.PrepareWaitRequest
-	25, // 30: execution.v1.ExecutionService.ParkAttempt:input_type -> execution.v1.ParkAttemptRequest
-	8,  // 31: execution.v1.ExecutionService.CreateTask:output_type -> execution.v1.CreateTaskResponse
-	10, // 32: execution.v1.ExecutionService.GetTask:output_type -> execution.v1.GetTaskResponse
-	12, // 33: execution.v1.ExecutionService.StartRun:output_type -> execution.v1.StartRunResponse
-	14, // 34: execution.v1.ExecutionService.GetRun:output_type -> execution.v1.GetRunResponse
-	16, // 35: execution.v1.ExecutionService.ListRuns:output_type -> execution.v1.ListRunsResponse
-	18, // 36: execution.v1.ExecutionService.ListAttempts:output_type -> execution.v1.ListAttemptsResponse
-	20, // 37: execution.v1.ExecutionService.CancelRun:output_type -> execution.v1.CancelRunResponse
-	22, // 38: execution.v1.ExecutionService.SaveCheckpoint:output_type -> execution.v1.SaveCheckpointResponse
-	24, // 39: execution.v1.ExecutionService.PrepareWait:output_type -> execution.v1.PrepareWaitResponse
-	26, // 40: execution.v1.ExecutionService.ParkAttempt:output_type -> execution.v1.ParkAttemptResponse
-	31, // [31:41] is the sub-list for method output_type
-	21, // [21:31] is the sub-list for method input_type
-	21, // [21:21] is the sub-list for extension type_name
-	21, // [21:21] is the sub-list for extension extendee
-	0,  // [0:21] is the sub-list for field type_name
+	32, // 1: execution.v1.Schedule.at:type_name -> google.protobuf.Timestamp
+	33, // 2: execution.v1.Schedule.every:type_name -> google.protobuf.Duration
+	2,  // 3: execution.v1.TaskSpec.schedule:type_name -> execution.v1.Schedule
+	3,  // 4: execution.v1.TaskSpec.signal_publisher:type_name -> execution.v1.Publisher
+	33, // 5: execution.v1.TaskSpec.run_timeout:type_name -> google.protobuf.Duration
+	33, // 6: execution.v1.TaskSpec.attempt_timeout:type_name -> google.protobuf.Duration
+	33, // 7: execution.v1.TaskSpec.retry_delay:type_name -> google.protobuf.Duration
+	4,  // 8: execution.v1.Task.spec:type_name -> execution.v1.TaskSpec
+	32, // 9: execution.v1.Run.deadline:type_name -> google.protobuf.Timestamp
+	32, // 10: execution.v1.Run.finished_at:type_name -> google.protobuf.Timestamp
+	32, // 11: execution.v1.Attempt.started_at:type_name -> google.protobuf.Timestamp
+	32, // 12: execution.v1.Attempt.finished_at:type_name -> google.protobuf.Timestamp
+	4,  // 13: execution.v1.CreateTaskRequest.spec:type_name -> execution.v1.TaskSpec
+	5,  // 14: execution.v1.CreateTaskResponse.task:type_name -> execution.v1.Task
+	5,  // 15: execution.v1.GetTaskResponse.task:type_name -> execution.v1.Task
+	6,  // 16: execution.v1.StartRunResponse.run:type_name -> execution.v1.Run
+	6,  // 17: execution.v1.GetRunResponse.run:type_name -> execution.v1.Run
+	6,  // 18: execution.v1.ListRunsResponse.runs:type_name -> execution.v1.Run
+	1,  // 19: execution.v1.ReadRunRequest.part:type_name -> execution.v1.RunPart
+	7,  // 20: execution.v1.ListAttemptsResponse.attempts:type_name -> execution.v1.Attempt
+	6,  // 21: execution.v1.CancelRunResponse.run:type_name -> execution.v1.Run
+	8,  // 22: execution.v1.ExecutionService.CreateTask:input_type -> execution.v1.CreateTaskRequest
+	10, // 23: execution.v1.ExecutionService.GetTask:input_type -> execution.v1.GetTaskRequest
+	12, // 24: execution.v1.ExecutionService.StartRun:input_type -> execution.v1.StartRunRequest
+	14, // 25: execution.v1.ExecutionService.GetRun:input_type -> execution.v1.GetRunRequest
+	16, // 26: execution.v1.ExecutionService.ListRuns:input_type -> execution.v1.ListRunsRequest
+	18, // 27: execution.v1.ExecutionService.ReadRun:input_type -> execution.v1.ReadRunRequest
+	20, // 28: execution.v1.ExecutionService.ListRunIds:input_type -> execution.v1.ListRunIdsRequest
+	22, // 29: execution.v1.ExecutionService.ListAttempts:input_type -> execution.v1.ListAttemptsRequest
+	24, // 30: execution.v1.ExecutionService.CancelRun:input_type -> execution.v1.CancelRunRequest
+	26, // 31: execution.v1.ExecutionService.SaveCheckpoint:input_type -> execution.v1.SaveCheckpointRequest
+	28, // 32: execution.v1.ExecutionService.PrepareWait:input_type -> execution.v1.PrepareWaitRequest
+	30, // 33: execution.v1.ExecutionService.ParkAttempt:input_type -> execution.v1.ParkAttemptRequest
+	9,  // 34: execution.v1.ExecutionService.CreateTask:output_type -> execution.v1.CreateTaskResponse
+	11, // 35: execution.v1.ExecutionService.GetTask:output_type -> execution.v1.GetTaskResponse
+	13, // 36: execution.v1.ExecutionService.StartRun:output_type -> execution.v1.StartRunResponse
+	15, // 37: execution.v1.ExecutionService.GetRun:output_type -> execution.v1.GetRunResponse
+	17, // 38: execution.v1.ExecutionService.ListRuns:output_type -> execution.v1.ListRunsResponse
+	19, // 39: execution.v1.ExecutionService.ReadRun:output_type -> execution.v1.ReadRunResponse
+	21, // 40: execution.v1.ExecutionService.ListRunIds:output_type -> execution.v1.ListRunIdsResponse
+	23, // 41: execution.v1.ExecutionService.ListAttempts:output_type -> execution.v1.ListAttemptsResponse
+	25, // 42: execution.v1.ExecutionService.CancelRun:output_type -> execution.v1.CancelRunResponse
+	27, // 43: execution.v1.ExecutionService.SaveCheckpoint:output_type -> execution.v1.SaveCheckpointResponse
+	29, // 44: execution.v1.ExecutionService.PrepareWait:output_type -> execution.v1.PrepareWaitResponse
+	31, // 45: execution.v1.ExecutionService.ParkAttempt:output_type -> execution.v1.ParkAttemptResponse
+	34, // [34:46] is the sub-list for method output_type
+	22, // [22:34] is the sub-list for method input_type
+	22, // [22:22] is the sub-list for extension type_name
+	22, // [22:22] is the sub-list for extension extendee
+	0,  // [0:22] is the sub-list for field type_name
 }
 
 func init() { file_execution_v1_execution_proto_init() }
@@ -1743,8 +2044,8 @@ func file_execution_v1_execution_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_execution_v1_execution_proto_rawDesc), len(file_execution_v1_execution_proto_rawDesc)),
-			NumEnums:      1,
-			NumMessages:   26,
+			NumEnums:      2,
+			NumMessages:   30,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
