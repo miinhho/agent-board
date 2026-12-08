@@ -24,8 +24,8 @@ live OpenSandbox provider are needed.
 
 ## SDK consumers
 
-The [bindings](../sdk/) are generated from the same schema as the
-[Go client](../gen/go/). Run `python sdk/verification/run.py` for the Go
+See [SDK clients](sdk.md) for public workflows, native checks, and package
+installation. Run `python sdk/verification/run.py` for the Go
 consumer, or pass a native consumer command to the launcher for another
 language. The launcher starts a disposable all-role server. Its OpenSandbox
 fixture lets clients exercise public Workspace cancellation without requiring

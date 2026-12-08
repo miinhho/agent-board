@@ -6,6 +6,7 @@ publish = false
 
 [dependencies]
 agent-board-sdk = { path = "../target/package/agent-board-sdk-0.1.0" }
+futures-util = { version = "0.3", default-features = false }
 prost-types = "0.14.6"
 tokio = { version = "1", features = ["macros", "rt"] }
 tonic = { version = "0.14.9", default-features = false, features = ["channel"] }
