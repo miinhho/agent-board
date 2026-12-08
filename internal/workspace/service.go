@@ -1,0 +1,334 @@
+package workspace
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/miinhho/agent-board/internal/platform/identity"
+)
+
+var (
+	ErrUnauthorized    = errors.New("workspace requires an authenticated end user")
+	ErrNotFound        = errors.New("workspace not found")
+	ErrInvalidArgument = errors.New("invalid workspace argument")
+	ErrCreateConflict  = errors.New("workspace create operation ID already used with different arguments")
+	ErrCreateRejected  = errors.New("workspace provider rejected creation without creating a sandbox")
+	ErrCreateUnknown   = errors.New("workspace creation outcome unknown; reuse the same operation ID to check")
+)
+
+// Provider resolves and operates on an external sandbox. Create must set a
+// finite provider TTL and associate the reference with the resulting sandbox.
+// Create returns ErrCreateRejected only when no sandbox was created.
+// Find returns ErrNotFound when the provider cannot locate that reference.
+// Get, Delete, and Run return ErrNotFound for an absent sandbox.
+// A cancelled Run call does not imply that the program stopped.
+type Provider interface {
+	Create(ctx context.Context, reference, image string, ttl time.Duration) (Runtime, error)
+	Find(ctx context.Context, reference string) (Runtime, error)
+	Get(ctx context.Context, providerID string) (Runtime, error)
+	Delete(ctx context.Context, providerID string) error
+	Run(ctx context.Context, providerID string, command Command) (RunResult, error)
+}
+
+type Runtime struct {
+	ID        string
+	State     string
+	ExpiresAt time.Time
+}
+
+// Store owns the atomic reservation of a create operation and its sandbox binding.
+// Both find methods return ErrNotFound for a missing record.
+type Store interface {
+	FindOperation(ctx context.Context, actor identity.Principal, operationID string) (Record, error)
+	Reserve(ctx context.Context, record Record) (bool, error)
+	ReleaseReservation(ctx context.Context, id string) error
+	Bind(ctx context.Context, id string, runtime Runtime) (time.Time, error)
+	FindWorkspace(ctx context.Context, actor identity.Principal, id string) (Record, error)
+	MarkDeleted(ctx context.Context, id string) error
+}
+
+type Record struct {
+	ID         string
+	Owner      identity.Principal
+	Request    CreateRequest
+	Image      string
+	ProviderID string
+	ExpiresAt  time.Time
+	Deleted    bool
+}
+
+// Config is the operator's image and lifetime policy. The default image is always allowed.
+type Config struct {
+	DefaultImage  string
+	AllowedImages []string
+	DefaultTTL    time.Duration
+	MaxTTL        time.Duration
+}
+
+// CreateRequest identifies one operation scoped to the current tenant and user.
+// An empty Image or zero TTL selects the respective configured default.
+type CreateRequest struct {
+	OperationID string
+	Image       string
+	TTL         time.Duration
+}
+
+// Workspace exposes current runtime state but not the provider's reference.
+type Workspace struct {
+	ID        string
+	Image     string
+	State     string
+	ExpiresAt time.Time
+}
+
+type Command struct {
+	Argv []string
+	Env  map[string]string
+}
+
+// RunResult is a reported program exit, including nonzero exit status.
+type RunResult struct {
+	ExitCode int
+}
+
+type Service struct {
+	store         Store
+	provider      Provider
+	defaultImage  string
+	allowedImages map[string]struct{}
+	defaultTTL    time.Duration
+	maxTTL        time.Duration
+}
+
+func NewService(store Store, provider Provider, cfg Config) (*Service, error) {
+	if cfg.DefaultImage == "" || !safeText(cfg.DefaultImage) {
+		return nil, fmt.Errorf("%w: a default image is required", ErrInvalidArgument)
+	}
+	if cfg.DefaultTTL < time.Minute || cfg.DefaultTTL%time.Second != 0 || cfg.MaxTTL%time.Second != 0 || cfg.MaxTTL < cfg.DefaultTTL {
+		return nil, fmt.Errorf("%w: configure whole-second TTLs with default at least 60 seconds and at most maximum", ErrInvalidArgument)
+	}
+	images := make(map[string]struct{}, len(cfg.AllowedImages)+1)
+	images[cfg.DefaultImage] = struct{}{}
+	for _, image := range cfg.AllowedImages {
+		if image == "" || !safeText(image) {
+			return nil, fmt.Errorf("%w: allowed images must be nonempty", ErrInvalidArgument)
+		}
+		images[image] = struct{}{}
+	}
+	return &Service{store, provider, cfg.DefaultImage, images, cfg.DefaultTTL, cfg.MaxTTL}, nil
+}
+
+func (s *Service) Create(ctx context.Context, actor identity.Principal, req CreateRequest) (Workspace, error) {
+	if err := authorize(actor); err != nil {
+		return Workspace{}, err
+	}
+	if req.OperationID == "" || !safeText(req.OperationID) {
+		return Workspace{}, fmt.Errorf("%w: an operation ID is required", ErrInvalidArgument)
+	}
+	record, err := s.store.FindOperation(ctx, actor, req.OperationID)
+	if err == nil {
+		return s.replayCreate(ctx, record, req)
+	}
+	if !errors.Is(err, ErrNotFound) {
+		return Workspace{}, err
+	}
+
+	image := req.Image
+	if image == "" {
+		image = s.defaultImage
+	}
+	if _, allowed := s.allowedImages[image]; !allowed {
+		return Workspace{}, fmt.Errorf("%w: image is not allowed", ErrInvalidArgument)
+	}
+	ttl := req.TTL
+	if ttl == 0 {
+		ttl = s.defaultTTL
+	}
+	if ttl < time.Minute || ttl > s.maxTTL || ttl%time.Second != 0 {
+		return Workspace{}, fmt.Errorf("%w: TTL must be whole seconds from 60 seconds through the configured maximum", ErrInvalidArgument)
+	}
+
+	record = Record{ID: rand.Text(), Owner: actor, Request: req, Image: image}
+	for {
+		reserved, err := s.store.Reserve(ctx, record)
+		if err != nil {
+			return Workspace{}, err
+		}
+		if reserved {
+			break
+		}
+		existing, err := s.store.FindOperation(ctx, actor, req.OperationID)
+		if errors.Is(err, ErrNotFound) {
+			// The competing create was rejected and released its reservation.
+			continue
+		}
+		if err != nil {
+			return Workspace{}, err
+		}
+		return s.replayCreate(ctx, existing, req)
+	}
+
+	// Never resubmit an ambiguous create; the provider TTL bounds orphan lifetime.
+	runtime, err := s.provider.Create(ctx, record.ID, record.Image, ttl)
+	if errors.Is(err, ErrCreateRejected) {
+		// Persist a known rejection even if the request was canceled after the reply.
+		releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if releaseErr := s.store.ReleaseReservation(releaseCtx, record.ID); releaseErr != nil {
+			return Workspace{}, fmt.Errorf("provider rejected workspace creation (%v), but reservation release failed: %w", err, releaseErr)
+		}
+		return Workspace{}, err
+	}
+	if err != nil {
+		return Workspace{}, fmt.Errorf("%w: %w", ErrCreateUnknown, err)
+	}
+	return s.bindCreate(ctx, record, runtime)
+}
+
+func (s *Service) replayCreate(ctx context.Context, record Record, req CreateRequest) (Workspace, error) {
+	if record.Request != req {
+		return Workspace{}, ErrCreateConflict
+	}
+	if record.ProviderID != "" {
+		return s.get(ctx, record)
+	}
+	runtime, err := s.provider.Find(ctx, record.ID)
+	if errors.Is(err, ErrNotFound) {
+		return Workspace{}, ErrCreateUnknown
+	}
+	if err != nil {
+		return Workspace{}, fmt.Errorf("%w: %w", ErrCreateUnknown, err)
+	}
+	return s.bindCreate(ctx, record, runtime)
+}
+
+func (s *Service) bindCreate(ctx context.Context, record Record, runtime Runtime) (Workspace, error) {
+	expiry, err := s.store.Bind(ctx, record.ID, runtime)
+	if err != nil {
+		return Workspace{}, fmt.Errorf("%w: %w", ErrCreateUnknown, err)
+	}
+	record.ExpiresAt = expiry
+	return record.workspace(runtime)
+}
+
+func (s *Service) Get(ctx context.Context, actor identity.Principal, id string) (Workspace, error) {
+	record, err := s.lookup(ctx, actor, id)
+	if err != nil {
+		return Workspace{}, err
+	}
+	return s.get(ctx, record)
+}
+
+func (s *Service) get(ctx context.Context, record Record) (Workspace, error) {
+	if !record.active(time.Now()) {
+		return Workspace{}, ErrNotFound
+	}
+	runtime, err := s.provider.Get(ctx, record.ProviderID)
+	if err != nil {
+		return Workspace{}, err
+	}
+	return record.workspace(runtime)
+}
+
+func (s *Service) Delete(ctx context.Context, actor identity.Principal, id string) error {
+	record, err := s.lookup(ctx, actor, id)
+	if err != nil {
+		return err
+	}
+	if record.ProviderID == "" {
+		return ErrNotFound
+	}
+	if record.Deleted {
+		return nil
+	}
+	if err := s.provider.Delete(ctx, record.ProviderID); err != nil && !errors.Is(err, ErrNotFound) {
+		return err
+	}
+	return s.store.MarkDeleted(ctx, id)
+}
+
+func (s *Service) Run(ctx context.Context, actor identity.Principal, id string, command Command) (RunResult, error) {
+	record, err := s.lookup(ctx, actor, id)
+	if err != nil {
+		return RunResult{}, err
+	}
+	if !record.active(time.Now()) {
+		return RunResult{}, ErrNotFound
+	}
+	if err := validateCommand(command); err != nil {
+		return RunResult{}, err
+	}
+	ctx, cancel := context.WithDeadline(ctx, record.ExpiresAt)
+	defer cancel()
+	return s.provider.Run(ctx, record.ProviderID, command)
+}
+
+func (s *Service) lookup(ctx context.Context, actor identity.Principal, id string) (Record, error) {
+	if err := authorize(actor); err != nil {
+		return Record{}, err
+	}
+	return s.store.FindWorkspace(ctx, actor, id)
+}
+
+func (r Record) active(now time.Time) bool {
+	return r.ProviderID != "" && !r.Deleted && now.Before(r.ExpiresAt)
+}
+
+func (r Record) workspace(runtime Runtime) (Workspace, error) {
+	expiry := r.ExpiresAt
+	if runtime.ExpiresAt.Before(expiry) {
+		expiry = runtime.ExpiresAt
+	}
+	if !time.Now().Before(expiry) {
+		return Workspace{}, ErrNotFound
+	}
+	return Workspace{ID: r.ID, Image: r.Image, State: runtime.State, ExpiresAt: expiry}, nil
+}
+
+func authorize(actor identity.Principal) error {
+	if actor.Kind != identity.User || actor.SubjectID == "" || actor.TenantID == "" {
+		return ErrUnauthorized
+	}
+	return nil
+}
+
+func validateCommand(command Command) error {
+	if len(command.Argv) == 0 || command.Argv[0] == "" {
+		return fmt.Errorf("%w: argv must start with an executable", ErrInvalidArgument)
+	}
+	for _, arg := range command.Argv {
+		if !safeText(arg) {
+			return fmt.Errorf("%w: each argument must be valid UTF-8 without NUL", ErrInvalidArgument)
+		}
+	}
+	for name, value := range command.Env {
+		if !validEnvName(name) || !safeText(value) {
+			return fmt.Errorf("%w: invalid environment name or value", ErrInvalidArgument)
+		}
+	}
+	return nil
+}
+
+func safeText(s string) bool {
+	return utf8.ValidString(s) && strings.IndexByte(s, 0) < 0
+}
+
+func validEnvName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for i := range len(name) {
+		b := name[i]
+		switch {
+		case b == '_', b >= 'a' && b <= 'z', b >= 'A' && b <= 'Z', i > 0 && b >= '0' && b <= '9':
+		default:
+			return false
+		}
+	}
+	return true
+}
