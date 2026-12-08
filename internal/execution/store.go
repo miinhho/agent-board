@@ -12,8 +12,10 @@ import (
 	"log/slog"
 	"net/url"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/riverqueue/river"
@@ -142,6 +144,11 @@ func validPublisher(actor identity.Principal) bool {
 func normalizeSpec(actor identity.Principal, spec TaskSpec) (TaskSpec, error) {
 	if spec.WorkspaceID == "" || len(spec.Argv) == 0 || spec.Argv[0] == "" || spec.RunTimeout < 0 || spec.AttemptTimeout < 0 || spec.RetryDelay < 0 || spec.MaxFailures < 0 {
 		return TaskSpec{}, ErrInvalid
+	}
+	for _, arg := range spec.Argv {
+		if !utf8.ValidString(arg) || strings.IndexByte(arg, 0) >= 0 {
+			return TaskSpec{}, ErrInvalid
+		}
 	}
 	if spec.RunTimeout == 0 {
 		spec.RunTimeout = time.Hour

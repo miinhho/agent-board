@@ -65,6 +65,23 @@ func spec() TaskSpec {
 	return TaskSpec{WorkspaceID: "workspace", Argv: []string{"program", "argument"}, RunTimeout: time.Minute, AttemptTimeout: 10 * time.Second, MaxFailures: 3}
 }
 
+func TestCreateTaskRejectsInvalidArgvBeforeReservation(t *testing.T) {
+	s := testOpen(t, "")
+	taskSpec := spec()
+	for _, argv := range [][]string{{"bad\x00program"}, {"program", "bad\x00arg"}, {"program", "\xff"}} {
+		taskSpec.Argv = argv
+		_, err := s.CreateTask(t.Context(), testOwner, "operation", taskSpec)
+		wantError(t, err, ErrInvalid)
+	}
+	taskSpec.Argv = []string{"program", "", "한글"}
+	task := makeTask(t, s, "operation", taskSpec)
+	stored, err := s.GetTask(t.Context(), testOwner, task.ID)
+	check(t, err)
+	if !reflect.DeepEqual(stored.Spec.Argv, taskSpec.Argv) {
+		t.Fatalf("stored arguments = %q; want %q", stored.Spec.Argv, taskSpec.Argv)
+	}
+}
+
 func signalSpec() TaskSpec {
 	s := spec()
 	s.SignalSubscriptionID, s.SignalPublisher = "subscription", testPublisher
