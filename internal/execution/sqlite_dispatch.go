@@ -1,0 +1,196 @@
+package execution
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"errors"
+	"math"
+	"strconv"
+	"time"
+)
+
+func (s *sqliteStore) ActiveAttempts(ctx context.Context) (map[string]struct{}, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT active_attempt FROM execution_runs WHERE status = 'running'`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	active := make(map[string]struct{})
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		active[id] = struct{}{}
+	}
+	return active, rows.Err()
+}
+
+const runnable = ` WHERE r.status = 'queued' AND r.deadline > max(r.ready_at, ?)
+	AND (SELECT count(*) FROM execution_runs WHERE status = 'running') < ?`
+
+type WakeBackoff struct {
+	Schedule, Reconcile, Claim bool
+}
+
+func (s *sqliteStore) NextWake(ctx context.Context, capacity int, canClaim bool, backoff WakeBackoff) (time.Time, error) {
+	now := micros(s.now())
+	// Successful passes may leave a bounded backlog ready to run now.
+	// Only suppress overdue wakes for a failed pass, not its future wakes
+	// or work from the other passes.
+	after := func(failed bool) int64 {
+		if failed {
+			return now
+		}
+		return math.MinInt64
+	}
+	expiriesAfter := after(backoff.Reconcile)
+	var due sql.NullInt64
+	err := s.db.QueryRowContext(ctx, `
+		SELECT min(at) FROM (
+			SELECT (SELECT next_at FROM execution_tasks WHERE next_at <> 0 AND next_at > ? ORDER BY next_at LIMIT 1) AS at
+			UNION ALL
+			SELECT (SELECT r.ready_at FROM execution_runs r`+runnable+` AND r.ready_at > ? ORDER BY r.ready_at LIMIT 1) WHERE ?
+			UNION ALL
+			SELECT (SELECT deadline FROM execution_runs WHERE status IN ('queued', 'running', 'waiting') AND deadline > ? ORDER BY deadline LIMIT 1)
+			UNION ALL
+			SELECT (SELECT attempt_ends FROM execution_runs WHERE status = 'running' AND attempt_ends > ? ORDER BY attempt_ends LIMIT 1)
+		)`, after(backoff.Schedule), now, capacity, after(backoff.Claim), canClaim,
+		expiriesAfter, expiriesAfter).Scan(&due)
+	return instant(due.Int64), err
+}
+
+type ClaimedAttempt struct {
+	AttemptInput
+	TraceContext string
+}
+
+func (s *sqliteStore) Claim(ctx context.Context, capacity int) (ClaimedAttempt, error) {
+	var input ClaimedAttempt
+	err := s.write(ctx, func(tx *sql.Tx) error {
+		now := clockTime(s.now())
+		r, err := scanRun(tx.QueryRowContext(ctx, runView+runnable+` AND r.ready_at <= ? ORDER BY r.ready_at, r.id LIMIT 1`,
+			micros(now), capacity, micros(now)))
+		if errors.Is(err, ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		task, err := ownerTask(ctx, tx, r.Owner, r.TaskID)
+		if err != nil {
+			return err
+		}
+		end := clockTime(now.Add(task.Spec.AttemptTimeout))
+		if r.Deadline.Before(end) {
+			end = r.Deadline
+		}
+		a := Attempt{ID: rand.Text(), RunID: r.ID, Number: r.AttemptCount + 1, Status: AttemptRunning, StartedAt: now, Deadline: end}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO execution_attempts (id, run_id, number, status, started_at, deadline) VALUES (?, ?, ?, ?, ?, ?)`,
+			a.ID, r.ID, a.Number, a.Status, micros(now), micros(end)); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE execution_runs SET status = 'running', active_attempt = ?, attempt_ends = ?, attempt_count = ?, exit_code = NULL, error = '' WHERE id = ?`,
+			a.ID, micros(end), a.Number, r.ID); err != nil {
+			return err
+		}
+		r.Status, r.ActiveAttemptID, r.AttemptCount, r.ExitCode, r.Error = RunRunning, a.ID, a.Number, nil, ""
+		input = ClaimedAttempt{AttemptInput: AttemptInput{Run: r.Run, Attempt: a, Spec: task.Spec}, TraceContext: r.traceContext}
+		return nil
+	})
+	return input, err
+}
+
+func (s *sqliteStore) Reconcile(ctx context.Context) error {
+	return s.write(ctx, func(tx *sql.Tx) error {
+		now := clockTime(s.now())
+		runs, err := overdueRuns(ctx, tx, micros(now))
+		if err != nil {
+			return err
+		}
+		for _, r := range runs {
+			if !now.Before(r.Deadline) {
+				if err := expireRun(ctx, tx, r, now); err != nil {
+					return err
+				}
+				continue
+			}
+			const reason = "attempt lease expired"
+			if err := finishAttempt(ctx, tx, r.ActiveAttemptID, AttemptExpired, now, nil, reason); err != nil {
+				return err
+			}
+			task, err := ownerTask(ctx, tx, r.Owner, r.TaskID)
+			if err != nil {
+				return err
+			}
+			if err := s.failure(ctx, tx, r, task.Spec, now, nil, reason); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func overdueRuns(ctx context.Context, tx *sql.Tx, now int64) ([]storedRun, error) {
+	rows, err := tx.QueryContext(ctx, runView+` WHERE (r.status IN ('queued', 'running', 'waiting') AND r.deadline <= ?)
+		OR (r.status = 'running' AND r.attempt_ends <= ?)
+		ORDER BY r.deadline, r.id LIMIT 32`, now, now)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var runs []storedRun
+	for rows.Next() {
+		r, err := scanRun(rows)
+		if err != nil {
+			return nil, err
+		}
+		runs = append(runs, r)
+	}
+	return runs, rows.Err()
+}
+
+func (s *sqliteStore) ScheduleOccurrences(ctx context.Context, origin RunOrigin) error {
+	return s.write(ctx, func(tx *sql.Tx) error {
+		now := clockTime(s.now())
+		rows, err := tx.QueryContext(ctx, `SELECT id, next_at FROM execution_tasks WHERE next_at <> 0 AND next_at <= ? ORDER BY next_at, id LIMIT 32`, micros(now))
+		if err != nil {
+			return err
+		}
+		type occurrence struct {
+			id  string
+			due int64
+		}
+		var occurrences []occurrence
+		for rows.Next() {
+			var row occurrence
+			if err := rows.Scan(&row.id, &row.due); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			occurrences = append(occurrences, row)
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return err
+		}
+		for _, occurrence := range occurrences {
+			task, err := scanTask(tx.QueryRowContext(ctx, `SELECT `+taskColumns+` FROM execution_tasks WHERE id = ?`, occurrence.id))
+			if err != nil {
+				return err
+			}
+			slot, next, err := recurrenceSlots(task.Spec.Schedule, instant(occurrence.due), now, task.Spec.RunTimeout)
+			if err != nil {
+				return err
+			}
+			_, err = s.createRun(ctx, tx, task, "recurring", strconv.FormatInt(micros(slot), 10), nil, now, slot, origin)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE execution_tasks SET next_at = ? WHERE id = ?`, micros(next), task.ID); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}

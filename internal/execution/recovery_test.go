@@ -2,11 +2,12 @@ package execution
 
 import (
 	"bufio"
+	"compress/gzip"
 	"context"
-	"database/sql"
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,10 +17,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/riverqueue/river"
-	"github.com/riverqueue/river/riverdriver/riversqlite"
-	"github.com/riverqueue/river/rivermigrate"
-	"github.com/riverqueue/river/rivertype"
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 )
@@ -71,14 +68,12 @@ func TestEventDispatchSurvivesProcessCrash(t *testing.T) {
 			})
 			runs, err := s.ListRuns(t.Context(), testOwner, task.ID)
 			check(t, err)
-			jobs, err := s.queue.JobList(t.Context(), nil)
-			check(t, err)
 			want := 0
 			if point == "before-ack" {
 				want = 1
 			}
-			if len(runs) != want || len(jobs.Jobs) != want {
-				t.Fatalf("after %s crash: %d Runs, %d dispatch jobs; want %d of each", point, len(runs), len(jobs.Jobs), want)
+			if len(runs) != want {
+				t.Fatalf("after %s crash: %d Runs; want %d", point, len(runs), want)
 			}
 			replay := func(expectedID string, status RunStatus, attempts int) string {
 				delivery := crashDelivery(task)
@@ -108,7 +103,7 @@ func TestEventDispatchSurvivesProcessCrash(t *testing.T) {
 			}
 			var runID string
 			if point == "before-commit" {
-				_, err := s.db.ExecContext(t.Context(), `DROP TRIGGER test_signal_barrier`)
+				_, err := s.store.(*sqliteStore).db.ExecContext(t.Context(), `DROP TRIGGER test_signal_barrier`)
 				check(t, err)
 				runID = replay("", RunQueued, 0)
 			} else {
@@ -116,14 +111,10 @@ func TestEventDispatchSurvivesProcessCrash(t *testing.T) {
 			}
 			check(t, s.Start(t.Context()))
 			eventually(t, "event Run success", func() bool { return readRun(t, s, runID).Status == RunSucceeded })
-			jobs, err = s.queue.JobList(t.Context(), nil)
-			check(t, err)
-			if invocations.Load() != 1 || len(jobs.Jobs) != 1 || jobs.Jobs[0].State != rivertype.JobStateCompleted {
-				t.Fatalf("redelivery: %d program invocations, dispatch jobs %+v", invocations.Load(), jobs.Jobs)
+			if invocations.Load() != 1 || readRun(t, s, runID).AttemptCount != 1 {
+				t.Fatal("expected one program invocation for the committed event")
 			}
 			if point == "before-ack" {
-				_, err := s.queue.JobDelete(t.Context(), jobs.Jobs[0].ID)
-				check(t, err)
 				ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 				defer cancel()
 				check(t, s.Stop(ctx))
@@ -131,9 +122,7 @@ func TestEventDispatchSurvivesProcessCrash(t *testing.T) {
 
 				s = testOpen(t, path)
 				replay(runID, RunSucceeded, 1)
-				if jobs := dispatchJobs(t, s); len(jobs) != 0 {
-					t.Fatalf("lost ACK replay recreated the deleted River job: %+v", jobs)
-				}
+
 			}
 		})
 	}
@@ -217,9 +206,8 @@ func TestExecutionCrashChild(t *testing.T) {
 	check(t, err)
 	if point == "before-commit" {
 		// The production transaction must have written both rows before pausing.
-		_, err := s.db.ExecContext(t.Context(), `CREATE TRIGGER test_signal_barrier AFTER INSERT ON execution_receipts
-			WHEN EXISTS (SELECT 1 FROM execution_runs WHERE id = NEW.run_id)
-			  AND EXISTS (SELECT 1 FROM river_job WHERE json_extract(args, '$.run_id') = NEW.run_id)
+		_, err := s.store.(*sqliteStore).db.ExecContext(t.Context(), `CREATE TRIGGER test_signal_barrier AFTER INSERT ON execution_receipts
+			WHEN EXISTS (SELECT 1 FROM execution_runs WHERE id = NEW.run_id AND status = 'queued')
 			BEGIN SELECT test_execution_crash(); END`)
 		check(t, err)
 	}
@@ -259,194 +247,29 @@ func crashWhileRunning(t *testing.T, path, runID string, barrier func() error) {
 	}
 }
 
-func startQueue(t *testing.T, queue *river.Client[*sql.Tx]) func() {
-	t.Helper()
-	check(t, queue.Start(t.Context()))
-	stop := func() { stopQueue(t, queue) }
-	t.Cleanup(stop)
-	return stop
-}
-
-func stopQueue(t *testing.T, queue *river.Client[*sql.Tx]) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	check(t, queue.StopAndCancel(ctx))
-}
-
-func dispatchJobs(t *testing.T, s *Service) []*rivertype.JobRow {
-	t.Helper()
-	jobs, err := s.queue.JobList(t.Context(), nil)
-	check(t, err)
-	return jobs.Jobs
-}
-
-func waitForJob(t *testing.T, s *Service, id int64, state rivertype.JobState) *rivertype.JobRow {
-	t.Helper()
-	var job *rivertype.JobRow
-	eventually(t, fmt.Sprintf("River job %d in state %s", id, state), func() bool {
-		var err error
-		job, err = s.queue.JobGet(t.Context(), id)
-		check(t, err)
-		return job.State == state
-	})
-	return job
-}
-
-func TestDiscardedDispatchRecoversAfterReopen(t *testing.T) {
-	for _, budget := range []int{1, 2} {
-		t.Run(fmt.Sprint(budget), func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "discarded.sqlite")
-			s := testOpen(t, path)
-			base := *fixedClock(s)
-			spec := spec()
-			spec.Schedule.Kind, spec.MaxFailures = ScheduleImmediate, budget
-			task := makeTask(t, s, "task", spec)
-			jobs := dispatchJobs(t, s)
-			if len(jobs) != 1 {
-				t.Fatalf("immediate task inserted %d dispatch jobs; want one", len(jobs))
-			}
-			id := jobs[0].ID
-			_, err := s.db.ExecContext(t.Context(), `CREATE TRIGGER fail_completion BEFORE UPDATE OF state ON river_job
-				WHEN NEW.state = 'completed' BEGIN SELECT RAISE(ABORT, 'forced completion error'); END`)
-			check(t, err)
-			stop := startQueue(t, s.queue)
-			job := waitForJob(t, s, id, rivertype.JobStateDiscarded)
-			if job.Attempt != 1 || len(job.Errors) != 1 || !strings.Contains(job.Errors[0].Error, "forced completion error") {
-				t.Fatalf("completion fault did not exhaust the actual River job: %+v", job)
-			}
-			in, err := s.claim(t.Context())
-			check(t, err)
-			if in.Attempt.ID != "" || readRun(t, s, task.InitialRunID).Status != RunQueued {
-				t.Fatal("failed River completion exposed an uncommitted dispatch")
-			}
-			stop()
-			_, err = s.queue.JobDelete(t.Context(), id)
-			check(t, err)
-			_, err = s.db.ExecContext(t.Context(), `DROP TRIGGER fail_completion`)
-			check(t, err)
-			check(t, s.Close())
-
-			s = testOpen(t, path)
-			*fixedClock(s) = base.Add(s.config.DispatchTimeout)
-			if reopened := dispatchJobs(t, s); len(reopened) != 0 {
-				t.Fatalf("deleted job unexpectedly survived reopen: %+v", reopened)
-			}
-			check(t, s.Start(t.Context()))
-			wantStatus, wantAttempts := RunFailed, 0
-			if budget > 1 {
-				wantStatus, wantAttempts = RunSucceeded, 1
-			}
-			eventually(t, "Run recovery without the original River job", func() bool {
-				return readRun(t, s, task.InitialRunID).Status == wantStatus
-			})
-			run := readRun(t, s, task.InitialRunID)
-			if run.Failures != 1 || run.AttemptCount != wantAttempts {
-				t.Fatalf("recovered Run = %+v; want one dispatch failure, %d attempts", run, wantAttempts)
-			}
-		})
-	}
-}
-
-func TestStaleDispatchCannotReleaseReplacement(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "stale-dispatch.sqlite")
+func TestFailedClaimRollsBackAttemptAndPreservesDispatch(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rollback.sqlite")
 	s := testOpen(t, path)
-	now := fixedClock(s)
 	task := makeTask(t, s, "task", spec())
-	run := makeRun(t, s, task, "run", nil)
-	entered, resume, returned := make(chan int64, 1), make(chan struct{}), make(chan struct{}, 1)
-	workers := river.NewWorkers()
-	river.AddWorker(workers, &dispatchWorker{service: s})
-	queue, err := river.NewClient(s.queue.Driver(), &river.Config{
-		Queues:  map[string]river.QueueConfig{dispatchQueue: {MaxWorkers: 1}},
-		Workers: workers, PollOnly: true, LeaderElectionDisabled: true,
-		Middleware: []rivertype.Middleware{river.WorkerMiddlewareFunc(func(ctx context.Context, job *rivertype.JobRow, work func(context.Context) error) error {
-			entered <- job.ID
-			select {
-			case <-resume:
-				err := work(ctx)
-				returned <- struct{}{}
-				return err
-			case <-ctx.Done():
-				return ctx.Err()
-			}
-		})},
-	})
+	run := makeRun(t, s, task, "run", []byte("original"))
+	_, err := s.store.(*sqliteStore).db.ExecContext(t.Context(), `CREATE TRIGGER fail_claim BEFORE UPDATE OF status ON execution_runs WHEN NEW.status = 'running' BEGIN SELECT RAISE(ABORT,'claim fault'); END`)
 	check(t, err)
-	stop := startQueue(t, queue)
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-	defer cancel()
-	var old int64
-	select {
-	case old = <-entered:
-	case <-ctx.Done():
-		t.Fatalf("old River worker never entered: %v", ctx.Err())
-	}
-	// Age the running River attempt without fabricating its disposition.
-	_, err = s.db.ExecContext(t.Context(), `UPDATE river_job SET attempted_at = '2000-01-01T00:00:00.000000Z' WHERE id = ?`, old)
-	check(t, err)
-	rescuer, err := river.NewClient(s.queue.Driver(), &river.Config{
-		Queues:  map[string]river.QueueConfig{"rescue_test": {MaxWorkers: 1}},
-		Workers: workers, PollOnly: true, TestOnly: true,
-	})
-	check(t, err)
-	stopRescuer := startQueue(t, rescuer)
-	discarded := waitForJob(t, s, old, rivertype.JobStateDiscarded)
-	if discarded.Attempt != 1 || discarded.MaxAttempts != 1 || discarded.FinalizedAt == nil ||
-		len(discarded.Errors) == 0 || !strings.Contains(discarded.Errors[0].Error, "JobRescuer") {
-		t.Fatalf("River did not discard the exhausted attempt through rescue: %+v", discarded)
-	}
-	stopRescuer()
-	*now = now.Add(s.config.DispatchTimeout)
-	check(t, s.reconcile(t.Context()))
-	jobs := dispatchJobs(t, s)
-	if len(jobs) != 2 {
-		t.Fatalf("expired dispatch did not get a replacement: %d jobs", len(jobs))
-	}
-	replacement := max(jobs[0].ID, jobs[1].ID)
-	if replacement == old {
-		t.Fatalf("no replacement after the running job %d expired", old)
-	}
-	// Keep the replacement unfetchable until the real old worker reports completion.
-	_, err = s.db.ExecContext(t.Context(), `UPDATE river_job SET state = 'pending' WHERE id = ?`, replacement)
-	check(t, err)
-	close(resume)
-	select {
-	case <-returned:
-	case <-ctx.Done():
-		t.Fatalf("old River worker did not return after rescue: %v", ctx.Err())
-	}
-	stop()
-	check(t, s.Close())
-
-	s = testOpen(t, path)
-	*fixedClock(s) = *now
-	reopened, err := s.queue.JobGet(t.Context(), old)
-	check(t, err)
-	if reopened.State != rivertype.JobStateDiscarded {
-		t.Fatalf("old dispatch was not terminal after reopen: %+v", reopened)
-	}
-	in, err := s.claim(t.Context())
-	check(t, err)
-	if in.Attempt.ID != "" {
-		t.Fatalf("stale River result released the replacement: %+v", in.Attempt)
-	}
-	_, err = s.queue.JobRetry(t.Context(), replacement)
-	check(t, err)
-	stop = startQueue(t, s.queue)
-	waitForJob(t, s, replacement, rivertype.JobStateCompleted)
-	stop()
-	if got := readRun(t, s, run.ID); got.Status != RunQueued || got.AttemptCount != 0 {
-		t.Fatalf("River handoff should not start a domain attempt: %+v", got)
+	_, err = s.store.Claim(t.Context(), s.config.MaxConcurrent)
+	if err == nil || !strings.Contains(err.Error(), "claim fault") {
+		t.Fatalf("expected injected claim failure, got %v", err)
 	}
 	check(t, s.Close())
-
 	s = testOpen(t, path)
-	*fixedClock(s) = *now
-	check(t, s.Start(t.Context()))
-	eventually(t, "completion from the replacement dispatch", func() bool { return readRun(t, s, run.ID).Status == RunSucceeded })
-	if got := readRun(t, s, run.ID); got.Failures != 1 || got.AttemptCount != 1 {
-		t.Fatalf("replacement Run = %+v; want one failure and one attempt", got)
+	attempts, err := s.ListAttempts(t.Context(), testOwner, run.ID)
+	check(t, err)
+	if got := readRun(t, s, run.ID); got.Status != RunQueued || got.ActiveAttemptID != "" || got.AttemptCount != 0 || len(attempts) != 0 {
+		t.Fatalf("partial claim after reopen: %+v, attempts %+v", got, attempts)
+	}
+	_, err = s.store.(*sqliteStore).db.ExecContext(t.Context(), `DROP TRIGGER fail_claim`)
+	check(t, err)
+	claimed := claimRun(t, s, run.ID)
+	if claimed.Attempt.Number != 1 || string(claimed.Run.Input) != "original" {
+		t.Fatalf("lost committed dispatch: %+v", claimed)
 	}
 }
 
@@ -498,95 +321,76 @@ func TestInterruptedAttemptResumesCheckpointAfterLeaseExpiry(t *testing.T) {
 	}
 }
 
-func TestOrphanedLeaseWakesBeforePollAndSettlesRunDeadline(t *testing.T) {
-	for _, kind := range []string{"attempt", "dispatch"} {
-		t.Run(kind, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				const lease = 10 * time.Second
-				path := filepath.Join(t.TempDir(), "orphan.sqlite")
-				s := testOpen(t, path, func(cfg *Config) { cfg.DispatchTimeout = lease })
-				taskSpec := spec()
-				taskSpec.AttemptTimeout = lease
-				taskSpec.RetryDelay = taskSpec.RunTimeout // No retry can fit before the final deadline.
-				task := makeTask(t, s, "task", taskSpec)
-				run := makeRun(t, s, task, "run", nil)
-				runs := []Run{run}
-				leaseEnd := run.ReadyAt.Add(lease)
-				wantBefore, wantAttempts := RunQueued, 0
-				if kind == "attempt" {
-					active := claimRun(t, s, run.ID)
-					leaseEnd = active.Attempt.Deadline
-					wantBefore, wantAttempts = RunRunning, 1
-				} else {
-					// One expiry pass can settle only 32 Runs.
-					for i := range 32 {
-						runs = append(runs, makeRun(t, s, task, fmt.Sprintf("backlog-%d", i), nil))
-					}
-				}
-				// Nothing in River can wake the reopened service for this Run.
-				for _, job := range dispatchJobs(t, s) {
-					_, err := s.queue.JobDelete(t.Context(), job.ID)
-					check(t, err)
-				}
-				check(t, s.Close())
-
-				s = testOpen(t, path, func(cfg *Config) { cfg.PollInterval = time.Hour })
-				check(t, s.Start(t.Context()))
-				synctest.Wait()
-				if got := readRun(t, s, run.ID); !time.Now().Before(leaseEnd) || got.Status != wantBefore || got.Failures != 0 {
-					t.Fatalf("startup did not preserve the live %s lease: %+v", kind, got)
-				}
-
-				time.Sleep(time.Until(leaseEnd))
-				synctest.Wait()
-				for _, run := range runs {
-					if got := readRun(t, s, run.ID); got.Status != RunQueued || got.Failures != 1 || got.AttemptCount != wantAttempts ||
-						!got.ReadyAt.Equal(run.Deadline) || !got.Deadline.Equal(run.Deadline) {
-						t.Fatalf("lease expiry did not leave a deadline-only Run: %+v", got)
-					}
-				}
-				attempts, err := s.ListAttempts(t.Context(), testOwner, run.ID)
-				check(t, err)
-				if len(attempts) != wantAttempts || (kind == "attempt" && (attempts[0].Status != AttemptExpired || !attempts[0].FinishedAt.Equal(leaseEnd))) {
-					t.Fatalf("lease expiry produced unexpected attempt history: %+v", attempts)
-				}
-
-				time.Sleep(time.Until(run.Deadline))
-				synctest.Wait()
-				for _, run := range runs {
-					if got := readRun(t, s, run.ID); got.Status != RunDeadlineExceeded || got.Failures != 1 || got.AttemptCount != wantAttempts ||
-						!got.FinishedAt.Equal(run.Deadline) {
-						t.Fatalf("Run did not settle at its final deadline: %+v", got)
-					}
-				}
-			})
-		})
-	}
+func TestOrphanedAttemptBacklogWakesBeforePollAndSettlesDeadlines(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const count = 33 // Reconciliation reads at most 32 expired leases per pass.
+		const lease = 10 * time.Second
+		path := filepath.Join(t.TempDir(), "orphan.sqlite")
+		cfg := func(cfg *Config) { cfg.MaxConcurrent = count; cfg.PollInterval = time.Hour }
+		s := testOpen(t, path, cfg)
+		taskSpec := spec()
+		taskSpec.AttemptTimeout = lease
+		taskSpec.RetryDelay = taskSpec.RunTimeout
+		task := makeTask(t, s, "task", taskSpec)
+		var runs []Run
+		var leaseEnd time.Time
+		for i := range count {
+			run := makeRun(t, s, task, fmt.Sprint(i), nil)
+			leaseEnd = claimRun(t, s, run.ID).Attempt.Deadline
+			runs = append(runs, run)
+		}
+		check(t, s.Close())
+		s = testOpen(t, path, cfg)
+		check(t, s.Start(t.Context()))
+		synctest.Wait()
+		for _, run := range runs {
+			if got := readRun(t, s, run.ID); got.Status != RunRunning || got.Failures != 0 {
+				t.Fatalf("restart revoked a live lease: %+v", got)
+			}
+		}
+		time.Sleep(time.Until(leaseEnd))
+		synctest.Wait()
+		for _, run := range runs {
+			if got := readRun(t, s, run.ID); got.Status != RunQueued || got.Failures != 1 || got.AttemptCount != 1 || !got.ReadyAt.Equal(run.Deadline) {
+				t.Fatalf("expired lease not settled before poll: %+v", got)
+			}
+			attempts, err := s.ListAttempts(t.Context(), testOwner, run.ID)
+			check(t, err)
+			if len(attempts) != 1 || attempts[0].Status != AttemptExpired || !attempts[0].FinishedAt.Equal(leaseEnd) {
+				t.Fatalf("wrong expired attempt: %+v", attempts)
+			}
+		}
+		time.Sleep(time.Until(runs[0].Deadline))
+		synctest.Wait()
+		for _, run := range runs {
+			if got := readRun(t, s, run.ID); got.Status != RunDeadlineExceeded || got.Failures != 1 || got.AttemptCount != 1 || !got.FinishedAt.Equal(run.Deadline) {
+				t.Fatalf("deadline backlog not settled at deadline: %+v", got)
+			}
+		}
+	})
 }
 
 func TestFailedReconcileDoesNotMaskFutureRetry(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		const dispatchLease = 2 * time.Second
+		const attemptLease = 2 * time.Second
 		path := filepath.Join(t.TempDir(), "failed-reconcile.sqlite")
-		s := testOpen(t, path, func(cfg *Config) { cfg.DispatchTimeout = dispatchLease })
+		s := testOpen(t, path)
 		taskSpec := spec()
+		taskSpec.AttemptTimeout = attemptLease
 		taskSpec.RetryDelay = 10 * time.Second
 		task := makeTask(t, s, "task", taskSpec)
 		poisoned := makeRun(t, s, task, "poisoned", nil)
+		claimRun(t, s, poisoned.ID)
 		healthy := makeRun(t, s, task, "healthy", nil)
 		check(t, s.finishProgram(t.Context(), claimRun(t, s, healthy.ID), Outcome{ExitCode: 1}, nil))
-		release(t, t.Context(), s, healthy.ID)
 		retry := readRun(t, s, healthy.ID)
-		for _, job := range dispatchJobs(t, s) {
-			_, err := s.queue.JobDelete(t.Context(), job.ID)
-			check(t, err)
-		}
-		_, err := s.db.ExecContext(t.Context(), `CREATE TRIGGER fail_dispatch_expiry BEFORE UPDATE OF failures ON execution_runs
-			WHEN OLD.dispatch_until <> 0 BEGIN SELECT RAISE(ABORT, 'forced expiry error'); END`)
+
+		_, err := s.store.(*sqliteStore).db.ExecContext(t.Context(), `CREATE TRIGGER fail_attempt_expiry BEFORE UPDATE OF failures ON execution_runs
+			WHEN OLD.status = 'running' BEGIN SELECT RAISE(ABORT, 'forced expiry error'); END`)
 		check(t, err)
 		check(t, s.Close())
 
-		time.Sleep(dispatchLease)
+		time.Sleep(attemptLease)
 		s = testOpen(t, path, func(cfg *Config) { cfg.PollInterval = time.Hour })
 		check(t, s.Start(t.Context()))
 		synctest.Wait()
@@ -600,7 +404,7 @@ func TestFailedReconcileDoesNotMaskFutureRetry(t *testing.T) {
 			got.Failures != 1 || !got.FinishedAt.Equal(retry.ReadyAt) {
 			t.Fatalf("failed expiry masked the healthy retry: %+v", got)
 		}
-		if got := readRun(t, s, poisoned.ID); got.Status != RunQueued || got.Failures != 0 {
+		if got := readRun(t, s, poisoned.ID); got.Status != RunRunning || got.Failures != 0 {
 			t.Fatalf("failed expiry did not roll back: %+v", got)
 		}
 	})
@@ -642,7 +446,7 @@ func TestGracefulStopPreservesActiveLeaseUntilRestartRecovery(t *testing.T) {
 	s = testOpen(t, path)
 	now := fixedClock(s)
 	*now = active.Attempt.Deadline.Add(-time.Microsecond)
-	check(t, s.reconcile(t.Context()))
+	check(t, s.store.Reconcile(t.Context()))
 	held := readRun(t, s, run.ID)
 	attempts, err := s.ListAttempts(t.Context(), testOwner, run.ID)
 	check(t, err)
@@ -687,9 +491,8 @@ func TestSQLiteClaimsShareLimitAndBoundWriterContention(t *testing.T) {
 	a, b := testOpen(t, path, limit), testOpen(t, path, limit)
 	task := makeTask(t, a, "task", spec())
 	first := makeRun(t, a, task, "first", nil)
-	release(t, ctx, a, first.ID)
 
-	lock, err := a.db.BeginTx(ctx, nil)
+	lock, err := a.store.(*sqliteStore).db.BeginTx(ctx, nil)
 	check(t, err)
 	defer func() { _ = lock.Rollback() }()
 	_, err = b.StartRun(ctx, testOwner, task.ID, "second", nil)
@@ -699,18 +502,17 @@ func TestSQLiteClaimsShareLimitAndBoundWriterContention(t *testing.T) {
 	}
 	check(t, lock.Rollback())
 	second := makeRun(t, b, task, "second", nil)
-	release(t, ctx, b, second.ID)
 
 	type claim struct {
-		in  AttemptInput
+		in  ClaimedAttempt
 		err error
 	}
 	start, claims := make(chan struct{}), make(chan claim, 2)
 	for _, svc := range []*Service{a, b} {
 		go func() {
 			<-start
-			in, err := svc.claim(ctx)
-			claims <- claim{in.AttemptInput, err}
+			in, err := svc.store.Claim(ctx, svc.config.MaxConcurrent)
+			claims <- claim{in, err}
 		}()
 	}
 	close(start)
@@ -723,7 +525,7 @@ func TestSQLiteClaimsShareLimitAndBoundWriterContention(t *testing.T) {
 				if active.Attempt.ID != "" {
 					t.Fatalf("two local services exceeded the shared lease limit: %+v and %+v", active.Attempt, result.in.Attempt)
 				}
-				active = result.in
+				active = result.in.AttemptInput
 			}
 		case <-ctx.Done():
 			t.Fatal(ctx.Err())
@@ -738,37 +540,134 @@ func TestSQLiteClaimsShareLimitAndBoundWriterContention(t *testing.T) {
 		t.Fatalf("logical cancellation did not revoke the lease: %+v", canceled)
 	}
 	wantError(t, a.finishProgram(ctx, active, Outcome{}, nil), ErrStaleAttempt)
-	next, err := a.claim(ctx)
+	next, err := a.store.Claim(ctx, a.config.MaxConcurrent)
 	check(t, err)
 	if next.Attempt.ID == "" || next.Run.ID == active.Run.ID {
 		t.Fatalf("cancellation did not release capacity to the other Run: %+v", next)
 	}
 }
 
-func TestRiverSchemaUpgradePreservesPendingDispatch(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "prior-queue-schema.sqlite")
+func restoreRiverFixture(t *testing.T, name string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "upgrade.sqlite")
+	fixture, err := os.Open(filepath.Join("testdata", name+".sqlite.gz"))
+	check(t, err)
+	gz, err := gzip.NewReader(fixture)
+	check(t, err)
+	db, err := os.Create(path)
+	check(t, err)
+	_, err = io.Copy(db, gz)
+	check(t, errors.Join(err, db.Close(), gz.Close(), fixture.Close()))
+	return path
+}
+
+// testdata/legacy.sqlite.gz is a closed Execution database produced by the
+// River-backed service at b1cb3b8: one pending dispatch, one accepted dispatch
+// and one checkpointed active Attempt, all at the fixed time below.
+func TestUpgradeRiverDeploymentPreservesDispatchAndLeases(t *testing.T) {
+	path := restoreRiverFixture(t, "legacy")
 	s := testOpen(t, path)
-	task := makeTask(t, s, "task", spec())
-	run := makeRun(t, s, task, "run", nil)
-	jobs := dispatchJobs(t, s)
-	if len(jobs) != 1 {
-		t.Fatalf("before upgrade fixture has %d jobs; want one dispatch", len(jobs))
+	base := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	now := fixedClock(s)
+	*now = base
+	task := makeTask(t, s, "upgrade", spec())
+	active := makeRun(t, s, task, "active", nil)
+	if active.Status != RunRunning || active.AttemptCount != 1 || string(active.Checkpoint) != "retained progress" {
+		t.Fatalf("lost active lease: %+v", active)
 	}
-	migrator, err := rivermigrate.New(riversqlite.New(s.db), nil)
-	check(t, err)
-	_, err = migrator.Migrate(t.Context(), rivermigrate.DirectionDown, nil)
-	check(t, err)
-	old, err := migrator.Validate(t.Context(), nil)
-	check(t, err)
-	if old.OK {
-		t.Fatal("fixture did not reach the previous River schema")
+	seen := map[string]bool{}
+	for range 2 {
+		in, err := s.store.Claim(t.Context(), s.config.MaxConcurrent)
+		check(t, err)
+		key := string(in.Run.Input)
+		if (key != "accepted" && key != "pending") || seen[key] || in.Attempt.Number != 1 || in.Run.Failures != 0 {
+			t.Fatalf("incorrect migrated dispatch: %+v", in)
+		}
+		seen[key] = true
+		check(t, s.finishProgram(t.Context(), in.AttemptInput, Outcome{}, nil))
 	}
 	check(t, s.Close())
-
 	s = testOpen(t, path)
-	check(t, s.Start(t.Context()))
-	waitForJob(t, s, jobs[0].ID, rivertype.JobStateCompleted)
-	eventually(t, "Run from the previous River schema", func() bool { return readRun(t, s, run.ID).Status == RunSucceeded })
+	now = fixedClock(s)
+	*now = base
+	check(t, s.store.Reconcile(t.Context()))
+	in, err := s.store.Claim(t.Context(), s.config.MaxConcurrent)
+	check(t, err)
+	if in.Attempt.ID != "" {
+		t.Fatalf("upgrade replayed an existing lease or completed Run: %+v", in)
+	}
+	*now = base.Add(task.Spec.AttemptTimeout)
+	check(t, s.store.Reconcile(t.Context()))
+	resumed := claimRun(t, s, active.ID)
+	if resumed.Attempt.Number != 2 || resumed.Attempt.ID == active.ActiveAttemptID || string(resumed.Run.Checkpoint) != "retained progress" {
+		t.Fatalf("failed to recover prior running attempt: %+v", resumed)
+	}
+}
+
+func TestIdleWorkerDiscoversPeerDispatch(t *testing.T) {
+	const dbEnv = "AGENT_BOARD_TEST_PEER_WRITER_DB"
+	const startEnv = "AGENT_BOARD_TEST_PEER_WRITER_TIME"
+	const delay = 935 * time.Millisecond
+	const window = 10 * time.Millisecond
+	if path := os.Getenv(dbEnv); path != "" {
+		start, err := time.Parse(time.RFC3339Nano, os.Getenv(startEnv))
+		check(t, err)
+		writer := testOpen(t, path)
+		writer.setTestClock(func() time.Time { return start })
+		spec := spec()
+		spec.Schedule = Schedule{Kind: ScheduleOnce, At: start.Add(delay)}
+		spec.RunTimeout = window
+		makeTask(t, writer, "peer-only", spec)
+		return // Exit the writer process without starting a consumer.
+	}
+
+	synctest.Test(t, func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "peer.sqlite")
+		started := make(chan AttemptInput, 1)
+		worker := testOpen(t, path, func(cfg *Config) {
+			cfg.PollInterval = 5 * time.Second
+			cfg.Runner = programFunc(func(_ context.Context, in AttemptInput) (Outcome, error) {
+				started <- in
+				return Outcome{}, nil
+			})
+		})
+		check(t, worker.Start(t.Context()))
+		synctest.Wait() // The worker has finished its empty startup pass.
+		// SQLite BEGIN takes the writer lock. Idle discovery must not contend
+		// for it between maintenance passes.
+		begin := watchSQLTransaction(t, t.Context(), worker, "BEGIN", nil)
+		time.Sleep(350 * time.Millisecond)
+		synctest.Wait()
+		select {
+		case <-begin:
+			t.Fatal("idle worker tried to reserve the SQLite writer")
+		default:
+		}
+
+		start := time.Now()
+		executable, err := os.Executable()
+		check(t, err)
+		cmd := exec.CommandContext(t.Context(), executable, "-test.run=^TestIdleWorkerDiscoversPeerDispatch$")
+		cmd.Env = append(os.Environ(), dbEnv+"="+path, startEnv+"="+start.Format(time.RFC3339Nano))
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("peer failed to commit: %v\n%s", err, output)
+		}
+		due := start.Add(delay)
+		deadline := due.Add(window)
+		time.Sleep(time.Until(deadline))
+		synctest.Wait()
+		select {
+		case in := <-started:
+			if !in.Run.ReadyAt.Equal(due) || in.Attempt.StartedAt.Before(due) || !in.Attempt.StartedAt.Before(deadline) {
+				t.Fatalf("peer Run started outside its window: %+v", in)
+			}
+			if run := readRun(t, worker, in.Run.ID); run.Status != RunSucceeded || run.AttemptCount != 1 {
+				t.Fatalf("peer Run was not completed once: %+v", run)
+			}
+		default:
+			t.Fatal("idle worker slept through the peer's committed Run")
+		}
+	})
 }
 
 func TestOneShotUsesDurableReadyTimeWithinShortWindow(t *testing.T) {
@@ -780,10 +679,6 @@ func TestOneShotUsesDurableReadyTimeWithinShortWindow(t *testing.T) {
 		once.Schedule = Schedule{Kind: ScheduleOnce, At: due}
 		once.RunTimeout = 150 * time.Millisecond
 		task := makeTask(t, s, "once", once)
-		jobs := dispatchJobs(t, s)
-		if len(jobs) != 1 {
-			t.Fatalf("one-shot did not create a single River handoff: %+v", jobs)
-		}
 		check(t, s.Close())
 
 		started := make(chan AttemptInput, 1)
@@ -795,10 +690,7 @@ func TestOneShotUsesDurableReadyTimeWithinShortWindow(t *testing.T) {
 			})
 		})
 		check(t, s.Start(t.Context()))
-		waitForJob(t, s, jobs[0].ID, rivertype.JobStateCompleted)
-		if !time.Now().Before(due) {
-			t.Fatal("River handoff did not complete before the short Run window opened")
-		}
+		synctest.Wait()
 		time.Sleep(time.Until(due) - time.Microsecond)
 		synctest.Wait()
 		deadline := due.Add(once.RunTimeout)

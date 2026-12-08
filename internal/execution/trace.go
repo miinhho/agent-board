@@ -60,20 +60,43 @@ func (s *Service) runTraceParent(ctx context.Context, saved string) context.Cont
 	return propagation.TraceContext{}.Extract(ctx, propagation.MapCarrier{"traceparent": parent, "tracestate": state})
 }
 
-type runTrace struct {
-	id     string
-	parent string
+type RunTrace struct {
+	RunID  string
+	Parent string
 }
 
 // Observe only after the transaction commits; a replay has no transition to report.
-func (s *Service) observeRunTransition(name string, run runTrace) {
-	if s.config.Tracer == nil || run.parent == "" {
+func (s *Service) observeRunTransition(name string, run RunTrace) {
+	if s.config.Tracer == nil || run.Parent == "" {
 		return
 	}
-	ctx := s.runTraceParent(context.Background(), run.parent)
+	ctx := s.runTraceParent(context.Background(), run.Parent)
 	if !trace.SpanContextFromContext(ctx).IsValid() {
 		return
 	}
-	_, span := s.config.Tracer.Start(ctx, name, trace.WithAttributes(attribute.String("agent_board.run.id", run.id)))
+	_, span := s.config.Tracer.Start(ctx, name, trace.WithAttributes(attribute.String("agent_board.run.id", run.RunID)))
 	span.End()
+}
+
+// RunOrigin supplies the trace context to persist with a newly inserted Run.
+// A store must not call it for a replay. It may be nil when tracing is off.
+type RunOrigin func(runID, trigger string) string
+
+type runOrigins []originSpan
+
+func (s *Service) captureOrigins(ctx context.Context, origins *runOrigins) RunOrigin {
+	if s.config.Tracer == nil {
+		return nil
+	}
+	return func(id, trigger string) string {
+		parent, span := s.startRunOrigin(ctx, id, trigger)
+		*origins = append(*origins, span)
+		return parent
+	}
+}
+
+func (origins runOrigins) finish(err error) {
+	for _, span := range origins {
+		span.finish(err)
+	}
 }

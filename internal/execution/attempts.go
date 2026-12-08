@@ -13,10 +13,7 @@ func active(r storedRun, attemptID string, now time.Time) bool {
 	return r.Status == RunRunning && r.ActiveAttemptID == attemptID && now.Before(r.attemptEnds)
 }
 
-func (s *Service) CheckpointAttempt(ctx context.Context, actor identity.Principal, runID, attemptID string, payload []byte) error {
-	if !verifiedUser(actor) {
-		return ErrUnauthorized
-	}
+func (s *sqliteStore) CheckpointAttempt(ctx context.Context, actor identity.Principal, runID, attemptID string, payload []byte) error {
 	return s.write(ctx, func(tx *sql.Tx) error {
 		r, err := ownerRun(ctx, tx, actor, runID)
 		if err != nil {
@@ -32,13 +29,7 @@ func (s *Service) CheckpointAttempt(ctx context.Context, actor identity.Principa
 
 // Call PrepareWait before exposing the correlation to the publisher so a
 // signal arriving before the park is not lost.
-func (s *Service) PrepareWait(ctx context.Context, actor identity.Principal, runID, attemptID, key string) error {
-	if !verifiedUser(actor) {
-		return ErrUnauthorized
-	}
-	if key == "" {
-		return ErrInvalid
-	}
+func (s *sqliteStore) PrepareWait(ctx context.Context, actor identity.Principal, runID, attemptID, key string) error {
 	return s.write(ctx, func(tx *sql.Tx) error {
 		r, err := ownerRun(ctx, tx, actor, runID)
 		if err != nil {
@@ -68,78 +59,63 @@ func (s *Service) PrepareWait(ctx context.Context, actor identity.Principal, run
 	})
 }
 
-func (s *Service) ParkAttempt(ctx context.Context, actor identity.Principal, runID, attemptID, key string) error {
-	if !verifiedUser(actor) {
-		return ErrUnauthorized
-	}
-	if key == "" {
-		return ErrInvalid
-	}
-	var parked runTrace
-	if err := s.write(ctx, func(tx *sql.Tx) error {
+func (s *sqliteStore) ParkAttempt(ctx context.Context, actor identity.Principal, runID, attemptID, key string) (RunTrace, error) {
+	var parked RunTrace
+	err := s.write(ctx, func(tx *sql.Tx) error {
 		r, err := ownerRun(ctx, tx, actor, runID)
 		if err != nil {
 			return err
 		}
 		parked, err = s.park(ctx, tx, r, attemptID, key, nil, clockTime(s.now()))
 		return err
-	}); err != nil {
-		return err
-	}
-	s.nudge()
-	s.observeRunTransition("execution.run.park", parked)
-	return nil
+	})
+	return parked, err
 }
 
-func (s *Service) park(ctx context.Context, tx *sql.Tx, r storedRun, attemptID, key string, checkpoint []byte, now time.Time) (runTrace, error) {
+func (s *sqliteStore) park(ctx context.Context, tx *sql.Tx, r storedRun, attemptID, key string, checkpoint []byte, now time.Time) (RunTrace, error) {
 	var preparedBy string
 	var registeredBy, messageID sql.NullString
 	var payload []byte
 	err := tx.QueryRowContext(ctx, `SELECT prepared_by, registered_by, message_id, payload FROM execution_waits WHERE run_id = ? AND key = ?`, r.ID, key).
 		Scan(&preparedBy, &registeredBy, &messageID, &payload)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return runTrace{}, err
+		return RunTrace{}, err
 	}
 	if registeredBy.Valid && registeredBy.String == attemptID {
-		return runTrace{}, nil
+		return RunTrace{}, nil
 	}
 	if !active(r, attemptID, now) {
-		return runTrace{}, ErrStaleAttempt
+		return RunTrace{}, ErrStaleAttempt
 	}
 	if err != nil {
-		return runTrace{}, ErrInvalid
+		return RunTrace{}, ErrInvalid
 	}
 	if preparedBy != attemptID {
-		return runTrace{}, ErrConflict
+		return RunTrace{}, ErrConflict
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE execution_waits SET registered_by = ? WHERE run_id = ? AND key = ?`, attemptID, r.ID, key); err != nil {
-		return runTrace{}, err
+		return RunTrace{}, err
 	}
 	if err := finishAttempt(ctx, tx, attemptID, AttemptWaiting, now, nil, ""); err != nil {
-		return runTrace{}, err
+		return RunTrace{}, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE execution_runs SET status = 'waiting', active_attempt = '', attempt_ends = 0, wait_key = ?, checkpoint = COALESCE(?, checkpoint), signal = NULL WHERE id = ?`, key, checkpoint, r.ID); err != nil {
-		return runTrace{}, err
+		return RunTrace{}, err
 	}
 	if messageID.Valid {
 		if err := s.wakeRun(ctx, tx, r.ID, payload, now); err != nil {
-			return runTrace{}, err
+			return RunTrace{}, err
 		}
 	}
-	return runTrace{id: r.ID, parent: r.traceContext}, nil
+	return RunTrace{RunID: r.ID, Parent: r.traceContext}, nil
 }
 
-func (s *Service) wakeRun(ctx context.Context, tx *sql.Tx, id string, payload []byte, now time.Time) error {
-	if _, err := tx.ExecContext(ctx, `UPDATE execution_runs SET status = 'queued', signal = ?, ready_at = ? WHERE id = ?`, payload, micros(now), id); err != nil {
-		return err
-	}
-	return s.enqueue(ctx, tx, id, now, now)
+func (s *sqliteStore) wakeRun(ctx context.Context, tx *sql.Tx, id string, payload []byte, now time.Time) error {
+	_, err := tx.ExecContext(ctx, `UPDATE execution_runs SET status = 'queued', signal = ?, ready_at = ? WHERE id = ?`, payload, micros(now), id)
+	return err
 }
 
-func (s *Service) CancelRun(ctx context.Context, actor identity.Principal, id string) (Run, error) {
-	if !verifiedUser(actor) {
-		return Run{}, ErrUnauthorized
-	}
+func (s *sqliteStore) CancelRun(ctx context.Context, actor identity.Principal, id string) (Run, error) {
 	var out Run
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		r, err := ownerRun(ctx, tx, actor, id)
@@ -172,7 +148,6 @@ func (s *Service) CancelRun(ctx context.Context, actor identity.Principal, id st
 	if err != nil {
 		return Run{}, err
 	}
-	s.nudge()
 	return out, nil
 }
 
@@ -185,7 +160,7 @@ func finishAttempt(ctx context.Context, tx *sql.Tx, id string, status AttemptSta
 }
 
 func finishRun(ctx context.Context, tx *sql.Tx, id string, status RunStatus, now time.Time, exit *int, reason string) error {
-	_, err := tx.ExecContext(ctx, `UPDATE execution_runs SET status = ?, finished_at = ?, exit_code = ?, error = ?, dispatch_id = '', dispatch_until = 0, active_attempt = '', attempt_ends = 0 WHERE id = ?`,
+	_, err := tx.ExecContext(ctx, `UPDATE execution_runs SET status = ?, finished_at = ?, exit_code = ?, error = ?, active_attempt = '', attempt_ends = 0 WHERE id = ?`,
 		status, micros(now), exit, reason, id)
 	return err
 }
@@ -203,7 +178,7 @@ func recordFailure(ctx context.Context, tx *sql.Tx, runID string) error {
 	return err
 }
 
-func (s *Service) failure(ctx context.Context, tx *sql.Tx, r storedRun, spec TaskSpec, now time.Time, exit *int, reason string) error {
+func (s *sqliteStore) failure(ctx context.Context, tx *sql.Tx, r storedRun, spec TaskSpec, now time.Time, exit *int, reason string) error {
 	if err := recordFailure(ctx, tx, r.ID); err != nil {
 		return err
 	}
@@ -211,27 +186,16 @@ func (s *Service) failure(ctx context.Context, tx *sql.Tx, r storedRun, spec Tas
 		return finishRun(ctx, tx, r.ID, RunFailed, now, exit, reason)
 	}
 	due := clockTime(now.Add(spec.RetryDelay))
-	if due.Before(r.Deadline) {
-		return s.requeue(ctx, tx, r.ID, now, due, exit, reason, true)
+	// A retry at the deadline is never claimable; reconcile expires it there.
+	if r.Deadline.Before(due) {
+		due = r.Deadline
 	}
-	// No retry fits. Leave a recoverable deadline-only state rather than
-	// reporting deadline exceeded before the actual absolute deadline passes.
-	return s.requeue(ctx, tx, r.ID, now, r.Deadline, exit, reason, false)
+	_, err := tx.ExecContext(ctx, `UPDATE execution_runs SET status = 'queued', ready_at = ?, exit_code = ?, error = ?, active_attempt = '', attempt_ends = 0 WHERE id = ?`, micros(due), exit, reason, r.ID)
+	return err
 }
 
-func (s *Service) requeue(ctx context.Context, tx *sql.Tx, id string, now, due time.Time, exit *int, reason string, dispatch bool) error {
-	if _, err := tx.ExecContext(ctx, `UPDATE execution_runs SET status = 'queued', ready_at = ?, exit_code = ?, error = ?, dispatch_id = '', dispatch_until = 0, active_attempt = '', attempt_ends = 0 WHERE id = ?`,
-		micros(due), exit, reason, id); err != nil {
-		return err
-	}
-	if dispatch {
-		return s.enqueue(ctx, tx, id, now, due)
-	}
-	return nil
-}
-
-func (s *Service) finishProgram(ctx context.Context, input AttemptInput, result Outcome, runErr error) error {
-	var parked runTrace
+func (s *sqliteStore) CompleteAttempt(ctx context.Context, input AttemptInput, result Outcome, runErr error) (RunTrace, error) {
+	var parked RunTrace
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		r, err := ownerRun(ctx, tx, input.Run.Owner, input.Run.ID)
 		if err != nil {
@@ -279,8 +243,5 @@ func (s *Service) finishProgram(ctx context.Context, input AttemptInput, result 
 		}
 		return s.failure(ctx, tx, r, input.Spec, now, exit, reason)
 	})
-	if err == nil {
-		s.observeRunTransition("execution.run.park", parked)
-	}
-	return err
+	return parked, err
 }

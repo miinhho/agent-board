@@ -28,16 +28,15 @@ var (
 // Tracer processors and ObserveSignal must not block on export; application
 // wiring uses bounded SDK batch processors. Observations are best effort.
 type Config struct {
-	Path            string
-	Runner          ProgramRunner
-	InboxFor        func(identity.Principal) Inbox
-	DecodeSignal    func(Delivery) (Signal, error)
-	MaxConcurrent   int
-	PollInterval    time.Duration
-	DispatchTimeout time.Duration
-	Logger          *slog.Logger
-	Tracer          trace.Tracer
-	ObserveSignal   func(ctx context.Context, runID, outcome string, linked bool)
+	Path          string
+	Runner        ProgramRunner
+	InboxFor      func(identity.Principal) Inbox
+	DecodeSignal  func(Delivery) (Signal, error)
+	MaxConcurrent int
+	PollInterval  time.Duration
+	Logger        *slog.Logger
+	Tracer        trace.Tracer
+	ObserveSignal func(ctx context.Context, runID, outcome string, linked bool)
 }
 
 type ScheduleKind string
