@@ -143,7 +143,7 @@ func TestExecutionModel(t *testing.T) {
 				if input.Attempt.ID == "" || input.Run.ID != run.ID || !input.Attempt.Deadline.Equal(at(m.leaseUntil)) || !input.Attempt.StartedAt.Equal(at(m.now)) {
 					rt.Fatalf("claim = %+v; want a live attempt until %v", input, at(m.leaseUntil))
 				}
-				attempts = append(attempts, input)
+				attempts = append(attempts, input.AttemptInput)
 				m.attempts = append(m.attempts, AttemptRunning)
 				m.status, m.prepared, m.earlySignal = RunRunning, false, false
 			case "checkpoint":

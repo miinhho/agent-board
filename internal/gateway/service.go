@@ -33,6 +33,12 @@ type Upstream struct {
 	Endpoint string
 }
 
+// CommandTarget identifies an immutable deployment-approved command revision.
+type CommandTarget struct {
+	ID       string
+	Revision string
+}
+
 type Capability struct {
 	ID           string
 	UpstreamID   string
@@ -40,6 +46,7 @@ type Capability struct {
 	UpstreamTool string // Required for MCP; empty for A2A.
 	Permission   string
 	Description  string
+	Command      *CommandTarget // Exclusive with the upstream fields.
 }
 
 type Grant struct {
@@ -64,6 +71,7 @@ type ToolRoute struct {
 	CapabilityID string
 	UpstreamTool string
 	Endpoint     string
+	Command      *CommandTarget
 }
 
 // OperatorPolicy identifies trusted registry administrators. Operators can
@@ -138,8 +146,20 @@ func (s *Service) PutCapability(ctx context.Context, p identity.Principal, capab
 	if err := s.authorizeOperator(p); err != nil {
 		return err
 	}
-	if !registryID.MatchString(capability.ID) || !registryID.MatchString(capability.UpstreamID) || !registryID.MatchString(capability.Permission) {
-		return fmt.Errorf("%w: malformed capability, upstream, or permission ID", ErrInvalid)
+	if !registryID.MatchString(capability.ID) || !registryID.MatchString(capability.Permission) {
+		return fmt.Errorf("%w: malformed capability or permission ID", ErrInvalid)
+	}
+	if target := capability.Command; target != nil {
+		if capability.UpstreamID != "" || capability.Protocol != "" || capability.UpstreamTool != "" {
+			return fmt.Errorf("%w: a command cannot specify an upstream", ErrInvalid)
+		}
+		if !registryID.MatchString(target.ID) || !registryID.MatchString(target.Revision) {
+			return fmt.Errorf("%w: malformed command ID or revision", ErrInvalid)
+		}
+		return s.store.putCommandCapability(ctx, p.TenantID, capability)
+	}
+	if err := ValidateID(capability.UpstreamID); err != nil {
+		return err
 	}
 	switch capability.Protocol {
 	case MCP:
@@ -207,6 +227,15 @@ func (s *Service) ListVirtualServers(ctx context.Context, p identity.Principal) 
 		return nil, err
 	}
 	return s.store.listVirtualServers(ctx, p)
+}
+
+// DiscoverVirtualServers also applies the deployment's in-memory command
+// eligibility policy. eligible must not perform I/O while the store is read.
+func (s *Service) DiscoverVirtualServers(ctx context.Context, p identity.Principal, eligible func(CommandTarget) bool) ([]string, error) {
+	if err := ValidatePrincipal(p); err != nil {
+		return nil, err
+	}
+	return s.store.discoverVirtualServers(ctx, p, eligible)
 }
 
 func (s *Service) CheckVirtualServer(ctx context.Context, p identity.Principal, serverID string) error {

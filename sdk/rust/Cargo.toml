@@ -1,0 +1,19 @@
+[package]
+name = "agent-board-sdk"
+version = "0.1.0"
+edition = "2024"
+description = "Tonic gRPC clients for Agent Board"
+repository = "https://github.com/miinhho/agent-board"
+license-file = "../../LICENSE"
+include = ["/src/", "/tests/"]
+
+[dependencies]
+prost = "0.14.6"
+prost-types = "0.14.6"
+tonic = { version = "0.14.9", default-features = false, features = ["channel", "codegen"] }
+tonic-prost = "0.14.9"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "net", "rt"] }
+tokio-stream = { version = "0.1", features = ["net"] }
+tonic = { version = "0.14.9", default-features = false, features = ["router", "server"] }

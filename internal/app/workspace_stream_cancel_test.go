@@ -1,0 +1,153 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	executionv1 "github.com/miinhho/agent-board/gen/go/execution/v1"
+	workspacev1 "github.com/miinhho/agent-board/gen/go/workspace/v1"
+	"github.com/miinhho/agent-board/internal/platform/auth"
+	"github.com/miinhho/agent-board/internal/platform/identity"
+	"google.golang.org/grpc"
+	"google.golang.org/protobuf/types/known/durationpb"
+)
+
+func TestCancelRunCancelsWorkspaceProviderStream(t *testing.T) {
+	for _, binding := range []string{"local", "split"} {
+		t.Run(binding, func(t *testing.T) {
+			streams := make(chan workspaceCommandStream, 1)
+			release := make(chan struct{})
+			provider := workspaceStreamProvider(t, streams, release)
+			t.Cleanup(provider.Close)
+			defer close(release)
+
+			owner := identity.Principal{TenantID: "stream-cancel", SubjectID: "owner", Kind: identity.User}
+			worker := identity.Principal{TenantID: owner.TenantID, SubjectID: "worker", Kind: identity.Workload}
+			ownerToken, workerToken := strings.Repeat("u", 32), strings.Repeat("w", 32)
+			cfg := serviceSettings{
+				DataDir: t.TempDir(), Gateway: &gatewaySettings{}, Inbox: &inboxSettings{},
+				Workspace: &workspaceSettings{URL: provider.URL, DefaultImage: "test:image", DefaultTTL: "4m"},
+				Execution: &executionSettings{Workloads: map[string]map[string]workload{
+					owner.TenantID: {owner.SubjectID: {SubjectID: worker.SubjectID, Token: workerToken}},
+				}},
+				WorkspaceDelegation: strings.Repeat("d", 32),
+				Credentials:         []auth.Credential{{Token: ownerToken, Principal: owner}, {Token: workerToken, Principal: worker}},
+			}
+			var executionConn, workspaceConn *grpc.ClientConn
+			if binding == "split" {
+				inbox, space := startRole(t, Inbox, cfg), startRole(t, Workspace, cfg)
+				cfg.Execution.InboxAddress = inbox.listener.Addr().String()
+				cfg.Execution.WorkspaceAddress = space.listener.Addr().String()
+				workspaceConn = testConnection(t, space)
+				executionConn = testConnection(t, startRole(t, Execution, cfg))
+			} else {
+				executionConn = testConnection(t, startRole(t, All, cfg))
+				workspaceConn = executionConn
+			}
+			space := workspacev1.NewWorkspaceServiceClient(workspaceConn)
+			execution := executionv1.NewExecutionServiceClient(executionConn)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			ownerCtx := outgoingCredential(ctx, ownerToken)
+			created, err := space.CreateWorkspace(ownerCtx, &workspacev1.CreateWorkspaceRequest{OperationId: "stream-workspace"})
+			mustWork(t, err)
+			task, err := execution.CreateTask(ownerCtx, &executionv1.CreateTaskRequest{OperationId: "stream-task", Spec: &executionv1.TaskSpec{
+				WorkspaceId: created.GetWorkspace().GetId(), Argv: []string{"program"},
+				Schedule:   &executionv1.Schedule{Kind: executionv1.ScheduleKind_SCHEDULE_KIND_MANUAL},
+				RunTimeout: durationpb.New(2 * time.Minute), AttemptTimeout: durationpb.New(2 * time.Minute),
+			}})
+			mustWork(t, err)
+			started, err := execution.StartRun(ownerCtx, &executionv1.StartRunRequest{TaskId: task.GetTask().GetId(), OperationId: "stream-run"})
+			mustWork(t, err)
+			runID := started.GetRun().GetId()
+
+			var stream workspaceCommandStream
+			select {
+			case stream = <-streams:
+			case <-ctx.Done():
+				t.Fatal("timed out waiting for the provider to flush its command stream")
+			}
+			if stream.command.Env["AGENT_BOARD_RUN_ID"] != runID || stream.command.Env["AGENT_BOARD_ATTEMPT_ID"] == "" {
+				t.Fatalf("provider stream does not belong to Run %s: %+v", runID, stream.command)
+			}
+			select {
+			case err := <-stream.canceled:
+				t.Fatalf("provider request ended before CancelRun: %v", err)
+			default:
+			}
+
+			canceled, err := execution.CancelRun(ownerCtx, &executionv1.CancelRunRequest{RunId: runID})
+			mustWork(t, err)
+			if state := canceled.GetRun().GetState(); state != "canceled" {
+				t.Fatalf("CancelRun returned %q, want canceled", state)
+			}
+			select {
+			case err := <-stream.canceled:
+				if !errors.Is(err, context.Canceled) {
+					t.Fatalf("provider request ended with %v, want context cancellation", err)
+				}
+			case <-ctx.Done():
+				t.Fatal("provider request was not canceled after CancelRun")
+			}
+		})
+	}
+}
+
+type workspaceCommandStream struct {
+	command  workflowCommand
+	canceled <-chan error
+}
+
+func workspaceStreamProvider(t *testing.T, streams chan<- workspaceCommandStream, release <-chan struct{}) *httptest.Server {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /v1/sandboxes", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		if err := json.NewEncoder(w).Encode(map[string]any{"id": "sandbox", "status": map[string]string{"state": "Running"}, "expiresAt": time.Now().Add(time.Hour)}); err != nil {
+			t.Error(err)
+		}
+	})
+	mux.HandleFunc("GET /v1/sandboxes/sandbox/endpoints/44772", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if err := json.NewEncoder(w).Encode(map[string]string{"endpoint": "http://" + r.Host + "/execd"}); err != nil {
+			t.Error(err)
+		}
+	})
+	mux.HandleFunc("POST /execd/command", func(w http.ResponseWriter, r *http.Request) {
+		var command workflowCommand
+		if err := json.NewDecoder(r.Body).Decode(&command); err != nil {
+			t.Errorf("decode provider command: %v", err)
+			http.Error(w, "invalid command", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		if _, err := io.WriteString(w, ": stream open\n\n"); err != nil {
+			t.Errorf("write provider stream: %v", err)
+			return
+		}
+		if err := http.NewResponseController(w).Flush(); err != nil {
+			t.Errorf("flush provider stream: %v", err)
+			return
+		}
+		canceled := make(chan error, 1)
+		select {
+		case streams <- workspaceCommandStream{command: command, canceled: canceled}:
+		case <-release:
+			return
+		}
+		select {
+		case <-r.Context().Done():
+			canceled <- r.Context().Err()
+		case <-release:
+		}
+	})
+	return httptest.NewServer(mux)
+}

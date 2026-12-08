@@ -21,6 +21,7 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riversqlite"
 	"github.com/riverqueue/river/rivermigrate"
+	"github.com/robfig/cron/v3"
 	_ "modernc.org/sqlite"
 )
 
@@ -77,7 +78,17 @@ func Open(ctx context.Context, config Config) (*Service, error) {
 
 func (s *Service) initialize(ctx context.Context) error {
 	if err := s.write(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, schema)
+		if _, err := tx.ExecContext(ctx, schema); err != nil {
+			return err
+		}
+		var hasTraceContext bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pragma_table_info('execution_runs') WHERE name = 'trace_context')`).Scan(&hasTraceContext); err != nil {
+			return err
+		}
+		if hasTraceContext {
+			return nil
+		}
+		_, err := tx.ExecContext(ctx, `ALTER TABLE execution_runs ADD COLUMN trace_context TEXT NOT NULL DEFAULT ''`)
 		return err
 	}); err != nil {
 		return fmt.Errorf("migrate execution: %w", err)
@@ -173,6 +184,17 @@ func normalizeSpec(actor identity.Principal, spec TaskSpec) (TaskSpec, error) {
 		spec.Schedule.Kind = ScheduleManual
 	}
 	spec.Schedule.At = clockTime(spec.Schedule.At)
+	if spec.Schedule.Cron != "" {
+		if spec.Schedule.Kind != ScheduleRecurring || !spec.Schedule.At.IsZero() || spec.Schedule.Every != 0 {
+			return TaskSpec{}, ErrInvalid
+		}
+		fields := strings.Fields(spec.Schedule.Cron)
+		if len(fields) != 5 {
+			return TaskSpec{}, ErrInvalid
+		}
+		spec.Schedule.Cron = strings.Join(fields, " ")
+		return spec, nil
+	}
 	switch spec.Schedule.Kind {
 	case ScheduleOnce, ScheduleRecurring:
 		if spec.Schedule.At.IsZero() || spec.Schedule.At.UnixMicro() == 0 || spec.Schedule.At.Year() < 1 || spec.Schedule.At.Year() > 9999 {
@@ -233,17 +255,28 @@ func (s *Service) CreateTask(ctx context.Context, actor identity.Principal, key 
 	if err != nil || key == "" {
 		return Task{}, ErrInvalid
 	}
+	var calendar cron.Schedule
+	if spec.Schedule.Cron != "" {
+		calendar, err = parseCalendar(spec.Schedule.Cron)
+		if err != nil {
+			return Task{}, err
+		}
+	}
 	raw, err := json.Marshal(spec)
 	if err != nil {
 		return Task{}, err
 	}
 	var task Task
+	var origin originSpan
 	err = s.write(ctx, func(tx *sql.Tx) error {
 		now := clockTime(s.now())
 		task = Task{ID: rand.Text(), Owner: actor, Spec: spec, CreatedAt: now}
 		var next int64
 		if spec.Schedule.Kind == ScheduleRecurring {
 			next = micros(spec.Schedule.At)
+			if calendar != nil {
+				next = micros(nextCalendarSlot(calendar, now, lastCalendarStart(spec.RunTimeout)))
+			}
 		}
 		res, err := tx.ExecContext(ctx, `INSERT INTO execution_tasks (id, tenant, owner, request_key, spec, created_at, subscription, next_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
 			task.ID, actor.TenantID, actor.SubjectID, key, raw, micros(now), spec.SignalSubscriptionID, next)
@@ -264,6 +297,9 @@ func (s *Service) CreateTask(ctx context.Context, actor identity.Principal, key 
 			task.CreatedAt = instant(created)
 			return err
 		}
+		if calendar != nil && next == 0 {
+			return ErrInvalid
+		}
 		if spec.Schedule.Kind != ScheduleImmediate && spec.Schedule.Kind != ScheduleOnce {
 			return nil
 		}
@@ -271,7 +307,8 @@ func (s *Service) CreateTask(ctx context.Context, actor identity.Principal, key 
 		if spec.Schedule.Kind == ScheduleOnce {
 			due = spec.Schedule.At
 		}
-		run, err := s.createRun(ctx, tx, task, "initial", "", nil, now, due)
+		var run Run
+		run, origin, err = s.createRun(ctx, tx, task, "initial", "", nil, now, due)
 		if err != nil {
 			return err
 		}
@@ -279,6 +316,7 @@ func (s *Service) CreateTask(ctx context.Context, actor identity.Principal, key 
 		_, err = tx.ExecContext(ctx, `UPDATE execution_tasks SET initial_run_id = ? WHERE id = ?`, run.ID, task.ID)
 		return err
 	})
+	origin.finish(err)
 	if err != nil {
 		return Task{}, err
 	}
@@ -296,19 +334,20 @@ func (s *Service) GetTask(ctx context.Context, actor identity.Principal, id stri
 }
 
 const runView = `SELECT r.id, r.task_id, t.tenant, t.owner, r.status, r.created_at, r.ready_at, r.deadline, r.finished_at,
-  r.active_attempt, r.attempt_count, r.failures, r.wait_key, r.input, r.checkpoint, r.signal, r.exit_code, r.error, r.attempt_ends
+  r.active_attempt, r.attempt_count, r.failures, r.wait_key, r.input, r.checkpoint, r.signal, r.exit_code, r.error, r.attempt_ends, r.trace_context
   FROM execution_runs r JOIN execution_tasks t ON t.id = r.task_id`
 
 type storedRun struct {
 	Run
-	attemptEnds time.Time
+	attemptEnds  time.Time
+	traceContext string
 }
 
 func scanRun(row scanner) (storedRun, error) {
 	var r storedRun
 	var created, ready, deadline, finished, attemptEnds int64
 	err := row.Scan(&r.ID, &r.TaskID, &r.Owner.TenantID, &r.Owner.SubjectID, &r.Status, &created, &ready, &deadline, &finished,
-		&r.ActiveAttemptID, &r.AttemptCount, &r.Failures, &r.WaitKey, &r.Input, &r.Checkpoint, &r.Signal, &r.ExitCode, &r.Error, &attemptEnds)
+		&r.ActiveAttemptID, &r.AttemptCount, &r.Failures, &r.WaitKey, &r.Input, &r.Checkpoint, &r.Signal, &r.ExitCode, &r.Error, &attemptEnds, &r.traceContext)
 	if err != nil {
 		return storedRun{}, asNotFound(err)
 	}
@@ -363,6 +402,7 @@ func (s *Service) StartRun(ctx context.Context, actor identity.Principal, taskID
 		return Run{}, ErrInvalid
 	}
 	var run Run
+	var origin originSpan
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		task, err := ownerTask(ctx, tx, actor, taskID)
 		if err != nil {
@@ -380,30 +420,32 @@ func (s *Service) StartRun(ctx context.Context, actor identity.Principal, taskID
 			return err
 		}
 		now := clockTime(s.now())
-		run, err = s.createRun(ctx, tx, task, "manual", key, input, now, now)
+		run, origin, err = s.createRun(ctx, tx, task, "manual", key, input, now, now)
 		return err
 	})
+	origin.finish(err)
 	if err != nil {
 		return Run{}, err
 	}
 	return run, nil
 }
 
-func (s *Service) createRun(ctx context.Context, tx *sql.Tx, task Task, trigger, key string, input []byte, now, due time.Time) (Run, error) {
+func (s *Service) createRun(ctx context.Context, tx *sql.Tx, task Task, trigger, key string, input []byte, now, due time.Time) (Run, originSpan, error) {
 	run := Run{ID: rand.Text(), TaskID: task.ID, Owner: task.Owner, Status: RunQueued, CreatedAt: now, ReadyAt: due,
 		Deadline: clockTime(due.Add(task.Spec.RunTimeout)), Input: input}
 	if !now.Before(run.Deadline) {
 		run.Status, run.FinishedAt, run.Error = RunDeadlineExceeded, now, "run deadline exceeded"
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO execution_runs (id, task_id, trigger, trigger_key, status, created_at, ready_at, deadline, input, finished_at, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		run.ID, run.TaskID, trigger, key, run.Status, micros(now), micros(due), micros(run.Deadline), input, micros(run.FinishedAt), run.Error)
+	traceContext, origin := s.startRunOrigin(ctx, run.ID, trigger)
+	_, err := tx.ExecContext(ctx, `INSERT INTO execution_runs (id, task_id, trigger, trigger_key, status, created_at, ready_at, deadline, input, finished_at, error, trace_context) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		run.ID, run.TaskID, trigger, key, run.Status, micros(now), micros(due), micros(run.Deadline), input, micros(run.FinishedAt), run.Error, traceContext)
 	if err != nil {
-		return Run{}, err
+		return Run{}, origin, err
 	}
 	if run.Status == RunQueued {
 		err = s.enqueue(ctx, tx, run.ID, now, due)
 	}
-	return run, err
+	return run, origin, err
 }
 
 func scanAttempt(row scanner) (Attempt, error) {

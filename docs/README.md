@@ -1,0 +1,17 @@
+# Agent Board documentation
+
+- [Architecture](architecture.md): why execution, communication, and deployment
+  have separate lifecycles.
+- [Operations](operation.md): configure A2A routes, cron schedules, split-role
+  TLS, and program tracing.
+- [Verification](verification.md): run focused checks, isolated TLS tests, and
+  live OpenSandbox scenarios.
+
+## Where to update a contract
+
+| Information | Source of truth |
+| --- | --- |
+| Public gRPC messages and methods | [Protobuf definitions](../api/) |
+| Accepted service configuration | [`serviceSettings` and role settings](../internal/app/settings.go) |
+| Component ownership and shared contracts | [Repository rules](../AGENTS.md) |
+| Required CI checks and tool versions | [CI workflow](../.github/workflows/ci.yml) |

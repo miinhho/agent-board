@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools==84.2.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agent-board"
+version = "0.1.0"
+description = "Generated gRPC clients for Agent Board"
+requires-python = ">=3.10"
+dependencies = ["grpcio>=1.86.0", "protobuf>=7.35.1,<8"]
+
+[project.optional-dependencies]
+typing = ["types-grpcio>=1.85.0.20261122", "types-protobuf>=7.35.1.20261122,<8"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["agent_board", "agent_board.*"]
+
+[tool.setuptools.package-data]
+"*" = ["*.pyi"]
+agent_board = ["py.typed"]

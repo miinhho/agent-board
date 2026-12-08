@@ -1,0 +1,6 @@
+grpcio==1.86.0
+grpcio-tools==1.86.0
+mypy-protobuf==5.1.0
+protobuf==7.35.1
+types-protobuf==7.35.1.20261122
+typing-extensions==4.16.0

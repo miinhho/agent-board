@@ -8,6 +8,8 @@ import (
 	"github.com/miinhho/agent-board/internal/execution"
 	"github.com/miinhho/agent-board/internal/inbox"
 	"github.com/miinhho/agent-board/internal/platform/identity"
+	"github.com/miinhho/agent-board/internal/platform/tracecontext"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
@@ -21,6 +23,8 @@ type inboxRPC struct {
 const (
 	maxInboxClaimBytes          = 4 << 20 // gRPC default receive limit
 	maxInboxSubscriptionIDBytes = 1024
+	wantInboxTraceparent        = "agent-board-want-publisher-traceparent"
+	inboxPublisherTraceparent   = "agent-board-publisher-traceparent"
 )
 
 func (r *inboxRPC) Publish(ctx context.Context, request *inboxv1.PublishRequest) (*inboxv1.PublishResponse, error) {
@@ -34,7 +38,10 @@ func (r *inboxRPC) Publish(ctx context.Context, request *inboxv1.PublishRequest)
 		maxInboxClaimBytes-maxInboxSubscriptionIDBytes-leaseAndFramingBytes {
 		return nil, status.Error(codes.ResourceExhausted, "publication exceeds Inbox delivery limit")
 	}
-	err = r.svc.Publish(ctx, actor, inbox.PublishRequest{Topic: request.GetTopic(), MessageID: request.GetMessageId(), Payload: request.GetPayload()})
+	err = r.svc.Publish(ctx, actor, inbox.PublishRequest{
+		Topic: request.GetTopic(), MessageID: request.GetMessageId(), Payload: request.GetPayload(),
+		PublisherTraceparent: singleTraceparent(metadata.ValueFromIncomingContext(ctx, tracecontext.Header)),
+	})
 	return &inboxv1.PublishResponse{}, inboxError(err)
 }
 
@@ -58,6 +65,9 @@ func (r *inboxRPC) Claim(ctx context.Context, request *inboxv1.ClaimRequest) (*i
 	item, found, err := r.svc.Claim(ctx, actor, request.GetSubscriptionId())
 	if err != nil || !found {
 		return &inboxv1.ClaimResponse{}, inboxError(err)
+	}
+	if want := metadata.ValueFromIncomingContext(ctx, wantInboxTraceparent); len(want) == 1 && want[0] == "1" && item.PublisherTraceparent != "" {
+		_ = grpc.SetTrailer(ctx, metadata.Pairs(inboxPublisherTraceparent, item.PublisherTraceparent))
 	}
 	return &inboxv1.ClaimResponse{Delivery: &inboxv1.Delivery{
 		Lease: protoLease(execution.Lease(item.Lease)), MessageId: item.MessageID,
@@ -141,7 +151,8 @@ func (b localInbox) Claim(ctx context.Context, subscription string) (execution.D
 	if err != nil || !found {
 		return execution.Delivery{}, false, err
 	}
-	return execution.Delivery{Lease: execution.Lease(item.Lease), MessageID: item.MessageID, Publisher: item.Publisher, Payload: item.Payload}, true, nil
+	return execution.Delivery{Lease: execution.Lease(item.Lease), MessageID: item.MessageID, Publisher: item.Publisher,
+		Payload: item.Payload, PublisherTraceparent: item.PublisherTraceparent}, true, nil
 }
 func (b localInbox) Ack(ctx context.Context, lease execution.Lease) error {
 	return mapLocalLease(b.svc.Ack(ctx, b.actor, inbox.Lease(lease)))
@@ -163,7 +174,9 @@ type remoteInbox struct {
 }
 
 func (b remoteInbox) Claim(ctx context.Context, subscription string) (execution.Delivery, bool, error) {
-	response, err := b.client.Claim(b.outgoing(ctx), &inboxv1.ClaimRequest{SubscriptionId: subscription})
+	var trailer metadata.MD
+	ctx = metadata.AppendToOutgoingContext(b.outgoing(ctx), wantInboxTraceparent, "1")
+	response, err := b.client.Claim(ctx, &inboxv1.ClaimRequest{SubscriptionId: subscription}, grpc.Trailer(&trailer))
 	if err != nil || response.GetDelivery() == nil {
 		return execution.Delivery{}, false, err
 	}
@@ -172,9 +185,20 @@ func (b remoteInbox) Claim(ctx context.Context, subscription string) (execution.
 	if err != nil {
 		return execution.Delivery{}, false, err
 	}
-	return execution.Delivery{Lease: lease, MessageID: delivery.GetMessageId(), Payload: delivery.GetPayload(), Publisher: identity.Principal{
-		TenantID: delivery.GetPublisherTenantId(), SubjectID: delivery.GetPublisherSubjectId(), Kind: identity.Kind(delivery.GetPublisherKind()),
-	}}, true, nil
+	return execution.Delivery{
+		Lease: lease, MessageID: delivery.GetMessageId(), Payload: delivery.GetPayload(),
+		PublisherTraceparent: singleTraceparent(trailer.Get(inboxPublisherTraceparent)),
+		Publisher: identity.Principal{
+			TenantID: delivery.GetPublisherTenantId(), SubjectID: delivery.GetPublisherSubjectId(), Kind: identity.Kind(delivery.GetPublisherKind()),
+		},
+	}, true, nil
+}
+
+func singleTraceparent(values []string) string {
+	if len(values) == 1 && tracecontext.Parse(values[0]).IsValid() {
+		return values[0]
+	}
+	return ""
 }
 func (b remoteInbox) Ack(ctx context.Context, lease execution.Lease) error {
 	_, err := b.client.Ack(b.outgoing(ctx), &inboxv1.AckRequest{Lease: protoLease(lease)})

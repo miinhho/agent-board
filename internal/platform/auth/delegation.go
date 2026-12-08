@@ -9,11 +9,14 @@ import (
 )
 
 const (
-	issuer       = "agent-board/execution"
-	audience     = "agent-board/workspace"
-	scope        = "workspace:run"
-	lifetime     = time.Minute
-	issuedAtSkew = 5 * time.Second
+	issuer          = "agent-board/execution"
+	audience        = "agent-board/workspace"
+	scope           = "workspace:run"
+	commandIssuer   = "agent-board/gateway"
+	commandAudience = "agent-board/approved-command"
+	commandScope    = "workspace:approved-command"
+	lifetime        = time.Minute
+	issuedAtSkew    = 5 * time.Second
 )
 
 var ErrDelegation = errors.New("invalid Workspace execution delegation")
@@ -24,6 +27,7 @@ type delegationClaims struct {
 	Executor    string `json:"executor"`
 	WorkspaceID string `json:"workspace"`
 	Scope       string `json:"scope"`
+	Revision    string `json:"revision,omitempty"`
 }
 
 // Delegation authorizes a specific Execution workload to run in a single Workspace
@@ -38,30 +42,52 @@ func NewDelegation(secret string) (*Delegation, error) {
 }
 
 func (d *Delegation) Issue(user identity.Principal, executor, workspace string, now time.Time) (string, error) {
+	return d.issue(user, executor, workspace, "", issuer, audience, scope, now)
+}
+
+func (d *Delegation) IssueCommand(user identity.Principal, executor, commandID, revision string, now time.Time) (string, error) {
+	if revision == "" {
+		return "", ErrDelegation
+	}
+	return d.issue(user, executor, commandID, revision, commandIssuer, commandAudience, commandScope, now)
+}
+
+func (d *Delegation) issue(user identity.Principal, executor, workspace, revision, tokenIssuer, tokenAudience, tokenScope string, now time.Time) (string, error) {
 	if user.Kind != identity.User || user.SubjectID == "" || user.TenantID == "" || executor == "" || workspace == "" {
 		return "", ErrDelegation
 	}
 	claims := delegationClaims{
 		RegisteredClaims: jwt.RegisteredClaims{
-			Issuer: issuer, Subject: user.SubjectID, Audience: jwt.ClaimStrings{audience},
+			Issuer: tokenIssuer, Subject: user.SubjectID, Audience: jwt.ClaimStrings{tokenAudience},
 			IssuedAt: jwt.NewNumericDate(now), ExpiresAt: jwt.NewNumericDate(now.Add(lifetime)),
 		},
-		Tenant: user.TenantID, Executor: executor, WorkspaceID: workspace, Scope: scope,
+		Tenant: user.TenantID, Executor: executor, WorkspaceID: workspace, Scope: tokenScope, Revision: revision,
 	}
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(d.key)
 }
 
 func (d *Delegation) Verify(raw string, workload identity.Principal, workspace string, now time.Time) (identity.Principal, error) {
+	return d.verify(raw, workload, workspace, "", issuer, audience, scope, now)
+}
+
+func (d *Delegation) VerifyCommand(raw string, workload identity.Principal, commandID, revision string, now time.Time) (identity.Principal, error) {
+	if revision == "" {
+		return identity.Principal{}, ErrDelegation
+	}
+	return d.verify(raw, workload, commandID, revision, commandIssuer, commandAudience, commandScope, now)
+}
+
+func (d *Delegation) verify(raw string, workload identity.Principal, workspace, revision, tokenIssuer, tokenAudience, tokenScope string, now time.Time) (identity.Principal, error) {
 	if workload.Kind != identity.Workload || workload.SubjectID == "" || workspace == "" {
 		return identity.Principal{}, ErrDelegation
 	}
 	claims := new(delegationClaims)
 	_, err := jwt.ParseWithClaims(raw, claims, func(*jwt.Token) (any, error) { return d.key, nil },
-		jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}), jwt.WithIssuer(issuer), jwt.WithAudience(audience),
+		jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}), jwt.WithIssuer(tokenIssuer), jwt.WithAudience(tokenAudience),
 		jwt.WithExpirationRequired(), jwt.WithTimeFunc(func() time.Time { return now }))
 	// Tolerate clock skew only for issuance; JWT leeway would also extend expiry.
 	if err != nil || claims.Subject == "" || claims.Tenant == "" || claims.Tenant != workload.TenantID ||
-		claims.Executor != workload.SubjectID || claims.WorkspaceID != workspace || claims.Scope != scope ||
+		claims.Executor != workload.SubjectID || claims.WorkspaceID != workspace || claims.Scope != tokenScope || claims.Revision != revision ||
 		claims.IssuedAt == nil || claims.IssuedAt.After(now.Add(issuedAtSkew)) {
 		return identity.Principal{}, ErrDelegation
 	}

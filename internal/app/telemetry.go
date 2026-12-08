@@ -4,14 +4,21 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp"
 	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
+	"go.opentelemetry.io/otel/log"
+	otelmetric "go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/propagation"
+	sdklog "go.opentelemetry.io/otel/sdk/log"
 	"go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/resource"
 	"go.opentelemetry.io/otel/sdk/trace"
+	oteltrace "go.opentelemetry.io/otel/trace"
 	"go.uber.org/fx"
 	"google.golang.org/grpc"
 )
@@ -19,10 +26,26 @@ import (
 type telemetry struct {
 	traceProvider *trace.TracerProvider
 	meterProvider *metric.MeterProvider
+	logProvider   *sdklog.LoggerProvider
 }
 
+func (t *telemetry) programTracer() oteltrace.Tracer {
+	if t == nil || t.traceProvider == nil {
+		return nil
+	}
+	return t.traceProvider.Tracer("agent-board/execution")
+}
+
+type commandTraceEnv map[string]string
+
+func (e commandTraceEnv) Get(key string) string { return e[strings.ToUpper(key)] }
+func (e commandTraceEnv) Set(key, value string) { e[strings.ToUpper(key)] = value }
+func (e commandTraceEnv) Keys() []string        { return propagation.MapCarrier(e).Keys() }
+
 func startTelemetry() (*telemetry, error) {
-	if os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT") == "" &&
+	general := os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT") != ""
+	logs := os.Getenv("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT") != ""
+	if !general && !logs &&
 		os.Getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT") == "" && os.Getenv("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT") == "" {
 		return nil, nil
 	}
@@ -31,7 +54,6 @@ func startTelemetry() (*telemetry, error) {
 	if err != nil {
 		return nil, err
 	}
-	general := os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT") != ""
 	t := &telemetry{}
 	if general || os.Getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT") != "" {
 		exporter, err := otlptracehttp.New(ctx)
@@ -46,6 +68,13 @@ func startTelemetry() (*telemetry, error) {
 			return nil, errors.Join(err, t.stop(ctx))
 		}
 		t.meterProvider = metric.NewMeterProvider(metric.WithResource(res), metric.WithReader(metric.NewPeriodicReader(exporter)))
+	}
+	if general || logs {
+		exporter, err := otlploghttp.New(ctx)
+		if err != nil {
+			return nil, errors.Join(err, t.stop(ctx))
+		}
+		t.logProvider = sdklog.NewLoggerProvider(sdklog.WithResource(res), sdklog.WithProcessor(sdklog.NewBatchProcessor(exporter)))
 	}
 	return t, nil
 }
@@ -75,22 +104,56 @@ func (t *telemetry) dialOptions() []grpc.DialOption {
 	return []grpc.DialOption{grpc.WithStatsHandler(otelgrpc.NewClientHandler(t.grpcOptions()...))}
 }
 
-func (t *telemetry) module() fx.Option {
-	if t == nil {
-		return fx.Options()
+func (t *telemetry) signalObserver() (func(context.Context, string, string, bool), error) {
+	if t == nil || (t.logProvider == nil && t.meterProvider == nil) {
+		return nil, nil
 	}
-	return fx.Module("telemetry", fx.Invoke(func(lifecycle fx.Lifecycle) {
-		lifecycle.Append(fx.Hook{OnStop: t.stop})
-	}))
+	var logger log.Logger
+	if t.logProvider != nil {
+		logger = t.logProvider.Logger("agent-board/execution")
+	}
+	var counter otelmetric.Int64Counter
+	if t.meterProvider != nil {
+		var err error
+		counter, err = t.meterProvider.Meter("agent-board/execution").Int64Counter("agent_board.execution.signal.accepted")
+		if err != nil {
+			return nil, err
+		}
+	}
+	return func(ctx context.Context, runID, outcome string, linked bool) {
+		const outcomeKey = "agent_board.signal.outcome"
+		const linkKey = "agent_board.signal.publisher_link"
+		if counter != nil {
+			counter.Add(ctx, 1, otelmetric.WithAttributes(attribute.String(outcomeKey, outcome), attribute.Bool(linkKey, linked)))
+		}
+		if logger != nil {
+			var record log.Record
+			record.SetEventName("execution.signal.accepted")
+			record.SetSeverity(log.SeverityInfo)
+			record.AddAttributes(attribute.String("agent_board.run.id", runID), attribute.String(outcomeKey, outcome), attribute.Bool(linkKey, linked))
+			logger.Emit(ctx, record)
+		}
+	}, nil
+}
+
+func newAppTelemetry(lc fx.Lifecycle, resources *buildResources) (*telemetry, error) {
+	tel, err := startTelemetry()
+	if err == nil && tel != nil {
+		resources.own(lc, tel.stop)
+	}
+	return tel, err
 }
 
 func (t *telemetry) stop(ctx context.Context) error {
-	var traceErr, metricErr error
+	var traceErr, metricErr, logErr error
 	if t.traceProvider != nil {
 		traceErr = t.traceProvider.Shutdown(ctx)
 	}
 	if t.meterProvider != nil {
 		metricErr = t.meterProvider.Shutdown(ctx)
 	}
-	return errors.Join(traceErr, metricErr)
+	if t.logProvider != nil {
+		logErr = t.logProvider.Shutdown(ctx)
+	}
+	return errors.Join(traceErr, metricErr, logErr)
 }

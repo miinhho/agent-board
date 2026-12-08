@@ -13,11 +13,19 @@ import (
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/gateway/a2ahttp"
 	"github.com/miinhho/agent-board/internal/platform/identity"
+	"go.opentelemetry.io/otel/propagation"
 )
 
 type principalKey struct{}
 
+const fixtureTraceParent = "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01"
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
 func TestSendMessageScopesForwardingAndRevocation(t *testing.T) {
+	propagator := propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{})
 	type upstreamCall struct {
 		ID     json.RawMessage `json:"id"`
 		Method string          `json:"method"`
@@ -30,13 +38,18 @@ func TestSendMessageScopesForwardingAndRevocation(t *testing.T) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
+		if r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" || r.Header.Get("X-Tenant") != "" ||
+			r.Header.Get("Baggage") != "" || r.Header.Get("Tracestate") != "" {
+			t.Errorf("caller authority or trace metadata reached upstream: %s", r.URL)
+		}
+		if r.Header.Get("X-Transport-Fixture") != "a2a" || r.Header.Get("Traceparent") != fixtureTraceParent {
+			t.Errorf("A2A upstream did not receive the transport marker and span identity: %v", r.Header)
+		}
 		if r.URL.Path == "/redirect" {
 			http.Redirect(w, r, "/provider", http.StatusTemporaryRedirect)
 			return
 		}
-		if r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" || r.Header.Get("X-Tenant") != "" {
-			t.Errorf("unexpected upstream URL or caller authority: %s", r.URL)
-		}
+		http.SetCookie(w, &http.Cookie{Name: "upstream", Value: "must-not-replay", Path: "/"})
 		var call upstreamCall
 		if err := json.NewDecoder(r.Body).Decode(&call); err != nil {
 			t.Errorf("decode upstream call: %v", err)
@@ -80,13 +93,18 @@ func TestSendMessageScopesForwardingAndRevocation(t *testing.T) {
 	must(t, svc.PutCapability(ctx, operator, gateway.Capability{ID: "agent", UpstreamID: "provider", Protocol: gateway.A2A, Permission: "agent.send"}))
 	grant := gateway.Grant{Kind: alice.Kind, SubjectID: alice.SubjectID, Permission: "agent.send"}
 	must(t, svc.SetGrant(ctx, operator, grant, true))
-	h, err := a2ahttp.NewHandler(svc, "agent", func(ctx context.Context) (identity.Principal, bool) {
+	h, err := a2ahttp.NewHandlerWithTransport(svc, "agent", func(ctx context.Context) (identity.Principal, bool) {
 		p, ok := ctx.Value(principalKey{}).(identity.Principal)
 		return p, ok
-	}, a2ahttp.NewForwarder(svc))
+	}, roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		req = req.Clone(req.Context())
+		req.Header.Set("X-Transport-Fixture", "a2a")
+		propagator.Inject(req.Context(), propagation.HeaderCarrier(req.Header))
+		return http.DefaultTransport.RoundTrip(req)
+	}))
 	must(t, err)
 
-	const message = `"message":{"messageId":"caller-id","role":"ROLE_USER","parts":[{"text":"hello","metadata":{"ignored":true}},{"data":{"ids":[9007199254740993,9007199254740997]}}],"metadata":{"ignored":true},"extensions":["urn:ignored"]}`
+	const message = `"message":{"messageId":"caller-id","role":"ROLE_USER","parts":[{"text":"hello","metadata":{"ignored":true}},{"data":{"ids":[9007199254740993,9007199254740997],"magnitude":1.7976931348623157e308}}],"metadata":{"ignored":true},"extensions":["urn:ignored"]}`
 	const params = `{` + message + `,"metadata":{"ignored":true}}`
 	invoke := func(p identity.Principal, method, params string, status, rpcCode int) *httptest.ResponseRecorder {
 		t.Helper()
@@ -95,11 +113,15 @@ func TestSendMessageScopesForwardingAndRevocation(t *testing.T) {
 		r.Header.Set("Authorization", "Bearer fixture-only")
 		r.Header.Set("Cookie", "session=fixture-only")
 		r.Header.Set("X-Tenant", "other")
+		r.Header.Set("Traceparent", fixtureTraceParent)
+		r.Header.Set("Tracestate", "vendor=ingress-only")
+		r.Header.Set("Baggage", "tenant=ingress-only")
+		requestContext := propagator.Extract(r.Context(), propagation.HeaderCarrier(r.Header))
 		if p != (identity.Principal{}) {
-			r = r.WithContext(context.WithValue(r.Context(), principalKey{}, p))
+			requestContext = context.WithValue(requestContext, principalKey{}, p)
 		}
 		w := httptest.NewRecorder()
-		h.ServeHTTP(w, r)
+		h.ServeHTTP(w, r.WithContext(requestContext))
 		if w.Code != status {
 			t.Fatalf("%s HTTP status = %d, want %d: %s", method, w.Code, status, w.Body)
 		}
@@ -117,9 +139,11 @@ func TestSendMessageScopesForwardingAndRevocation(t *testing.T) {
 	invoke(identity.Principal{}, "SendMessage", params, http.StatusUnauthorized, 0)
 	invoke(otherTenant, "SendMessage", params, http.StatusNotFound, 0)
 	invoke(bob, "SendMessage", params, http.StatusNotFound, 0)
-	invoke(alice, "GetTask", `{"id":"task"}`, http.StatusOK, -32004)
+	invoke(alice, "GetTask", `{"id":"task"}`, http.StatusOK, -32001)
 	invoke(alice, "SendMessage", `{`+message+`,"tenant":"other"}`, http.StatusOK, -32602)
-	invoke(alice, "SendMessage", `{"message":{"messageId":"caller-id","role":"ROLE_USER","parts":[{"text":"hello"}],"taskId":"task"}}`, http.StatusOK, -32602)
+	invoke(alice, "SendMessage", `{"message":{"messageId":"caller-id","role":"ROLE_USER","parts":[{"text":"hello"}],"taskId":"task"}}`, http.StatusOK, -32001)
+	overflow := strings.Replace(params, "1.7976931348623157e308", "1.7976931348623159e308", 1)
+	invoke(alice, "SendMessage", overflow, http.StatusOK, -32602)
 	if len(calls) != 0 {
 		t.Fatal("rejected requests reached the upstream")
 	}
@@ -152,7 +176,10 @@ func TestSendMessageScopesForwardingAndRevocation(t *testing.T) {
 				Message struct {
 					ID    string `json:"messageId"`
 					Parts []struct {
-						Data struct{ IDs []int64 }
+						Data struct {
+							IDs       []int64
+							Magnitude json.RawMessage
+						}
 					}
 				}
 			}
@@ -163,6 +190,9 @@ func TestSendMessageScopesForwardingAndRevocation(t *testing.T) {
 			ids := outbound.Message.Parts[1].Data.IDs
 			if len(ids) != 2 || ids[0] != 9007199254740993 || ids[1] != 9007199254740997 {
 				t.Fatalf("upstream data integers lost precision: %v", ids)
+			}
+			if got := string(outbound.Message.Parts[1].Data.Magnitude); got != "1.7976931348623157e308" {
+				t.Fatalf("upstream data changed at float64 range boundary: %s", got)
 			}
 			return outbound.Message.ID
 		default:
@@ -232,6 +262,110 @@ func TestSendMessageScopesForwardingAndRevocation(t *testing.T) {
 	w := invoke(bob, "SendMessage", params, http.StatusOK, -32603)
 	if len(calls) != 0 || strings.Contains(w.Body.String(), provider.URL) {
 		t.Fatal("redirect was followed or the upstream URL was exposed")
+	}
+}
+
+func TestSendMessageBoundsUpstreamReply(t *testing.T) {
+	const limit = 4 << 20
+	const exact = `{"id":9007199254740993,"magnitude":1e400}`
+	const message = `{"message":{"messageId":"reply","role":"ROLE_AGENT","parts":[{"data":` + exact + `}]}}`
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ ID json.RawMessage }
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Errorf("decode upstream call: %v", err)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		prefix := fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,`, req.ID)
+		reply := prefix + `"result":` + message + `}`
+		switch r.URL.Path {
+		case "/limit", "/oversized-whitespace":
+			suffix := limit - len(reply)
+			if r.URL.Path == "/oversized-whitespace" {
+				suffix++
+			}
+			_, _ = fmt.Fprint(w, reply)
+			w.(http.Flusher).Flush() // Force a response without Content-Length.
+			_, _ = fmt.Fprint(w, strings.Repeat(" ", suffix))
+		case "/oversized-data":
+			reply = prefix + `"result":` + strings.Replace(message, exact, `"`+strings.Repeat("x", limit)+`"`, 1) + `}`
+			w.Header().Set("Content-Length", fmt.Sprint(len(reply)))
+			_, _ = fmt.Fprint(w, reply)
+		case "/trailing-data":
+			_, _ = fmt.Fprint(w, reply+` {}`)
+		case "/rpc-error", "/oversized-rpc-error":
+			reply = prefix + `"error":{"code":-32602,"message":"private upstream detail"}}`
+			if r.URL.Path == "/oversized-rpc-error" {
+				reply += strings.Repeat(" ", limit)
+			}
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = fmt.Fprint(w, reply)
+		case "/http-error":
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = fmt.Fprint(w, reply)
+		default:
+			t.Errorf("unexpected path: %s", r.URL.Path)
+		}
+	}))
+	t.Cleanup(provider.Close)
+
+	ctx := t.Context()
+	store, err := gateway.OpenSQLite(ctx, filepath.Join(t.TempDir(), "gateway.sqlite"))
+	must(t, err)
+	t.Cleanup(func() { must(t, store.Close()) })
+	operator := identity.Principal{TenantID: "tenant", Kind: identity.Workload, SubjectID: "operator"}
+	alice := identity.Principal{TenantID: "tenant", Kind: identity.User, SubjectID: "alice"}
+	svc := gateway.NewService(store, func(p identity.Principal) bool { return p == operator })
+	must(t, svc.PutUpstream(ctx, operator, gateway.Upstream{ID: "provider", Protocol: gateway.A2A, Endpoint: provider.URL}))
+	must(t, svc.PutCapability(ctx, operator, gateway.Capability{ID: "agent", UpstreamID: "provider", Protocol: gateway.A2A, Permission: "agent.send"}))
+	must(t, svc.SetGrant(ctx, operator, gateway.Grant{Kind: alice.Kind, SubjectID: alice.SubjectID, Permission: "agent.send"}, true))
+	handler, err := a2ahttp.NewHandler(svc, "agent", func(context.Context) (identity.Principal, bool) { return alice, true })
+	must(t, err)
+
+	for _, tc := range []struct {
+		path string
+		code int
+	}{
+		{"/limit", 0},
+		{"/oversized-whitespace", -32603},
+		{"/oversized-data", -32603},
+		{"/trailing-data", -32603},
+		{"/rpc-error", -32602},
+		{"/oversized-rpc-error", -32603},
+		{"/http-error", -32603},
+	} {
+		t.Run(tc.path[1:], func(t *testing.T) {
+			must(t, svc.PutUpstream(ctx, operator, gateway.Upstream{ID: "provider", Protocol: gateway.A2A, Endpoint: provider.URL + tc.path}))
+			const body = `{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{"message":{"messageId":"caller","role":"ROLE_USER","parts":[{"text":"hello"}]}}}`
+			r := httptest.NewRequest(http.MethodPost, "/a2a", strings.NewReader(body))
+			r.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, r)
+			var response struct {
+				Error  *struct{ Code int }
+				Result struct {
+					Message struct {
+						Parts []struct{ Data json.RawMessage }
+					}
+				}
+			}
+			must(t, json.Unmarshal(w.Body.Bytes(), &response))
+			if w.Code != http.StatusOK {
+				t.Fatalf("HTTP status = %d, want 200", w.Code)
+			}
+			parts := response.Result.Message.Parts
+			if tc.code == 0 {
+				if response.Error != nil || len(parts) != 1 || string(parts[0].Data) != exact {
+					t.Fatalf("reply at byte limit lost exact data: %s", w.Body)
+				}
+			} else if response.Error == nil || response.Error.Code != tc.code || len(parts) != 0 || strings.Contains(w.Body.String(), "private upstream detail") {
+				got := 0
+				if response.Error != nil {
+					got = response.Error.Code
+				}
+				t.Fatalf("expected sanitized RPC error %d without result, got code %d and %d parts", tc.code, got, len(parts))
+			}
+		})
 	}
 }
 

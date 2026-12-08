@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"errors"
+	"math"
 	"strconv"
 	"sync"
 	"time"
@@ -131,10 +132,13 @@ func (s *Service) runLoop(ctx context.Context) {
 	// The extra local slots let revoked calls unwind without reserving leases.
 	callLimit := 2 * s.config.MaxConcurrent
 	for ctx.Err() == nil {
+		var backoff wakeBackoff
 		if err := s.scheduleOccurrences(ctx); err != nil && ctx.Err() == nil {
+			backoff.schedule = true
 			s.config.Logger.Error("schedule execution occurrences", "error", err)
 		}
 		if err := s.reconcile(ctx); err != nil && ctx.Err() == nil {
+			backoff.reconcile = true
 			s.config.Logger.Error("reconcile execution", "error", err)
 		}
 		if len(cancels) > 0 {
@@ -145,6 +149,7 @@ func (s *Service) runLoop(ctx context.Context) {
 		for inFlight < callLimit && ctx.Err() == nil {
 			input, err := s.claim(ctx)
 			if err != nil && ctx.Err() == nil {
+				backoff.claim = true
 				s.config.Logger.Error("claim execution attempt", "error", err)
 			}
 			if err != nil {
@@ -159,7 +164,7 @@ func (s *Service) runLoop(ctx context.Context) {
 			inFlight++
 			workers.Go(func() {
 				defer cancel()
-				s.runProgram(attemptCtx, input)
+				s.runProgram(s.runTraceParent(attemptCtx, input.traceContext), input.AttemptInput)
 				select {
 				case finished <- id:
 				case <-ctx.Done():
@@ -167,7 +172,7 @@ func (s *Service) runLoop(ctx context.Context) {
 			})
 		}
 		var ready <-chan time.Time
-		next, err := s.nextWake(ctx, inFlight < callLimit)
+		next, err := s.nextWake(ctx, inFlight < callLimit, backoff)
 		if err != nil && ctx.Err() == nil {
 			s.config.Logger.Error("find next execution wake time", "error", err)
 		}
@@ -245,19 +250,46 @@ func (s *Service) cancelRevoked(ctx context.Context, cancels map[string]context.
 const runnable = ` WHERE r.status = 'queued' AND r.dispatch_until = 0 AND r.deadline > max(r.ready_at, ?)
 	AND (SELECT count(*) FROM execution_runs WHERE status = 'running') < ?`
 
-func (s *Service) nextWake(ctx context.Context, canClaim bool) (time.Time, error) {
+type wakeBackoff struct {
+	schedule, reconcile, claim bool
+}
+
+func (s *Service) nextWake(ctx context.Context, canClaim bool, backoff wakeBackoff) (time.Time, error) {
+	now := micros(s.now())
+	// Successful passes may leave a bounded backlog ready to run now.
+	// Only suppress overdue wakes for a failed pass, not its future wakes
+	// or work from the other passes.
+	after := func(failed bool) int64 {
+		if failed {
+			return now
+		}
+		return math.MinInt64
+	}
+	expiriesAfter := after(backoff.reconcile)
 	var due sql.NullInt64
 	err := s.db.QueryRowContext(ctx, `
 		SELECT min(at) FROM (
-			SELECT (SELECT next_at FROM execution_tasks WHERE next_at <> 0 ORDER BY next_at LIMIT 1) AS at
+			SELECT (SELECT next_at FROM execution_tasks WHERE next_at <> 0 AND next_at > ? ORDER BY next_at LIMIT 1) AS at
 			UNION ALL
-			SELECT (SELECT r.ready_at FROM execution_runs r`+runnable+` ORDER BY r.ready_at LIMIT 1) WHERE ?
-		)`, micros(s.now()), s.config.MaxConcurrent, canClaim).Scan(&due)
+			SELECT (SELECT r.ready_at FROM execution_runs r`+runnable+` AND r.ready_at > ? ORDER BY r.ready_at LIMIT 1) WHERE ?
+			UNION ALL
+			SELECT (SELECT deadline FROM execution_runs WHERE status IN ('queued', 'running', 'waiting') AND deadline > ? ORDER BY deadline LIMIT 1)
+			UNION ALL
+			SELECT (SELECT attempt_ends FROM execution_runs WHERE status = 'running' AND attempt_ends > ? ORDER BY attempt_ends LIMIT 1)
+			UNION ALL
+			SELECT (SELECT dispatch_until FROM execution_runs WHERE status = 'queued' AND dispatch_until <> 0 AND dispatch_until > ? ORDER BY dispatch_until LIMIT 1)
+		)`, after(backoff.schedule), now, s.config.MaxConcurrent, after(backoff.claim), canClaim,
+		expiriesAfter, expiriesAfter, expiriesAfter).Scan(&due)
 	return instant(due.Int64), err
 }
 
-func (s *Service) claim(ctx context.Context) (AttemptInput, error) {
-	var input AttemptInput
+type claimedAttempt struct {
+	AttemptInput
+	traceContext string
+}
+
+func (s *Service) claim(ctx context.Context) (claimedAttempt, error) {
+	var input claimedAttempt
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		now := clockTime(s.now())
 		r, err := scanRun(tx.QueryRowContext(ctx, runView+runnable+` AND r.ready_at <= ? ORDER BY r.ready_at, r.id LIMIT 1`,
@@ -286,7 +318,7 @@ func (s *Service) claim(ctx context.Context) (AttemptInput, error) {
 			return err
 		}
 		r.Status, r.ActiveAttemptID, r.AttemptCount, r.ExitCode, r.Error = RunRunning, a.ID, a.Number, nil, ""
-		input = AttemptInput{Run: r.Run, Attempt: a, Spec: task.Spec}
+		input = claimedAttempt{AttemptInput: AttemptInput{Run: r.Run, Attempt: a, Spec: task.Spec}, traceContext: r.traceContext}
 		return nil
 	})
 	return input, err
@@ -346,7 +378,8 @@ func overdueRuns(ctx context.Context, tx *sql.Tx, now int64) ([]storedRun, error
 }
 
 func (s *Service) scheduleOccurrences(ctx context.Context) error {
-	return s.write(ctx, func(tx *sql.Tx) error {
+	var origins []originSpan
+	err := s.write(ctx, func(tx *sql.Tx) error {
 		now := clockTime(s.now())
 		rows, err := tx.QueryContext(ctx, `SELECT id, next_at FROM execution_tasks WHERE next_at <> 0 AND next_at <= ? ORDER BY next_at, id LIMIT 32`, micros(now))
 		if err != nil {
@@ -373,16 +406,25 @@ func (s *Service) scheduleOccurrences(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			// Coalesce downtime into the latest due slot, without shifting the cadence.
-			interval := task.Spec.Schedule.Every.Microseconds()
-			slot := now.UnixMicro() - (now.UnixMicro()-occurrence.due)%interval
-			if _, err := s.createRun(ctx, tx, task, "recurring", strconv.FormatInt(slot, 10), nil, now, instant(slot)); err != nil {
+			slot, next, err := recurrenceSlots(task.Spec.Schedule, instant(occurrence.due), now, task.Spec.RunTimeout)
+			if err != nil {
 				return err
 			}
-			if _, err := tx.ExecContext(ctx, `UPDATE execution_tasks SET next_at = ? WHERE id = ?`, slot+interval, task.ID); err != nil {
+			_, origin, err := s.createRun(ctx, tx, task, "recurring", strconv.FormatInt(micros(slot), 10), nil, now, slot)
+			if origin.span != nil {
+				origins = append(origins, origin)
+			}
+			if err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE execution_tasks SET next_at = ? WHERE id = ?`, micros(next), task.ID); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
+	for _, origin := range origins {
+		origin.finish(err)
+	}
+	return err
 }

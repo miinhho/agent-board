@@ -1,0 +1,43 @@
+package app
+
+import (
+	"strings"
+	"testing"
+
+	executionv1 "github.com/miinhho/agent-board/gen/go/execution/v1"
+	gatewayv1 "github.com/miinhho/agent-board/gen/go/gateway/v1"
+	inboxv1 "github.com/miinhho/agent-board/gen/go/inbox/v1"
+	workspacev1 "github.com/miinhho/agent-board/gen/go/workspace/v1"
+	"github.com/miinhho/agent-board/internal/platform/auth"
+	"github.com/miinhho/agent-board/internal/platform/identity"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+func TestGatewayWorkspaceWithoutInboxOrExecution(t *testing.T) {
+	token := strings.Repeat("t", 32)
+	settings := serviceSettings{
+		DataDir:     t.TempDir(),
+		Credentials: []auth.Credential{{Token: token, Principal: identity.Principal{Kind: identity.User, TenantID: "t", SubjectID: "u"}}},
+		Gateway:     &gatewaySettings{},
+		Workspace:   &workspaceSettings{URL: "http://127.0.0.1:1", DefaultImage: "test:image"},
+		Inbox:       &inboxSettings{LeaseDuration: "ignore disabled config"},
+		Execution:   &executionSettings{InboxAddress: "ignore disabled config"},
+	}
+	conn := testConnection(t, startRole(t, "gateway,workspace", settings))
+	ctx := outgoingCredential(t.Context(), token)
+	_, err := gatewayv1.NewGatewayServiceClient(conn).ListCapabilities(ctx, &gatewayv1.ListCapabilitiesRequest{})
+	mustWork(t, err)
+	_, err = workspacev1.NewWorkspaceServiceClient(conn).GetWorkspace(ctx, &workspacev1.GetWorkspaceRequest{WorkspaceId: "missing"})
+	if status.Code(err) != codes.NotFound {
+		t.Fatalf("Workspace lookup returned %v; want NotFound", err)
+	}
+	_, err = inboxv1.NewInboxServiceClient(conn).Claim(ctx, &inboxv1.ClaimRequest{SubscriptionId: "missing"})
+	if status.Code(err) != codes.Unimplemented {
+		t.Fatalf("disabled Inbox handled the call: %v", err)
+	}
+	_, err = executionv1.NewExecutionServiceClient(conn).GetTask(ctx, &executionv1.GetTaskRequest{TaskId: "missing"})
+	if status.Code(err) != codes.Unimplemented {
+		t.Fatalf("disabled Execution handled the call: %v", err)
+	}
+}

@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS execution_runs (
     signal BLOB,
     exit_code INTEGER,
     error TEXT NOT NULL DEFAULT '',
+    trace_context TEXT NOT NULL DEFAULT '',
     UNIQUE (task_id, trigger, trigger_key)
 );
 CREATE INDEX IF NOT EXISTS execution_runs_ready ON execution_runs (ready_at, id) WHERE status = 'queued' AND dispatch_until = 0;

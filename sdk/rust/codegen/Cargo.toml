@@ -1,0 +1,11 @@
+# From the repository root: cargo run --locked --manifest-path sdk/rust/codegen/Cargo.toml
+[package]
+name = "agent-board-sdk-codegen"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+prost-build = "=0.14.6"
+protoc-bin-vendored = "=3.3.0"
+tonic-prost-build = "=0.14.9"

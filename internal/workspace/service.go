@@ -249,7 +249,10 @@ func (s *Service) Delete(ctx context.Context, actor identity.Principal, id strin
 	if err := s.provider.Delete(ctx, record.ProviderID); err != nil && !errors.Is(err, ErrNotFound) {
 		return err
 	}
-	return s.store.MarkDeleted(ctx, id)
+	// Record the provider's confirmed deletion even if the caller has gone away.
+	deleteCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	return s.store.MarkDeleted(deleteCtx, id)
 }
 
 func (s *Service) Run(ctx context.Context, actor identity.Principal, id string, command Command) (RunResult, error) {

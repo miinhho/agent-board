@@ -1,4 +1,3 @@
-// Package ingress bridges authenticated HTTP requests to protocol handlers.
 package ingress
 
 import (

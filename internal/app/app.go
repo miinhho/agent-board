@@ -1,9 +1,9 @@
-// Package app composes the process and manages infrastructure lifecycles.
 package app
 
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"go.uber.org/fx"
 )
@@ -26,9 +26,28 @@ type Config struct {
 	ConfigFile string
 }
 
+func selectedRoles(selection Role) ([]Role, error) {
+	if selection == All {
+		return componentRoles[:], nil
+	}
+	var roles []Role
+	for name := range strings.SplitSeq(string(selection), ",") {
+		role := Role(name)
+		if !slices.Contains(componentRoles[:], role) {
+			return nil, fmt.Errorf("unknown role %q", role)
+		}
+		if slices.Contains(roles, role) {
+			return nil, fmt.Errorf("duplicate role %q", role)
+		}
+		roles = append(roles, role)
+	}
+	return roles, nil
+}
+
 func options(cfg Config, components map[Role]fx.Option) (fx.Option, error) {
-	if cfg.Role != All && !slices.Contains(componentRoles[:], cfg.Role) {
-		return nil, fmt.Errorf("unknown role %q", cfg.Role)
+	roles, err := selectedRoles(cfg.Role)
+	if err != nil {
+		return nil, err
 	}
 	for role := range components {
 		if !slices.Contains(componentRoles[:], role) {
@@ -40,16 +59,13 @@ func options(cfg Config, components map[Role]fx.Option) (fx.Option, error) {
 	}
 
 	options := []fx.Option{fx.Supply(cfg), transportModule}
-	if cfg.Role == All {
-		for _, role := range componentRoles {
-			if module, ok := components[role]; ok {
-				options = append(options, module)
-			}
-		}
-	} else {
-		module, ok := components[cfg.Role]
+	for _, role := range roles {
+		module, ok := components[role]
 		if !ok {
-			return nil, fmt.Errorf("role %q has no component registered", cfg.Role)
+			if cfg.Role == All {
+				continue
+			}
+			return nil, fmt.Errorf("role %q has no component registered", role)
 		}
 		options = append(options, module)
 	}

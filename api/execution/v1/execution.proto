@@ -32,6 +32,8 @@ message Schedule {
   ScheduleKind kind = 1;
   google.protobuf.Timestamp at = 2;
   google.protobuf.Duration every = 3;
+  // Five-field UTC cron for recurring tasks, instead of at/every.
+  string cron = 4;
 }
 message Publisher {
   string subject_id = 1;

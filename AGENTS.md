@@ -13,6 +13,12 @@
 - Execution owns the Inbox and program-runner interfaces it consumes. Inbox attests the publisher and owns the lease; Execution authorizes the signal and commits it before ACK. Cancelling a Workspace call is not proof of process termination.
 - Keep DB driver, SQL transaction, and River types inside storage and queue implementations. Preserve atomic domain state plus dispatch; do not spread transactions across component boundaries. River job state is not Run state. Add a second DB implementation only when its behavior is required and verified.
 
+## Documentation
+
+- Keep the root README an entry point. Put detailed documentation in `docs/`, not in the README.
+- Document decisions, rationale, operator procedures, and how to verify outcomes. Do not mirror implementation, control flow, or code-level reference material in prose.
+- Keep one authoritative source per fact. Link to the schema, configuration, code, or tests for exact contracts instead of copying fields, defaults, validation rules, or behavior into another layer.
+
 ## Verification and review
 
 - Put behavioral guarantees in tests. Use comments for rationale and constraints the code cannot express, not to narrate execution.

@@ -162,6 +162,76 @@ func TestOwnerLifecycle(t *testing.T) {
 	}
 }
 
+func TestDeletePersistsAuthoritativeOutcomeAfterCancellation(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		status     int
+		retryCalls int32
+	}{
+		{"deleted", http.StatusNoContent, 0},
+		{"already-absent", http.StatusNotFound, 0},
+		{"provider-failure", http.StatusServiceUnavailable, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			mux := http.NewServeMux()
+			mux.HandleFunc("POST "+lifecycleURL, func(w http.ResponseWriter, _ *http.Request) {
+				writeSandbox(t, w, http.StatusCreated, "Running", time.Now().Add(2*time.Minute))
+			})
+			mux.HandleFunc("DELETE "+lifecycleURL+"/"+providerID, func(w http.ResponseWriter, _ *http.Request) {
+				if calls.Add(1) == 1 {
+					w.WriteHeader(tc.status)
+					return
+				}
+				w.WriteHeader(http.StatusNoContent)
+			})
+			provider := newProvider(t, mux)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			dbPath := filepath.Join(t.TempDir(), "delete.db")
+			store, service := openWorkspace(t, dbPath, deleteHookProvider{
+				Provider: provider,
+				afterDelete: func(providerCtx context.Context) {
+					cancel()
+					if !errors.Is(providerCtx.Err(), context.Canceled) {
+						t.Errorf("provider context error = %v, want caller cancellation", providerCtx.Err())
+					}
+				},
+			})
+			created, err := service.Create(t.Context(), owner, workspace.CreateRequest{OperationID: "delete-target"})
+			requireError(t, err, nil)
+			firstErr := service.Delete(ctx, owner, created.ID)
+			before := calls.Load()
+			if before != 1 {
+				t.Fatalf("first deletion made %d provider calls, want 1 (error %v)", before, firstErr)
+			}
+
+			closeWorkspace(t, store)
+			_, service = openWorkspace(t, dbPath, provider)
+			requireError(t, service.Delete(t.Context(), owner, created.ID), nil)
+			if retryCalls := calls.Load() - before; retryCalls != tc.retryCalls {
+				t.Fatalf("deletion retry after reopening made %d provider calls, want %d (first error %v)", retryCalls, tc.retryCalls, firstErr)
+			}
+			if tc.retryCalls == 0 {
+				requireError(t, firstErr, nil)
+			} else if firstErr == nil {
+				t.Fatal("non-authoritative provider failure was not returned")
+			}
+		})
+	}
+}
+
+type deleteHookProvider struct {
+	workspace.Provider
+	afterDelete func(context.Context)
+}
+
+func (p deleteHookProvider) Delete(ctx context.Context, id string) error {
+	err := p.Provider.Delete(ctx, id)
+	p.afterDelete(ctx)
+	return err
+}
+
 func TestExpiredWorkspaceCannotGetOrRun(t *testing.T) {
 	ctx := t.Context()
 	provider := newProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"time"
 
 	executionv1 "github.com/miinhho/agent-board/gen/go/execution/v1"
@@ -23,6 +24,9 @@ import (
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/miinhho/agent-board/internal/workspace"
 	"github.com/miinhho/agent-board/internal/workspace/opensandbox"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/fx"
 	"google.golang.org/grpc"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
@@ -30,6 +34,10 @@ import (
 )
 
 func configuredOptions(cfg Config) (fx.Option, error) {
+	roles, err := selectedRoles(cfg.Role)
+	if err != nil {
+		return nil, err
+	}
 	settings, err := readSettings(cfg.ConfigFile)
 	if err != nil {
 		return nil, fmt.Errorf("read service configuration: %w", err)
@@ -41,44 +49,40 @@ func configuredOptions(cfg Config) (fx.Option, error) {
 	if err != nil {
 		return nil, err
 	}
-	tel, err := startTelemetry()
-	if err != nil {
-		return nil, err
-	}
-	installed := false
-	defer func() {
-		if !installed && tel != nil {
-			if err := tel.stop(context.Background()); err != nil {
-				slog.Error("stopping telemetry", "error", err)
-			}
-		}
-	}()
-	server, err := configuredGRPC(cfg.Listen, settings.TLS, secured, tel.serverOptions()...)
-	if err != nil {
-		return nil, err
-	}
 	var delegation *auth.Delegation
-	if (cfg.Role == All || cfg.Role == Workspace || cfg.Role == Execution) && settings.WorkspaceDelegation != "" {
+	if (slices.Contains(roles, Workspace) || slices.Contains(roles, Execution)) && settings.WorkspaceDelegation != "" {
 		delegation, err = auth.NewDelegation(settings.WorkspaceDelegation)
 		if err != nil {
 			return nil, err
 		}
 	}
+	var commandDelegation *auth.Delegation
+	if (slices.Contains(roles, Gateway) || slices.Contains(roles, Workspace)) && settings.CommandDelegation != "" {
+		if settings.CommandDelegation == settings.WorkspaceDelegation {
+			return nil, errors.New("approved command and Workspace delegation secrets must differ")
+		}
+		commandDelegation, err = auth.NewDelegation(settings.CommandDelegation)
+		if err != nil {
+			return nil, fmt.Errorf("approved command delegation: %w", err)
+		}
+	}
 	modules := make(map[Role]fx.Option, len(componentRoles))
-	if (cfg.Role == All || cfg.Role == Gateway) && settings.Gateway != nil {
-		modules[Gateway] = gatewayModule(settings, secured)
+	if slices.Contains(roles, Gateway) && settings.Gateway != nil {
+		modules[Gateway] = gatewayModule(settings, secured, commandDelegation)
 	}
-	if (cfg.Role == All || cfg.Role == Workspace) && settings.Workspace != nil {
-		modules[Workspace] = workspaceModule(settings, delegation)
+	if slices.Contains(roles, Workspace) && settings.Workspace != nil {
+		modules[Workspace] = workspaceModule(settings, delegation, commandDelegation)
 	}
-	if (cfg.Role == All || cfg.Role == Inbox) && settings.Inbox != nil {
+	if slices.Contains(roles, Inbox) && settings.Inbox != nil {
 		modules[Inbox] = inboxModule(settings)
 	}
-	if (cfg.Role == All || cfg.Role == Execution) && settings.Execution != nil {
-		modules[Execution] = executionModule(cfg.Role, settings, delegation, tel)
+	if slices.Contains(roles, Execution) && settings.Execution != nil {
+		modules[Execution] = executionModule(settings, delegation)
 	}
-	if cfg.Role == All && len(modules) != len(componentRoles) {
-		return nil, errors.New("configured all role requires gateway, workspace, inbox and execution sections")
+	for _, role := range roles {
+		if _, ok := modules[role]; !ok {
+			return nil, fmt.Errorf("configured role %q requires its service section", role)
+		}
 	}
 	base, err := options(cfg, modules)
 	if err != nil {
@@ -87,8 +91,17 @@ func configuredOptions(cfg Config) (fx.Option, error) {
 	if err := os.MkdirAll(settings.DataDir, 0o700); err != nil {
 		return nil, err
 	}
-	installed = true
-	return fx.Options(tel.module(), base, fx.Replace(server), fx.Invoke(registerReadiness)), nil
+	resources := &buildResources{}
+	return fx.Options(
+		base,
+		fx.Supply(resources),
+		fx.ErrorHook(resources),
+		fx.Provide(newAppTelemetry),
+		fx.Decorate(func(tel *telemetry) (*grpc.Server, error) {
+			return configuredGRPC(cfg.Listen, settings.TLS, secured, tel.serverOptions()...)
+		}),
+		fx.Invoke(resources.useLifecycle, registerReadiness),
+	), nil
 }
 
 func registerReadiness(lifecycle fx.Lifecycle, transport *transport) {
@@ -104,15 +117,15 @@ func registerReadiness(lifecycle fx.Lifecycle, transport *transport) {
 	})
 }
 
-func gatewayModule(settings serviceSettings, secured *auth.Credentials) fx.Option {
+func gatewayModule(settings serviceSettings, secured *auth.Credentials, delegation *auth.Delegation) fx.Option {
 	cfg := settings.Gateway
 	return fx.Module("gateway",
-		fx.Provide(func(lifecycle fx.Lifecycle) (*gateway.Service, error) {
+		fx.Provide(func(lifecycle fx.Lifecycle, resources *buildResources) (*gateway.Service, error) {
 			store, err := gateway.OpenSQLite(context.Background(), settings.database("gateway"))
 			if err != nil {
 				return nil, err
 			}
-			lifecycle.Append(fx.Hook{OnStop: func(context.Context) error { return store.Close() }})
+			resources.own(lifecycle, func(context.Context) error { return store.Close() })
 			return gateway.NewService(store, func(actor identity.Principal) bool {
 				for _, operator := range cfg.Operators {
 					if actor == operator {
@@ -122,18 +135,38 @@ func gatewayModule(settings serviceSettings, secured *auth.Credentials) fx.Optio
 				return false
 			}), nil
 		}),
-		fx.Invoke(func(server *grpc.Server, service *gateway.Service) {
-			gatewayv1.RegisterGatewayServiceServer(server, &gatewayRPC{svc: service})
+		fx.Provide(func(in commandRouterInputs) (*commandRouter, error) {
+			return newCommandRouter(in, cfg, delegation)
 		}),
-		fx.Provide(func(shutdown fx.Shutdowner, service *gateway.Service) (*gatewayHTTP, error) {
-			return newGatewayHTTP(shutdown, cfg, settings.TLS, service, secured)
+		fx.Provide(newGatewayProtocols),
+		fx.Invoke(func(server *grpc.Server, service *gateway.Service, commands *commandRouter, protocols gatewayProtocols) {
+			gatewayv1.RegisterGatewayServiceServer(server, &gatewayRPC{svc: service, commands: commands, mcp: protocols.mcp})
+		}),
+		fx.Provide(func(shutdown fx.Shutdowner, service *gateway.Service, commands *commandRouter, protocols gatewayProtocols) (*gatewayHTTP, error) {
+			return newGatewayHTTP(shutdown, cfg, settings.TLS, service, secured, commands, protocols)
 		}),
 	)
 }
 
-type gatewayHTTP struct{ fx.Hook }
+type gatewayProtocols struct {
+	mcp mcphttp.Adapter
+	tel *gatewayTelemetry
+}
 
-func newGatewayHTTP(shutdown fx.Shutdowner, cfg *gatewaySettings, files tlsFiles, service *gateway.Service, secured *auth.Credentials) (*gatewayHTTP, error) {
+func newGatewayProtocols(t *telemetry) (gatewayProtocols, error) {
+	observations, err := newGatewayTelemetry(t)
+	if err != nil {
+		return gatewayProtocols{}, err
+	}
+	return gatewayProtocols{mcp: mcphttp.NewAdapter(observations.upstreamTransport("mcp")), tel: observations}, nil
+}
+
+type gatewayHTTP struct {
+	fx.Hook
+	address net.Addr
+}
+
+func newGatewayHTTP(shutdown fx.Shutdowner, cfg *gatewaySettings, files tlsFiles, service *gateway.Service, secured *auth.Credentials, commands *commandRouter, protocols gatewayProtocols) (*gatewayHTTP, error) {
 	if cfg.HTTPListen == "" {
 		if len(cfg.MCP)+len(cfg.A2A) != 0 {
 			return nil, errors.New("protocol paths require gateway.http_listen")
@@ -146,25 +179,24 @@ func newGatewayHTTP(shutdown fx.Shutdowner, cfg *gatewaySettings, files tlsFiles
 	}
 	routes := make(map[string]http.Handler, len(cfg.MCP)+len(cfg.A2A))
 	for path, id := range cfg.MCP {
-		handler, err := mcphttp.NewHandler(service, id, auth.Principal)
+		handler, err := protocols.mcp.NewHandler(service, id, auth.Principal, commands)
 		if err != nil {
 			return nil, err
 		}
 		if path == "" || path[0] != '/' {
 			return nil, fmt.Errorf("invalid MCP path %q", path)
 		}
-		routes[path] = secured.HTTP(handler)
+		routes[path] = protocols.tel.handler("mcp", secured.HTTP(handler))
 	}
-	forwarder := a2ahttp.NewForwarder(service)
 	for path, id := range cfg.A2A {
 		if path == "" || path[0] != '/' || routes[path] != nil {
 			return nil, fmt.Errorf("invalid or duplicate A2A path %q", path)
 		}
-		handler, err := a2ahttp.NewHandler(service, id, auth.Principal, forwarder)
+		handler, err := a2ahttp.NewHandlerWithTransport(service, id, auth.Principal, protocols.tel.upstreamTransport("a2a"))
 		if err != nil {
 			return nil, err
 		}
-		routes[path] = secured.HTTP(handler)
+		routes[path] = protocols.tel.handler("a2a", secured.HTTP(handler))
 	}
 	server := &http.Server{ReadHeaderTimeout: 5 * time.Second, IdleTimeout: time.Minute, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if handler := routes[r.URL.Path]; handler != nil {
@@ -173,13 +205,15 @@ func newGatewayHTTP(shutdown fx.Shutdowner, cfg *gatewaySettings, files tlsFiles
 		}
 		http.NotFound(w, r)
 	})}
-	return &gatewayHTTP{fx.Hook{
+	bound := new(gatewayHTTP)
+	bound.Hook = fx.Hook{
 		OnStart: func(ctx context.Context) error {
 			var listen net.ListenConfig
 			listener, err := listen.Listen(ctx, "tcp", cfg.HTTPListen)
 			if err != nil {
 				return err
 			}
+			bound.address = listener.Addr()
 			go func() {
 				var err error
 				if secure {
@@ -202,7 +236,8 @@ func newGatewayHTTP(shutdown fx.Shutdowner, cfg *gatewaySettings, files tlsFiles
 			}
 			return nil
 		},
-	}}, nil
+	}
+	return bound, nil
 }
 
 type componentStarts struct {
@@ -221,10 +256,10 @@ func startComponents(components componentStarts) {
 	}
 }
 
-func workspaceModule(settings serviceSettings, delegation *auth.Delegation) fx.Option {
+func workspaceModule(settings serviceSettings, delegation, commandDelegation *auth.Delegation) fx.Option {
 	cfg := settings.Workspace
 	return fx.Module("workspace",
-		fx.Provide(func(lifecycle fx.Lifecycle) (*workspace.Service, error) {
+		fx.Provide(func(lifecycle fx.Lifecycle, resources *buildResources) (*workspace.Service, error) {
 			provider, err := opensandbox.New(opensandbox.Config{URL: cfg.URL, APIKey: cfg.APIKey})
 			if err != nil {
 				return nil, err
@@ -245,18 +280,24 @@ func workspaceModule(settings serviceSettings, delegation *auth.Delegation) fx.O
 			if err != nil {
 				return nil, errors.Join(err, store.Close())
 			}
-			lifecycle.Append(fx.Hook{OnStop: func(context.Context) error { return store.Close() }})
+			resources.own(lifecycle, func(context.Context) error { return store.Close() })
 			return service, nil
 		}),
-		fx.Invoke(func(server *grpc.Server, service *workspace.Service) {
+		fx.Provide(func(service *workspace.Service) (*workspaceCommands, error) {
+			return newWorkspaceCommands(service, cfg.Commands, commandDelegation)
+		}),
+		fx.Invoke(func(server *grpc.Server, service *workspace.Service, commands *workspaceCommands) {
 			workspacev1.RegisterWorkspaceServiceServer(server, &workspaceRPC{svc: service, delegation: delegation})
+			if len(cfg.Commands) != 0 {
+				workspacev1.RegisterApprovedCommandServiceServer(server, commands)
+			}
 		}),
 	)
 }
 
 func inboxModule(settings serviceSettings) fx.Option {
 	return fx.Module("inbox",
-		fx.Provide(func(lifecycle fx.Lifecycle) (*inbox.Service, error) {
+		fx.Provide(func(lifecycle fx.Lifecycle, resources *buildResources) (*inbox.Service, error) {
 			lease, err := parseConfiguredDuration(settings.Inbox.LeaseDuration, 30*time.Second)
 			if err != nil {
 				return nil, err
@@ -265,7 +306,7 @@ func inboxModule(settings serviceSettings) fx.Option {
 			if err != nil {
 				return nil, err
 			}
-			lifecycle.Append(fx.Hook{OnStop: func(context.Context) error { return service.Close() }})
+			resources.own(lifecycle, func(context.Context) error { return service.Close() })
 			return service, nil
 		}),
 		fx.Invoke(func(server *grpc.Server, service *inbox.Service) {
@@ -277,26 +318,49 @@ func inboxModule(settings serviceSettings) fx.Option {
 type executionTargets struct {
 	fx.In
 	Lifecycle fx.Lifecycle
-	Inbox     *inbox.Service     `optional:"true"`
+	Inbox     *inbox.Service `optional:"true"`
+	Resources *buildResources
+	Telemetry *telemetry
 	Workspace *workspace.Service `optional:"true"`
 }
 
 type executionProcess struct {
-	service *execution.Service
-	workers fx.Hook
+	service         *execution.Service
+	workers         fx.Hook
+	remoteWorkspace bool
 }
 
-func executionModule(role Role, settings serviceSettings, delegation *auth.Delegation, tel *telemetry) fx.Option {
+func executionModule(settings serviceSettings, delegation *auth.Delegation) fx.Option {
 	return fx.Module("execution",
 		fx.Provide(func(targets executionTargets) (*executionProcess, error) {
 			cfg := settings.Execution
-			if err := cfg.validateWorkloads(role != All); err != nil {
+			tel := targets.Telemetry
+			inboxIsRemote, remoteWorkspace := targets.Inbox == nil, targets.Workspace == nil
+			if err := cfg.validateWorkloads(inboxIsRemote || remoteWorkspace); err != nil {
 				return nil, err
 			}
+			if remoteWorkspace && delegation == nil {
+				return nil, errors.New("remote Workspace requires Execution delegation")
+			}
 			var inboxFor func(identity.Principal) execution.Inbox
-			var closeConnections func() error
-			runner := programRunner{local: targets.Workspace, delegation: delegation, config: cfg}
-			if role == All {
+			var inboxConnection, workspaceConnection *grpc.ClientConn
+			closeConnections := func() error {
+				var err error
+				if workspaceConnection != nil {
+					err = workspaceConnection.Close()
+				}
+				if inboxConnection != nil {
+					err = errors.Join(err, inboxConnection.Close())
+				}
+				return err
+			}
+			tracer := tel.programTracer()
+			observeSignal, err := tel.signalObserver()
+			if err != nil {
+				return nil, err
+			}
+			runner := programRunner{local: targets.Workspace, delegation: delegation, config: cfg, tracer: tracer}
+			if !inboxIsRemote {
 				inboxFor = func(actor identity.Principal) execution.Inbox {
 					if worker, ok := cfg.workloadFor(actor); ok {
 						return localInbox{svc: targets.Inbox, actor: identity.Principal{TenantID: actor.TenantID, SubjectID: worker.SubjectID, Kind: identity.Workload}}
@@ -304,16 +368,10 @@ func executionModule(role Role, settings serviceSettings, delegation *auth.Deleg
 					return nil
 				}
 			} else {
-				if delegation == nil {
-					return nil, errors.New("split Execution requires Workspace delegation")
-				}
-				inboxConnection, err := dialService(cfg.InboxAddress, tel.dialOptions()...)
+				var err error
+				inboxConnection, err = dialService(cfg.InboxAddress, tel.dialOptions()...)
 				if err != nil {
 					return nil, fmt.Errorf("dial inbox: %w", err)
-				}
-				workspaceConnection, err := dialService(cfg.WorkspaceAddress, tel.dialOptions()...)
-				if err != nil {
-					return nil, errors.Join(fmt.Errorf("dial workspace: %w", err), inboxConnection.Close())
 				}
 				client := inboxv1.NewInboxServiceClient(inboxConnection)
 				inboxFor = func(actor identity.Principal) execution.Inbox {
@@ -324,30 +382,31 @@ func executionModule(role Role, settings serviceSettings, delegation *auth.Deleg
 					}
 					return nil
 				}
+			}
+			if remoteWorkspace {
+				var err error
+				workspaceConnection, err = dialService(cfg.WorkspaceAddress, tel.dialOptions()...)
+				if err != nil {
+					return nil, errors.Join(fmt.Errorf("dial workspace: %w", err), closeConnections())
+				}
 				runner.remote = workspacev1.NewWorkspaceServiceClient(workspaceConnection)
-				closeConnections = func() error { return errors.Join(inboxConnection.Close(), workspaceConnection.Close()) }
 			}
 			service, err := execution.Open(context.Background(), execution.Config{
 				Path: settings.database("execution"), Runner: runner, InboxFor: inboxFor, DecodeSignal: decodeSignal, MaxConcurrent: cfg.MaxConcurrent,
+				Tracer: tracer, ObserveSignal: observeSignal,
 			})
 			if err != nil {
-				if closeConnections != nil {
-					err = errors.Join(err, closeConnections())
-				}
-				return nil, err
+				return nil, errors.Join(err, closeConnections())
 			}
 			started := false
-			targets.Lifecycle.Append(fx.Hook{OnStop: func(context.Context) error {
+			targets.Resources.own(targets.Lifecycle, func(context.Context) error {
 				// A Stop timeout does not make the store safe to close.
 				if started {
 					return nil
 				}
-				if closeConnections == nil {
-					return service.Close()
-				}
 				return errors.Join(service.Close(), closeConnections())
-			}})
-			return &executionProcess{service: service, workers: fx.Hook{
+			})
+			return &executionProcess{service: service, remoteWorkspace: remoteWorkspace, workers: fx.Hook{
 				OnStart: func(ctx context.Context) error {
 					if err := service.Start(ctx); err != nil {
 						return err
@@ -365,7 +424,7 @@ func executionModule(role Role, settings serviceSettings, delegation *auth.Deleg
 			}}, nil
 		}),
 		fx.Invoke(func(server *grpc.Server, process *executionProcess) {
-			executionv1.RegisterExecutionServiceServer(server, &executionRPC{svc: process.service, config: settings.Execution, split: role != All})
+			executionv1.RegisterExecutionServiceServer(server, &executionRPC{svc: process.service, config: settings.Execution, remoteWorkspace: process.remoteWorkspace})
 		}),
 	)
 }
@@ -375,6 +434,7 @@ type programRunner struct {
 	remote     workspacev1.WorkspaceServiceClient
 	delegation *auth.Delegation
 	config     *executionSettings
+	tracer     trace.Tracer
 }
 
 func (r programRunner) Run(ctx context.Context, input execution.AttemptInput) (execution.Outcome, error) {
@@ -382,6 +442,15 @@ func (r programRunner) Run(ctx context.Context, input execution.AttemptInput) (e
 		"AGENT_BOARD_RUN_ID":            input.Run.ID,
 		"AGENT_BOARD_ATTEMPT_ID":        input.Attempt.ID,
 		"AGENT_BOARD_EXECUTION_ADDRESS": r.config.ControlAddress,
+	}
+	if r.tracer != nil {
+		var span trace.Span
+		ctx, span = r.tracer.Start(ctx, "execution.program.run", trace.WithAttributes(
+			attribute.String("agent_board.run.id", input.Run.ID),
+			attribute.String("agent_board.attempt.id", input.Attempt.ID),
+		))
+		defer span.End()
+		propagation.TraceContext{}.Inject(ctx, commandTraceEnv(environment))
 	}
 	if r.local != nil {
 		result, err := r.local.Run(ctx, input.Run.Owner, input.Spec.WorkspaceID, workspace.Command{Argv: input.Spec.Argv, Env: environment})

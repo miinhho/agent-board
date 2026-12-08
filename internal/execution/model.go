@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/miinhho/agent-board/internal/platform/identity"
+	"go.opentelemetry.io/otel/trace"
 )
 
 var (
@@ -24,6 +25,8 @@ var (
 // If that local limit is reached, queued Runs can expire while waiting.
 // InboxFor must bind a consumer scoped to the task owner, not the whole tenant.
 // DecodeSignal maps the Inbox payload to an event or wait correlation.
+// Tracer processors and ObserveSignal must not block on export; application
+// wiring uses bounded SDK batch processors. Observations are best effort.
 type Config struct {
 	Path            string
 	Runner          ProgramRunner
@@ -33,6 +36,8 @@ type Config struct {
 	PollInterval    time.Duration
 	DispatchTimeout time.Duration
 	Logger          *slog.Logger
+	Tracer          trace.Tracer
+	ObserveSignal   func(ctx context.Context, runID, outcome string, linked bool)
 }
 
 type ScheduleKind string
@@ -45,11 +50,12 @@ const (
 	ScheduleEvent     ScheduleKind = "event"
 )
 
-// At anchors a recurring cadence or specifies a one-shot start time.
+// At anchors an interval cadence or specifies a one-shot start time.
 type Schedule struct {
 	Kind  ScheduleKind
 	At    time.Time
 	Every time.Duration
+	Cron  string `json:",omitempty"`
 }
 
 // SignalPublisher identifies the expected Inbox-attested sender, not the consumer.
