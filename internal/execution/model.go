@@ -18,8 +18,10 @@ var (
 	ErrInvalidSignal = errors.New("invalid execution signal")
 )
 
-// Services sharing one SQLite file must use the same MaxConcurrent. Expired
-// attempts no longer count toward the limit even if their processes outlive them.
+// MaxConcurrent limits active leases across services sharing the same SQLite
+// file; those services must agree on it. Each Service also limits in-flight
+// runner calls to twice MaxConcurrent, including revoked calls still unwinding.
+// If that local limit is reached, queued Runs can expire while waiting.
 // InboxFor must bind a consumer scoped to the task owner, not the whole tenant.
 // DecodeSignal maps the Inbox payload to an event or wait correlation.
 type Config struct {
@@ -43,18 +45,14 @@ const (
 	ScheduleEvent     ScheduleKind = "event"
 )
 
-// For recurring tasks, At anchors the cadence and downtime coalesces into the
-// latest due occurrence. For one-shot tasks, At is the intended start time.
+// At anchors a recurring cadence or specifies a one-shot start time.
 type Schedule struct {
 	Kind  ScheduleKind
 	At    time.Time
 	Every time.Duration
 }
 
-// TaskSpec is immutable. MaxFailures bounds dispatch loss and attempt failure
-// together; a successful park/resume does not consume this budget.
-// An owner can bind a given SignalSubscriptionID to only one task.
-// SignalPublisher is the exact authenticated publisher allowed to use it.
+// SignalPublisher identifies the expected Inbox-attested sender, not the consumer.
 type TaskSpec struct {
 	WorkspaceID          string
 	Argv                 []string

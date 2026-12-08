@@ -218,9 +218,11 @@ func TestPreparedWaitCheckpointAndStaleResults(t *testing.T) {
 	changed.Payload = []byte("different payload under the same message ID")
 	_, err = s.acceptSignal(t.Context(), task, event(task, "early"), changed)
 	wantError(t, err, ErrInvalidSignal)
+	_, err = s.acceptSignal(t.Context(), task, event(task, "different-early-message"), changed)
+	check(t, err)
 	check(t, s.ParkAttempt(t.Context(), testOwner, r.ID, a.Attempt.ID, "first"))
 	b := claimRun(t, s, r.ID)
-	check(t, s.ParkAttempt(t.Context(), testOwner, r.ID, a.Attempt.ID, "first")) // Lost response replay.
+	check(t, s.ParkAttempt(t.Context(), testOwner, r.ID, a.Attempt.ID, "first"))
 	if b.Attempt.ID == a.Attempt.ID || b.Attempt.Number != 2 || string(b.Run.Checkpoint) != "checkpoint" || string(b.Run.Signal) != "first payload" || string(b.Run.Input) != "input" || b.Run.Owner != testOwner || b.Run.Failures != 0 {
 		t.Fatalf("incorrect resumed attempt: %+v", b)
 	}

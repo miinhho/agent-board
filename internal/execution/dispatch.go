@@ -93,7 +93,6 @@ func (s *Service) Start(ctx context.Context) error {
 	return nil
 }
 
-// Shutdown leaves any interrupted attempt for lease-based recovery.
 func (s *Service) Stop(ctx context.Context) error {
 	s.lifecycle.Lock()
 	defer s.lifecycle.Unlock()
@@ -123,12 +122,13 @@ func (s *Service) nudge() {
 func (s *Service) runLoop(ctx context.Context) {
 	tick := time.NewTicker(s.config.PollInterval)
 	defer tick.Stop()
+	var readyTimer *time.Timer
 	var workers sync.WaitGroup
 	defer workers.Wait()
 	finished := make(chan string, s.config.MaxConcurrent)
 	cancels := make(map[string]context.CancelFunc)
 	inFlight := 0
-	// Reserve one winding-down call per slot without letting a stuck adapter leak goroutines indefinitely.
+	// The extra local slots let revoked calls unwind without reserving leases.
 	callLimit := 2 * s.config.MaxConcurrent
 	for ctx.Err() == nil {
 		if err := s.scheduleOccurrences(ctx); err != nil && ctx.Err() == nil {
@@ -142,12 +142,29 @@ func (s *Service) runLoop(ctx context.Context) {
 				s.config.Logger.Error("check execution attempt leases", "error", err)
 			}
 		}
+		var ready <-chan time.Time
 		for inFlight < callLimit && ctx.Err() == nil {
 			input, err := s.claim(ctx)
 			if err != nil && ctx.Err() == nil {
 				s.config.Logger.Error("claim execution attempt", "error", err)
 			}
-			if err != nil || input.Attempt.ID == "" {
+			if err != nil {
+				break
+			}
+			if input.Attempt.ID == "" {
+				next, err := s.nextReady(ctx)
+				if err != nil && ctx.Err() == nil {
+					s.config.Logger.Error("find next execution ready time", "error", err)
+				}
+				if !next.IsZero() {
+					delay := next.Sub(s.now())
+					if readyTimer == nil {
+						readyTimer = time.NewTimer(delay)
+					} else {
+						readyTimer.Reset(delay)
+					}
+					ready = readyTimer.C
+				}
 				break
 			}
 			id := input.Attempt.ID
@@ -168,9 +185,12 @@ func (s *Service) runLoop(ctx context.Context) {
 			inFlight--
 			delete(cancels, id)
 		case <-s.wake:
+		case <-ready:
 		case <-tick.C:
 		case <-ctx.Done():
-			return
+		}
+		if ready != nil {
+			readyTimer.Stop()
 		}
 	}
 }
@@ -222,13 +242,25 @@ func (s *Service) cancelRevoked(ctx context.Context, cancels map[string]context.
 	return nil
 }
 
+const runnable = ` WHERE r.status = 'queued' AND r.dispatch_until = 0 AND r.deadline > max(r.ready_at, ?)
+	AND (SELECT count(*) FROM execution_runs WHERE status = 'running') < ?`
+
+func (s *Service) nextReady(ctx context.Context) (time.Time, error) {
+	var ready int64
+	err := s.db.QueryRowContext(ctx, `SELECT r.ready_at FROM execution_runs r`+runnable+` ORDER BY r.ready_at LIMIT 1`,
+		micros(s.now()), s.config.MaxConcurrent).Scan(&ready)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, nil
+	}
+	return instant(ready), err
+}
+
 func (s *Service) claim(ctx context.Context) (AttemptInput, error) {
 	var input AttemptInput
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		now := clockTime(s.now())
-		r, err := scanRun(tx.QueryRowContext(ctx, runView+` WHERE r.status = 'queued' AND r.dispatch_until = 0 AND r.ready_at <= ? AND r.deadline > ?
-			AND (SELECT count(*) FROM execution_runs WHERE status = 'running') < ? ORDER BY r.ready_at, r.id LIMIT 1`,
-			micros(now), micros(now), s.config.MaxConcurrent))
+		r, err := scanRun(tx.QueryRowContext(ctx, runView+runnable+` AND r.ready_at <= ? ORDER BY r.ready_at, r.id LIMIT 1`,
+			micros(now), s.config.MaxConcurrent, micros(now)))
 		if errors.Is(err, ErrNotFound) {
 			return nil
 		}

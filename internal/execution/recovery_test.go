@@ -79,29 +79,39 @@ func TestEventDispatchSurvivesProcessCrash(t *testing.T) {
 			if len(runs) != want || len(jobs.Jobs) != want {
 				t.Fatalf("after %s crash: %d Runs, %d dispatch jobs; want %d of each", point, len(runs), len(jobs.Jobs), want)
 			}
+			replay := func(expectedID string, status RunStatus, attempts int) string {
+				delivery := crashDelivery(task)
+				delivery.Token = "redelivered lease"
+				var acknowledged string
+				inbox := &oneDelivery{delivery: delivery, ack: func(lease Lease) error {
+					if lease != delivery.Lease {
+						return fmt.Errorf("settled lease %+v, want %+v", lease, delivery.Lease)
+					}
+					visible, err := s.ListRuns(t.Context(), testOwner, task.ID)
+					if err != nil {
+						return err
+					}
+					if len(visible) != 1 || visible[0].Status != status || visible[0].AttemptCount != attempts ||
+						(expectedID != "" && visible[0].ID != expectedID) {
+						return fmt.Errorf("redelivery has no single matching Run at ACK: %+v", visible)
+					}
+					acknowledged = visible[0].ID
+					return nil
+				}}
+				s.config.DecodeSignal = decodeEvent
+				check(t, s.consumeInbox(t.Context(), inbox, task))
+				if acknowledged == "" {
+					t.Fatal("redelivered signal was not acknowledged")
+				}
+				return acknowledged
+			}
+			var runID string
 			if point == "before-commit" {
 				_, err := s.db.ExecContext(t.Context(), `DROP TRIGGER test_signal_barrier`)
 				check(t, err)
-			}
-			delivery := crashDelivery(task)
-			delivery.Token = "redelivered lease"
-			var runID string
-			inbox := &oneDelivery{delivery: delivery, ack: func(lease Lease) error {
-				if lease != delivery.Lease {
-					return fmt.Errorf("settled lease %+v, want %+v", lease, delivery.Lease)
-				}
-				visible, err := s.ListRuns(t.Context(), testOwner, task.ID)
-				check(t, err)
-				if len(visible) != 1 || visible[0].Status != RunQueued || (len(runs) == 1 && visible[0].ID != runs[0].ID) {
-					return fmt.Errorf("redelivery has no single committed Run at ACK: %+v", visible)
-				}
-				runID = visible[0].ID
-				return nil
-			}}
-			s.config.DecodeSignal = decodeEvent
-			check(t, s.consumeInbox(t.Context(), inbox, task))
-			if runID == "" {
-				t.Fatal("redelivered signal was not acknowledged")
+				runID = replay("", RunQueued, 0)
+			} else {
+				runID = runs[0].ID
 			}
 			check(t, s.Start(t.Context()))
 			eventually(t, "event Run success", func() bool { return readRun(t, s, runID).Status == RunSucceeded })
@@ -109,6 +119,20 @@ func TestEventDispatchSurvivesProcessCrash(t *testing.T) {
 			check(t, err)
 			if invocations.Load() != 1 || len(jobs.Jobs) != 1 || jobs.Jobs[0].State != rivertype.JobStateCompleted {
 				t.Fatalf("redelivery: %d program invocations, dispatch jobs %+v", invocations.Load(), jobs.Jobs)
+			}
+			if point == "before-ack" {
+				_, err := s.queue.JobDelete(t.Context(), jobs.Jobs[0].ID)
+				check(t, err)
+				ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+				defer cancel()
+				check(t, s.Stop(ctx))
+				check(t, s.Close())
+
+				s = testOpen(t, path)
+				replay(runID, RunSucceeded, 1)
+				if jobs := dispatchJobs(t, s); len(jobs) != 0 {
+					t.Fatalf("lost ACK replay recreated the deleted River job: %+v", jobs)
+				}
 			}
 		})
 	}
@@ -329,17 +353,19 @@ func TestStaleDispatchCannotReleaseReplacement(t *testing.T) {
 	now := fixedClock(s)
 	task := makeTask(t, s, "task", spec())
 	run := makeRun(t, s, task, "run", nil)
-	entered, resume := make(chan int64, 1), make(chan struct{})
+	entered, resume, returned := make(chan int64, 1), make(chan struct{}), make(chan struct{}, 1)
 	workers := river.NewWorkers()
 	river.AddWorker(workers, &dispatchWorker{service: s})
 	queue, err := river.NewClient(s.queue.Driver(), &river.Config{
 		Queues:  map[string]river.QueueConfig{dispatchQueue: {MaxWorkers: 1}},
-		Workers: workers, PollOnly: true,
+		Workers: workers, PollOnly: true, LeaderElectionDisabled: true,
 		Middleware: []rivertype.Middleware{river.WorkerMiddlewareFunc(func(ctx context.Context, job *rivertype.JobRow, work func(context.Context) error) error {
 			entered <- job.ID
 			select {
 			case <-resume:
-				return work(ctx)
+				err := work(ctx)
+				returned <- struct{}{}
+				return err
 			case <-ctx.Done():
 				return ctx.Err()
 			}
@@ -355,6 +381,21 @@ func TestStaleDispatchCannotReleaseReplacement(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatalf("old River worker never entered: %v", ctx.Err())
 	}
+	// Age the running River attempt without fabricating its disposition.
+	_, err = s.db.ExecContext(t.Context(), `UPDATE river_job SET attempted_at = '2000-01-01T00:00:00.000000Z' WHERE id = ?`, old)
+	check(t, err)
+	rescuer, err := river.NewClient(s.queue.Driver(), &river.Config{
+		Queues:  map[string]river.QueueConfig{"rescue_test": {MaxWorkers: 1}},
+		Workers: workers, PollOnly: true, TestOnly: true,
+	})
+	check(t, err)
+	stopRescuer := startQueue(t, rescuer)
+	discarded := waitForJob(t, s, old, rivertype.JobStateDiscarded)
+	if discarded.Attempt != 1 || discarded.MaxAttempts != 1 || discarded.FinalizedAt == nil ||
+		len(discarded.Errors) == 0 || !strings.Contains(discarded.Errors[0].Error, "JobRescuer") {
+		t.Fatalf("River did not discard the exhausted attempt through rescue: %+v", discarded)
+	}
+	stopRescuer()
 	*now = now.Add(s.config.DispatchTimeout)
 	check(t, s.reconcile(t.Context()))
 	jobs := dispatchJobs(t, s)
@@ -369,9 +410,10 @@ func TestStaleDispatchCannotReleaseReplacement(t *testing.T) {
 	_, err = s.db.ExecContext(t.Context(), `UPDATE river_job SET state = 'pending' WHERE id = ?`, replacement)
 	check(t, err)
 	close(resume)
-	stale := waitForJob(t, s, old, rivertype.JobStateCompleted)
-	if stale.MaxAttempts != 1 || stale.Attempt != stale.MaxAttempts || stale.FinalizedAt == nil {
-		t.Fatalf("old handoff did not reach terminal disposition: %+v", stale)
+	select {
+	case <-returned:
+	case <-ctx.Done():
+		t.Fatalf("old River worker did not return after rescue: %v", ctx.Err())
 	}
 	stop()
 	check(t, s.Close())
@@ -380,7 +422,7 @@ func TestStaleDispatchCannotReleaseReplacement(t *testing.T) {
 	*fixedClock(s) = *now
 	reopened, err := s.queue.JobGet(t.Context(), old)
 	check(t, err)
-	if reopened.State != rivertype.JobStateCompleted {
+	if reopened.State != rivertype.JobStateDiscarded {
 		t.Fatalf("old dispatch was not terminal after reopen: %+v", reopened)
 	}
 	in, err := s.claim(t.Context())
@@ -452,6 +494,66 @@ func TestInterruptedAttemptResumesCheckpointAfterLeaseExpiry(t *testing.T) {
 	check(t, err)
 	if len(attempts) != 2 || attempts[0].Status != AttemptExpired || attempts[1].Status != AttemptSucceeded {
 		t.Fatalf("attempt history after recovery = %+v", attempts)
+	}
+}
+
+func TestGracefulStopPreservesActiveLeaseUntilRestartRecovery(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "graceful-stop.sqlite")
+	started := make(chan AttemptInput, 1)
+	interrupted := make(chan error, 1)
+	s := testOpen(t, path, func(cfg *Config) {
+		cfg.Runner = programFunc(func(ctx context.Context, in AttemptInput) (Outcome, error) {
+			started <- in
+			<-ctx.Done()
+			interrupted <- ctx.Err()
+			return Outcome{ExitCode: 42}, nil
+		})
+	})
+	fixedClock(s)
+	spec := spec()
+	spec.AttemptTimeout = 30 * time.Second
+	task := makeTask(t, s, "task", spec)
+	run := makeRun(t, s, task, "run", nil)
+	check(t, s.Start(t.Context()))
+	active := awaitAttempt(t, started)
+	if got := readRun(t, s, run.ID); got.Status != RunRunning || got.ActiveAttemptID != active.Attempt.ID {
+		t.Fatalf("expected the original Run to have a live attempt before Stop: %+v", got)
+	}
+	stopCtx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	check(t, s.Stop(stopCtx))
+	select {
+	case err := <-interrupted:
+		wantError(t, err, context.Canceled)
+	default:
+		t.Fatal("Stop returned before the runner observed cancellation")
+	}
+	check(t, s.Close())
+
+	s = testOpen(t, path)
+	now := fixedClock(s)
+	*now = active.Attempt.Deadline.Add(-time.Microsecond)
+	check(t, s.reconcile(t.Context()))
+	held := readRun(t, s, run.ID)
+	attempts, err := s.ListAttempts(t.Context(), testOwner, run.ID)
+	check(t, err)
+	if held.Status != RunRunning || held.ActiveAttemptID != active.Attempt.ID || held.Failures != 0 ||
+		held.ExitCode != nil || !held.FinishedAt.IsZero() || len(attempts) != 1 ||
+		attempts[0].ID != active.Attempt.ID || attempts[0].Status != AttemptRunning ||
+		attempts[0].ExitCode != nil || !attempts[0].FinishedAt.IsZero() || !attempts[0].Deadline.Equal(active.Attempt.Deadline) {
+		t.Fatalf("graceful Stop settled a still-valid lease as a result: Run %+v; attempts %+v", held, attempts)
+	}
+
+	*now = active.Attempt.Deadline
+	check(t, s.Start(t.Context()))
+	eventually(t, "Run success after the interrupted lease expires", func() bool {
+		return readRun(t, s, run.ID).Status == RunSucceeded
+	})
+	attempts, err = s.ListAttempts(t.Context(), testOwner, run.ID)
+	check(t, err)
+	if len(attempts) != 2 || attempts[0].ID != active.Attempt.ID || attempts[0].Status != AttemptExpired ||
+		attempts[0].ExitCode != nil || attempts[1].ID == active.Attempt.ID || attempts[1].Status != AttemptSucceeded {
+		t.Fatalf("restart did not expire the original lease and complete a fresh attempt: %+v", attempts)
 	}
 }
 
@@ -563,30 +665,36 @@ func TestRiverSchemaUpgradePreservesPendingDispatch(t *testing.T) {
 func TestOneShotUsesDurableReadyTimeWithinShortWindow(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "one-shot.sqlite")
 	s := testOpen(t, path)
-	base := *fixedClock(s)
-	due := base.Add(time.Minute)
+	due := time.Now().Add(900 * time.Millisecond)
 	once := spec()
 	once.Schedule = Schedule{Kind: ScheduleOnce, At: due}
-	once.RunTimeout = 75 * time.Millisecond
+	once.RunTimeout = 150 * time.Millisecond
 	task := makeTask(t, s, "once", once)
 	jobs := dispatchJobs(t, s)
 	if len(jobs) != 1 {
 		t.Fatalf("one-shot did not create a single River handoff: %+v", jobs)
 	}
-	stop := startQueue(t, s.queue)
-	waitForJob(t, s, jobs[0].ID, rivertype.JobStateCompleted)
-	stop()
-	if in, err := s.claim(t.Context()); err != nil || in.Attempt.ID != "" {
-		t.Fatalf("claim before scheduled time = %+v, %v", in.Attempt, err)
-	}
 	check(t, s.Close())
 
-	s = testOpen(t, path)
-	*fixedClock(s) = due.Add(25 * time.Millisecond)
+	started := make(chan AttemptInput, 1)
+	s = testOpen(t, path, func(cfg *Config) {
+		cfg.PollInterval = 5 * time.Second
+		cfg.Runner = programFunc(func(_ context.Context, in AttemptInput) (Outcome, error) {
+			started <- in
+			return Outcome{}, nil
+		})
+	})
 	check(t, s.Start(t.Context()))
-	eventually(t, "one-shot inside its short claim window after reopen", func() bool {
-		run := readRun(t, s, task.InitialRunID)
-		return run.Status == RunSucceeded && run.AttemptCount == 1
+	waitForJob(t, s, jobs[0].ID, rivertype.JobStateCompleted)
+	if !time.Now().Before(due) {
+		t.Fatal("River handoff did not complete before the short Run window opened")
+	}
+	in := awaitAttempt(t, started)
+	if in.Run.ID != task.InitialRunID || in.Attempt.StartedAt.Before(in.Run.ReadyAt) || !in.Attempt.StartedAt.Before(in.Run.Deadline) {
+		t.Fatalf("Run did not start inside its durable claim window: %+v", in)
+	}
+	eventually(t, "one-shot success", func() bool {
+		return readRun(t, s, task.InitialRunID).Status == RunSucceeded
 	})
 }
 

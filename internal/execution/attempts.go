@@ -30,8 +30,8 @@ func (s *Service) CheckpointAttempt(ctx context.Context, actor identity.Principa
 	})
 }
 
-// PrepareWait reserves a non-reusable correlation key before handing it to the
-// publisher. Only this attempt can park on it; an early signal is held durably.
+// Call PrepareWait before exposing the correlation to the publisher so a
+// signal arriving before the park is not lost.
 func (s *Service) PrepareWait(ctx context.Context, actor identity.Principal, runID, attemptID, key string) error {
 	if !verifiedUser(actor) {
 		return ErrUnauthorized
@@ -68,8 +68,6 @@ func (s *Service) PrepareWait(ctx context.Context, actor identity.Principal, run
 	})
 }
 
-// ParkAttempt relinquishes the attempt and commits the prepared wait. Repeating
-// the same attempt and key after a lost response succeeds without parking again.
 func (s *Service) ParkAttempt(ctx context.Context, actor identity.Principal, runID, attemptID, key string) error {
 	if !verifiedUser(actor) {
 		return ErrUnauthorized

@@ -345,7 +345,6 @@ func (s *Service) ListRuns(ctx context.Context, actor identity.Principal, taskID
 }
 
 // StartRun requests an immediate invocation independently of the task schedule.
-// The key is stable within the task, and changed input is a conflict.
 func (s *Service) StartRun(ctx context.Context, actor identity.Principal, taskID, key string, input []byte) (Run, error) {
 	if !verifiedUser(actor) {
 		return Run{}, ErrUnauthorized

@@ -87,7 +87,7 @@ func (s *Service) acceptWake(ctx context.Context, tx *sql.Tx, task Task, message
 		return ErrInvalidSignal
 	}
 	if firstMessage.Valid {
-		return nil // A distinct later message cannot replace the first signal.
+		return nil
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE execution_waits SET message_id = ?, payload = ? WHERE run_id = ? AND key = ?`, messageID, signal.Payload, r.ID, signal.WaitKey); err != nil {
 		return err

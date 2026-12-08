@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/miinhho/agent-board/internal/platform/identity"
+	"github.com/riverqueue/river/rivertype"
 )
 
 type queuedInbox <-chan Delivery
@@ -140,55 +141,94 @@ func TestUnpreparedRunnerWaitCountsAsAttemptFailure(t *testing.T) {
 	}
 }
 
-func TestExpiredLeaseReleasesCapacityWhileRunnerUnwinds(t *testing.T) {
-	started := make(chan AttemptInput, 2)
-	canceled := make(chan struct{})
-	unwind := make(chan struct{})
-	var firstID string
+func TestExpiredLeasesAndUnwindingCallLimit(t *testing.T) {
+	started := make(chan AttemptInput, 3)
+	canceled := make(chan string, 2)
+	firstRelease, secondRelease := make(chan struct{}, 1), make(chan struct{}, 1)
+	unwind := map[string]<-chan struct{}{"first": firstRelease, "second": secondRelease}
 	s := testOpen(t, "", func(cfg *Config) {
 		cfg.MaxConcurrent = 1
 		cfg.Runner = programFunc(func(ctx context.Context, in AttemptInput) (Outcome, error) {
 			started <- in
-			if in.Run.ID == firstID {
+			if release := unwind[string(in.Run.Input)]; release != nil {
 				<-ctx.Done()
-				close(canceled)
-				<-unwind
+				canceled <- in.Run.ID
+				<-release
 			}
 			return Outcome{}, nil
 		})
 	})
-	t.Cleanup(func() { close(unwind) })
+	t.Cleanup(func() {
+		close(firstRelease)
+		close(secondRelease)
+	})
 	var now atomic.Int64
 	now.Store(time.Now().UnixMicro())
 	s.now = func() time.Time { return time.UnixMicro(now.Load()).UTC() }
 	spec := spec()
 	spec.MaxFailures = 1
 	task := makeTask(t, s, "task", spec)
-	first := makeRun(t, s, task, "first", nil)
-	firstID = first.ID
+	first := makeRun(t, s, task, "first", []byte("first"))
 	check(t, s.Start(t.Context()))
 	active := awaitAttempt(t, started)
-	if active.Run.ID != firstID {
+	if active.Run.ID != first.ID {
 		t.Fatalf("wrong first attempt: %+v", active.Attempt)
 	}
-	second := makeRun(t, s, task, "second", nil)
-	now.Store(active.Attempt.Deadline.UnixMicro())
-	s.nudge()
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-	defer cancel()
-	select {
-	case <-canceled:
-	case <-ctx.Done():
-		t.Fatal("expired call did not observe cancellation")
+	expire := func(in AttemptInput) {
+		now.Store(in.Attempt.Deadline.UnixMicro())
+		s.nudge()
+		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+		defer cancel()
+		select {
+		case id := <-canceled:
+			if id != in.Run.ID {
+				t.Fatalf("expected cancellation of %q, got %q", in.Run.ID, id)
+			}
+		case <-ctx.Done():
+			t.Fatalf("expired call for Run %q did not observe cancellation", in.Run.ID)
+		}
 	}
+	second := makeRun(t, s, task, "second", []byte("second"))
+	expire(active)
 	next := awaitAttempt(t, started)
 	if next.Run.ID != second.ID {
 		t.Fatalf("expected the second Run to claim freed capacity: %+v", next)
 	}
-	eventually(t, "second Run success", func() bool { return readRun(t, s, second.ID).Status == RunSucceeded })
-	attempts, err := s.ListAttempts(t.Context(), testOwner, firstID)
-	check(t, err)
-	if len(attempts) != 1 || attempts[0].Status != AttemptExpired || readRun(t, s, firstID).Status != RunFailed {
-		t.Fatalf("expired Run was not fenced: %+v", attempts)
+	third := makeRun(t, s, task, "third", nil)
+	var latest int64
+	for _, job := range dispatchJobs(t, s) {
+		latest = max(latest, job.ID)
+	}
+	waitForJob(t, s, latest, rivertype.JobStateCompleted)
+	expire(next)
+
+	// Two deadline-only transitions bracket a complete scheduler pass with both calls held.
+	for i := range 2 {
+		short := spec
+		short.RunTimeout = time.Millisecond
+		short.Schedule = Schedule{Kind: ScheduleOnce, At: s.now()}
+		marker := makeTask(t, s, fmt.Sprintf("marker-%d", i), short)
+		now.Add((2 * time.Millisecond).Microseconds())
+		s.nudge()
+		eventually(t, "deadline maintenance at the invocation limit", func() bool {
+			return readRun(t, s, marker.InitialRunID).Status == RunDeadlineExceeded
+		})
+	}
+	if waiting := readRun(t, s, third.ID); waiting.Status != RunQueued || waiting.AttemptCount != 0 {
+		t.Fatalf("third Run exceeded the local invocation limit: %+v", waiting)
+	}
+
+	firstRelease <- struct{}{}
+	resumed := awaitAttempt(t, started)
+	if resumed.Run.ID != third.ID {
+		t.Fatalf("one completed call should allow the third Run to start: %+v", resumed)
+	}
+	eventually(t, "third Run success", func() bool { return readRun(t, s, third.ID).Status == RunSucceeded })
+	for _, old := range []Run{first, second} {
+		attempts, err := s.ListAttempts(t.Context(), testOwner, old.ID)
+		check(t, err)
+		if len(attempts) != 1 || attempts[0].Status != AttemptExpired || readRun(t, s, old.ID).Status != RunFailed {
+			t.Fatalf("expired Run was not fenced: %+v", attempts)
+		}
 	}
 }
