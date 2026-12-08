@@ -38,9 +38,9 @@ jobs:
           go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12
           go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.6.2
           export PATH="$(go env GOPATH)/bin:$PATH"
-          buf generate
-          git diff --exit-code -- gen/go
-          test -z "$(git ls-files --others --exclude-standard -- gen/go)"
+          output=$(mktemp -d)
+          buf generate --output "$output"
+          diff -ru gen/go "$output/gen/go"
       - name: Check dependency manifest
         run: go mod tidy -diff
       - name: Check formatting and lint
