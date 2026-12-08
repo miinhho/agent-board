@@ -2,11 +2,14 @@
 package a2ahttp
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"iter"
 	"net/http"
 	"slices"
@@ -45,7 +48,7 @@ func NewHandler(svc *gateway.Service, capabilityID string, resolve gateway.Princ
 	return ingress.Authenticate(resolve, func(ctx context.Context, p identity.Principal) error {
 		_, err := svc.ResolveA2A(ctx, p, capabilityID)
 		return err
-	}, transport), nil
+	}, captureMessageData(transport)), nil
 }
 
 type Forwarder struct {
@@ -138,6 +141,59 @@ func projectMessage(req *a2a.SendMessageRequest) (*a2a.SendMessageRequest, error
 	return &a2a.SendMessageRequest{Message: &clean, Config: req.Config}, nil
 }
 
+type requestJSONKey struct{}
+
+type readerWithClose struct {
+	io.Reader
+	io.Closer
+}
+
+func captureMessageData(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var wire bytes.Buffer
+		r.Body = readerWithClose{io.TeeReader(r.Body, &wire), r.Body}
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), requestJSONKey{}, &wire)))
+	})
+}
+
+// The SDK validates the part structure but decodes data numbers as float64.
+// Read the original data values before dispatch so forwarding cannot round them.
+func restoreDataNumbers(ctx context.Context, parts a2a.ContentParts) error {
+	var wireParts []struct{ Data json.RawMessage }
+	for i, part := range parts {
+		if _, ok := part.Content.(a2a.Data); !ok {
+			continue
+		}
+		if wireParts == nil {
+			wire := ctx.Value(requestJSONKey{}).(*bytes.Buffer)
+			var envelope struct{ Params json.RawMessage }
+			if err := json.Unmarshal(wire.Bytes(), &envelope); err != nil {
+				return err
+			}
+			var params struct {
+				Message struct {
+					Parts []struct{ Data json.RawMessage }
+				}
+			}
+			if err := json.Unmarshal(envelope.Params, &params); err != nil {
+				return err
+			}
+			wireParts = params.Message.Parts
+			if len(wireParts) != len(parts) {
+				return a2a.ErrInvalidParams
+			}
+		}
+		var value any
+		dec := json.NewDecoder(bytes.NewReader(wireParts[i].Data))
+		dec.UseNumber()
+		if err := dec.Decode(&value); err != nil {
+			return err
+		}
+		part.Content = a2a.Data{Value: value}
+	}
+	return nil
+}
+
 type messageEndpoint struct {
 	capabilityID string
 	handler      MessageHandler
@@ -146,6 +202,9 @@ type messageEndpoint struct {
 func (h *messageEndpoint) SendMessage(ctx context.Context, req *a2a.SendMessageRequest) (a2a.SendMessageResult, error) {
 	req, err := projectMessage(req)
 	if err != nil {
+		return nil, a2a.ErrInvalidParams
+	}
+	if err := restoreDataNumbers(ctx, req.Message.Parts); err != nil {
 		return nil, a2a.ErrInvalidParams
 	}
 	result, err := h.handler.SendMessage(ctx, ingress.Principal(ctx), h.capabilityID, req)

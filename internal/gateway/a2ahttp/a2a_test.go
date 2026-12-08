@@ -67,7 +67,7 @@ func TestSendMessageScopesForwardingAndRevocation(t *testing.T) {
 	}, a2ahttp.NewForwarder(svc))
 	must(t, err)
 
-	const message = `"message":{"messageId":"caller-id","role":"ROLE_USER","parts":[{"text":"hello","metadata":{"ignored":true}}],"metadata":{"ignored":true},"extensions":["urn:ignored"]}`
+	const message = `"message":{"messageId":"caller-id","role":"ROLE_USER","parts":[{"text":"hello","metadata":{"ignored":true}},{"data":{"ids":[9007199254740993,9007199254740997]}}],"metadata":{"ignored":true},"extensions":["urn:ignored"]}`
 	const params = `{` + message + `,"metadata":{"ignored":true}}`
 	invoke := func(p identity.Principal, method, params string, status, rpcCode int) *httptest.ResponseRecorder {
 		t.Helper()
@@ -126,10 +126,20 @@ func TestSendMessageScopesForwardingAndRevocation(t *testing.T) {
 			}
 			var outbound struct {
 				Message struct {
-					ID string `json:"messageId"`
+					ID    string `json:"messageId"`
+					Parts []struct {
+						Data struct{ IDs []int64 }
+					}
 				}
 			}
 			must(t, json.Unmarshal(call.Params, &outbound))
+			if len(outbound.Message.Parts) != 2 {
+				t.Fatalf("upstream message lost parts: %s", call.Params)
+			}
+			ids := outbound.Message.Parts[1].Data.IDs
+			if len(ids) != 2 || ids[0] != 9007199254740993 || ids[1] != 9007199254740997 {
+				t.Fatalf("upstream data integers lost precision: %v", ids)
+			}
 			return outbound.Message.ID
 		default:
 			t.Fatal("no upstream request")

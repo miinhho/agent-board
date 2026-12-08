@@ -31,6 +31,8 @@ func NewHandler(svc *gateway.Service, virtualServerID string, resolve gateway.Pr
 	}
 	server := mcp.NewServer(&mcp.Implementation{Name: virtualServerID, Version: "1"}, &mcp.ServerOptions{
 		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
+		// SDK parameter-header validation only sees statically registered tools.
+		SupportedProtocolVersions: []string{"2025-11-25"},
 	})
 	server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
@@ -97,12 +99,26 @@ func ListTools(ctx context.Context, svc *gateway.Service, p identity.Principal, 
 	}
 	for i, route := range routes {
 		definition := byEndpoint[route.Endpoint][route.UpstreamTool]
+		stripParameterHeaders(definition.InputSchema)
 		tools[i] = &mcp.Tool{
 			Name: route.Alias, Title: definition.Title, Description: definition.Description,
 			Annotations: definition.Annotations, InputSchema: definition.InputSchema, OutputSchema: definition.OutputSchema,
 		}
 	}
 	return tools, nil
+}
+
+func stripParameterHeaders(schema any) {
+	node, ok := schema.(map[string]any)
+	if !ok {
+		return
+	}
+	delete(node, "x-mcp-header")
+	// MCP parameter-header annotations are only meaningful under properties.
+	properties, _ := node["properties"].(map[string]any)
+	for _, property := range properties {
+		stripParameterHeaders(property)
+	}
 }
 
 func fetchDefinitions(ctx context.Context, endpoint string, wanted map[string]*mcp.Tool) error {

@@ -21,7 +21,7 @@ func TestStreamableHTTPProjectsAndCallsOnlyAuthorizedAliases(t *testing.T) {
 	ctx := t.Context()
 	var upstreamRequests, calls atomic.Int32
 	upstream := mcp.NewServer(&mcp.Implementation{Name: "fixture", Version: "1"}, &mcp.ServerOptions{PageSize: 1})
-	schema := map[string]any{"type": "object", "properties": map[string]any{"text": map[string]any{"type": "string"}}}
+	schema := map[string]any{"type": "object", "properties": map[string]any{"text": map[string]any{"type": "string", "x-mcp-header": "Text"}}}
 	for _, name := range []string{"a-unselected", "m-denied", "z-echo"} {
 		upstream.AddTool(&mcp.Tool{Name: name, Description: "fixture " + name, InputSchema: schema}, func(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			calls.Add(1)
@@ -87,9 +87,10 @@ func TestStreamableHTTPProjectsAndCallsOnlyAuthorizedAliases(t *testing.T) {
 	}, nil)
 	must(t, err)
 	t.Cleanup(func() { must(t, session.Close()) })
+	if got := session.InitializeResult().ProtocolVersion; got != "2025-11-25" {
+		t.Fatalf("negotiated protocol version = %q, want 2025-11-25", got)
+	}
 
-	// A direct call succeeds without tools/list. Neither denied aliases nor
-	// granted but unselected upstream names can cause any upstream traffic.
 	callsBefore := upstreamRequests.Load()
 	for _, alias := range []string{"denied", "a-unselected", "z-echo", "../malformed"} {
 		_, err := session.CallTool(ctx, &mcp.CallToolParams{Name: alias})
@@ -109,6 +110,11 @@ func TestStreamableHTTPProjectsAndCallsOnlyAuthorizedAliases(t *testing.T) {
 	must(t, err)
 	if len(listed.Tools) != 1 || listed.Tools[0].Name != "stable.echo" || listed.Tools[0].Description != "fixture z-echo" {
 		t.Fatalf("unexpected tools from paginated upstream: %+v", listed.Tools)
+	}
+	input, err := json.Marshal(listed.Tools[0].InputSchema)
+	must(t, err)
+	if string(input) != `{"properties":{"text":{"type":"string"}},"type":"object"}` {
+		t.Fatalf("unexpected projected input schema: %s", input)
 	}
 	must(t, svc.SetGrant(ctx, operator, grant, false))
 	callsBefore = upstreamRequests.Load()
