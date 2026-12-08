@@ -65,7 +65,7 @@ func TestCancelRunDoesNotConfirmLegacyUntrackedCommand(t *testing.T) {
 	run := makeRun(t, s, task, "run", nil)
 	claimRun(t, s, run.ID)
 	// The original schema knew the attempt ID but did not register a provider command.
-	_, err := s.store.(*sqliteStore).db.ExecContext(ctx, `ALTER TABLE execution_attempts DROP COLUMN command_tracked`)
+	_, err := s.store.(*sqlStore).db.ExecContext(ctx, `ALTER TABLE execution_attempts DROP COLUMN command_tracked`)
 	check(t, err)
 	check(t, s.Close())
 	s = testOpen(t, path, func(cfg *Config) {

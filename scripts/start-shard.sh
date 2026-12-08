@@ -20,6 +20,14 @@ case "$role" in gateway|inbox|workspace|execution) ;; *) fail 'expected one comp
 # orchestrator rotates the mount's symlink.
 exec 8< "$config"
 config=/proc/self/fd/8
+# Go merges repeated role objects and matches field names case-insensitively.
+# Inspect every driver occurrence, not just jq's last decoded role object.
+jq -en --stream --arg role "$role" '
+    def key($name): type == "string" and test("^" + $name + "$"; "i");
+    all(inputs | select(length == 2) | select(.[0] |
+        length == 3 and (.[0] | key($role)) and (.[1] | key("database")) and (.[2] | key("driver"))
+    ); .[1] == "sqlite")
+' "$config" >/dev/null || fail 'SQLite shard guard cannot start a server-backed role; use agent-board directly'
 root=$(jq -ser '
     select(length == 1) | .[0] | select(type == "object")
     | select(all(keys[]; . == "data_dir" or ascii_downcase != "data_dir"))

@@ -1,0 +1,66 @@
+//go:build ignore
+
+// Populate real service state shared by the four packaged consumer checks.
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"log"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"time"
+
+	ex "github.com/miinhho/agent-board/gen/go/execution/v1"
+	gw "github.com/miinhho/agent-board/gen/go/gateway/v1"
+	ws "github.com/miinhho/agent-board/gen/go/workspace/v1"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/metadata"
+)
+
+func must[T any](value T, err error) T {
+	if err != nil {
+		log.Fatal(err)
+	}
+	return value
+}
+
+func main() {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+os.Getenv("AGENT_BOARD_SDK_TOKEN"))
+	transport := must(credentials.NewClientTLSFromFile(os.Getenv("AGENT_BOARD_SDK_CA"), ""))
+	conn := must(grpc.NewClient(os.Getenv("AGENT_BOARD_SDK_ENDPOINT"), grpc.WithTransportCredentials(transport)))
+	defer conn.Close()
+	tools := mcp.NewServer(&mcp.Implementation{Name: "sdk-fixture", Version: "1"}, nil)
+	type Echo struct {
+		Text string `json:"text"`
+	}
+	mcp.AddTool(tools, &mcp.Tool{Name: "echo"}, func(_ context.Context, _ *mcp.CallToolRequest, input Echo) (*mcp.CallToolResult, Echo, error) {
+		return nil, input, nil
+	})
+	upstream := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return tools }, nil))
+	defer upstream.Close()
+	registry := gw.NewGatewayServiceClient(conn)
+	schema := []byte(`{"type":"object"}`)
+	must(registry.PutUpstream(ctx, &gw.PutUpstreamRequest{Upstream: &gw.Upstream{Id: "sdk-upstream", Endpoint: upstream.URL, Protocol: gw.Protocol_PROTOCOL_MCP}}))
+	must(registry.PutCapability(ctx, &gw.PutCapabilityRequest{Capability: &gw.Capability{Id: "echo", Revision: "r1", UpstreamId: "sdk-upstream", Protocol: gw.Protocol_PROTOCOL_MCP, UpstreamTool: "echo", Permission: "echo", InputSchemaJson: schema, OutputSchemaJson: schema}}))
+	must(registry.SetGrant(ctx, &gw.SetGrantRequest{Grant: &gw.Grant{PrincipalKind: "user", SubjectId: "sdk-consumer", Permission: "echo"}, Allowed: true}))
+	space := must(ws.NewWorkspaceServiceClient(conn).CreateWorkspace(ctx, &ws.CreateWorkspaceRequest{OperationId: "fixture-space"})).GetWorkspace().GetId()
+	execution := ex.NewExecutionServiceClient(conn)
+	task := must(execution.CreateTask(ctx, &ex.CreateTaskRequest{OperationId: "fixture-task", Spec: &ex.TaskSpec{WorkspaceId: space, Argv: []string{"sdk-finish"}, Schedule: &ex.Schedule{Kind: ex.ScheduleKind_SCHEDULE_KIND_MANUAL}}})).GetTask().GetId()
+	vars := map[string]string{"AGENT_BOARD_SDK_TASK": task}
+	for _, op := range []string{"FIRST", "SECOND"} {
+		vars["AGENT_BOARD_SDK_"+op] = must(execution.StartRun(ctx, &ex.StartRunRequest{TaskId: task, OperationId: op, Input: bytes.Repeat([]byte{0, 255, 128, 65}, 65537)})).GetRun().GetId()
+	}
+	if err := json.NewEncoder(os.Stdout).Encode(vars); err != nil {
+		log.Fatal(err)
+	}
+	// The launcher closes stdin after the consumer finishes using the MCP upstream.
+	_, _ = io.Copy(io.Discard, os.Stdin)
+}

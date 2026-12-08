@@ -6,6 +6,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"log"
 	"net/http"
 	"os"
@@ -15,11 +17,11 @@ import (
 
 	executionv1 "github.com/miinhho/agent-board/gen/go/execution/v1"
 	gatewayv1 "github.com/miinhho/agent-board/gen/go/gateway/v1"
-	inboxv1 "github.com/miinhho/agent-board/gen/go/inbox/v1"
 	workspacev1 "github.com/miinhho/agent-board/gen/go/workspace/v1"
+	agentboard "github.com/miinhho/agent-board/sdk/go"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
@@ -29,10 +31,32 @@ import (
 func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	conn := must(grpc.NewClient(os.Getenv("AGENT_BOARD_SDK_ENDPOINT"), grpc.WithTransportCredentials(insecure.NewCredentials())))
+	roots := x509.NewCertPool()
+	require(roots.AppendCertsFromPEM(must(os.ReadFile(os.Getenv("AGENT_BOARD_SDK_CA")))), "invalid fixture CA")
+	transport := &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+	endpoint := os.Getenv("AGENT_BOARD_SDK_ENDPOINT")
+	client := must(agentboard.Connect(endpoint, os.Getenv("AGENT_BOARD_SDK_TOKEN"), transport))
+	defer client.Close()
+	reply := must(client.InvokeCapability(ctx, "echo", "r1", []byte(`{"text":"go"}`)))
+	require(!reply.Failed && string(reply.OutputJson) == `{"text":"go"}`, "wrong invocation: %v", reply)
+	taskID, first, second := os.Getenv("AGENT_BOARD_SDK_TASK"), os.Getenv("AGENT_BOARD_SDK_FIRST"), os.Getenv("AGENT_BOARD_SDK_SECOND")
+	page := must(client.ListRunIDs(ctx, taskID, "", 1))
+	require(slices.Equal(page.RunIds, []string{first}) && page.NextAfterRunId != "", "wrong first page: %v", page)
+	page = must(client.ListRunIDs(ctx, taskID, page.NextAfterRunId, 1))
+	require(slices.Equal(page.RunIds, []string{second}) && page.NextAfterRunId == "", "wrong last page: %v", page)
+	var input bytes.Buffer
+	for chunk, err := range client.ReadRun(ctx, first, agentboard.RunInput) {
+		if err != nil {
+			log.Fatal(err)
+		}
+		input.Write(chunk)
+	}
+	require(bytes.Equal(input.Bytes(), bytes.Repeat([]byte{0, 255, 128, 65}, 65537)), "incomplete run input")
+	conn := must(grpc.NewClient(endpoint, grpc.WithTransportCredentials(credentials.NewTLS(transport))))
 	defer conn.Close()
 	user := metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+os.Getenv("AGENT_BOARD_SDK_TOKEN"))
-	worker := metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+os.Getenv("AGENT_BOARD_SDK_WORKLOAD_TOKEN"))
+	consumer := must(agentboard.Connect(endpoint, os.Getenv("AGENT_BOARD_SDK_WORKLOAD_TOKEN"), transport))
+	defer consumer.Close()
 
 	gateway := gatewayv1.NewGatewayServiceClient(conn)
 	_, err := gateway.ListUpstreams(ctx, &gatewayv1.ListUpstreamsRequest{})
@@ -44,27 +68,32 @@ func main() {
 		"Gateway did not persist upstream: %v", items)
 	log.Println("Gateway: authenticated upstream round-trip and Unauthenticated status")
 
-	inbox := inboxv1.NewInboxServiceClient(conn)
 	const topic, sub, message = "go-topic", "go-subscription", "go-message"
 	payload := []byte{0x00, 0xfe, 0x80, 0x41}
-	must(inbox.Subscribe(worker, &inboxv1.SubscribeRequest{Topic: topic, SubscriptionId: sub}))
-	must(inbox.Publish(user, &inboxv1.PublishRequest{Topic: topic, MessageId: message, Payload: payload}))
-	delivery := must(inbox.Claim(worker, &inboxv1.ClaimRequest{SubscriptionId: sub})).GetDelivery()
+	if err := consumer.Subscribe(ctx, topic, sub); err != nil {
+		log.Fatal(err)
+	}
+	if err := client.Publish(ctx, topic, message, payload); err != nil {
+		log.Fatal(err)
+	}
+	delivery := must(consumer.Claim(ctx, sub))
 	lease := delivery.GetLease()
 	require(delivery.GetMessageId() == message && bytes.Equal(delivery.GetPayload(), payload) &&
 		delivery.GetPublisherTenantId() == "sdk-smoke" && delivery.GetPublisherSubjectId() == "sdk-consumer" &&
 		delivery.GetPublisherKind() == "user" && lease.GetSubscriptionId() == sub && lease.GetToken() != "",
 		"Inbox returned incorrect claimed delivery: %v", delivery)
-	must(inbox.Ack(worker, &inboxv1.AckRequest{Lease: lease}))
-	_, err = inbox.Ack(worker, &inboxv1.AckRequest{Lease: lease})
+	if err := consumer.Ack(ctx, lease); err != nil {
+		log.Fatal(err)
+	}
+	err = consumer.Ack(ctx, lease)
 	require(status.Code(err) == codes.FailedPrecondition, "Inbox accepted a settled lease or returned the wrong status: %v", err)
-	require(must(inbox.Claim(worker, &inboxv1.ClaimRequest{SubscriptionId: sub})).GetDelivery() == nil,
+	require(must(consumer.Claim(ctx, sub)) == nil,
 		"Inbox redelivered after acknowledging")
 	log.Println("Inbox: raw bytes, publisher, and lease round-trip")
 
 	workspace := workspacev1.NewWorkspaceServiceClient(conn)
 	space := must(workspace.CreateWorkspace(user, &workspacev1.CreateWorkspaceRequest{OperationId: "go-workspace"})).GetWorkspace()
-	gotSpace := must(workspace.GetWorkspace(user, &workspacev1.GetWorkspaceRequest{WorkspaceId: space.GetId()})).GetWorkspace()
+	gotSpace := must(client.GetWorkspace(ctx, space.GetId()))
 	seconds := must(strconv.ParseInt(os.Getenv("AGENT_BOARD_SDK_EXPIRY_SECONDS"), 10, 64))
 	nanos := must(strconv.ParseInt(os.Getenv("AGENT_BOARD_SDK_EXPIRY_NANOS"), 10, 32))
 	require(space.GetId() != "" && proto.Equal(space, gotSpace) && space.GetImage() == "sdk:fixture" &&

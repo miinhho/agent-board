@@ -80,6 +80,22 @@ func TestCancelRunCancelsWorkspaceProviderStream(t *testing.T) {
 				RunTimeout:  durationpb.New(2 * time.Minute), AttemptTimeout: durationpb.New(2 * time.Minute),
 			}})
 			mustWork(t, err)
+			// Install the fault before Workspace can start recording the command.
+			var faultDB *sql.DB
+			if tc.name == "exit-write-failure" {
+				faultDB, err = sql.Open("sqlite", cfg.database("workspace"))
+				mustWork(t, err)
+				defer func() { mustWork(t, faultDB.Close()) }()
+				// FAIL preserves the trigger's witness but rejects the exit
+				// update. No other Workspace or Execution write is faulted.
+				_, err = faultDB.ExecContext(ctx, `CREATE TABLE test_exit_fault (attempt TEXT);
+						CREATE TRIGGER reject_exit BEFORE UPDATE OF exited ON workspace_attempt_commands
+						WHEN NEW.exited = 1 BEGIN
+							INSERT INTO test_exit_fault VALUES (NEW.attempt_id);
+							SELECT RAISE(FAIL, 'injected exit evidence write failure');
+						END;`)
+				mustWork(t, err)
+			}
 			started, err := execution.StartRun(ownerCtx, &executionv1.StartRunRequest{TaskId: task.GetTask().GetId(), OperationId: "stream-run"})
 			mustWork(t, err)
 			runID := started.GetRun().GetId()
@@ -99,21 +115,6 @@ func TestCancelRunCancelsWorkspaceProviderStream(t *testing.T) {
 			default:
 			}
 			if tc.name == "missing-handle" || tc.name == "exit-write-failure" {
-				var faultDB *sql.DB
-				if tc.name == "exit-write-failure" {
-					faultDB, err = sql.Open("sqlite", cfg.database("workspace"))
-					mustWork(t, err)
-					defer func() { mustWork(t, faultDB.Close()) }()
-					// FAIL preserves the trigger's witness but rejects the exit
-					// update. No other Workspace or Execution write is faulted.
-					_, err = faultDB.ExecContext(ctx, `CREATE TABLE test_exit_fault (attempt TEXT);
-						CREATE TRIGGER reject_exit BEFORE UPDATE OF exited ON workspace_attempt_commands
-						WHEN NEW.exited = 1 BEGIN
-							INSERT INTO test_exit_fault VALUES (NEW.attempt_id);
-							SELECT RAISE(FAIL, 'injected exit evidence write failure');
-						END;`)
-					mustWork(t, err)
-				}
 				close(exitAllowed)
 				awaitLiveSandbox(t, ctx, "original attempt to report its exit", func() bool {
 					current, err := execution.GetRun(ownerCtx, &executionv1.GetRunRequest{RunId: runID})

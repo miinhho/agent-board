@@ -32,6 +32,7 @@ func TestInboxRoleAuthenticatesPublisherAndConsumer(t *testing.T) {
 			{Token: publisherToken, Principal: user}, {Token: consumerToken, Principal: work},
 		},
 		Inbox:     &inboxSettings{LeaseDuration: "1m"},
+		Gateway:   &gatewaySettings{Database: &databaseSettings{Driver: "postgres", DSN: "not a DSN"}},
 		Workspace: &workspaceSettings{URL: "not-a-provider-url"},
 	}
 	server := startRole(t, Inbox, cfg)
