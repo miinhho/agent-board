@@ -1,0 +1,20 @@
+;; Fixture ABI: input is an object; fetch accepts {"url":"<exact endpoint>"}.
+(module
+  (import "agent_board" "authenticated_get" (func $get (param i32 i32 i32 i32) (result i32)))
+  (memory (export "memory") 4)
+  (global $used (mut i32) (i32.const 0))
+  (func (export "alloc") (param i32) (result i32) i32.const 1024)
+  (func (export "echo") (param $ptr i32) (param $len i32) (result i64)
+    (if (global.get $used) (then unreachable))
+    (global.set $used (i32.const 1))
+    (i64.or (i64.shl (i64.extend_i32_u (local.get $ptr)) (i64.const 32)) (i64.extend_i32_u (local.get $len))))
+  (func $fetch (export "fetch") (param $ptr i32) (param $len i32) (result i64)
+    (i64.or (i64.shl (i64.const 131072) (i64.const 32))
+      (i64.extend_i32_u (call $get (i32.add (local.get $ptr) (i32.const 8))
+                                   (i32.sub (local.get $len) (i32.const 10)) (i32.const 131072) (i32.const 65536)))))
+  ;; A status probe discards the response; reflected credentials must still fail at ingress.
+  (data (i32.const 0) "{}")
+  (func (export "probe") (param $ptr i32) (param $len i32) (result i64)
+    (drop (call $fetch (local.get $ptr) (local.get $len))) i64.const 2)
+  (func (export "bad") (param i32 i32) (result i64) i64.const 1)
+  (func (export "spin") (param i32 i32) (result i64) (loop $again br $again) unreachable))

@@ -1,0 +1,101 @@
+package toolruntime
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/miinhho/agent-board/internal/platform/identity"
+	"github.com/miinhho/agent-board/internal/workspace"
+	"github.com/tetratelabs/wazero/experimental"
+)
+
+func TestPinnedModuleInstanceLifecycle(t *testing.T) {
+	binary, err := os.ReadFile(filepath.Join("testdata", "handler.wasm"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "module.wasm")
+	if err = os.WriteFile(path, binary, 0600); err != nil {
+		t.Fatal(err)
+	}
+	artifact := Artifact{Path: path, SHA256: fmt.Sprintf("%x", sha256.Sum256(binary)), Runtime: HandlerRuntime, Handler: "echo"}
+	actor := identity.Principal{TenantID: "tenant", SubjectID: "reader", Kind: identity.User}
+	register := func(a Artifact, deadline time.Duration) (*Program, Binding, error) {
+		b := Binding{CapabilityID: "echo", CapabilityRevision: "v1", CommandID: "demo", CommandRevision: a.Revision()}
+		p, err := Register(t.Context(), b, a, nil, deadline, 4096, 4096)
+		if p != nil {
+			t.Cleanup(func() {
+				if err := p.Close(context.Background()); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		return p, b, err
+	}
+	p, b, err := register(artifact, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := artifact
+	changed.Handler = "spin"
+	if _, err := Register(t.Context(), b, changed, nil, time.Second, 4096, 4096); err == nil {
+		t.Fatal("changed handler accepted under old revision")
+	}
+	changed.Handler = "absent"
+	if _, _, err := register(changed, time.Second); err == nil {
+		t.Fatal("undefined handler accepted")
+	}
+	changed.Handler = "spin"
+	spin, spinBinding, err := register(changed, 40*time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed.Handler = "bad"
+	bad, badBinding, err := register(changed, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(path, []byte("replacement"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = register(artifact, time.Second); err == nil {
+		t.Fatal("replacement file accepted with original digest")
+	}
+	var closed atomic.Int32
+	ctx := experimental.WithCloseNotifier(t.Context(), experimental.CloseNotifyFunc(func(context.Context, uint32) { closed.Add(1) }))
+	input := []byte(`{"title":"A Field Guide","handler":"spin"}`)
+	other := b
+	other.CapabilityRevision = "v2"
+	if out, err := p.Invoke(ctx, other, actor, input); out != nil || !errors.Is(err, ErrDenied) {
+		t.Fatalf("invalid revision executed: %s %v", out, err)
+	}
+	if out, err := p.Invoke(ctx, b, actor, []byte("[]")); out != nil || !errors.Is(err, workspace.ErrInvalidCommandInput) {
+		t.Fatalf("invalid input accepted: %s %v", out, err)
+	}
+	if closed.Load() != 0 {
+		t.Fatal("denied input allocated a guest instance")
+	}
+	for range 2 {
+		out, err := p.Invoke(ctx, b, actor, input)
+		if !bytes.Equal(out, input) || err != nil {
+			t.Fatalf("pinned handler/state isolation: %s, %v", out, err)
+		}
+	}
+	if out, err := bad.Invoke(ctx, badBinding, actor, input); out != nil || !errors.Is(err, workspace.ErrInvalidCommandOutput) {
+		t.Fatalf("invalid result: %s %v", out, err)
+	}
+	if out, err := spin.Invoke(ctx, spinBinding, actor, input); out != nil || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("compute-bound handler was not interrupted: %s %v", out, err)
+	}
+	if got := closed.Load(); got != 4 {
+		t.Fatalf("guest close notifications = %d, want one per executed invocation (4)", got)
+	}
+}
