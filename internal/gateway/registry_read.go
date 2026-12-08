@@ -171,6 +171,12 @@ func (s *registryReader) ResolveA2A(ctx context.Context, p identity.Principal, i
 
 func (s *registryReader) ResolveA2ATask(ctx context.Context, p identity.Principal, capabilityID, id string) (A2ATaskRoute, error) {
 	var route A2ATaskRoute
+	// Task lookup accepts any nonempty JSON string, including NUL. PostgreSQL
+	// therefore stores the handle as BYTEA; SQLite's existing key is TEXT.
+	var handle any = id
+	if s.postgres {
+		handle = []byte(id)
+	}
 	err := s.row(ctx, `
 SELECT t.endpoint, t.upstream_id, t.context_id
 FROM gateway_a2a_tasks t
@@ -178,7 +184,7 @@ JOIN gateway_capabilities c ON c.tenant = t.tenant AND c.id = t.capability_id AN
 JOIN gateway_upstreams u ON u.tenant = c.tenant AND u.id = c.upstream_id AND u.endpoint = t.endpoint
 JOIN gateway_grants g ON g.tenant = t.tenant AND g.kind = t.kind AND g.subject = t.subject AND g.permission = c.permission
 WHERE t.id = ? AND t.tenant = ? AND t.kind = ? AND t.subject = ? AND t.capability_id = ?`,
-		id, p.TenantID, p.Kind, p.SubjectID, capabilityID).Scan(&route.Endpoint, &route.UpstreamID, &route.ContextID)
+		handle, p.TenantID, p.Kind, p.SubjectID, capabilityID).Scan(&route.Endpoint, &route.UpstreamID, &route.ContextID)
 	return route, classifyLookup(err)
 }
 

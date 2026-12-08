@@ -57,7 +57,7 @@ CREATE TABLE IF NOT EXISTS gateway_a2a_cards (
 );
 
 CREATE TABLE IF NOT EXISTS gateway_a2a_tasks (
-    id VARCHAR(128) COLLATE "C" PRIMARY KEY, namespace_hash BYTEA NOT NULL UNIQUE,
+    id BYTEA PRIMARY KEY, namespace_hash BYTEA NOT NULL UNIQUE,
     tenant VARCHAR(256) COLLATE "C" NOT NULL, kind VARCHAR(16) COLLATE "C" NOT NULL, subject VARCHAR(256) COLLATE "C" NOT NULL,
     capability_id VARCHAR(128) COLLATE "C" NOT NULL, endpoint TEXT COLLATE "C" NOT NULL, endpoint_key TEXT COLLATE "C" NOT NULL,
     upstream_id BYTEA NOT NULL, context_id BYTEA NOT NULL,
@@ -65,7 +65,7 @@ CREATE TABLE IF NOT EXISTS gateway_a2a_tasks (
 );
 
 CREATE TABLE IF NOT EXISTS gateway_a2a_push (
-    task_id VARCHAR(128) COLLATE "C" NOT NULL, id VARCHAR(128) COLLATE "C" NOT NULL, remote_id VARCHAR(128) COLLATE "C" NOT NULL UNIQUE,
+    task_id BYTEA NOT NULL, id BYTEA NOT NULL, remote_id VARCHAR(128) COLLATE "C" NOT NULL UNIQUE,
     destination TEXT COLLATE "C" NOT NULL, notification_token TEXT COLLATE "C" NOT NULL,
     generated_key BYTEA, credential VARCHAR(128) COLLATE "C" NOT NULL, credential_hash BYTEA UNIQUE,
     attempt_owner VARCHAR(128) COLLATE "C", expires BIGINT NOT NULL,

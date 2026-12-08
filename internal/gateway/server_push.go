@@ -11,11 +11,11 @@ import (
 
 type serverPushBindings struct {
 	store *ServerStore
-	task  string
+	task  []byte
 }
 
 func (s *ServerStore) PushBindingsForTask(id string) PushBindings {
-	return serverPushBindings{s, id}
+	return serverPushBindings{s, []byte(id)}
 }
 
 func (b serverPushBindings) Reserve(ctx context.Context, input PushBinding, until time.Time) (PushReservation, error) {
@@ -29,7 +29,7 @@ func (b serverPushBindings) Reserve(ctx context.Context, input PushBinding, unti
 		}
 		const existing = `SELECT id,remote_id,destination,notification_token,credential,attempt_owner,expires FROM gateway_a2a_push WHERE task_id=? AND `
 		q := existing + `id=? FOR UPDATE`
-		var key any = input.ID
+		key := []byte(input.ID)
 		var generatedKey []byte
 		if input.ID == "" {
 			generatedKey = pairHash(input.Destination, input.Token)
@@ -44,7 +44,7 @@ func (b serverPushBindings) Reserve(ctx context.Context, input PushBinding, unti
 				r.ID = rand.Text()
 			}
 			r.RemoteID, r.Credential, r.attempt = rand.Text(), rand.Text(), rand.Text()
-			return t.exec(ctx, `INSERT INTO gateway_a2a_push(task_id,id,remote_id,destination,notification_token,generated_key,credential,attempt_owner,expires) VALUES(?,?,?,?,?,?,?,?,?)`, b.task, r.ID, r.RemoteID, r.Destination, r.Token, generatedKey, r.Credential, r.attempt, until.UnixMilli())
+			return t.exec(ctx, `INSERT INTO gateway_a2a_push(task_id,id,remote_id,destination,notification_token,generated_key,credential,attempt_owner,expires) VALUES(?,?,?,?,?,?,?,?,?)`, b.task, []byte(r.ID), r.RemoteID, r.Destination, r.Token, generatedKey, r.Credential, r.attempt, until.UnixMilli())
 		}
 		if err != nil {
 			return err
@@ -60,7 +60,7 @@ func (b serverPushBindings) Reserve(ctx context.Context, input PushBinding, unti
 			return ErrConflict
 		}
 		r.attempt = rand.Text()
-		return t.exec(ctx, `UPDATE gateway_a2a_push SET attempt_owner=?,expires=? WHERE task_id=? AND id=?`, r.attempt, until.UnixMilli(), b.task, r.ID)
+		return t.exec(ctx, `UPDATE gateway_a2a_push SET attempt_owner=?,expires=? WHERE task_id=? AND id=?`, r.attempt, until.UnixMilli(), b.task, []byte(r.ID))
 	})
 	if err != nil {
 		return PushReservation{}, err
@@ -94,13 +94,13 @@ const confirmedBindings = `SELECT id,remote_id,destination,notification_token FR
 
 func (b serverPushBindings) Binding(ctx context.Context, id string) (PushBinding, error) {
 	var out PushBinding
-	err := b.store.row(ctx, confirmedBindings+` AND id=?`, b.task, id).Scan(&out.ID, &out.RemoteID, &out.Destination, &out.Token)
+	err := b.store.row(ctx, confirmedBindings+` AND id=?`, b.task, []byte(id)).Scan(&out.ID, &out.RemoteID, &out.Destination, &out.Token)
 	return out, classifyLookup(err)
 }
 func (b serverPushBindings) Bindings(ctx context.Context, after string, n int) ([]PushBinding, error) {
 	return queryMany(ctx, b.store.query, func(rows *sql.Rows, out *PushBinding) error {
 		return rows.Scan(&out.ID, &out.RemoteID, &out.Destination, &out.Token)
-	}, confirmedBindings+` AND id>? ORDER BY id LIMIT ?`, b.task, after, n)
+	}, confirmedBindings+` AND id>? ORDER BY id LIMIT ?`, b.task, []byte(after), n)
 }
 func (b serverPushBindings) Remove(ctx context.Context, p PushBinding) error {
 	_, err := b.store.db.ExecContext(ctx, b.store.bind(`DELETE FROM gateway_a2a_push WHERE task_id=? AND remote_id=? AND credential_hash IS NOT NULL`), b.task, p.RemoteID)
