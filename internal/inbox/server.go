@@ -119,7 +119,7 @@ WHERE m.tenant = ? AND m.message_key = ? AND s.topic_key = ? AND s.topic = ?`)
 	lockSubSQL   = statement(`SELECT id, workload_id FROM inbox_subscriptions WHERE
  tenant = (SELECT id FROM inbox_tenants WHERE tenant_key = ? AND tenant_id = ?) AND name_key = ? AND name = ? FOR UPDATE`)
 	clockSQL = [2]string{
-		`SELECT CAST(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(6)) * 1000000 AS SIGNED)`,
+		`SELECT TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00', UTC_TIMESTAMP(6))`,
 		`SELECT (extract(epoch FROM clock_timestamp()) * 1000000)::bigint`,
 	}
 	claimSQL = statement(`SELECT d.id, m.message_id, m.publisher_id, m.publisher_kind, m.payload, m.traceparent

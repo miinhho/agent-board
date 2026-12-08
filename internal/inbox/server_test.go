@@ -2,6 +2,7 @@ package inbox
 
 import (
 	"bytes"
+	"fmt"
 	"math"
 	"strings"
 	"testing"
@@ -71,6 +72,7 @@ func testCompetingInboxServers(t *testing.T, driver string) {
 		return
 	}
 	first, second := inboxServerService(t, stores[0], time.Minute), inboxServerService(t, stores[1], time.Minute)
+	testFirstInboxTenantRace(t, first, second)
 	testInboxConcurrentPublishAndClaim(t, ctx, first, second)
 
 	actor := identity.Principal{TenantID: "settlement", SubjectID: "owner", Kind: identity.Workload}
@@ -98,6 +100,89 @@ func testCompetingInboxServers(t *testing.T, driver string) {
 		requireInboxError(t, reject, nil)
 	}
 	assertNoInboxDelivery(t, second, actor, sub.SubscriptionID)
+}
+
+func testFirstInboxTenantRace(t *testing.T, first, second *Service) {
+	t.Helper()
+	ctx := t.Context()
+	actor := identity.Principal{TenantID: "new-tenant", SubjectID: "worker", Kind: identity.Workload}
+	pubs := [2]PublishRequest{
+		{Topic: "signals", MessageID: "first", Payload: []byte("one")},
+		{Topic: "signals", MessageID: "first", Payload: []byte("two")},
+	}
+	start := make(chan struct{})
+	var done [2]chan error
+	for i, s := range [2]*Service{first, second} {
+		done[i] = make(chan error, 1)
+		go func() {
+			<-start
+			done[i] <- s.Publish(ctx, actor, pubs[i])
+		}()
+	}
+	close(start)
+	a, b := <-done[0], <-done[1]
+	winner := pubs[0]
+	if a == nil {
+		requireInboxError(t, b, ErrConflict)
+	} else {
+		requireInboxError(t, a, ErrConflict)
+		requireInboxError(t, b, nil)
+		winner = pubs[1]
+	}
+	sub := SubscribeRequest{Topic: winner.Topic, SubscriptionID: "late"}
+	requireInboxError(t, first.Subscribe(ctx, actor, sub), nil)
+	requireInboxError(t, second.Publish(ctx, actor, winner), nil)
+	assertNoInboxDelivery(t, first, actor, sub.SubscriptionID)
+}
+
+func TestInboxServerMySQLRepeatedHour(t *testing.T) {
+	ctx := t.Context()
+	store := openInboxServer(t, "mysql", dbtest.DSN(t, "mysql"))
+	// SET timestamp and time_zone are session-local. Keep all calls on the
+	// same real MySQL session, without changing the server or sleeping.
+	store.db.SetMaxOpenConns(1)
+	store.db.SetConnMaxLifetime(0)
+	_, err := store.db.ExecContext(ctx, `SET SESSION time_zone = 'America/New_York'`)
+	requireInboxError(t, err, nil)
+	setClock := func(instant time.Time) {
+		t.Helper()
+		stamp := fmt.Sprintf("%d.%06d", instant.Unix(), instant.Nanosecond()/1000)
+		_, err := store.db.ExecContext(ctx, `SET SESSION timestamp = `+stamp)
+		requireInboxError(t, err, nil)
+	}
+	localTime := func() string {
+		t.Helper()
+		var local string
+		err := store.db.QueryRowContext(ctx, `SELECT DATE_FORMAT(NOW(6), '%Y-%m-%d %H:%i:%s.%f')`).Scan(&local)
+		requireInboxError(t, err, nil)
+		return local
+	}
+
+	start := time.Date(2025, 11, 2, 5, 30, 0, 123456000, time.UTC)
+	setClock(start)
+	wall := localTime()
+	actor := identity.Principal{TenantID: "clock", SubjectID: "worker", Kind: identity.Workload}
+	sub := SubscribeRequest{Topic: "signals", SubscriptionID: "clock"}
+	s := inboxServerService(t, store, time.Hour)
+	requireInboxError(t, s.Subscribe(ctx, actor, sub), nil)
+	requireInboxError(t, s.Publish(ctx, actor, PublishRequest{Topic: sub.Topic, MessageID: "fall-back"}), nil)
+	held := claimTestDelivery(t, s, actor, sub.SubscriptionID)
+	end := start.Add(time.Hour)
+	if !held.ExpiresAt.Equal(end) {
+		t.Fatalf("claimed at %v: expires at %v, want %v", start, held.ExpiresAt, end)
+	}
+	setClock(end.Add(-time.Microsecond))
+	assertNoInboxDelivery(t, s, actor, sub.SubscriptionID)
+	setClock(end)
+	if wall != localTime() {
+		t.Fatal("fixture did not exercise the same wall time twice")
+	}
+	requireInboxError(t, s.Ack(ctx, actor, held.Lease), ErrStaleLease)
+	fresh := claimTestDelivery(t, inboxServerService(t, store, math.MaxInt64), actor, sub.SubscriptionID)
+	if fresh.DeliveryID != held.DeliveryID || fresh.Token == held.Token || !fresh.ExpiresAt.Equal(end.Add(math.MaxInt64)) {
+		t.Fatalf("at expiry %v: original lease %+v, renewed lease %+v", end, held.Lease, fresh.Lease)
+	}
+	requireInboxError(t, s.Ack(ctx, actor, fresh.Lease), nil)
 }
 
 func testReopenInboxServer(t *testing.T, driver string) {
