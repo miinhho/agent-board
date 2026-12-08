@@ -16,7 +16,6 @@ const bootstrapService = "agent-board.bootstrap"
 
 var transportModule = fx.Module("transport",
 	fx.Provide(grpc.NewServer, newTransport),
-	fx.Invoke(registerTransport),
 )
 
 type transport struct {
@@ -28,16 +27,13 @@ type transport struct {
 
 func newTransport(server *grpc.Server) *transport {
 	status := health.NewServer()
-	// Only the named bootstrap health check is available. It is not a
-	// readiness assertion for any domain service.
 	status.SetServingStatus("", healthpb.HealthCheckResponse_NOT_SERVING)
 	watches, cancel := context.WithCancel(context.Background())
 	healthpb.RegisterHealthServer(server, healthService{Server: status, watches: watches})
 	return &transport{server: server, health: status, cancelWatches: cancel}
 }
 
-// healthService closes watches at shutdown so health clients do not hold up
-// the graceful drain of application RPCs.
+// An open health watch would otherwise keep GracefulStop waiting indefinitely.
 type healthService struct {
 	*health.Server
 	watches context.Context
@@ -58,7 +54,7 @@ type healthWatch struct {
 
 func (w healthWatch) Context() context.Context { return w.ctx }
 
-func registerTransport(lc fx.Lifecycle, shutdown fx.Shutdowner, cfg Config, t *transport) {
+func reserveTransport(lc fx.Lifecycle, cfg Config, t *transport) {
 	lc.Append(fx.Hook{
 		OnStart: func(ctx context.Context) error {
 			var listen net.ListenConfig
@@ -67,16 +63,31 @@ func registerTransport(lc fx.Lifecycle, shutdown fx.Shutdowner, cfg Config, t *t
 				return err
 			}
 			t.listener = listener
+			return nil
+		},
+		OnStop: func(context.Context) error {
+			err := t.listener.Close()
+			if errors.Is(err, net.ErrClosed) {
+				return nil
+			}
+			return err
+		},
+	})
+}
+
+func registerTransport(lc fx.Lifecycle, shutdown fx.Shutdowner, cfg Config, t *transport) {
+	lc.Append(fx.Hook{
+		OnStart: func(context.Context) error {
 			t.health.SetServingStatus(bootstrapService, healthpb.HealthCheckResponse_SERVING)
 			go func() {
-				if err := t.server.Serve(listener); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
+				if err := t.server.Serve(t.listener); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
 					slog.Error("gRPC service stopped", "error", err)
 					if err := shutdown.Shutdown(fx.ExitCode(1)); err != nil {
 						slog.Error("requesting shutdown", "error", err)
 					}
 				}
 			}()
-			slog.Info("gRPC listening", "address", listener.Addr().String(), "role", cfg.Role)
+			slog.Info("gRPC listening", "address", t.listener.Addr().String(), "role", cfg.Role)
 			return nil
 		},
 		OnStop: func(ctx context.Context) error {

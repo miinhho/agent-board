@@ -8,7 +8,6 @@ import (
 	"go.uber.org/fx"
 )
 
-// Role selects which components are hosted in the process.
 type Role string
 
 const (
@@ -21,14 +20,12 @@ const (
 
 var componentRoles = [...]Role{Gateway, Workspace, Inbox, Execution}
 
-// Config contains process-level settings, not component settings.
 type Config struct {
-	Role   Role
-	Listen string
+	Role       Role
+	Listen     string
+	ConfigFile string
 }
 
-// options assembles the transport and the component modules enabled by cfg.
-// Component registrations are keyed by role; disabled modules are not added to Fx.
 func options(cfg Config, components map[Role]fx.Option) (fx.Option, error) {
 	if cfg.Role != All && !slices.Contains(componentRoles[:], cfg.Role) {
 		return nil, fmt.Errorf("unknown role %q", cfg.Role)
@@ -56,12 +53,15 @@ func options(cfg Config, components map[Role]fx.Option) (fx.Option, error) {
 		}
 		options = append(options, module)
 	}
-	return fx.Options(options...), nil
+	// Register resource cleanup before fallible binds, then start consumers before serving gRPC.
+	return fx.Options(append(options, fx.Invoke(reserveTransport, startComponents, registerTransport))...), nil
 }
 
-// Run starts the configured application and waits for shutdown.
 func Run(cfg Config) error {
 	configured, err := options(cfg, nil)
+	if cfg.ConfigFile != "" {
+		configured, err = configuredOptions(cfg)
+	}
 	if err != nil {
 		return err
 	}

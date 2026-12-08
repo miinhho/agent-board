@@ -1,0 +1,138 @@
+syntax = "proto3";
+
+package execution.v1;
+
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/miinhho/agent-board/gen/go/execution/v1;executionv1";
+
+service ExecutionService {
+  rpc CreateTask(CreateTaskRequest) returns (CreateTaskResponse);
+  rpc GetTask(GetTaskRequest) returns (GetTaskResponse);
+  rpc StartRun(StartRunRequest) returns (StartRunResponse);
+  rpc GetRun(GetRunRequest) returns (GetRunResponse);
+  rpc ListRuns(ListRunsRequest) returns (ListRunsResponse);
+  rpc ListAttempts(ListAttemptsRequest) returns (ListAttemptsResponse);
+  rpc CancelRun(CancelRunRequest) returns (CancelRunResponse);
+  rpc SaveCheckpoint(SaveCheckpointRequest) returns (SaveCheckpointResponse);
+  rpc PrepareWait(PrepareWaitRequest) returns (PrepareWaitResponse);
+  rpc ParkAttempt(ParkAttemptRequest) returns (ParkAttemptResponse);
+}
+
+enum ScheduleKind {
+  SCHEDULE_KIND_UNSPECIFIED = 0;
+  SCHEDULE_KIND_MANUAL = 1;
+  SCHEDULE_KIND_IMMEDIATE = 2;
+  SCHEDULE_KIND_ONCE = 3;
+  SCHEDULE_KIND_RECURRING = 4;
+  SCHEDULE_KIND_EVENT = 5;
+}
+message Schedule {
+  ScheduleKind kind = 1;
+  google.protobuf.Timestamp at = 2;
+  google.protobuf.Duration every = 3;
+}
+message Publisher {
+  string subject_id = 1;
+  string kind = 2;
+}
+message TaskSpec {
+  string workspace_id = 1;
+  repeated string argv = 2;
+  Schedule schedule = 3;
+  string signal_subscription_id = 4;
+  Publisher signal_publisher = 5;
+  google.protobuf.Duration run_timeout = 6;
+  google.protobuf.Duration attempt_timeout = 7;
+  google.protobuf.Duration retry_delay = 8;
+  int32 max_failures = 9;
+}
+message Task {
+  string id = 1;
+  TaskSpec spec = 2;
+  string initial_run_id = 3;
+}
+message Run {
+  string id = 1;
+  string task_id = 2;
+  string state = 3;
+  bytes input = 4;
+  bytes checkpoint = 5;
+  bytes signal_payload = 6;
+  string wait_key = 7;
+  string active_attempt_id = 8;
+  google.protobuf.Timestamp deadline = 9;
+  google.protobuf.Timestamp finished_at = 10;
+  optional int32 exit_code = 11;
+}
+message Attempt {
+  string id = 1;
+  string state = 2;
+  google.protobuf.Timestamp started_at = 3;
+  google.protobuf.Timestamp finished_at = 4;
+  optional int32 exit_code = 5;
+}
+message CreateTaskRequest {
+  string operation_id = 1;
+  TaskSpec spec = 2;
+}
+message CreateTaskResponse {
+  Task task = 1;
+}
+message GetTaskRequest {
+  string task_id = 1;
+}
+message GetTaskResponse {
+  Task task = 1;
+}
+message StartRunRequest {
+  string task_id = 1;
+  string operation_id = 2;
+  bytes input = 3;
+}
+message StartRunResponse {
+  Run run = 1;
+}
+message GetRunRequest {
+  string run_id = 1;
+}
+message GetRunResponse {
+  Run run = 1;
+}
+message ListRunsRequest {
+  string task_id = 1;
+}
+message ListRunsResponse {
+  repeated Run runs = 1;
+}
+message ListAttemptsRequest {
+  string run_id = 1;
+}
+message ListAttemptsResponse {
+  repeated Attempt attempts = 1;
+}
+message CancelRunRequest {
+  string run_id = 1;
+}
+message CancelRunResponse {
+  Run run = 1;
+}
+message SaveCheckpointRequest {
+  string run_id = 1;
+  string attempt_id = 2;
+  bytes checkpoint = 3;
+}
+message SaveCheckpointResponse {}
+message PrepareWaitRequest {
+  string run_id = 1;
+  string attempt_id = 2;
+  string key = 3;
+}
+message PrepareWaitResponse {}
+message ParkAttemptRequest {
+  string run_id = 1;
+  string attempt_id = 2;
+  string key = 3;
+}
+message ParkAttemptResponse {}

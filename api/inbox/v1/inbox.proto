@@ -1,0 +1,58 @@
+syntax = "proto3";
+
+package inbox.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/miinhho/agent-board/gen/go/inbox/v1;inboxv1";
+
+service InboxService {
+  rpc Publish(PublishRequest) returns (PublishResponse);
+  rpc Subscribe(SubscribeRequest) returns (SubscribeResponse);
+  rpc Claim(ClaimRequest) returns (ClaimResponse);
+  rpc Ack(AckRequest) returns (AckResponse);
+  rpc Reject(RejectRequest) returns (RejectResponse);
+}
+
+message PublishRequest {
+  string topic = 1;
+  string message_id = 2;
+  bytes payload = 3;
+}
+message PublishResponse {}
+
+message SubscribeRequest {
+  string topic = 1;
+  string subscription_id = 2;
+}
+message SubscribeResponse {}
+
+message ClaimRequest {
+  string subscription_id = 1;
+}
+message ClaimResponse {
+  Delivery delivery = 1;
+}
+message Lease {
+  string subscription_id = 1;
+  string delivery_id = 2;
+  string token = 3;
+  google.protobuf.Timestamp expires_at = 4;
+}
+message Delivery {
+  Lease lease = 1;
+  string message_id = 2;
+  string publisher_tenant_id = 3;
+  string publisher_subject_id = 4;
+  string publisher_kind = 5;
+  bytes payload = 6;
+}
+message AckRequest {
+  Lease lease = 1;
+}
+message AckResponse {}
+message RejectRequest {
+  Lease lease = 1;
+  string reason = 2;
+}
+message RejectResponse {}
