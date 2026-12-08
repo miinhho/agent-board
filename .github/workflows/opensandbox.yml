@@ -1,0 +1,44 @@
+name: OpenSandbox
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/opensandbox.yml'
+      - 'scripts/test-opensandbox.sh'
+      - 'api/**'
+      - 'gen/go/**'
+      - 'internal/app/**'
+      - 'internal/workspace/**'
+      - 'internal/execution/**'
+      - 'internal/inbox/**'
+      - 'internal/platform/**'
+      - 'go.mod'
+      - 'go.sum'
+
+permissions:
+  contents: read
+
+jobs:
+  cancel-process:
+    name: OpenSandbox process cancellation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: '1.26.11'
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: opensandbox-group/OpenSandbox
+          ref: 8408f65fbee36f6ffc04f04569ecb8cb3164983f # release-1.3.0
+          sparse-checkout: manifests/charts
+          path: .ci-opensandbox
+          persist-credentials: false
+      - name: Verify the canceled process exits and its neighbor survives
+        run: bash scripts/test-opensandbox.sh .ci-opensandbox/manifests/charts
