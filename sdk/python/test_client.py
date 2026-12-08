@@ -6,6 +6,7 @@ import grpc
 
 from agent_board import Client, RunPart
 from agent_board.execution.v1 import execution_pb2, execution_pb2_grpc
+from agent_board.workspace.v1 import workspace_pb2, workspace_pb2_grpc
 
 
 class PausedRead(execution_pb2_grpc.ExecutionServiceServicer):
@@ -22,7 +23,47 @@ class PausedRead(execution_pb2_grpc.ExecutionServiceServicer):
         self.stopped.wait(5)
 
 
+class WorkspacePeer(workspace_pb2_grpc.WorkspaceServiceServicer):
+    def GetWorkspace(self, request, context):
+        if request.workspace_id == "malformed":
+            return workspace_pb2.GetWorkspaceResponse()
+        if request.workspace_id == "existing":
+            return workspace_pb2.GetWorkspaceResponse(
+                workspace=workspace_pb2.Workspace(id="existing", image="sample")
+            )
+        context.abort(grpc.StatusCode.NOT_FOUND, "workspace does not exist")
+
+
 class ClientTests(unittest.TestCase):
+    def test_get_workspace_requires_resource_on_success(self):
+        with ThreadPoolExecutor() as pool:
+            server = grpc.server(pool)
+            workspace_pb2_grpc.add_WorkspaceServiceServicer_to_server(
+                WorkspacePeer(), server
+            )
+            port = server.add_insecure_port("127.0.0.1:0")
+            server.start()
+            try:
+                with Client(
+                    f"127.0.0.1:{port}", "test", insecure=True, timeout=5
+                ) as client:
+                    found = client.get_workspace("existing")
+                    self.assertEqual((found.id, found.image), ("existing", "sample"))
+                    with self.assertRaisesRegex(
+                        RuntimeError, "GetWorkspace returned no workspace"
+                    ):
+                        client.get_workspace("malformed")
+                    with self.assertRaises(grpc.RpcError) as failure:
+                        client.get_workspace("absent")
+                    self.assertEqual(
+                        failure.exception.code(), grpc.StatusCode.NOT_FOUND
+                    )
+                    self.assertEqual(
+                        failure.exception.details(), "workspace does not exist"
+                    )
+            finally:
+                server.stop(0).wait()
+
     def test_partial_read_releases_stream_without_closing_client(self):
         with ThreadPoolExecutor() as pool:
             peer = PausedRead()

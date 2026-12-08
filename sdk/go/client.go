@@ -13,8 +13,10 @@ import (
 	inbox "github.com/miinhho/agent-board/gen/go/inbox/v1"
 	workspace "github.com/miinhho/agent-board/gen/go/workspace/v1"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
 )
 
 // Client shares a connection across all workflows. Close it when done.
@@ -75,7 +77,13 @@ func (c *Client) Ack(ctx context.Context, lease *inbox.Lease) error {
 }
 func (c *Client) GetWorkspace(ctx context.Context, id string) (*workspace.Workspace, error) {
 	reply, err := workspace.NewWorkspaceServiceClient(c.conn).GetWorkspace(ctx, &workspace.GetWorkspaceRequest{WorkspaceId: id})
-	return reply.GetWorkspace(), err
+	if err != nil {
+		return nil, err
+	}
+	if reply.GetWorkspace() == nil {
+		return nil, status.Error(codes.Internal, "GetWorkspace returned no workspace")
+	}
+	return reply.GetWorkspace(), nil
 }
 
 // ListRunIDs fetches a single page; pass NextAfterRunId as the next cursor.

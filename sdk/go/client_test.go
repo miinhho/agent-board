@@ -7,6 +7,7 @@ import (
 	"time"
 
 	execution "github.com/miinhho/agent-board/gen/go/execution/v1"
+	workspace "github.com/miinhho/agent-board/gen/go/workspace/v1"
 	agentboard "github.com/miinhho/agent-board/sdk/go"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -35,14 +36,12 @@ func (p *runPeer) ReadRun(req *execution.ReadRunRequest, stream grpc.ServerStrea
 	return stream.Context().Err()
 }
 
-func TestPartialReadCancelsOnlyTheStream(t *testing.T) {
+func connectPeer(t *testing.T, server *grpc.Server) *agentboard.Client {
+	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := grpc.NewServer()
-	peer := &runPeer{stopped: make(chan struct{})}
-	execution.RegisterExecutionServiceServer(server, peer)
 	go func() { _ = server.Serve(listener) }()
 	t.Cleanup(server.Stop)
 	client, err := agentboard.ConnectInsecure(listener.Addr().String(), "local-test")
@@ -54,6 +53,49 @@ func TestPartialReadCancelsOnlyTheStream(t *testing.T) {
 			t.Error(err)
 		}
 	})
+	return client
+}
+
+type workspacePeer struct {
+	workspace.UnimplementedWorkspaceServiceServer
+}
+
+func (workspacePeer) GetWorkspace(_ context.Context, req *workspace.GetWorkspaceRequest) (*workspace.GetWorkspaceResponse, error) {
+	switch req.WorkspaceId {
+	case "malformed":
+		return &workspace.GetWorkspaceResponse{}, nil
+	case "existing":
+		return &workspace.GetWorkspaceResponse{Workspace: &workspace.Workspace{Id: "existing", Image: "sample"}}, nil
+	default:
+		return nil, status.Error(codes.NotFound, "workspace does not exist")
+	}
+}
+
+func TestGetWorkspaceRequiresResourceOnSuccess(t *testing.T) {
+	server := grpc.NewServer()
+	workspace.RegisterWorkspaceServiceServer(server, workspacePeer{})
+	client := connectPeer(t, server)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	got, err := client.GetWorkspace(ctx, "existing")
+	if err != nil || got.GetId() != "existing" || got.GetImage() != "sample" {
+		t.Fatalf("existing workspace = %v, %v", got, err)
+	}
+	got, err = client.GetWorkspace(ctx, "malformed")
+	if got != nil || status.Code(err) != codes.Internal {
+		t.Fatalf("missing response field = %v, %v; want Internal", got, err)
+	}
+	got, err = client.GetWorkspace(ctx, "absent")
+	if got != nil || status.Code(err) != codes.NotFound || status.Convert(err).Message() != "workspace does not exist" {
+		t.Fatalf("missing resource = %v, %v; want upstream NotFound", got, err)
+	}
+}
+
+func TestPartialReadCancelsOnlyTheStream(t *testing.T) {
+	server := grpc.NewServer()
+	peer := &runPeer{stopped: make(chan struct{})}
+	execution.RegisterExecutionServiceServer(server, peer)
+	client := connectPeer(t, server)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	for chunk, err := range client.ReadRun(ctx, "run", agentboard.RunInput) {

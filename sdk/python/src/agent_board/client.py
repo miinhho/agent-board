@@ -104,11 +104,14 @@ class Client:
         )
 
     def get_workspace(self, workspace_id: str) -> workspace.Workspace:
-        return self._workspace.GetWorkspace(
+        reply = self._workspace.GetWorkspace(
             workspace.GetWorkspaceRequest(workspace_id=workspace_id),
             metadata=self._metadata,
             timeout=self._timeout,
-        ).workspace
+        )
+        if not reply.HasField("workspace"):
+            raise RuntimeError("GetWorkspace returned no workspace")
+        return reply.workspace
 
     def list_run_ids(
         self, task_id: str, *, after: str = "", page_size: int = 0
