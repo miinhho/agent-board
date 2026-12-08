@@ -23,8 +23,6 @@ CREATE TABLE IF NOT EXISTS execution_runs (
     ready_at INTEGER NOT NULL,
     deadline INTEGER NOT NULL,
     finished_at INTEGER NOT NULL DEFAULT 0,
-    dispatch_id TEXT NOT NULL DEFAULT '',
-    dispatch_until INTEGER NOT NULL DEFAULT 0,
     active_attempt TEXT NOT NULL DEFAULT '',
     attempt_ends INTEGER NOT NULL DEFAULT 0,
     attempt_count INTEGER NOT NULL DEFAULT 0,
@@ -37,8 +35,7 @@ CREATE TABLE IF NOT EXISTS execution_runs (
     error TEXT NOT NULL DEFAULT '',
     UNIQUE (task_id, trigger, trigger_key)
 );
-CREATE INDEX IF NOT EXISTS execution_runs_ready ON execution_runs (ready_at, id) WHERE status = 'queued' AND dispatch_until = 0;
-CREATE INDEX IF NOT EXISTS execution_runs_dispatch ON execution_runs (dispatch_until) WHERE status = 'queued' AND dispatch_until <> 0;
+CREATE INDEX IF NOT EXISTS execution_runs_ready ON execution_runs (ready_at, id) WHERE status = 'queued';
 CREATE INDEX IF NOT EXISTS execution_runs_attempt_ends ON execution_runs (attempt_ends) WHERE status = 'running';
 CREATE INDEX IF NOT EXISTS execution_runs_deadline ON execution_runs (deadline) WHERE status IN ('queued', 'running', 'waiting');
 

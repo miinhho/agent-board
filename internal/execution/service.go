@@ -1,0 +1,234 @@
+package execution
+
+import (
+	"context"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/miinhho/agent-board/internal/platform/identity"
+)
+
+// Store commits each mutation together with its dispatch eligibility. A queued
+// Run is claimable only at its ready time and before its deadline. Claim must
+// reserve capacity and create the fenced Attempt in the same transaction.
+// Committing a signal also deduplicates its message before the caller ACKs it.
+// Resource operations scope reads and writes to the supplied owner.
+type Store interface {
+	CreateTask(ctx context.Context, actor identity.Principal, key string, spec TaskSpec) (Task, error)
+	GetTask(ctx context.Context, actor identity.Principal, id string) (Task, error)
+	GetRun(ctx context.Context, actor identity.Principal, id string) (Run, error)
+	ListRuns(ctx context.Context, actor identity.Principal, taskID string) ([]Run, error)
+	StartRun(ctx context.Context, actor identity.Principal, taskID, key string, input []byte) (Run, error)
+	ListAttempts(ctx context.Context, actor identity.Principal, runID string) ([]Attempt, error)
+	CheckpointAttempt(ctx context.Context, actor identity.Principal, runID, attemptID string, payload []byte) error
+	PrepareWait(ctx context.Context, actor identity.Principal, runID, attemptID, key string) error
+	ParkAttempt(ctx context.Context, actor identity.Principal, runID, attemptID, key string) error
+	CancelRun(ctx context.Context, actor identity.Principal, id string) (Run, error)
+	CommitSignal(context.Context, Task, string, Signal) (string, error)
+	InboxTasks(context.Context) ([]Task, error)
+	ScheduleOccurrences(context.Context) error
+	Reconcile(context.Context) error
+	Claim(context.Context, int) (AttemptInput, error)
+	CompleteAttempt(context.Context, AttemptInput, Outcome, error) error
+	ActiveAttempts(context.Context) (map[string]struct{}, error)
+	NextWake(ctx context.Context, capacity int, canClaim bool) (time.Time, error)
+	Close() error
+}
+
+type Service struct {
+	store     Store
+	config    Config
+	now       func() time.Time
+	wake      chan struct{}
+	lifecycle sync.Mutex
+	stop      context.CancelFunc
+	done      chan struct{}
+}
+
+// NewService binds the consumers to a store. Close this service after Stop
+// succeeds. Path is used only by Open, not by an injected store.
+func NewService(store Store, config Config) (*Service, error) {
+	if store == nil {
+		return nil, ErrInvalid
+	}
+	s, err := newService(config)
+	if err != nil {
+		return nil, err
+	}
+	s.store = store
+	return s, nil
+}
+
+func newService(config Config) (*Service, error) {
+	if config.Runner == nil || config.MaxConcurrent < 0 || config.PollInterval < 0 || (config.InboxFor == nil) != (config.DecodeSignal == nil) {
+		return nil, ErrInvalid
+	}
+	if config.MaxConcurrent == 0 {
+		config.MaxConcurrent = 4
+	}
+	if config.PollInterval == 0 {
+		config.PollInterval = 100 * time.Millisecond
+	}
+	if config.Logger == nil {
+		config.Logger = slog.Default()
+	}
+	return &Service{config: config, now: time.Now, wake: make(chan struct{}, 1)}, nil
+}
+
+func (s *Service) Close() error { return s.store.Close() }
+
+func verifiedUser(actor identity.Principal) bool {
+	return actor.Kind == identity.User && actor.TenantID != "" && actor.SubjectID != ""
+}
+
+func validPublisher(actor identity.Principal) bool {
+	return actor.TenantID != "" && actor.SubjectID != "" && (actor.Kind == identity.User || actor.Kind == identity.Workload)
+}
+
+func normalizeSpec(actor identity.Principal, spec TaskSpec) (TaskSpec, error) {
+	if spec.WorkspaceID == "" || len(spec.Argv) == 0 || spec.Argv[0] == "" || spec.RunTimeout < 0 || spec.AttemptTimeout < 0 || spec.RetryDelay < 0 || spec.MaxFailures < 0 {
+		return TaskSpec{}, ErrInvalid
+	}
+	if spec.RunTimeout == 0 {
+		spec.RunTimeout = time.Hour
+	}
+	if spec.AttemptTimeout == 0 {
+		spec.AttemptTimeout = min(spec.RunTimeout, 5*time.Minute)
+	}
+	if spec.MaxFailures == 0 {
+		spec.MaxFailures = 3
+	}
+	if spec.RunTimeout < time.Microsecond || spec.AttemptTimeout < time.Microsecond {
+		return TaskSpec{}, ErrInvalid
+	}
+	if spec.SignalSubscriptionID == "" {
+		if spec.SignalPublisher != (identity.Principal{}) {
+			return TaskSpec{}, ErrInvalid
+		}
+	} else if !validPublisher(spec.SignalPublisher) || spec.SignalPublisher.TenantID != actor.TenantID {
+		return TaskSpec{}, ErrInvalid
+	}
+	if spec.Schedule.Kind == "" {
+		spec.Schedule.Kind = ScheduleManual
+	}
+	spec.Schedule.At = clockTime(spec.Schedule.At)
+	switch spec.Schedule.Kind {
+	case ScheduleOnce, ScheduleRecurring:
+		if spec.Schedule.At.IsZero() || spec.Schedule.At.UnixMicro() == 0 || spec.Schedule.At.Year() < 1 || spec.Schedule.At.Year() > 9999 {
+			return TaskSpec{}, ErrInvalid
+		}
+		if spec.Schedule.Kind == ScheduleRecurring && spec.Schedule.Every < time.Microsecond {
+			return TaskSpec{}, ErrInvalid
+		}
+	case ScheduleManual, ScheduleImmediate, ScheduleEvent:
+		if !spec.Schedule.At.IsZero() || (spec.Schedule.Kind == ScheduleEvent && spec.SignalSubscriptionID == "") {
+			return TaskSpec{}, ErrInvalid
+		}
+	default:
+		return TaskSpec{}, ErrInvalid
+	}
+	if spec.Schedule.Kind != ScheduleRecurring && spec.Schedule.Every != 0 {
+		return TaskSpec{}, ErrInvalid
+	}
+	return spec, nil
+}
+
+func (s *Service) CreateTask(ctx context.Context, actor identity.Principal, key string, spec TaskSpec) (Task, error) {
+	if !verifiedUser(actor) {
+		return Task{}, ErrUnauthorized
+	}
+	spec, err := normalizeSpec(actor, spec)
+	if err != nil || key == "" {
+		return Task{}, ErrInvalid
+	}
+	out, err := s.store.CreateTask(ctx, actor, key, spec)
+	if err == nil && (spec.Schedule.Kind == ScheduleRecurring || out.InitialRunID != "") {
+		s.nudge()
+	}
+	return out, err
+}
+
+func (s *Service) GetTask(ctx context.Context, actor identity.Principal, id string) (Task, error) {
+	if !verifiedUser(actor) {
+		return Task{}, ErrUnauthorized
+	}
+	return s.store.GetTask(ctx, actor, id)
+}
+
+func (s *Service) GetRun(ctx context.Context, actor identity.Principal, id string) (Run, error) {
+	if !verifiedUser(actor) {
+		return Run{}, ErrUnauthorized
+	}
+	return s.store.GetRun(ctx, actor, id)
+}
+
+func (s *Service) ListRuns(ctx context.Context, actor identity.Principal, taskID string) ([]Run, error) {
+	if !verifiedUser(actor) {
+		return nil, ErrUnauthorized
+	}
+	return s.store.ListRuns(ctx, actor, taskID)
+}
+
+func (s *Service) StartRun(ctx context.Context, actor identity.Principal, taskID, key string, input []byte) (Run, error) {
+	if !verifiedUser(actor) {
+		return Run{}, ErrUnauthorized
+	}
+	if key == "" {
+		return Run{}, ErrInvalid
+	}
+	out, err := s.store.StartRun(ctx, actor, taskID, key, input)
+	if err == nil {
+		s.nudge()
+	}
+	return out, err
+}
+
+func (s *Service) ListAttempts(ctx context.Context, actor identity.Principal, runID string) ([]Attempt, error) {
+	if !verifiedUser(actor) {
+		return nil, ErrUnauthorized
+	}
+	return s.store.ListAttempts(ctx, actor, runID)
+}
+
+func (s *Service) CheckpointAttempt(ctx context.Context, actor identity.Principal, runID, attemptID string, payload []byte) error {
+	if !verifiedUser(actor) {
+		return ErrUnauthorized
+	}
+	return s.store.CheckpointAttempt(ctx, actor, runID, attemptID, payload)
+}
+
+func (s *Service) PrepareWait(ctx context.Context, actor identity.Principal, runID, attemptID, key string) error {
+	if !verifiedUser(actor) {
+		return ErrUnauthorized
+	}
+	if key == "" {
+		return ErrInvalid
+	}
+	return s.store.PrepareWait(ctx, actor, runID, attemptID, key)
+}
+
+func (s *Service) ParkAttempt(ctx context.Context, actor identity.Principal, runID, attemptID, key string) error {
+	if !verifiedUser(actor) {
+		return ErrUnauthorized
+	}
+	if key == "" {
+		return ErrInvalid
+	}
+	err := s.store.ParkAttempt(ctx, actor, runID, attemptID, key)
+	if err == nil {
+		s.nudge()
+	}
+	return err
+}
+
+func (s *Service) CancelRun(ctx context.Context, actor identity.Principal, id string) (Run, error) {
+	if !verifiedUser(actor) {
+		return Run{}, ErrUnauthorized
+	}
+	out, err := s.store.CancelRun(ctx, actor, id)
+	if err == nil {
+		s.nudge()
+	}
+	return out, err
+}

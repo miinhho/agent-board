@@ -2,7 +2,7 @@ package execution
 
 import (
 	"context"
-	"database/sql"
+
 	"errors"
 	"path/filepath"
 	"reflect"
@@ -94,25 +94,13 @@ func readRun(t *testing.T, s *Service, id string) Run {
 
 func fixedClock(s *Service) *time.Time {
 	now := clockTime(time.Now())
-	s.now = func() time.Time { return now }
+	s.setTestClock(func() time.Time { return now })
 	return &now
-}
-
-func release(t testFataler, ctx context.Context, s *Service, runID string) {
-	t.Helper()
-	check(t, s.write(ctx, func(tx *sql.Tx) error {
-		var id string
-		if err := tx.QueryRowContext(ctx, `SELECT dispatch_id FROM execution_runs WHERE id = ?`, runID).Scan(&id); err != nil {
-			return err
-		}
-		return s.acceptDispatch(ctx, tx, dispatchArgs{RunID: runID, ID: id})
-	}))
 }
 
 func claimRun(t *testing.T, s *Service, runID string) AttemptInput {
 	t.Helper()
-	release(t, t.Context(), s, runID)
-	in, err := s.claim(t.Context())
+	in, err := s.store.Claim(t.Context(), s.config.MaxConcurrent)
 	check(t, err)
 	if in.Run.ID != runID || in.Attempt.ID == "" {
 		t.Fatalf("claim = %+v; want Run %q", in, runID)
@@ -163,7 +151,7 @@ func TestOnceAndRecurringSurviveReopen(t *testing.T) {
 	periodic := spec()
 	periodic.Schedule = Schedule{Kind: ScheduleRecurring, At: base.Add(2 * time.Second), Every: 2 * time.Second}
 	periodicTask := makeTask(t, s, "periodic", periodic)
-	check(t, s.scheduleOccurrences(t.Context()))
+	check(t, s.store.ScheduleOccurrences(t.Context()))
 	before, err := s.ListRuns(t.Context(), testOwner, periodicTask.ID)
 	check(t, err)
 	if len(before) != 0 {
@@ -171,7 +159,7 @@ func TestOnceAndRecurringSurviveReopen(t *testing.T) {
 	}
 	*now = base.Add(2 * time.Second)
 	for range 2 {
-		check(t, s.scheduleOccurrences(t.Context()))
+		check(t, s.store.ScheduleOccurrences(t.Context()))
 	}
 	check(t, s.Close())
 
@@ -179,7 +167,7 @@ func TestOnceAndRecurringSurviveReopen(t *testing.T) {
 	now = fixedClock(s)
 	for _, offset := range []time.Duration{7, 7, 8, 8} {
 		*now = base.Add(offset * time.Second)
-		check(t, s.scheduleOccurrences(t.Context()))
+		check(t, s.store.ScheduleOccurrences(t.Context()))
 	}
 	runs, err := s.ListRuns(t.Context(), testOwner, periodicTask.ID)
 	check(t, err)
@@ -226,7 +214,7 @@ func TestPreparedWaitCheckpointAndStaleResults(t *testing.T) {
 	if b.Attempt.ID == a.Attempt.ID || b.Attempt.Number != 2 || string(b.Run.Checkpoint) != "checkpoint" || string(b.Run.Signal) != "first payload" || string(b.Run.Input) != "input" || b.Run.Owner != testOwner || b.Run.Failures != 0 {
 		t.Fatalf("incorrect resumed attempt: %+v", b)
 	}
-	wantError(t, s.finishProgram(t.Context(), a, Outcome{}, nil), ErrStaleAttempt)
+	wantError(t, s.store.CompleteAttempt(t.Context(), a, Outcome{}, nil), ErrStaleAttempt)
 	wantError(t, s.CheckpointAttempt(t.Context(), testOwner, r.ID, a.Attempt.ID, []byte("stale")), ErrStaleAttempt)
 	wantError(t, s.PrepareWait(t.Context(), testOwner, r.ID, a.Attempt.ID, "second"), ErrStaleAttempt)
 	wantError(t, s.PrepareWait(t.Context(), testOwner, r.ID, b.Attempt.ID, "first"), ErrConflict)
@@ -252,7 +240,7 @@ func TestPreparedWaitCheckpointAndStaleResults(t *testing.T) {
 	if string(c.Run.Signal) != "second payload" || !c.Run.Deadline.Equal(r.Deadline) {
 		t.Fatalf("second wake = %+v", c.Run)
 	}
-	check(t, s.finishProgram(t.Context(), c, Outcome{Checkpoint: []byte("complete")}, nil))
+	check(t, s.store.CompleteAttempt(t.Context(), c, Outcome{Checkpoint: []byte("complete")}, nil))
 	if got := readRun(t, s, r.ID); got.Status != RunSucceeded || string(got.Checkpoint) != "complete" || got.ExitCode == nil || *got.ExitCode != 0 {
 		t.Fatalf("final Run = %+v", got)
 	}
@@ -327,4 +315,9 @@ func TestOwnerAndPublisherScopes(t *testing.T) {
 	if r2 := makeRun(t, s, task, "once", []byte("original")); r2.ID != r.ID || !reflect.DeepEqual(r2.Input, r.Input) {
 		t.Fatalf("manual key replay = %+v; want %q", r2, r.ID)
 	}
+}
+
+func (s *Service) setTestClock(now func() time.Time) {
+	s.now = now
+	s.store.(*sqliteStore).now = now
 }

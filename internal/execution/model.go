@@ -25,14 +25,13 @@ var (
 // InboxFor must bind a consumer scoped to the task owner, not the whole tenant.
 // DecodeSignal maps the Inbox payload to an event or wait correlation.
 type Config struct {
-	Path            string
-	Runner          ProgramRunner
-	InboxFor        func(identity.Principal) Inbox
-	DecodeSignal    func(Delivery) (Signal, error)
-	MaxConcurrent   int
-	PollInterval    time.Duration
-	DispatchTimeout time.Duration
-	Logger          *slog.Logger
+	Path          string
+	Runner        ProgramRunner
+	InboxFor      func(identity.Principal) Inbox
+	DecodeSignal  func(Delivery) (Signal, error)
+	MaxConcurrent int
+	PollInterval  time.Duration
+	Logger        *slog.Logger
 }
 
 type ScheduleKind string

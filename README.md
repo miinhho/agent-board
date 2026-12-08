@@ -36,6 +36,12 @@ envelope with `run_id`, `wait_key`, and optional `payload` to the Task's topic.
 Inbox subscription IDs can be up to 1,024 bytes. Inbox rejects publications
 that would exceed gRPC's 4 MiB limit after adding the delivery metadata.
 
+When upgrading from a River-backed Execution database, stop **all** Execution
+processes that share the file and back it up before starting the new version.
+The first open migrates the file in place. Queued Runs keep their ready times;
+active Attempts keep their leases and checkpoints. Do not mix versions against
+the same file. To roll back, restore the pre-upgrade backup.
+
 Protobuf APIs are under `api/`; generated Go clients are under `gen/go/`.
 Optional gRPC tracing and metrics use the standard `OTEL_EXPORTER_OTLP_ENDPOINT`
 settings. No collector is needed to run without exports.

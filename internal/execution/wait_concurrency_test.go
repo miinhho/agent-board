@@ -59,9 +59,6 @@ func TestSignalAndParkOverlapInBothCommitOrders(t *testing.T) {
 			if got := readRun(t, a, run.ID); got.Status != RunQueued || string(got.Signal) != string(signal.Payload) {
 				t.Fatalf("overlapping park and signal lost the wake: %+v", got)
 			}
-			if jobs := dispatchJobs(t, a); len(jobs) != 2 {
-				t.Fatalf("expected initial dispatch and one wake dispatch, got %d jobs", len(jobs))
-			}
 			check(t, a.Close())
 			check(t, b.Close())
 
@@ -90,7 +87,7 @@ func TestSignalAndParkOverlapInBothCommitOrders(t *testing.T) {
 func watchSQLTransaction(t *testing.T, ctx context.Context, s *Service, statement string, proceed <-chan struct{}) <-chan struct{} {
 	t.Helper()
 	reached := make(chan struct{}, 1)
-	conn, err := s.db.Conn(ctx)
+	conn, err := s.store.(*sqliteStore).db.Conn(ctx)
 	check(t, err)
 	check(t, conn.Raw(func(raw any) error {
 		return raw.(sqlite.AuthorizerRegisterer).RegisterAuthorizer(func(action sqlite.AuthorizerActionCode, arg, _, _, _ string) sqlite.AuthorizerReturnCode {
