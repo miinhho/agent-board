@@ -76,12 +76,29 @@ pub struct RunCommandRequest {
         ::prost::alloc::string::String,
         ::prost::alloc::string::String,
     >,
+    /// Reserved for delegated Execution commands.
+    #[prost(string, tag = "4")]
+    pub attempt_id: ::prost::alloc::string::String,
 }
 #[allow(clippy::all)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RunCommandResponse {
     #[prost(int32, tag = "1")]
     pub exit_code: i32,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct StopAttemptCommandRequest {
+    #[prost(string, tag = "1")]
+    pub workspace_id: ::prost::alloc::string::String,
+    #[prost(string, tag = "2")]
+    pub attempt_id: ::prost::alloc::string::String,
+}
+#[allow(clippy::all)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct StopAttemptCommandResponse {
+    #[prost(bool, tag = "1")]
+    pub confirmed: bool,
 }
 /// Generated client implementations.
 pub mod workspace_service_client {
@@ -274,6 +291,35 @@ pub mod workspace_service_client {
             let mut req = request.into_request();
             req.extensions_mut()
                 .insert(GrpcMethod::new("workspace.v1.WorkspaceService", "RunCommand"));
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn stop_attempt_command(
+            &mut self,
+            request: impl tonic::IntoRequest<super::StopAttemptCommandRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::StopAttemptCommandResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/workspace.v1.WorkspaceService/StopAttemptCommand",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new(
+                        "workspace.v1.WorkspaceService",
+                        "StopAttemptCommand",
+                    ),
+                );
             self.inner.unary(req, path, codec).await
         }
     }

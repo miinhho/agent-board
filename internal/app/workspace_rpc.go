@@ -53,25 +53,50 @@ func (r *workspaceRPC) DeleteWorkspace(ctx context.Context, request *workspacev1
 	return &workspacev1.DeleteWorkspaceResponse{}, workspaceError(r.svc.Delete(ctx, actor, request.GetWorkspaceId()))
 }
 func (r *workspaceRPC) RunCommand(ctx context.Context, request *workspacev1.RunCommandRequest) (*workspacev1.RunCommandResponse, error) {
-	actor, err := actorFrom(ctx)
+	actor, err := r.commandActor(ctx, request.GetWorkspaceId(), request.GetAttemptId(), false)
 	if err != nil {
 		return nil, err
 	}
-	if actor.Kind == identity.Workload {
-		tokens := metadata.ValueFromIncomingContext(ctx, delegationHeader)
-		if r.delegation == nil || len(tokens) != 1 {
-			return nil, status.Error(codes.PermissionDenied, "Workspace execution delegation required")
-		}
-		actor, err = r.delegation.Verify(tokens[0], actor, request.GetWorkspaceId(), time.Now())
-		if err != nil {
-			return nil, status.Error(codes.PermissionDenied, auth.ErrDelegation.Error())
-		}
-	}
-	result, err := r.svc.Run(ctx, actor, request.GetWorkspaceId(), workspace.Command{Argv: request.GetArgv(), Env: request.GetEnv()})
+	result, err := r.svc.Run(ctx, actor, request.GetWorkspaceId(), workspace.Command{AttemptID: request.GetAttemptId(), Argv: request.GetArgv(), Env: request.GetEnv()})
 	if err != nil {
 		return nil, workspaceError(err)
 	}
 	return &workspacev1.RunCommandResponse{ExitCode: int32(result.ExitCode)}, nil
+}
+
+func (r *workspaceRPC) StopAttemptCommand(ctx context.Context, request *workspacev1.StopAttemptCommandRequest) (*workspacev1.StopAttemptCommandResponse, error) {
+	actor, err := r.commandActor(ctx, request.GetWorkspaceId(), request.GetAttemptId(), true)
+	if err != nil {
+		return nil, err
+	}
+	confirmed, err := r.svc.StopAttempt(ctx, actor, request.GetWorkspaceId(), request.GetAttemptId())
+	if err != nil {
+		return nil, workspaceError(err)
+	}
+	return &workspacev1.StopAttemptCommandResponse{Confirmed: confirmed}, nil
+}
+
+func (r *workspaceRPC) commandActor(ctx context.Context, workspaceID, attemptID string, stop bool) (identity.Principal, error) {
+	actor, err := actorFrom(ctx)
+	if err != nil {
+		return identity.Principal{}, err
+	}
+	if actor.Kind != identity.Workload && attemptID == "" && !stop {
+		return actor, nil
+	}
+	tokens := metadata.ValueFromIncomingContext(ctx, delegationHeader)
+	if actor.Kind != identity.Workload || r.delegation == nil || len(tokens) != 1 {
+		return identity.Principal{}, status.Error(codes.PermissionDenied, "Workspace execution delegation required")
+	}
+	if attemptID != "" || stop {
+		actor, err = r.delegation.VerifyAttempt(tokens[0], actor, workspaceID, attemptID, stop, time.Now())
+	} else {
+		actor, err = r.delegation.Verify(tokens[0], actor, workspaceID, time.Now())
+	}
+	if err != nil {
+		return identity.Principal{}, status.Error(codes.PermissionDenied, auth.ErrDelegation.Error())
+	}
+	return actor, nil
 }
 
 func protoWorkspace(value workspace.Workspace) *workspacev1.Workspace {

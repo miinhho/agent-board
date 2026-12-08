@@ -51,3 +51,9 @@ type Delivery struct {
 type ProgramRunner interface {
 	Run(context.Context, AttemptInput) (Outcome, error)
 }
+
+// ProgramStopper reports confirmation only for the specified attempt. An
+// unavailable stopper leaves the durable request pending for another CancelRun.
+type ProgramStopper interface {
+	StopAttempt(ctx context.Context, owner identity.Principal, workspaceID, attemptID string) (confirmed bool, err error)
+}

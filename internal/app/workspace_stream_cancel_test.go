@@ -20,11 +20,23 @@ import (
 )
 
 func TestCancelRunCancelsWorkspaceProviderStream(t *testing.T) {
-	for _, binding := range []string{"local", "split"} {
-		t.Run(binding, func(t *testing.T) {
+	for _, tc := range []struct{ name, binding string }{
+		{"local", "local"}, {"split", "split"}, {"delayed-init", "split"}, {"missing-handle", "local"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			streams := make(chan workspaceCommandStream, 1)
 			release := make(chan struct{})
-			provider := workspaceStreamProvider(t, streams, release)
+			interrupts := make(chan struct{}, 4)
+			statusAvailable := make(chan struct{})
+			initAllowed, exitAllowed := make(chan struct{}), make(chan struct{})
+			if tc.name != "delayed-init" {
+				close(initAllowed)
+			}
+			handle := "opaque-provider-command"
+			if tc.name == "missing-handle" {
+				handle = ""
+			}
+			provider := workspaceStreamProvider(t, streams, release, interrupts, statusAvailable, initAllowed, exitAllowed, handle)
 			t.Cleanup(provider.Close)
 			defer close(release)
 
@@ -41,7 +53,7 @@ func TestCancelRunCancelsWorkspaceProviderStream(t *testing.T) {
 				Credentials:         []auth.Credential{{Token: ownerToken, Principal: owner}, {Token: workerToken, Principal: worker}},
 			}
 			var executionConn, workspaceConn *grpc.ClientConn
-			if binding == "split" {
+			if tc.binding == "split" {
 				inbox, space := startRole(t, Inbox, cfg), startRole(t, Workspace, cfg)
 				cfg.Execution.InboxAddress = inbox.listener.Addr().String()
 				cfg.Execution.WorkspaceAddress = space.listener.Addr().String()
@@ -60,8 +72,9 @@ func TestCancelRunCancelsWorkspaceProviderStream(t *testing.T) {
 			mustWork(t, err)
 			task, err := execution.CreateTask(ownerCtx, &executionv1.CreateTaskRequest{OperationId: "stream-task", Spec: &executionv1.TaskSpec{
 				WorkspaceId: created.GetWorkspace().GetId(), Argv: []string{"program"},
-				Schedule:   &executionv1.Schedule{Kind: executionv1.ScheduleKind_SCHEDULE_KIND_MANUAL},
-				RunTimeout: durationpb.New(2 * time.Minute), AttemptTimeout: durationpb.New(2 * time.Minute),
+				Schedule:    &executionv1.Schedule{Kind: executionv1.ScheduleKind_SCHEDULE_KIND_MANUAL},
+				MaxFailures: 2,
+				RunTimeout:  durationpb.New(2 * time.Minute), AttemptTimeout: durationpb.New(2 * time.Minute),
 			}})
 			mustWork(t, err)
 			started, err := execution.StartRun(ownerCtx, &executionv1.StartRunRequest{TaskId: task.GetTask().GetId(), OperationId: "stream-run"})
@@ -82,11 +95,43 @@ func TestCancelRunCancelsWorkspaceProviderStream(t *testing.T) {
 				t.Fatalf("provider request ended before CancelRun: %v", err)
 			default:
 			}
+			if tc.name == "missing-handle" {
+				close(exitAllowed)
+				awaitLiveSandbox(t, ctx, "original attempt to report its exit", func() bool {
+					current, err := execution.GetRun(ownerCtx, &executionv1.GetRunRequest{RunId: runID})
+					mustWork(t, err)
+					if current.GetRun().GetState() == "failed" {
+						t.Fatal("missing init handle failed a command that reported a successful exit")
+					}
+					return current.GetRun().GetState() == "succeeded"
+				})
+				attempts, err := execution.ListAttempts(ownerCtx, &executionv1.ListAttemptsRequest{RunId: runID})
+				mustWork(t, err)
+				if len(attempts.GetAttempts()) != 1 || attempts.GetAttempts()[0].GetId() != stream.command.Env["AGENT_BOARD_ATTEMPT_ID"] {
+					t.Fatalf("missing stop handle caused another attempt: %v", attempts.GetAttempts())
+				}
+				return
+			}
 
 			canceled, err := execution.CancelRun(ownerCtx, &executionv1.CancelRunRequest{RunId: runID})
 			mustWork(t, err)
 			if state := canceled.GetRun().GetState(); state != "canceled" {
 				t.Fatalf("CancelRun returned %q, want canceled", state)
+			}
+			if state := canceled.GetRun().GetCommandStop(); state != "pending" {
+				t.Fatalf("provider cannot confirm termination: command_stop=%q", state)
+			}
+			if tc.name == "delayed-init" {
+				// Exceed the former post-disconnect grace period. Only the
+				// original accepted provider stream can deliver a stop handle.
+				select {
+				case <-time.After(1500 * time.Millisecond):
+				case err := <-stream.canceled:
+					t.Fatalf("lost the accepted command before its init frame: %v", err)
+				case <-ctx.Done():
+					t.Fatal(ctx.Err())
+				}
+				close(initAllowed)
 			}
 			select {
 			case err := <-stream.canceled:
@@ -95,6 +140,17 @@ func TestCancelRunCancelsWorkspaceProviderStream(t *testing.T) {
 				}
 			case <-ctx.Done():
 				t.Fatal("provider request was not canceled after CancelRun")
+			}
+			select {
+			case <-interrupts:
+			case <-ctx.Done():
+				t.Fatal("provider never received the command-specific interrupt")
+			}
+			close(statusAvailable)
+			retried, err := execution.CancelRun(ownerCtx, &executionv1.CancelRunRequest{RunId: runID})
+			mustWork(t, err)
+			if retried.GetRun().GetCommandStop() != "confirmed" || retried.GetRun().GetState() != "canceled" {
+				t.Fatalf("retry did not reconcile the fenced Run: %v", retried.GetRun())
 			}
 		})
 	}
@@ -105,7 +161,7 @@ type workspaceCommandStream struct {
 	canceled <-chan error
 }
 
-func workspaceStreamProvider(t *testing.T, streams chan<- workspaceCommandStream, release <-chan struct{}) *httptest.Server {
+func workspaceStreamProvider(t *testing.T, streams chan<- workspaceCommandStream, release <-chan struct{}, interrupts chan<- struct{}, statusAvailable, initAllowed, exitAllowed <-chan struct{}, handle string) *httptest.Server {
 	t.Helper()
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/sandboxes", func(w http.ResponseWriter, _ *http.Request) {
@@ -121,15 +177,39 @@ func workspaceStreamProvider(t *testing.T, streams chan<- workspaceCommandStream
 			t.Error(err)
 		}
 	})
+	mux.HandleFunc("DELETE /execd/command", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("id") != handle {
+			http.Error(w, "wrong command", http.StatusNotFound)
+			return
+		}
+		interrupts <- struct{}{}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("GET /execd/command/status/"+handle, func(w http.ResponseWriter, _ *http.Request) {
+		select {
+		case <-statusAvailable:
+			if err := json.NewEncoder(w).Encode(map[string]any{"id": handle, "running": false, "finished_at": time.Now().UTC()}); err != nil {
+				t.Error(err)
+			}
+		default:
+			http.NotFound(w, nil)
+		}
+	})
 	mux.HandleFunc("POST /execd/command", func(w http.ResponseWriter, r *http.Request) {
-		var command workflowCommand
+		var command struct {
+			workflowCommand
+			Timeout int64 `json:"timeout"`
+		}
 		if err := json.NewDecoder(r.Body).Decode(&command); err != nil {
 			t.Errorf("decode provider command: %v", err)
 			http.Error(w, "invalid command", http.StatusBadRequest)
 			return
 		}
+		if command.Timeout <= 0 || command.Timeout > (2*time.Minute).Milliseconds() {
+			t.Errorf("provider command not bounded by the Attempt lifetime: timeout=%d ms", command.Timeout)
+		}
 		w.Header().Set("Content-Type", "text/event-stream")
-		if _, err := io.WriteString(w, ": stream open\n\n"); err != nil {
+		if _, err := io.WriteString(w, ": accepted\n\n"); err != nil {
 			t.Errorf("write provider stream: %v", err)
 			return
 		}
@@ -139,14 +219,34 @@ func workspaceStreamProvider(t *testing.T, streams chan<- workspaceCommandStream
 		}
 		canceled := make(chan error, 1)
 		select {
-		case streams <- workspaceCommandStream{command: command, canceled: canceled}:
+		case streams <- workspaceCommandStream{command: command.workflowCommand, canceled: canceled}:
 		case <-release:
+			return
+		}
+		select {
+		case <-initAllowed:
+		case <-r.Context().Done():
+			canceled <- r.Context().Err()
+			return
+		case <-release:
+			return
+		}
+		if _, err := io.WriteString(w, "data: {\"type\":\"init\",\"text\":\""+handle+"\"}\n\n"); err != nil {
+			t.Error(err)
+			return
+		}
+		if err := http.NewResponseController(w).Flush(); err != nil {
+			t.Error(err)
 			return
 		}
 		select {
 		case <-r.Context().Done():
 			canceled <- r.Context().Err()
 		case <-release:
+		case <-exitAllowed:
+			if _, err := io.WriteString(w, "data: {\"type\":\"execution_complete\",\"exit_code\":0}\n\n"); err != nil {
+				t.Error(err)
+			}
 		}
 	})
 	return httptest.NewServer(mux)

@@ -115,8 +115,9 @@ func (s *sqliteStore) wakeRun(ctx context.Context, tx *sql.Tx, id string, payloa
 	return err
 }
 
-func (s *sqliteStore) CancelRun(ctx context.Context, actor identity.Principal, id string) (Run, error) {
+func (s *sqliteStore) CancelRun(ctx context.Context, actor identity.Principal, id string) (Run, string, error) {
 	var out Run
+	var target string
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		r, err := ownerRun(ctx, tx, actor, id)
 		if err != nil {
@@ -126,6 +127,9 @@ func (s *sqliteStore) CancelRun(ctx context.Context, actor identity.Principal, i
 		case RunQueued, RunRunning, RunWaiting:
 		default:
 			out = r.Run
+			if out.CommandStop == "pending" {
+				return tx.QueryRowContext(ctx, `SELECT attempt_id FROM execution_command_stops WHERE run_id = ?`, id).Scan(&target)
+			}
 			return nil
 		}
 		now := clockTime(s.now())
@@ -134,6 +138,16 @@ func (s *sqliteStore) CancelRun(ctx context.Context, actor identity.Principal, i
 				return err
 			}
 		} else {
+			if r.ActiveAttemptID != "" {
+				// Old workers may have launched an untracked process. Never
+				// interpret its absent Workspace record as proof of non-launch.
+				if _, err := tx.ExecContext(ctx, `INSERT INTO execution_command_stops (run_id, attempt_id, state)
+					SELECT run_id, id, CASE WHEN command_tracked THEN 'pending' ELSE 'unconfirmed' END
+					FROM execution_attempts WHERE id = ?`, r.ActiveAttemptID); err != nil {
+					return err
+				}
+				target = r.ActiveAttemptID
+			}
 			if err := finishAttempt(ctx, tx, r.ActiveAttemptID, AttemptCanceled, now, nil, "run canceled"); err != nil {
 				return err
 			}
@@ -146,9 +160,22 @@ func (s *sqliteStore) CancelRun(ctx context.Context, actor identity.Principal, i
 		return err
 	})
 	if err != nil {
-		return Run{}, err
+		return Run{}, "", err
 	}
-	return out, nil
+	if out.CommandStop != "pending" {
+		target = ""
+	}
+	return out, target, nil
+}
+
+func (s *sqliteStore) ConfirmCommandStop(ctx context.Context, actor identity.Principal, runID, attemptID string) error {
+	var id string
+	err := s.db.QueryRowContext(ctx, `UPDATE execution_command_stops SET state = 'confirmed'
+		WHERE run_id = ? AND attempt_id = ? AND state IN ('pending', 'confirmed')
+		AND EXISTS (SELECT 1 FROM execution_runs r JOIN execution_tasks t ON t.id = r.task_id
+		WHERE r.id = execution_command_stops.run_id AND t.tenant = ? AND t.owner = ?)
+		RETURNING run_id`, runID, attemptID, actor.TenantID, actor.SubjectID).Scan(&id)
+	return asNotFound(err)
 }
 
 func finishAttempt(ctx context.Context, tx *sql.Tx, id string, status AttemptStatus, now time.Time, exit *int, reason string) error {

@@ -67,6 +67,8 @@ message Run {
   google.protobuf.Timestamp deadline = 9;
   google.protobuf.Timestamp finished_at = 10;
   optional int32 exit_code = 11;
+  // Empty if no stop was recorded; otherwise pending, confirmed or unconfirmed.
+  string command_stop = 12;
 }
 message Attempt {
   string id = 1;

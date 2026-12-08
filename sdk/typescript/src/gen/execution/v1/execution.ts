@@ -79,7 +79,11 @@ export interface Run {
   activeAttemptId: string;
   deadline: Timestamp | undefined;
   finishedAt: Timestamp | undefined;
-  exitCode?: number | undefined;
+  exitCode?:
+    | number
+    | undefined;
+  /** Empty if no stop was recorded; otherwise pending, confirmed or unconfirmed. */
+  commandStop: string;
 }
 
 export interface Attempt {
@@ -599,6 +603,7 @@ function createBaseRun(): Run {
     deadline: undefined,
     finishedAt: undefined,
     exitCode: undefined,
+    commandStop: "",
   };
 }
 
@@ -636,6 +641,9 @@ export const Run: MessageFns<Run> = {
     }
     if (message.exitCode !== undefined) {
       writer.uint32(88).int32(message.exitCode);
+    }
+    if (message.commandStop !== "") {
+      writer.uint32(98).string(message.commandStop);
     }
     return writer;
   },
@@ -741,6 +749,14 @@ export const Run: MessageFns<Run> = {
             message.exitCode = reader.int32();
             continue;
           }
+          case 12: {
+            if (tag !== 98) {
+              break;
+            }
+
+            message.commandStop = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -773,6 +789,7 @@ export const Run: MessageFns<Run> = {
       ? Timestamp.fromPartial(object.finishedAt)
       : undefined;
     message.exitCode = object.exitCode ?? undefined;
+    message.commandStop = object.commandStop ?? "";
     return message;
   },
 };

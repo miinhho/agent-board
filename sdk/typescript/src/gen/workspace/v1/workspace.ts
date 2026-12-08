@@ -71,6 +71,8 @@ export interface RunCommandRequest {
   workspaceId: string;
   argv: string[];
   env: { [key: string]: string };
+  /** Reserved for delegated Execution commands. */
+  attemptId: string;
 }
 
 export interface RunCommandRequest_EnvEntry {
@@ -80,6 +82,15 @@ export interface RunCommandRequest_EnvEntry {
 
 export interface RunCommandResponse {
   exitCode: number;
+}
+
+export interface StopAttemptCommandRequest {
+  workspaceId: string;
+  attemptId: string;
+}
+
+export interface StopAttemptCommandResponse {
+  confirmed: boolean;
 }
 
 function createBaseInvokeApprovedCommandRequest(): InvokeApprovedCommandRequest {
@@ -658,7 +669,7 @@ export const DeleteWorkspaceResponse: MessageFns<DeleteWorkspaceResponse> = {
 };
 
 function createBaseRunCommandRequest(): RunCommandRequest {
-  return { workspaceId: "", argv: [], env: {} };
+  return { workspaceId: "", argv: [], env: {}, attemptId: "" };
 }
 
 export const RunCommandRequest: MessageFns<RunCommandRequest> = {
@@ -672,6 +683,9 @@ export const RunCommandRequest: MessageFns<RunCommandRequest> = {
     globalThis.Object.entries(message.env).forEach(([key, value]: [string, string]) => {
       RunCommandRequest_EnvEntry.encode({ key: key as any, value }, writer.uint32(26).fork()).join();
     });
+    if (message.attemptId !== "") {
+      writer.uint32(34).string(message.attemptId);
+    }
     return writer;
   },
 
@@ -715,6 +729,14 @@ export const RunCommandRequest: MessageFns<RunCommandRequest> = {
             }
             continue;
           }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.attemptId = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -743,6 +765,7 @@ export const RunCommandRequest: MessageFns<RunCommandRequest> = {
       },
       {},
     );
+    message.attemptId = object.attemptId ?? "";
     return message;
   },
 };
@@ -869,6 +892,128 @@ export const RunCommandResponse: MessageFns<RunCommandResponse> = {
   },
 };
 
+function createBaseStopAttemptCommandRequest(): StopAttemptCommandRequest {
+  return { workspaceId: "", attemptId: "" };
+}
+
+export const StopAttemptCommandRequest: MessageFns<StopAttemptCommandRequest> = {
+  encode(message: StopAttemptCommandRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.workspaceId !== "") {
+      writer.uint32(10).string(message.workspaceId);
+    }
+    if (message.attemptId !== "") {
+      writer.uint32(18).string(message.attemptId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): StopAttemptCommandRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseStopAttemptCommandRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.workspaceId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.attemptId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<StopAttemptCommandRequest>, I>>(base?: I): StopAttemptCommandRequest {
+    return StopAttemptCommandRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<StopAttemptCommandRequest>, I>>(object: I): StopAttemptCommandRequest {
+    const message = createBaseStopAttemptCommandRequest();
+    message.workspaceId = object.workspaceId ?? "";
+    message.attemptId = object.attemptId ?? "";
+    return message;
+  },
+};
+
+function createBaseStopAttemptCommandResponse(): StopAttemptCommandResponse {
+  return { confirmed: false };
+}
+
+export const StopAttemptCommandResponse: MessageFns<StopAttemptCommandResponse> = {
+  encode(message: StopAttemptCommandResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.confirmed !== false) {
+      writer.uint32(8).bool(message.confirmed);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): StopAttemptCommandResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseStopAttemptCommandResponse();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.confirmed = reader.bool();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<StopAttemptCommandResponse>, I>>(base?: I): StopAttemptCommandResponse {
+    return StopAttemptCommandResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<StopAttemptCommandResponse>, I>>(object: I): StopAttemptCommandResponse {
+    const message = createBaseStopAttemptCommandResponse();
+    message.confirmed = object.confirmed ?? false;
+    return message;
+  },
+};
+
 export type WorkspaceServiceService = typeof WorkspaceServiceService;
 export const WorkspaceServiceService = {
   createWorkspace: {
@@ -912,6 +1057,17 @@ export const WorkspaceServiceService = {
     responseSerialize: (value: RunCommandResponse): Buffer => Buffer.from(RunCommandResponse.encode(value).finish()),
     responseDeserialize: (value: Buffer): RunCommandResponse => RunCommandResponse.decode(value),
   },
+  stopAttemptCommand: {
+    path: "/workspace.v1.WorkspaceService/StopAttemptCommand" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: StopAttemptCommandRequest): Buffer =>
+      Buffer.from(StopAttemptCommandRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): StopAttemptCommandRequest => StopAttemptCommandRequest.decode(value),
+    responseSerialize: (value: StopAttemptCommandResponse): Buffer =>
+      Buffer.from(StopAttemptCommandResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): StopAttemptCommandResponse => StopAttemptCommandResponse.decode(value),
+  },
 } as const;
 
 export interface WorkspaceServiceServer extends UntypedServiceImplementation {
@@ -919,6 +1075,7 @@ export interface WorkspaceServiceServer extends UntypedServiceImplementation {
   getWorkspace: handleUnaryCall<GetWorkspaceRequest, GetWorkspaceResponse>;
   deleteWorkspace: handleUnaryCall<DeleteWorkspaceRequest, DeleteWorkspaceResponse>;
   runCommand: handleUnaryCall<RunCommandRequest, RunCommandResponse>;
+  stopAttemptCommand: handleUnaryCall<StopAttemptCommandRequest, StopAttemptCommandResponse>;
 }
 
 export interface WorkspaceServiceClient extends Client {
@@ -981,6 +1138,21 @@ export interface WorkspaceServiceClient extends Client {
     metadata: Metadata,
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: RunCommandResponse) => void,
+  ): ClientUnaryCall;
+  stopAttemptCommand(
+    request: StopAttemptCommandRequest,
+    callback: (error: ServiceError | null, response: StopAttemptCommandResponse) => void,
+  ): ClientUnaryCall;
+  stopAttemptCommand(
+    request: StopAttemptCommandRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: StopAttemptCommandResponse) => void,
+  ): ClientUnaryCall;
+  stopAttemptCommand(
+    request: StopAttemptCommandRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: StopAttemptCommandResponse) => void,
   ): ClientUnaryCall;
 }
 

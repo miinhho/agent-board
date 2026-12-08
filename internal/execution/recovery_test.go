@@ -254,7 +254,7 @@ func TestFailedClaimRollsBackAttemptAndPreservesDispatch(t *testing.T) {
 	run := makeRun(t, s, task, "run", []byte("original"))
 	_, err := s.store.(*sqliteStore).db.ExecContext(t.Context(), `CREATE TRIGGER fail_claim BEFORE UPDATE OF status ON execution_runs WHEN NEW.status = 'running' BEGIN SELECT RAISE(ABORT,'claim fault'); END`)
 	check(t, err)
-	_, err = s.store.Claim(t.Context(), s.config.MaxConcurrent)
+	_, err = s.claim(t.Context())
 	if err == nil || !strings.Contains(err.Error(), "claim fault") {
 		t.Fatalf("expected injected claim failure, got %v", err)
 	}
@@ -511,7 +511,7 @@ func TestSQLiteClaimsShareLimitAndBoundWriterContention(t *testing.T) {
 	for _, svc := range []*Service{a, b} {
 		go func() {
 			<-start
-			in, err := svc.store.Claim(ctx, svc.config.MaxConcurrent)
+			in, err := svc.claim(ctx)
 			claims <- claim{in, err}
 		}()
 	}
@@ -540,7 +540,7 @@ func TestSQLiteClaimsShareLimitAndBoundWriterContention(t *testing.T) {
 		t.Fatalf("logical cancellation did not revoke the lease: %+v", canceled)
 	}
 	wantError(t, a.finishProgram(ctx, active, Outcome{}, nil), ErrStaleAttempt)
-	next, err := a.store.Claim(ctx, a.config.MaxConcurrent)
+	next, err := a.claim(ctx)
 	check(t, err)
 	if next.Attempt.ID == "" || next.Run.ID == active.Run.ID {
 		t.Fatalf("cancellation did not release capacity to the other Run: %+v", next)
@@ -577,7 +577,7 @@ func TestUpgradeRiverDeploymentPreservesDispatchAndLeases(t *testing.T) {
 	}
 	seen := map[string]bool{}
 	for range 2 {
-		in, err := s.store.Claim(t.Context(), s.config.MaxConcurrent)
+		in, err := s.claim(t.Context())
 		check(t, err)
 		key := string(in.Run.Input)
 		if (key != "accepted" && key != "pending") || seen[key] || in.Attempt.Number != 1 || in.Run.Failures != 0 {
@@ -591,7 +591,7 @@ func TestUpgradeRiverDeploymentPreservesDispatchAndLeases(t *testing.T) {
 	now = fixedClock(s)
 	*now = base
 	check(t, s.store.Reconcile(t.Context()))
-	in, err := s.store.Claim(t.Context(), s.config.MaxConcurrent)
+	in, err := s.claim(t.Context())
 	check(t, err)
 	if in.Attempt.ID != "" {
 		t.Fatalf("upgrade replayed an existing lease or completed Run: %+v", in)

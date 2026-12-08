@@ -80,6 +80,19 @@ func TestWorkspaceDelegationRejectsWrongActorResourceAndTime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	stop, err := delegation.IssueAttempt(user, workload.SubjectID, "ws-1", "target", true, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := delegation.VerifyAttempt(token, workload, "ws-1", "target", true, now); err == nil {
+		t.Fatal("ordinary run delegation allowed interrupt")
+	}
+	if _, err := delegation.VerifyAttempt(stop, workload, "ws-1", "other", true, now); err == nil {
+		t.Fatal("interrupt delegation allowed a different command")
+	}
+	if _, err := delegation.VerifyAttempt(stop, workload, "ws-1", "target", false, now); err == nil {
+		t.Fatal("interrupt delegation allowed launch")
+	}
 	for _, at := range []time.Time{now.Add(-5 * time.Second), now, now.Add(time.Minute - time.Nanosecond)} {
 		if got, err := delegation.Verify(token, workload, "ws-1", at); err != nil || got != user {
 			t.Fatalf("verify at %s = (%+v, %v), want %+v", at, got, err, user)

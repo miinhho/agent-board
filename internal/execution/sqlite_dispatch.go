@@ -66,7 +66,7 @@ type ClaimedAttempt struct {
 	TraceContext string
 }
 
-func (s *sqliteStore) Claim(ctx context.Context, capacity int) (ClaimedAttempt, error) {
+func (s *sqliteStore) Claim(ctx context.Context, capacity int, commandTracked bool) (ClaimedAttempt, error) {
 	var input ClaimedAttempt
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		now := clockTime(s.now())
@@ -87,8 +87,8 @@ func (s *sqliteStore) Claim(ctx context.Context, capacity int) (ClaimedAttempt, 
 			end = r.Deadline
 		}
 		a := Attempt{ID: rand.Text(), RunID: r.ID, Number: r.AttemptCount + 1, Status: AttemptRunning, StartedAt: now, Deadline: end}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO execution_attempts (id, run_id, number, status, started_at, deadline) VALUES (?, ?, ?, ?, ?, ?)`,
-			a.ID, r.ID, a.Number, a.Status, micros(now), micros(end)); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO execution_attempts (id, run_id, number, status, started_at, deadline, command_tracked) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			a.ID, r.ID, a.Number, a.Status, micros(now), micros(end), commandTracked); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE execution_runs SET status = 'running', active_attempt = ?, attempt_ends = ?, attempt_count = ?, exit_code = NULL, error = '' WHERE id = ?`,

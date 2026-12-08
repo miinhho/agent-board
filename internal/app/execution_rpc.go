@@ -197,7 +197,8 @@ func asProtoRun(run execution.Run) *executionv1.Run {
 		Id: run.ID, TaskId: run.TaskID, State: string(run.Status), Input: run.Input,
 		Checkpoint: run.Checkpoint, SignalPayload: run.Signal, WaitKey: run.WaitKey,
 		ActiveAttemptId: run.ActiveAttemptID, Deadline: optionalTime(run.Deadline),
-		FinishedAt: optionalTime(run.FinishedAt), ExitCode: optionalExitCode(run.ExitCode),
+		CommandStop: run.CommandStop,
+		FinishedAt:  optionalTime(run.FinishedAt), ExitCode: optionalExitCode(run.ExitCode),
 	}
 }
 

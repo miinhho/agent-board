@@ -50,6 +50,7 @@ CREATE TABLE IF NOT EXISTS execution_attempts (
     finished_at INTEGER NOT NULL DEFAULT 0,
     exit_code INTEGER,
     error TEXT NOT NULL DEFAULT '',
+    command_tracked INTEGER NOT NULL DEFAULT 0,
     UNIQUE (run_id, number)
 );
 
@@ -70,4 +71,10 @@ CREATE TABLE IF NOT EXISTS execution_receipts (
     wait_key TEXT NOT NULL,
     payload_hash BLOB NOT NULL,
     PRIMARY KEY (task_id, message_id)
+);
+
+CREATE TABLE IF NOT EXISTS execution_command_stops (
+    run_id TEXT PRIMARY KEY REFERENCES execution_runs (id),
+    attempt_id TEXT NOT NULL REFERENCES execution_attempts (id),
+    state TEXT NOT NULL CHECK (state IN ('pending', 'confirmed', 'unconfirmed'))
 );

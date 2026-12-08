@@ -187,6 +187,7 @@ class Run(_message.Message):
     DEADLINE_FIELD_NUMBER: _builtins.int
     FINISHED_AT_FIELD_NUMBER: _builtins.int
     EXIT_CODE_FIELD_NUMBER: _builtins.int
+    COMMAND_STOP_FIELD_NUMBER: _builtins.int
     id: _builtins.str
     task_id: _builtins.str
     state: _builtins.str
@@ -196,6 +197,8 @@ class Run(_message.Message):
     wait_key: _builtins.str
     active_attempt_id: _builtins.str
     exit_code: _builtins.int
+    command_stop: _builtins.str
+    """Empty if no stop was recorded; otherwise pending, confirmed or unconfirmed."""
     @_builtins.property
     def deadline(self) -> _timestamp_pb2.Timestamp: ...
     @_builtins.property
@@ -214,10 +217,11 @@ class Run(_message.Message):
         deadline: _timestamp_pb2.Timestamp | None = ...,
         finished_at: _timestamp_pb2.Timestamp | None = ...,
         exit_code: _builtins.int | None = ...,
+        command_stop: _builtins.str = ...,
     ) -> None: ...
     _HasFieldArgType: _TypeAlias = _typing.Literal["_exit_code", b"_exit_code", "deadline", b"deadline", "exit_code", b"exit_code", "finished_at", b"finished_at"]  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _typing.Literal["_exit_code", b"_exit_code", "active_attempt_id", b"active_attempt_id", "checkpoint", b"checkpoint", "deadline", b"deadline", "exit_code", b"exit_code", "finished_at", b"finished_at", "id", b"id", "input", b"input", "signal_payload", b"signal_payload", "state", b"state", "task_id", b"task_id", "wait_key", b"wait_key"]  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["_exit_code", b"_exit_code", "active_attempt_id", b"active_attempt_id", "checkpoint", b"checkpoint", "command_stop", b"command_stop", "deadline", b"deadline", "exit_code", b"exit_code", "finished_at", b"finished_at", "id", b"id", "input", b"input", "signal_payload", b"signal_payload", "state", b"state", "task_id", b"task_id", "wait_key", b"wait_key"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     _WhichOneofReturnType__exit_code: _TypeAlias = _typing.Literal["exit_code"]  # noqa: Y015
     _WhichOneofArgType__exit_code: _TypeAlias = _typing.Literal["_exit_code", b"_exit_code"]  # noqa: Y015
