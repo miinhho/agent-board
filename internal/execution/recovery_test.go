@@ -604,6 +604,72 @@ func TestUpgradeRiverDeploymentPreservesDispatchAndLeases(t *testing.T) {
 	}
 }
 
+func TestIdleWorkerDiscoversPeerDispatch(t *testing.T) {
+	const dbEnv = "AGENT_BOARD_TEST_PEER_WRITER_DB"
+	const startEnv = "AGENT_BOARD_TEST_PEER_WRITER_TIME"
+	const delay = 935 * time.Millisecond
+	const window = 10 * time.Millisecond
+	if path := os.Getenv(dbEnv); path != "" {
+		start, err := time.Parse(time.RFC3339Nano, os.Getenv(startEnv))
+		check(t, err)
+		writer := testOpen(t, path)
+		writer.setTestClock(func() time.Time { return start })
+		spec := spec()
+		spec.Schedule = Schedule{Kind: ScheduleOnce, At: start.Add(delay)}
+		spec.RunTimeout = window
+		makeTask(t, writer, "peer-only", spec)
+		return // Exit the writer process without starting a consumer.
+	}
+
+	synctest.Test(t, func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "peer.sqlite")
+		started := make(chan AttemptInput, 1)
+		worker := testOpen(t, path, func(cfg *Config) {
+			cfg.PollInterval = 5 * time.Second
+			cfg.Runner = programFunc(func(_ context.Context, in AttemptInput) (Outcome, error) {
+				started <- in
+				return Outcome{}, nil
+			})
+		})
+		check(t, worker.Start(t.Context()))
+		synctest.Wait() // The worker has finished its empty startup pass.
+		// SQLite BEGIN takes the writer lock. Idle discovery must not contend
+		// for it between maintenance passes.
+		begin := watchSQLTransaction(t, t.Context(), worker, "BEGIN", nil)
+		time.Sleep(350 * time.Millisecond)
+		synctest.Wait()
+		select {
+		case <-begin:
+			t.Fatal("idle worker tried to reserve the SQLite writer")
+		default:
+		}
+
+		start := time.Now()
+		executable, err := os.Executable()
+		check(t, err)
+		cmd := exec.CommandContext(t.Context(), executable, "-test.run=^TestIdleWorkerDiscoversPeerDispatch$")
+		cmd.Env = append(os.Environ(), dbEnv+"="+path, startEnv+"="+start.Format(time.RFC3339Nano))
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("peer failed to commit: %v\n%s", err, output)
+		}
+		due := start.Add(delay)
+		deadline := due.Add(window)
+		time.Sleep(time.Until(deadline))
+		synctest.Wait()
+		select {
+		case in := <-started:
+			if !in.Run.ReadyAt.Equal(due) || in.Attempt.StartedAt.Before(due) || !in.Attempt.StartedAt.Before(deadline) {
+				t.Fatalf("peer Run started outside its window: %+v", in)
+			}
+			if run := readRun(t, worker, in.Run.ID); run.Status != RunSucceeded || run.AttemptCount != 1 {
+				t.Fatalf("peer Run was not completed once: %+v", run)
+			}
+		default:
+			t.Fatal("idle worker slept through the peer's committed Run")
+		}
+	})
+}
+
 func TestOneShotUsesDurableReadyTimeWithinShortWindow(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "one-shot.sqlite")
