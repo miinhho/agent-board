@@ -1,0 +1,26 @@
+# Local-only fixtures. Each test creates and drops its own database.
+name: agent-board-db-test
+services:
+  mysql:
+    image: mysql:8.4
+    ports:
+      - "127.0.0.1::3306"
+    environment:
+      MYSQL_ROOT_PASSWORD: local-test
+      MYSQL_ROOT_HOST: "%"
+    healthcheck:
+      test: ["CMD", "mysql", "--protocol=TCP", "-uroot", "-plocal-test", "-e", "SELECT 1"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+  postgres:
+    image: postgres:17
+    ports:
+      - "127.0.0.1::5432"
+    environment:
+      POSTGRES_PASSWORD: local-test
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
