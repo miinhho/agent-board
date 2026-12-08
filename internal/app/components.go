@@ -278,38 +278,41 @@ func startComponents(components componentStarts) {
 func workspaceModule(settings serviceSettings, delegation, commandDelegation *auth.Delegation) fx.Option {
 	cfg := settings.Workspace
 	return fx.Module("workspace",
-		fx.Provide(func(lifecycle fx.Lifecycle, resources *buildResources) (*workspace.Service, error) {
+		fx.Provide(func(lifecycle fx.Lifecycle, resources *buildResources) (*workspace.Service, *workspaceCommands, error) {
 			name, provider, err := cfg.provider()
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			ttl, err := parseConfiguredDuration(cfg.DefaultTTL, 15*time.Minute)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			maxTTL, err := parseConfiguredDuration(cfg.MaxTTL, time.Hour)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			store, err := settings.openWorkspaceStore(context.Background())
 			if err != nil {
-				return nil, err
-			}
-			if err := store.SetProvider(context.Background(), name); err != nil {
-				return nil, errors.Join(err, store.Close())
+				return nil, nil, err
 			}
 			service, err := workspace.NewService(store, provider, workspace.Config{DefaultImage: cfg.DefaultImage, AllowedImages: cfg.AllowedImages, DefaultTTL: ttl, MaxTTL: maxTTL})
 			if err != nil {
-				return nil, errors.Join(err, store.Close())
+				return nil, nil, errors.Join(err, store.Close())
+			}
+			commands, err := newWorkspaceCommands(service, cfg.Commands, commandDelegation)
+			if err == nil {
+				// Invalid local policy must not pin a previously unused store.
+				err = store.SetProvider(context.Background(), name)
+			}
+			if err != nil {
+				service.StopObservers()
+				return nil, nil, errors.Join(err, store.Close())
 			}
 			resources.own(lifecycle, func(context.Context) error {
 				service.StopObservers()
 				return store.Close()
 			})
-			return service, nil
-		}),
-		fx.Provide(func(service *workspace.Service) (*workspaceCommands, error) {
-			return newWorkspaceCommands(service, cfg.Commands, commandDelegation)
+			return service, commands, nil
 		}),
 		fx.Invoke(func(server *grpc.Server, service *workspace.Service, commands *workspaceCommands) {
 			workspacev1.RegisterWorkspaceServiceServer(server, &workspaceRPC{svc: service, delegation: delegation})

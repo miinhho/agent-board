@@ -10,7 +10,7 @@ Build a READY template from a trusted, digest-pinned OCI image. The [upstream ba
 
 ```sh
 cubemastercli tpl create-from-image --image "$IMAGE_AT_DIGEST" \
-  --writable-layer-size 1G --expose-port 49983 --probe 49983
+  --writable-layer-size 1G --expose-port 49983 --probe 49983 --probe-path /health
 cubemastercli tpl watch --job-id "$JOB_ID"
 ```
 
