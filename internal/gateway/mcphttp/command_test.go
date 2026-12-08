@@ -107,6 +107,12 @@ func TestCommandRoutesPersistAndCheckLiveEligibility(t *testing.T) {
 	if !errors.Is(err, gateway.ErrNotFound) || provider.invoked.Load() != 1 {
 		t.Fatalf("revocation during eligibility check: %v, invoked=%d", err, provider.invoked.Load())
 	}
+	must(t, svc.SetGrant(ctx, operator, grant, true))
+	invoker := gateway.Invoker{Service: svc, Commands: provider}
+	_, err = invoker.InvokeCapability(ctx, actor, command.ID, command.Revision, nil)
+	if !errors.Is(err, gateway.ErrNotFound) || provider.invoked.Load() != 1 {
+		t.Fatalf("direct command ignored revocation during eligibility check: %v, invoked=%d", err, provider.invoked.Load())
+	}
 	described := provider.described.Load()
 	listed, err = mcphttp.ListTools(ctx, svc, actor, virtual.ID, provider)
 	must(t, err)
@@ -124,9 +130,9 @@ type recordingCommand struct {
 	onDescribe         func() error
 }
 
-func (c *recordingCommand) Describe(_ context.Context, actor identity.Principal, target gateway.CommandTarget) (*mcp.Tool, error) {
+func (c *recordingCommand) Describe(_ context.Context, actor identity.Principal, binding gateway.CommandBinding) (*gateway.Definition, error) {
 	c.described.Add(1)
-	if c.denied || actor != c.actor || target != c.target {
+	if c.denied || actor != c.actor || binding.Target != c.target {
 		return nil, gateway.ErrForbidden
 	}
 	if c.onDescribe != nil {
@@ -134,17 +140,18 @@ func (c *recordingCommand) Describe(_ context.Context, actor identity.Principal,
 			return nil, err
 		}
 	}
-	return &mcp.Tool{Name: "provider-only", Description: "format text", InputSchema: map[string]any{"type": "object"}}, nil
+	return &gateway.Definition{Description: "format text", InputSchema: json.RawMessage(`{"type":"object"}`)}, nil
 }
 
-func (c *recordingCommand) Invoke(_ context.Context, actor identity.Principal, target gateway.CommandTarget, args json.RawMessage) (*mcp.CallToolResult, error) {
+func (c *recordingCommand) Invoke(_ context.Context, actor identity.Principal, binding gateway.CommandBinding, args json.RawMessage) (*gateway.InvocationResult, error) {
 	c.invoked.Add(1)
-	if actor != c.actor || target != c.target {
+	if actor != c.actor || binding.Target != c.target {
 		return nil, gateway.ErrForbidden
 	}
 	var input struct{ Text string }
 	if err := json.Unmarshal(args, &input); err != nil {
 		return nil, err
 	}
-	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: input.Text}}}, nil
+	output, err := json.Marshal(input.Text)
+	return &gateway.InvocationResult{Output: output}, err
 }

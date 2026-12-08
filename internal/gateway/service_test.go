@@ -59,7 +59,7 @@ func TestRegistryReopenTenantIsolationAndRevocation(t *testing.T) {
 	_, err = service.ListUpstreams(ctx, alice)
 	wantError(t, err, gateway.ErrForbidden)
 
-	wantRoute := gateway.ToolRoute{Endpoint: "https://alpha.example/mcp", Alias: "stable.echo", CapabilityID: "echo", UpstreamTool: "upstream.echo"}
+	wantRoute := gateway.ToolRoute{Endpoint: "https://alpha.example/mcp", Alias: "stable.echo", CapabilityID: "echo", UpstreamTool: "upstream.echo", Description: capability.Description}
 	tools, err := service.ListTools(ctx, alice, virtual.ID)
 	must(t, err)
 	if !reflect.DeepEqual(tools, []gateway.ToolRoute{wantRoute}) {

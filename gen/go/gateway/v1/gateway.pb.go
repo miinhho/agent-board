@@ -183,16 +183,21 @@ func (x *CommandTarget) GetRevision() string {
 }
 
 type Capability struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	UpstreamId    string                 `protobuf:"bytes,2,opt,name=upstream_id,json=upstreamId,proto3" json:"upstream_id,omitempty"`
-	UpstreamTool  string                 `protobuf:"bytes,3,opt,name=upstream_tool,json=upstreamTool,proto3" json:"upstream_tool,omitempty"`
-	Permission    string                 `protobuf:"bytes,4,opt,name=permission,proto3" json:"permission,omitempty"`
-	Description   string                 `protobuf:"bytes,5,opt,name=description,proto3" json:"description,omitempty"`
-	Protocol      Protocol               `protobuf:"varint,6,opt,name=protocol,proto3,enum=gateway.v1.Protocol" json:"protocol,omitempty"`
-	Command       *CommandTarget         `protobuf:"bytes,7,opt,name=command,proto3" json:"command,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	Id           string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	UpstreamId   string                 `protobuf:"bytes,2,opt,name=upstream_id,json=upstreamId,proto3" json:"upstream_id,omitempty"`
+	UpstreamTool string                 `protobuf:"bytes,3,opt,name=upstream_tool,json=upstreamTool,proto3" json:"upstream_tool,omitempty"`
+	Permission   string                 `protobuf:"bytes,4,opt,name=permission,proto3" json:"permission,omitempty"`
+	Description  string                 `protobuf:"bytes,5,opt,name=description,proto3" json:"description,omitempty"`
+	Protocol     Protocol               `protobuf:"varint,6,opt,name=protocol,proto3,enum=gateway.v1.Protocol" json:"protocol,omitempty"`
+	Command      *CommandTarget         `protobuf:"bytes,7,opt,name=command,proto3" json:"command,omitempty"`
+	// Public tool contract, independent of the command or upstream revision.
+	// Omitted by legacy clients; an empty revision never selects "latest".
+	Revision         string `protobuf:"bytes,8,opt,name=revision,proto3" json:"revision,omitempty"`
+	InputSchemaJson  []byte `protobuf:"bytes,9,opt,name=input_schema_json,json=inputSchemaJson,proto3" json:"input_schema_json,omitempty"`
+	OutputSchemaJson []byte `protobuf:"bytes,10,opt,name=output_schema_json,json=outputSchemaJson,proto3" json:"output_schema_json,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *Capability) Reset() {
@@ -274,10 +279,32 @@ func (x *Capability) GetCommand() *CommandTarget {
 	return nil
 }
 
+func (x *Capability) GetRevision() string {
+	if x != nil {
+		return x.Revision
+	}
+	return ""
+}
+
+func (x *Capability) GetInputSchemaJson() []byte {
+	if x != nil {
+		return x.InputSchemaJson
+	}
+	return nil
+}
+
+func (x *Capability) GetOutputSchemaJson() []byte {
+	if x != nil {
+		return x.OutputSchemaJson
+	}
+	return nil
+}
+
 type ToolBinding struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Alias         string                 `protobuf:"bytes,1,opt,name=alias,proto3" json:"alias,omitempty"`
 	CapabilityId  string                 `protobuf:"bytes,2,opt,name=capability_id,json=capabilityId,proto3" json:"capability_id,omitempty"`
+	Revision      string                 `protobuf:"bytes,3,opt,name=revision,proto3" json:"revision,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -322,6 +349,13 @@ func (x *ToolBinding) GetAlias() string {
 func (x *ToolBinding) GetCapabilityId() string {
 	if x != nil {
 		return x.CapabilityId
+	}
+	return ""
+}
+
+func (x *ToolBinding) GetRevision() string {
+	if x != nil {
+		return x.Revision
 	}
 	return ""
 }
@@ -1198,6 +1232,118 @@ func (x *CallToolResponse) GetResultJson() []byte {
 	return nil
 }
 
+type InvokeCapabilityRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	CapabilityId  string                 `protobuf:"bytes,1,opt,name=capability_id,json=capabilityId,proto3" json:"capability_id,omitempty"`
+	Revision      string                 `protobuf:"bytes,2,opt,name=revision,proto3" json:"revision,omitempty"`
+	InputJson     []byte                 `protobuf:"bytes,3,opt,name=input_json,json=inputJson,proto3" json:"input_json,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *InvokeCapabilityRequest) Reset() {
+	*x = InvokeCapabilityRequest{}
+	mi := &file_gateway_v1_gateway_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InvokeCapabilityRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InvokeCapabilityRequest) ProtoMessage() {}
+
+func (x *InvokeCapabilityRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_gateway_v1_gateway_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InvokeCapabilityRequest.ProtoReflect.Descriptor instead.
+func (*InvokeCapabilityRequest) Descriptor() ([]byte, []int) {
+	return file_gateway_v1_gateway_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *InvokeCapabilityRequest) GetCapabilityId() string {
+	if x != nil {
+		return x.CapabilityId
+	}
+	return ""
+}
+
+func (x *InvokeCapabilityRequest) GetRevision() string {
+	if x != nil {
+		return x.Revision
+	}
+	return ""
+}
+
+func (x *InvokeCapabilityRequest) GetInputJson() []byte {
+	if x != nil {
+		return x.InputJson
+	}
+	return nil
+}
+
+type InvokeCapabilityResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	OutputJson    []byte                 `protobuf:"bytes,1,opt,name=output_json,json=outputJson,proto3" json:"output_json,omitempty"`
+	Failed        bool                   `protobuf:"varint,2,opt,name=failed,proto3" json:"failed,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *InvokeCapabilityResponse) Reset() {
+	*x = InvokeCapabilityResponse{}
+	mi := &file_gateway_v1_gateway_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InvokeCapabilityResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InvokeCapabilityResponse) ProtoMessage() {}
+
+func (x *InvokeCapabilityResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_gateway_v1_gateway_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InvokeCapabilityResponse.ProtoReflect.Descriptor instead.
+func (*InvokeCapabilityResponse) Descriptor() ([]byte, []int) {
+	return file_gateway_v1_gateway_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *InvokeCapabilityResponse) GetOutputJson() []byte {
+	if x != nil {
+		return x.OutputJson
+	}
+	return nil
+}
+
+func (x *InvokeCapabilityResponse) GetFailed() bool {
+	if x != nil {
+		return x.Failed
+	}
+	return false
+}
+
 var File_gateway_v1_gateway_proto protoreflect.FileDescriptor
 
 const file_gateway_v1_gateway_proto_rawDesc = "" +
@@ -1210,7 +1356,7 @@ const file_gateway_v1_gateway_proto_rawDesc = "" +
 	"\bprotocol\x18\x03 \x01(\x0e2\x14.gateway.v1.ProtocolR\bprotocol\";\n" +
 	"\rCommandTarget\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1a\n" +
-	"\brevision\x18\x02 \x01(\tR\brevision\"\x8b\x02\n" +
+	"\brevision\x18\x02 \x01(\tR\brevision\"\x81\x03\n" +
 	"\n" +
 	"Capability\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1f\n" +
@@ -1222,10 +1368,15 @@ const file_gateway_v1_gateway_proto_rawDesc = "" +
 	"permission\x12 \n" +
 	"\vdescription\x18\x05 \x01(\tR\vdescription\x120\n" +
 	"\bprotocol\x18\x06 \x01(\x0e2\x14.gateway.v1.ProtocolR\bprotocol\x123\n" +
-	"\acommand\x18\a \x01(\v2\x19.gateway.v1.CommandTargetR\acommand\"H\n" +
+	"\acommand\x18\a \x01(\v2\x19.gateway.v1.CommandTargetR\acommand\x12\x1a\n" +
+	"\brevision\x18\b \x01(\tR\brevision\x12*\n" +
+	"\x11input_schema_json\x18\t \x01(\fR\x0finputSchemaJson\x12,\n" +
+	"\x12output_schema_json\x18\n" +
+	" \x01(\fR\x10outputSchemaJson\"d\n" +
 	"\vToolBinding\x12\x14\n" +
 	"\x05alias\x18\x01 \x01(\tR\x05alias\x12#\n" +
-	"\rcapability_id\x18\x02 \x01(\tR\fcapabilityId\"N\n" +
+	"\rcapability_id\x18\x02 \x01(\tR\fcapabilityId\x12\x1a\n" +
+	"\brevision\x18\x03 \x01(\tR\brevision\"N\n" +
 	"\rVirtualServer\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12-\n" +
 	"\x05tools\x18\x02 \x03(\v2\x17.gateway.v1.ToolBindingR\x05tools\"m\n" +
@@ -1270,11 +1421,20 @@ const file_gateway_v1_gateway_proto_rawDesc = "" +
 	"\x0earguments_json\x18\x03 \x01(\fR\rargumentsJson\"3\n" +
 	"\x10CallToolResponse\x12\x1f\n" +
 	"\vresult_json\x18\x01 \x01(\fR\n" +
-	"resultJson*H\n" +
+	"resultJson\"y\n" +
+	"\x17InvokeCapabilityRequest\x12#\n" +
+	"\rcapability_id\x18\x01 \x01(\tR\fcapabilityId\x12\x1a\n" +
+	"\brevision\x18\x02 \x01(\tR\brevision\x12\x1d\n" +
+	"\n" +
+	"input_json\x18\x03 \x01(\fR\tinputJson\"S\n" +
+	"\x18InvokeCapabilityResponse\x12\x1f\n" +
+	"\voutput_json\x18\x01 \x01(\fR\n" +
+	"outputJson\x12\x16\n" +
+	"\x06failed\x18\x02 \x01(\bR\x06failed*H\n" +
 	"\bProtocol\x12\x18\n" +
 	"\x14PROTOCOL_UNSPECIFIED\x10\x00\x12\x10\n" +
 	"\fPROTOCOL_MCP\x10\x01\x12\x10\n" +
-	"\fPROTOCOL_A2A\x10\x022\x87\x06\n" +
+	"\fPROTOCOL_A2A\x10\x022\xe6\x06\n" +
 	"\x0eGatewayService\x12N\n" +
 	"\vPutUpstream\x12\x1e.gateway.v1.PutUpstreamRequest\x1a\x1f.gateway.v1.PutUpstreamResponse\x12T\n" +
 	"\rPutCapability\x12 .gateway.v1.PutCapabilityRequest\x1a!.gateway.v1.PutCapabilityResponse\x12E\n" +
@@ -1284,7 +1444,8 @@ const file_gateway_v1_gateway_proto_rawDesc = "" +
 	"\x10ListCapabilities\x12#.gateway.v1.ListCapabilitiesRequest\x1a$.gateway.v1.ListCapabilitiesResponse\x12c\n" +
 	"\x12ListVirtualServers\x12%.gateway.v1.ListVirtualServersRequest\x1a&.gateway.v1.ListVirtualServersResponse\x12H\n" +
 	"\tListTools\x12\x1c.gateway.v1.ListToolsRequest\x1a\x1d.gateway.v1.ListToolsResponse\x12E\n" +
-	"\bCallTool\x12\x1b.gateway.v1.CallToolRequest\x1a\x1c.gateway.v1.CallToolResponseB<Z:github.com/miinhho/agent-board/gen/go/gateway/v1;gatewayv1b\x06proto3"
+	"\bCallTool\x12\x1b.gateway.v1.CallToolRequest\x1a\x1c.gateway.v1.CallToolResponse\x12]\n" +
+	"\x10InvokeCapability\x12#.gateway.v1.InvokeCapabilityRequest\x1a$.gateway.v1.InvokeCapabilityResponseB<Z:github.com/miinhho/agent-board/gen/go/gateway/v1;gatewayv1b\x06proto3"
 
 var (
 	file_gateway_v1_gateway_proto_rawDescOnce sync.Once
@@ -1299,7 +1460,7 @@ func file_gateway_v1_gateway_proto_rawDescGZIP() []byte {
 }
 
 var file_gateway_v1_gateway_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_gateway_v1_gateway_proto_msgTypes = make([]protoimpl.MessageInfo, 24)
+var file_gateway_v1_gateway_proto_msgTypes = make([]protoimpl.MessageInfo, 26)
 var file_gateway_v1_gateway_proto_goTypes = []any{
 	(Protocol)(0),                      // 0: gateway.v1.Protocol
 	(*Upstream)(nil),                   // 1: gateway.v1.Upstream
@@ -1326,6 +1487,8 @@ var file_gateway_v1_gateway_proto_goTypes = []any{
 	(*ListToolsResponse)(nil),          // 22: gateway.v1.ListToolsResponse
 	(*CallToolRequest)(nil),            // 23: gateway.v1.CallToolRequest
 	(*CallToolResponse)(nil),           // 24: gateway.v1.CallToolResponse
+	(*InvokeCapabilityRequest)(nil),    // 25: gateway.v1.InvokeCapabilityRequest
+	(*InvokeCapabilityResponse)(nil),   // 26: gateway.v1.InvokeCapabilityResponse
 }
 var file_gateway_v1_gateway_proto_depIdxs = []int32{
 	0,  // 0: gateway.v1.Upstream.protocol:type_name -> gateway.v1.Protocol
@@ -1348,17 +1511,19 @@ var file_gateway_v1_gateway_proto_depIdxs = []int32{
 	19, // 17: gateway.v1.GatewayService.ListVirtualServers:input_type -> gateway.v1.ListVirtualServersRequest
 	21, // 18: gateway.v1.GatewayService.ListTools:input_type -> gateway.v1.ListToolsRequest
 	23, // 19: gateway.v1.GatewayService.CallTool:input_type -> gateway.v1.CallToolRequest
-	8,  // 20: gateway.v1.GatewayService.PutUpstream:output_type -> gateway.v1.PutUpstreamResponse
-	10, // 21: gateway.v1.GatewayService.PutCapability:output_type -> gateway.v1.PutCapabilityResponse
-	12, // 22: gateway.v1.GatewayService.SetGrant:output_type -> gateway.v1.SetGrantResponse
-	14, // 23: gateway.v1.GatewayService.PutVirtualServer:output_type -> gateway.v1.PutVirtualServerResponse
-	16, // 24: gateway.v1.GatewayService.ListUpstreams:output_type -> gateway.v1.ListUpstreamsResponse
-	18, // 25: gateway.v1.GatewayService.ListCapabilities:output_type -> gateway.v1.ListCapabilitiesResponse
-	20, // 26: gateway.v1.GatewayService.ListVirtualServers:output_type -> gateway.v1.ListVirtualServersResponse
-	22, // 27: gateway.v1.GatewayService.ListTools:output_type -> gateway.v1.ListToolsResponse
-	24, // 28: gateway.v1.GatewayService.CallTool:output_type -> gateway.v1.CallToolResponse
-	20, // [20:29] is the sub-list for method output_type
-	11, // [11:20] is the sub-list for method input_type
+	25, // 20: gateway.v1.GatewayService.InvokeCapability:input_type -> gateway.v1.InvokeCapabilityRequest
+	8,  // 21: gateway.v1.GatewayService.PutUpstream:output_type -> gateway.v1.PutUpstreamResponse
+	10, // 22: gateway.v1.GatewayService.PutCapability:output_type -> gateway.v1.PutCapabilityResponse
+	12, // 23: gateway.v1.GatewayService.SetGrant:output_type -> gateway.v1.SetGrantResponse
+	14, // 24: gateway.v1.GatewayService.PutVirtualServer:output_type -> gateway.v1.PutVirtualServerResponse
+	16, // 25: gateway.v1.GatewayService.ListUpstreams:output_type -> gateway.v1.ListUpstreamsResponse
+	18, // 26: gateway.v1.GatewayService.ListCapabilities:output_type -> gateway.v1.ListCapabilitiesResponse
+	20, // 27: gateway.v1.GatewayService.ListVirtualServers:output_type -> gateway.v1.ListVirtualServersResponse
+	22, // 28: gateway.v1.GatewayService.ListTools:output_type -> gateway.v1.ListToolsResponse
+	24, // 29: gateway.v1.GatewayService.CallTool:output_type -> gateway.v1.CallToolResponse
+	26, // 30: gateway.v1.GatewayService.InvokeCapability:output_type -> gateway.v1.InvokeCapabilityResponse
+	21, // [21:31] is the sub-list for method output_type
+	11, // [11:21] is the sub-list for method input_type
 	11, // [11:11] is the sub-list for extension type_name
 	11, // [11:11] is the sub-list for extension extendee
 	0,  // [0:11] is the sub-list for field type_name
@@ -1375,7 +1540,7 @@ func file_gateway_v1_gateway_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_gateway_v1_gateway_proto_rawDesc), len(file_gateway_v1_gateway_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   24,
+			NumMessages:   26,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

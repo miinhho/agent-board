@@ -96,6 +96,27 @@ func TestRegisteredExternalCommandWithoutWorkspace(t *testing.T) {
 	if _, err := client.CallTool(ctx, req); status.Code(err) != codes.NotFound || peer.invocations.Load() != 1 {
 		t.Fatalf("revoked command reached the executor: %v (%d processes)", err, peer.invocations.Load())
 	}
+	// The same executable may back a separately versioned, unpublished
+	// public contract; neither describing nor running it bypasses the grant.
+	_, err = client.PutCapability(ctx, &gatewayv1.PutCapabilityRequest{Capability: &gatewayv1.Capability{
+		Id: "cap", Revision: "public-3", InputSchemaJson: policy.InputSchema, OutputSchemaJson: policy.OutputSchema,
+		Permission: grant.Permission, Command: &gatewayv1.CommandTarget{Id: policy.ID, Revision: policy.Revision},
+	}})
+	mustWork(t, err)
+	request := &gatewayv1.InvokeCapabilityRequest{CapabilityId: "cap", Revision: "public-3", InputJson: req.ArgumentsJson}
+	if _, err := client.InvokeCapability(ctx, request); status.Code(err) != codes.NotFound || peer.invocations.Load() != 1 {
+		t.Fatalf("direct invocation bypassed revoked grant: %v", err)
+	}
+	_, err = client.SetGrant(ctx, &gatewayv1.SetGrantRequest{Grant: grant, Allowed: true})
+	mustWork(t, err)
+	if _, err := client.InvokeCapability(ctx, &gatewayv1.InvokeCapabilityRequest{CapabilityId: offline.Id, InputJson: req.ArgumentsJson}); status.Code(err) != codes.NotFound {
+		t.Fatalf("direct invocation bypassed executable eligibility: %v", err)
+	}
+	direct, err := client.InvokeCapability(ctx, request)
+	mustWork(t, err)
+	if direct.Failed || string(direct.OutputJson) != `{"result":42}` || peer.invocations.Load() != 2 {
+		t.Fatalf("unexpected neutral executable result: %v (%d processes)", direct, peer.invocations.Load())
+	}
 	if _, err := workspacev1.NewWorkspaceServiceClient(conn).GetWorkspace(ctx, &workspacev1.GetWorkspaceRequest{WorkspaceId: "missing"}); status.Code(err) != codes.Unimplemented {
 		t.Fatalf("Gateway-only process exposed Workspace: %v", err)
 	}

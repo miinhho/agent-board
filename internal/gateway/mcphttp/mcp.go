@@ -22,14 +22,6 @@ var upstreamClient = sync.OnceValue(func() *mcp.Client {
 	return mcp.NewClient(&mcp.Implementation{Name: "agent-board-gateway", Version: "1"}, nil)
 })
 
-// CommandProvider resolves deployment-approved command revisions for the
-// verified caller. Describe checks eligibility without executing the command;
-// Invoke must also check eligibility and validate the input before execution.
-type CommandProvider interface {
-	Describe(context.Context, identity.Principal, gateway.CommandTarget) (*mcp.Tool, error)
-	Invoke(context.Context, identity.Principal, gateway.CommandTarget, json.RawMessage) (*mcp.CallToolResult, error)
-}
-
 // Adapter uses the Gateway HTTP policy for outbound MCP. The zero value uses
 // the default transport.
 type Adapter struct {
@@ -44,12 +36,12 @@ func NewAdapter(transport http.RoundTripper) Adapter {
 // NewHandler binds a virtual server ID; its tenant and permissions come from
 // the verified principal on each request. It exposes tools only, without
 // persistent MCP sessions or a user-supplied destination.
-func NewHandler(svc *gateway.Service, virtualServerID string, resolve gateway.PrincipalResolver, providers ...CommandProvider) (http.Handler, error) {
+func NewHandler(svc *gateway.Service, virtualServerID string, resolve gateway.PrincipalResolver, providers ...gateway.CommandProvider) (http.Handler, error) {
 	return Adapter{}.NewHandler(svc, virtualServerID, resolve, providers...)
 }
 
 // NewHandler is NewHandler with the adapter's upstream transport.
-func (a Adapter) NewHandler(svc *gateway.Service, virtualServerID string, resolve gateway.PrincipalResolver, providers ...CommandProvider) (http.Handler, error) {
+func (a Adapter) NewHandler(svc *gateway.Service, virtualServerID string, resolve gateway.PrincipalResolver, providers ...gateway.CommandProvider) (http.Handler, error) {
 	if err := gateway.ValidateID(virtualServerID); err != nil {
 		return nil, err
 	}
@@ -102,12 +94,12 @@ func (a Adapter) NewHandler(svc *gateway.Service, virtualServerID string, resolv
 
 // ListTools fetches definitions only for the configured and authorized alias
 // routes. The upstream inventory itself is never exposed to the caller.
-func ListTools(ctx context.Context, svc *gateway.Service, p identity.Principal, virtualServerID string, providers ...CommandProvider) ([]*mcp.Tool, error) {
+func ListTools(ctx context.Context, svc *gateway.Service, p identity.Principal, virtualServerID string, providers ...gateway.CommandProvider) ([]*mcp.Tool, error) {
 	return Adapter{}.ListTools(ctx, svc, p, virtualServerID, providers...)
 }
 
 // ListTools lists authorized aliases using the adapter's upstream transport.
-func (a Adapter) ListTools(ctx context.Context, svc *gateway.Service, p identity.Principal, virtualServerID string, providers ...CommandProvider) ([]*mcp.Tool, error) {
+func (a Adapter) ListTools(ctx context.Context, svc *gateway.Service, p identity.Principal, virtualServerID string, providers ...gateway.CommandProvider) ([]*mcp.Tool, error) {
 	routes, err := svc.ListTools(ctx, p, virtualServerID)
 	if err != nil {
 		return nil, err
@@ -115,7 +107,7 @@ func (a Adapter) ListTools(ctx context.Context, svc *gateway.Service, p identity
 	tools := make([]*mcp.Tool, 0, len(routes))
 	var byEndpoint map[string]map[string]*mcp.Tool
 	for _, route := range routes {
-		if route.Command != nil {
+		if route.Command != nil || route.Revision != "" {
 			continue
 		}
 		if byEndpoint == nil {
@@ -133,17 +125,20 @@ func (a Adapter) ListTools(ctx context.Context, svc *gateway.Service, p identity
 	}
 	for _, route := range routes {
 		var definition *mcp.Tool
-		if route.Command == nil {
-			definition = byEndpoint[route.Endpoint][route.UpstreamTool]
-			stripParameterHeaders(definition.InputSchema)
-		} else {
-			definition, err = describeCommand(ctx, providers, p, *route.Command)
+		if route.Command != nil {
+			definition, err = describeCommand(ctx, providers, p, route.CommandBinding())
 			if errors.Is(err, gateway.ErrNotFound) || errors.Is(err, gateway.ErrForbidden) {
 				continue
 			}
 			if err != nil {
 				return nil, err
 			}
+		} else if route.Revision == "" {
+			definition = byEndpoint[route.Endpoint][route.UpstreamTool]
+			stripParameterHeaders(definition.InputSchema)
+		}
+		if route.Revision != "" {
+			definition = &mcp.Tool{Description: route.Description, InputSchema: json.RawMessage(route.InputSchema), OutputSchema: json.RawMessage(route.OutputSchema)}
 		}
 		tools = append(tools, &mcp.Tool{
 			Name: route.Alias, Title: definition.Title, Description: definition.Description,
@@ -153,15 +148,22 @@ func (a Adapter) ListTools(ctx context.Context, svc *gateway.Service, p identity
 	return tools, nil
 }
 
-func describeCommand(ctx context.Context, providers []CommandProvider, p identity.Principal, target gateway.CommandTarget) (*mcp.Tool, error) {
+func describeCommand(ctx context.Context, providers []gateway.CommandProvider, p identity.Principal, binding gateway.CommandBinding) (*mcp.Tool, error) {
 	if len(providers) != 1 || providers[0] == nil {
 		return nil, gateway.ErrNotFound
 	}
-	definition, err := providers[0].Describe(ctx, p, target)
-	if err == nil && (definition == nil || definition.InputSchema == nil) {
+	definition, err := providers[0].Describe(ctx, p, binding)
+	if err != nil {
+		return nil, err
+	}
+	if definition == nil || len(definition.InputSchema) == 0 {
 		return nil, fmt.Errorf("%w: command has no input schema", gateway.ErrUpstream)
 	}
-	return definition, err
+	tool := &mcp.Tool{Description: definition.Description, InputSchema: definition.InputSchema}
+	if len(definition.OutputSchema) > 0 {
+		tool.OutputSchema = definition.OutputSchema
+	}
+	return tool, nil
 }
 
 func (a Adapter) fetchUpstreamDefinitions(ctx context.Context, byEndpoint map[string]map[string]*mcp.Tool) error {
@@ -214,53 +216,78 @@ func (a Adapter) fetchDefinitions(ctx context.Context, endpoint string, wanted m
 }
 
 // CallTool does not require prior discovery.
-func CallTool(ctx context.Context, svc *gateway.Service, p identity.Principal, virtualServerID, alias string, args json.RawMessage, providers ...CommandProvider) (*mcp.CallToolResult, error) {
+func CallTool(ctx context.Context, svc *gateway.Service, p identity.Principal, virtualServerID, alias string, args json.RawMessage, providers ...gateway.CommandProvider) (*mcp.CallToolResult, error) {
 	return Adapter{}.CallTool(ctx, svc, p, virtualServerID, alias, args, providers...)
 }
 
 // CallTool invokes an authorized alias using the adapter's upstream transport.
-func (a Adapter) CallTool(ctx context.Context, svc *gateway.Service, p identity.Principal, virtualServerID, alias string, args json.RawMessage, providers ...CommandProvider) (*mcp.CallToolResult, error) {
-	route, err := svc.ResolveTool(ctx, p, virtualServerID, alias)
+func (a Adapter) CallTool(ctx context.Context, svc *gateway.Service, p identity.Principal, virtualServerID, alias string, args json.RawMessage, providers ...gateway.CommandProvider) (*mcp.CallToolResult, error) {
+	var provider gateway.CommandProvider
+	if len(providers) == 1 {
+		provider = providers[0]
+	}
+	// Retain the native representation for an MCP caller: structured output
+	// alone cannot reconstruct image, audio, or resource content blocks.
+	var native *mcp.CallToolResult
+	i := gateway.Invoker{Service: svc, Commands: provider, Upstream: a.upstreamInvoker(&native)}
+	result, err := i.InvokeAlias(ctx, p, virtualServerID, alias, args)
 	if err != nil {
 		return nil, err
 	}
-	if len(args) != 0 {
-		trimmed := bytes.TrimSpace(args)
-		if len(trimmed) == 0 || trimmed[0] != '{' || !json.Valid(trimmed) {
-			return nil, fmt.Errorf("%w: MCP arguments must be a JSON object", gateway.ErrInvalid)
-		}
+	if native != nil {
+		return native, nil
 	}
-	if route.Command != nil {
-		if _, err := describeCommand(ctx, providers, p, *route.Command); err != nil {
+	raw := bytes.TrimSpace(result.Output)
+	text := string(raw)
+	wire := &mcp.CallToolResult{IsError: result.Failed}
+	if raw[0] == '"' {
+		if err := json.Unmarshal(raw, &text); err != nil {
 			return nil, err
 		}
-		// Description may involve an external provider; recheck the alias
-		// and grant before allowing execution.
-		current, err := svc.ResolveTool(ctx, p, virtualServerID, alias)
+	} else if !result.Failed && raw[0] == '{' {
+		wire.StructuredContent = result.Output
+	}
+	wire.Content = []mcp.Content{&mcp.TextContent{Text: text}}
+	return wire, nil
+}
+
+// InvokeUpstream implements the protocol-neutral Gateway upstream backend.
+func (a Adapter) InvokeUpstream(ctx context.Context, endpoint, operation string, input json.RawMessage) (*gateway.InvocationResult, error) {
+	return a.upstreamInvoker(nil)(ctx, endpoint, operation, input)
+}
+
+func (a Adapter) upstreamInvoker(native **mcp.CallToolResult) gateway.UpstreamInvoker {
+	return func(ctx context.Context, endpoint, operation string, args json.RawMessage) (*gateway.InvocationResult, error) {
+		ctx, cancel := upstreamhttp.Context(ctx)
+		defer cancel()
+		session, err := a.connect(ctx, endpoint)
 		if err != nil {
 			return nil, err
 		}
-		if current.CapabilityID != route.CapabilityID || current.Command == nil || *current.Command != *route.Command {
-			return nil, gateway.ErrNotFound
+		defer func() { _ = session.Close() }()
+		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: operation, Arguments: args})
+		if err != nil {
+			return nil, fmt.Errorf("%w: call MCP upstream tool: %w", gateway.ErrUpstream, err)
 		}
-		result, err := providers[0].Invoke(ctx, p, *route.Command, args)
+		result, err = singleRoundResult(result)
 		if err != nil {
 			return nil, err
 		}
-		return singleRoundResult(result)
+		if native != nil {
+			*native = result
+		}
+		value := result.StructuredContent
+		if value == nil {
+			value = struct {
+				Content []mcp.Content `json:"content"`
+			}{result.Content}
+		}
+		raw, err := json.Marshal(value)
+		if err != nil {
+			return nil, fmt.Errorf("%w: invalid upstream content: %v", gateway.ErrUpstream, err)
+		}
+		return &gateway.InvocationResult{Output: raw, Failed: result.IsError}, nil
 	}
-	ctx, cancel := upstreamhttp.Context(ctx)
-	defer cancel()
-	session, err := a.connect(ctx, route.Endpoint)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = session.Close() }()
-	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: route.UpstreamTool, Arguments: args})
-	if err != nil {
-		return nil, fmt.Errorf("%w: call MCP upstream tool: %w", gateway.ErrUpstream, err)
-	}
-	return singleRoundResult(result)
 }
 
 func singleRoundResult(result *mcp.CallToolResult) (*mcp.CallToolResult, error) {
