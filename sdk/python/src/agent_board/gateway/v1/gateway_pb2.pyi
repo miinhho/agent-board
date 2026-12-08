@@ -94,12 +94,21 @@ class Capability(_message.Message):
     DESCRIPTION_FIELD_NUMBER: _builtins.int
     PROTOCOL_FIELD_NUMBER: _builtins.int
     COMMAND_FIELD_NUMBER: _builtins.int
+    REVISION_FIELD_NUMBER: _builtins.int
+    INPUT_SCHEMA_JSON_FIELD_NUMBER: _builtins.int
+    OUTPUT_SCHEMA_JSON_FIELD_NUMBER: _builtins.int
     id: _builtins.str
     upstream_id: _builtins.str
     upstream_tool: _builtins.str
     permission: _builtins.str
     description: _builtins.str
     protocol: Global___Protocol.ValueType
+    revision: _builtins.str
+    """Public tool contract, independent of the command or upstream revision.
+    Omitted by legacy clients; an empty revision never selects "latest".
+    """
+    input_schema_json: _builtins.bytes
+    output_schema_json: _builtins.bytes
     @_builtins.property
     def command(self) -> Global___CommandTarget: ...
     def __init__(
@@ -112,10 +121,13 @@ class Capability(_message.Message):
         description: _builtins.str = ...,
         protocol: Global___Protocol.ValueType = ...,
         command: Global___CommandTarget | None = ...,
+        revision: _builtins.str = ...,
+        input_schema_json: _builtins.bytes = ...,
+        output_schema_json: _builtins.bytes = ...,
     ) -> None: ...
     _HasFieldArgType: _TypeAlias = _typing.Literal["command", b"command"]  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _typing.Literal["command", b"command", "description", b"description", "id", b"id", "permission", b"permission", "protocol", b"protocol", "upstream_id", b"upstream_id", "upstream_tool", b"upstream_tool"]  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["command", b"command", "description", b"description", "id", b"id", "input_schema_json", b"input_schema_json", "output_schema_json", b"output_schema_json", "permission", b"permission", "protocol", b"protocol", "revision", b"revision", "upstream_id", b"upstream_id", "upstream_tool", b"upstream_tool"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 
@@ -127,17 +139,20 @@ class ToolBinding(_message.Message):
 
     ALIAS_FIELD_NUMBER: _builtins.int
     CAPABILITY_ID_FIELD_NUMBER: _builtins.int
+    REVISION_FIELD_NUMBER: _builtins.int
     alias: _builtins.str
     capability_id: _builtins.str
+    revision: _builtins.str
     def __init__(
         self,
         *,
         alias: _builtins.str = ...,
         capability_id: _builtins.str = ...,
+        revision: _builtins.str = ...,
     ) -> None: ...
     _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _typing.Literal["alias", b"alias", "capability_id", b"capability_id"]  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["alias", b"alias", "capability_id", b"capability_id", "revision", b"revision"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 
@@ -521,3 +536,50 @@ class CallToolResponse(_message.Message):
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 
 Global___CallToolResponse: _TypeAlias = CallToolResponse  # noqa: Y015
+
+@_typing.final
+class InvokeCapabilityRequest(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    CAPABILITY_ID_FIELD_NUMBER: _builtins.int
+    REVISION_FIELD_NUMBER: _builtins.int
+    INPUT_JSON_FIELD_NUMBER: _builtins.int
+    capability_id: _builtins.str
+    revision: _builtins.str
+    input_json: _builtins.bytes
+    def __init__(
+        self,
+        *,
+        capability_id: _builtins.str = ...,
+        revision: _builtins.str = ...,
+        input_json: _builtins.bytes = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["capability_id", b"capability_id", "input_json", b"input_json", "revision", b"revision"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___InvokeCapabilityRequest: _TypeAlias = InvokeCapabilityRequest  # noqa: Y015
+
+@_typing.final
+class InvokeCapabilityResponse(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    OUTPUT_JSON_FIELD_NUMBER: _builtins.int
+    FAILED_FIELD_NUMBER: _builtins.int
+    output_json: _builtins.bytes
+    failed: _builtins.bool
+    def __init__(
+        self,
+        *,
+        output_json: _builtins.bytes = ...,
+        failed: _builtins.bool = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["failed", b"failed", "output_json", b"output_json"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___InvokeCapabilityResponse: _TypeAlias = InvokeCapabilityResponse  # noqa: Y015

@@ -34,6 +34,14 @@ pub struct Capability {
     pub protocol: i32,
     #[prost(message, optional, tag = "7")]
     pub command: ::core::option::Option<CommandTarget>,
+    /// Public tool contract, independent of the command or upstream revision.
+    /// Omitted by legacy clients; an empty revision never selects "latest".
+    #[prost(string, tag = "8")]
+    pub revision: ::prost::alloc::string::String,
+    #[prost(bytes = "vec", tag = "9")]
+    pub input_schema_json: ::prost::alloc::vec::Vec<u8>,
+    #[prost(bytes = "vec", tag = "10")]
+    pub output_schema_json: ::prost::alloc::vec::Vec<u8>,
 }
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -42,6 +50,8 @@ pub struct ToolBinding {
     pub alias: ::prost::alloc::string::String,
     #[prost(string, tag = "2")]
     pub capability_id: ::prost::alloc::string::String,
+    #[prost(string, tag = "3")]
+    pub revision: ::prost::alloc::string::String,
 }
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -153,6 +163,24 @@ pub struct CallToolRequest {
 pub struct CallToolResponse {
     #[prost(bytes = "vec", tag = "1")]
     pub result_json: ::prost::alloc::vec::Vec<u8>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct InvokeCapabilityRequest {
+    #[prost(string, tag = "1")]
+    pub capability_id: ::prost::alloc::string::String,
+    #[prost(string, tag = "2")]
+    pub revision: ::prost::alloc::string::String,
+    #[prost(bytes = "vec", tag = "3")]
+    pub input_json: ::prost::alloc::vec::Vec<u8>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct InvokeCapabilityResponse {
+    #[prost(bytes = "vec", tag = "1")]
+    pub output_json: ::prost::alloc::vec::Vec<u8>,
+    #[prost(bool, tag = "2")]
+    pub failed: bool,
 }
 #[allow(clippy::all)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
@@ -495,6 +523,32 @@ pub mod gateway_service_client {
             let mut req = request.into_request();
             req.extensions_mut()
                 .insert(GrpcMethod::new("gateway.v1.GatewayService", "CallTool"));
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn invoke_capability(
+            &mut self,
+            request: impl tonic::IntoRequest<super::InvokeCapabilityRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::InvokeCapabilityResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/gateway.v1.GatewayService/InvokeCapability",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new("gateway.v1.GatewayService", "InvokeCapability"),
+                );
             self.inner.unary(req, path, codec).await
         }
     }
