@@ -1,0 +1,352 @@
+package execution
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"errors"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/riverdriver/riversqlite"
+)
+
+type dispatchArgs struct {
+	RunID string `json:"run_id"`
+	ID    string `json:"dispatch_id"`
+}
+
+func (dispatchArgs) Kind() string { return dispatchQueue }
+
+type dispatchWorker struct {
+	river.WorkerDefaults[dispatchArgs]
+	service *Service
+}
+
+func (w *dispatchWorker) Work(ctx context.Context, job *river.Job[dispatchArgs]) error {
+	s := w.service
+	if err := s.write(ctx, func(tx *sql.Tx) error {
+		if err := s.acceptDispatch(ctx, tx, job.Args); err != nil {
+			return err
+		}
+		_, err := river.JobCompleteTx[*riversqlite.Driver](ctx, tx, job)
+		return err
+	}); err != nil {
+		return err
+	}
+	s.nudge()
+	return nil
+}
+
+func (s *Service) acceptDispatch(ctx context.Context, tx *sql.Tx, args dispatchArgs) error {
+	_, err := tx.ExecContext(ctx, `UPDATE execution_runs SET dispatch_until = 0 WHERE id = ? AND status = 'queued' AND dispatch_id = ? AND dispatch_until > ?`,
+		args.RunID, args.ID, micros(s.now()))
+	return err
+}
+
+func (s *Service) enqueue(ctx context.Context, tx *sql.Tx, runID string, now, due time.Time) error {
+	args := dispatchArgs{RunID: runID, ID: rand.Text()}
+	until := due
+	if now.After(until) {
+		until = now
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE execution_runs SET dispatch_id = ?, dispatch_until = ? WHERE id = ?`,
+		args.ID, micros(until.Add(s.config.DispatchTimeout)), runID); err != nil {
+		return err
+	}
+	opts := river.InsertOpts{Queue: dispatchQueue, MaxAttempts: 1}
+	if due.After(now) {
+		opts.ScheduledAt = due
+	}
+	_, err := s.queue.InsertTx(ctx, tx, args, &opts)
+	return err
+}
+
+// The startup context does not own the lifetime of the consumers.
+func (s *Service) Start(ctx context.Context) error {
+	s.lifecycle.Lock()
+	defer s.lifecycle.Unlock()
+	if s.stop != nil {
+		return ErrConflict
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	life, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	cancelStartup := context.AfterFunc(ctx, cancel)
+	err := s.queue.Start(life)
+	cancelStartup()
+	if err != nil {
+		cancel()
+		return err
+	}
+	done := make(chan struct{})
+	s.stop, s.done = cancel, done
+	go func() {
+		defer close(done)
+		var inbox sync.WaitGroup
+		if s.config.InboxFor != nil {
+			inbox.Go(func() { s.inboxLoop(life) })
+		}
+		s.runLoop(life)
+		inbox.Wait()
+	}()
+	return nil
+}
+
+// Shutdown leaves any interrupted attempt for lease-based recovery.
+func (s *Service) Stop(ctx context.Context) error {
+	s.lifecycle.Lock()
+	defer s.lifecycle.Unlock()
+	if s.stop == nil {
+		return nil
+	}
+	s.stop()
+	if err := s.queue.StopAndCancel(ctx); err != nil {
+		return err
+	}
+	select {
+	case <-s.done:
+		s.stop, s.done = nil, nil
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (s *Service) nudge() {
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (s *Service) runLoop(ctx context.Context) {
+	tick := time.NewTicker(s.config.PollInterval)
+	defer tick.Stop()
+	var workers sync.WaitGroup
+	defer workers.Wait()
+	finished := make(chan string, s.config.MaxConcurrent)
+	cancels := make(map[string]context.CancelFunc)
+	for ctx.Err() == nil {
+		if err := s.scheduleOccurrences(ctx); err != nil && ctx.Err() == nil {
+			s.config.Logger.Error("schedule execution occurrences", "error", err)
+		}
+		if err := s.reconcile(ctx); err != nil && ctx.Err() == nil {
+			s.config.Logger.Error("reconcile execution", "error", err)
+		}
+		if len(cancels) > 0 {
+			if err := s.cancelRevoked(ctx, cancels); err != nil && ctx.Err() == nil {
+				s.config.Logger.Error("check execution attempt leases", "error", err)
+			}
+		}
+		for len(cancels) < s.config.MaxConcurrent && ctx.Err() == nil {
+			input, err := s.claim(ctx)
+			if err != nil && ctx.Err() == nil {
+				s.config.Logger.Error("claim execution attempt", "error", err)
+			}
+			if err != nil || input.Attempt.ID == "" {
+				break
+			}
+			id := input.Attempt.ID
+			attemptCtx, cancel := context.WithDeadline(ctx, input.Attempt.Deadline)
+			cancels[id] = cancel
+			workers.Go(func() {
+				defer cancel()
+				s.runProgram(attemptCtx, input)
+				select {
+				case finished <- id:
+				case <-ctx.Done():
+				}
+			})
+		}
+		select {
+		case id := <-finished:
+			delete(cancels, id)
+		case <-s.wake:
+		case <-tick.C:
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+func (s *Service) runProgram(ctx context.Context, input AttemptInput) {
+	if ctx.Err() != nil {
+		return
+	}
+	owner, runID, attemptID := input.Run.Owner, input.Run.ID, input.Attempt.ID
+	input.SaveCheckpoint = func(ctx context.Context, payload []byte) error {
+		return s.CheckpointAttempt(ctx, owner, runID, attemptID, payload)
+	}
+	input.PrepareWait = func(ctx context.Context, key string) error {
+		return s.PrepareWait(ctx, owner, runID, attemptID, key)
+	}
+	result, runErr := s.config.Runner.Run(ctx, input)
+	if ctx.Err() != nil {
+		// A canceled call is not evidence that the external program exited.
+		return
+	}
+	if err := s.finishProgram(ctx, input, result, runErr); err != nil && !errors.Is(err, ErrStaleAttempt) && ctx.Err() == nil {
+		s.config.Logger.Error("finish execution attempt", "run", runID, "attempt", attemptID, "error", err)
+	}
+}
+
+func (s *Service) cancelRevoked(ctx context.Context, cancels map[string]context.CancelFunc) error {
+	rows, err := s.db.QueryContext(ctx, `SELECT active_attempt FROM execution_runs WHERE status = 'running'`)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	active := make(map[string]struct{}, len(cancels))
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return err
+		}
+		active[id] = struct{}{}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for id, cancel := range cancels {
+		if _, ok := active[id]; !ok {
+			cancel()
+		}
+	}
+	return nil
+}
+
+func (s *Service) claim(ctx context.Context) (AttemptInput, error) {
+	var input AttemptInput
+	err := s.write(ctx, func(tx *sql.Tx) error {
+		now := clockTime(s.now())
+		r, err := scanRun(tx.QueryRowContext(ctx, runView+` WHERE r.status = 'queued' AND r.dispatch_until = 0 AND r.ready_at <= ? AND r.deadline > ?
+			AND (SELECT count(*) FROM execution_runs WHERE status = 'running') < ? ORDER BY r.ready_at, r.id LIMIT 1`,
+			micros(now), micros(now), s.config.MaxConcurrent))
+		if errors.Is(err, ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		task, err := ownerTask(ctx, tx, r.Owner, r.TaskID)
+		if err != nil {
+			return err
+		}
+		end := clockTime(now.Add(task.Spec.AttemptTimeout))
+		if r.Deadline.Before(end) {
+			end = r.Deadline
+		}
+		a := Attempt{ID: rand.Text(), RunID: r.ID, Number: r.AttemptCount + 1, Status: AttemptRunning, StartedAt: now, Deadline: end}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO execution_attempts (id, run_id, number, status, started_at, deadline) VALUES (?, ?, ?, ?, ?, ?)`,
+			a.ID, r.ID, a.Number, a.Status, micros(now), micros(end)); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE execution_runs SET status = 'running', active_attempt = ?, attempt_ends = ?, attempt_count = ?, dispatch_id = '', exit_code = NULL, error = '' WHERE id = ?`,
+			a.ID, micros(end), a.Number, r.ID); err != nil {
+			return err
+		}
+		r.Status, r.ActiveAttemptID, r.AttemptCount, r.ExitCode, r.Error = RunRunning, a.ID, a.Number, nil, ""
+		input = AttemptInput{Run: r.Run, Attempt: a, Spec: task.Spec}
+		return nil
+	})
+	return input, err
+}
+
+func (s *Service) reconcile(ctx context.Context) error {
+	return s.write(ctx, func(tx *sql.Tx) error {
+		now := clockTime(s.now())
+		runs, err := overdueRuns(ctx, tx, micros(now))
+		if err != nil {
+			return err
+		}
+		for _, r := range runs {
+			if !now.Before(r.Deadline) {
+				if err := expireRun(ctx, tx, r, now); err != nil {
+					return err
+				}
+				continue
+			}
+			reason := "dispatch expired"
+			if r.Status == RunRunning {
+				reason = "attempt lease expired"
+				if err := finishAttempt(ctx, tx, r.ActiveAttemptID, AttemptExpired, now, nil, reason); err != nil {
+					return err
+				}
+			}
+			task, err := ownerTask(ctx, tx, r.Owner, r.TaskID)
+			if err != nil {
+				return err
+			}
+			if err := s.failure(ctx, tx, r, task.Spec, now, nil, reason); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func overdueRuns(ctx context.Context, tx *sql.Tx, now int64) ([]storedRun, error) {
+	rows, err := tx.QueryContext(ctx, runView+` WHERE (r.status IN ('queued', 'running', 'waiting') AND r.deadline <= ?)
+		OR (r.status = 'running' AND r.attempt_ends <= ?)
+		OR (r.status = 'queued' AND r.dispatch_until <> 0 AND r.dispatch_until <= ?)
+		ORDER BY r.deadline, r.id LIMIT 32`, now, now, now)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var runs []storedRun
+	for rows.Next() {
+		r, err := scanRun(rows)
+		if err != nil {
+			return nil, err
+		}
+		runs = append(runs, r)
+	}
+	return runs, rows.Err()
+}
+
+func (s *Service) scheduleOccurrences(ctx context.Context) error {
+	return s.write(ctx, func(tx *sql.Tx) error {
+		now := clockTime(s.now())
+		rows, err := tx.QueryContext(ctx, `SELECT id, next_at FROM execution_tasks WHERE next_at <> 0 AND next_at <= ? ORDER BY next_at, id LIMIT 32`, micros(now))
+		if err != nil {
+			return err
+		}
+		type occurrence struct {
+			id  string
+			due int64
+		}
+		var occurrences []occurrence
+		for rows.Next() {
+			var row occurrence
+			if err := rows.Scan(&row.id, &row.due); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			occurrences = append(occurrences, row)
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return err
+		}
+		for _, occurrence := range occurrences {
+			task, err := scanTask(tx.QueryRowContext(ctx, `SELECT `+taskColumns+` FROM execution_tasks WHERE id = ?`, occurrence.id))
+			if err != nil {
+				return err
+			}
+			// Coalesce downtime into the latest due slot, without shifting the cadence.
+			interval := task.Spec.Schedule.Every.Microseconds()
+			slot := now.UnixMicro() - (now.UnixMicro()-occurrence.due)%interval
+			if _, err := s.createRun(ctx, tx, task, "recurring", strconv.FormatInt(slot, 10), nil, now, instant(slot)); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE execution_tasks SET next_at = ? WHERE id = ?`, slot+interval, task.ID); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
