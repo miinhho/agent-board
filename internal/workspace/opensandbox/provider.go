@@ -124,7 +124,10 @@ func (p *Provider) Run(ctx context.Context, providerID string, command workspace
 		}
 		return workspace.RunResult{ExitCode: *result.Error.ExitCode}, nil
 	}
-	return workspace.RunResult{ExitCode: *result.ExitCode}, nil
+	if result.Complete.ExitCode == nil {
+		return workspace.RunResult{}, errors.New("OpenSandbox completed without reporting a process exit code")
+	}
+	return workspace.RunResult{ExitCode: *result.Complete.ExitCode}, nil
 }
 
 func runtime(info *sdk.SandboxInfo) (workspace.Runtime, error) {
