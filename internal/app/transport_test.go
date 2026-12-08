@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"net"
 	"testing"
 	"time"
@@ -83,5 +84,71 @@ func TestBootstrapHealthAndShutdown(t *testing.T) {
 	}
 	if timeout, ok := err.(net.Error); ok && timeout.Timeout() {
 		t.Fatalf("probe timed out rather than observing a closed listener: %v", err)
+	}
+}
+
+func TestUnavailableListenerClosesResourcesWithoutStartingWork(t *testing.T) {
+	var listen net.ListenConfig
+	listener, err := listen.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = listener.Close() }()
+
+	started, closed := false, false
+	component := fx.Module("gateway",
+		fx.Invoke(func(lc fx.Lifecycle) {
+			lc.Append(fx.Hook{OnStop: func(context.Context) error {
+				closed = true
+				return nil
+			}})
+		}),
+		fx.Provide(func() *gatewayHTTP {
+			return &gatewayHTTP{fx.Hook{OnStart: func(context.Context) error {
+				started = true
+				return nil
+			}}}
+		}),
+	)
+	configured, err := options(Config{Role: Gateway, Listen: listener.Addr().String()}, map[Role]fx.Option{Gateway: component})
+	if err != nil {
+		t.Fatal(err)
+	}
+	application := fx.New(configured, fx.NopLogger)
+	if err := application.Start(t.Context()); err == nil || started || !closed {
+		t.Fatalf("occupied listener: start error=%v, work started=%v, resources closed=%v", err, started, closed)
+	}
+}
+
+func TestShutdownStopsWorkersBeforeDrainingGateway(t *testing.T) {
+	stopped := make(chan struct{})
+	gateway := fx.Module("gateway", fx.Provide(func() *gatewayHTTP {
+		return &gatewayHTTP{fx.Hook{OnStop: func(ctx context.Context) error {
+			select {
+			case <-stopped:
+				return nil
+			default:
+				return errors.New("Gateway drain began before Execution stopped")
+			}
+		}}}
+	}))
+	execution := fx.Module("execution", fx.Provide(func() *executionProcess {
+		return &executionProcess{workers: fx.Hook{OnStop: func(context.Context) error {
+			close(stopped)
+			return nil
+		}}}
+	}))
+	configured, err := options(Config{Role: All, Listen: "127.0.0.1:0"}, map[Role]fx.Option{Gateway: gateway, Execution: execution})
+	if err != nil {
+		t.Fatal(err)
+	}
+	application := fx.New(configured, fx.NopLogger)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := application.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := application.Stop(ctx); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -1,0 +1,92 @@
+syntax = "proto3";
+
+package gateway.v1;
+
+option go_package = "github.com/miinhho/agent-board/gen/go/gateway/v1;gatewayv1";
+
+service GatewayService {
+  rpc PutUpstream(PutUpstreamRequest) returns (PutUpstreamResponse);
+  rpc PutCapability(PutCapabilityRequest) returns (PutCapabilityResponse);
+  rpc SetGrant(SetGrantRequest) returns (SetGrantResponse);
+  rpc PutVirtualServer(PutVirtualServerRequest) returns (PutVirtualServerResponse);
+  rpc ListUpstreams(ListUpstreamsRequest) returns (ListUpstreamsResponse);
+  rpc ListCapabilities(ListCapabilitiesRequest) returns (ListCapabilitiesResponse);
+  rpc ListVirtualServers(ListVirtualServersRequest) returns (ListVirtualServersResponse);
+  rpc ListTools(ListToolsRequest) returns (ListToolsResponse);
+  rpc CallTool(CallToolRequest) returns (CallToolResponse);
+}
+
+enum Protocol {
+  PROTOCOL_UNSPECIFIED = 0;
+  PROTOCOL_MCP = 1;
+  PROTOCOL_A2A = 2;
+}
+message Upstream {
+  string id = 1;
+  string endpoint = 2;
+  Protocol protocol = 3;
+}
+message Capability {
+  string id = 1;
+  string upstream_id = 2;
+  string upstream_tool = 3;
+  string permission = 4;
+  string description = 5;
+  Protocol protocol = 6;
+}
+message ToolBinding {
+  string alias = 1;
+  string capability_id = 2;
+}
+message VirtualServer {
+  string id = 1;
+  repeated ToolBinding tools = 2;
+}
+message Grant {
+  string principal_kind = 1;
+  string subject_id = 2;
+  string permission = 3;
+}
+message PutUpstreamRequest {
+  Upstream upstream = 1;
+}
+message PutUpstreamResponse {}
+message PutCapabilityRequest {
+  Capability capability = 1;
+}
+message PutCapabilityResponse {}
+message SetGrantRequest {
+  Grant grant = 1;
+  bool allowed = 2;
+}
+message SetGrantResponse {}
+message PutVirtualServerRequest {
+  VirtualServer virtual_server = 1;
+}
+message PutVirtualServerResponse {}
+message ListUpstreamsRequest {}
+message ListUpstreamsResponse {
+  repeated Upstream upstreams = 1;
+}
+message ListCapabilitiesRequest {}
+message ListCapabilitiesResponse {
+  repeated Capability capabilities = 1;
+}
+message ListVirtualServersRequest {}
+message ListVirtualServersResponse {
+  repeated string ids = 1;
+}
+message ListToolsRequest {
+  string virtual_server_id = 1;
+}
+message ListToolsResponse {
+  repeated ToolBinding tools = 1;
+}
+message CallToolRequest {
+  string virtual_server_id = 1;
+  string alias = 2;
+  bytes arguments_json = 3;
+}
+message CallToolResponse {
+  bytes result_json = 1;
+}

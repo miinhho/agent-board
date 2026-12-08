@@ -1,0 +1,307 @@
+package app
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	executionv1 "github.com/miinhho/agent-board/gen/go/execution/v1"
+	inboxv1 "github.com/miinhho/agent-board/gen/go/inbox/v1"
+	workspacev1 "github.com/miinhho/agent-board/gen/go/workspace/v1"
+	"github.com/miinhho/agent-board/internal/platform/auth"
+	"github.com/miinhho/agent-board/internal/platform/identity"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
+	_ "modernc.org/sqlite"
+)
+
+func TestExecutionWaitpointAcrossBindings(t *testing.T) {
+	for _, split := range []bool{false, true} {
+		t.Run(fmt.Sprintf("split=%t", split), func(t *testing.T) {
+			const tenant = "test-tenant"
+			user := identity.Principal{TenantID: tenant, SubjectID: "owner", Kind: identity.User}
+			worker := identity.Principal{TenantID: tenant, SubjectID: "worker", Kind: identity.Workload}
+			otherWorker := identity.Principal{TenantID: tenant, SubjectID: "other-worker", Kind: identity.Workload}
+			userToken, workerToken, otherToken := strings.Repeat("u", 32), strings.Repeat("w", 32), strings.Repeat("o", 32)
+			commands := make(chan workflowCommand, 4)
+			release := make(chan struct{})
+			var providerCalls atomic.Int64
+			provider := workflowProvider(t, commands, release, &providerCalls)
+			defer provider.Close()
+			cfg := serviceSettings{
+				DataDir: t.TempDir(), Gateway: &gatewaySettings{}, Inbox: &inboxSettings{},
+				Workspace: &workspaceSettings{URL: provider.URL, DefaultImage: "test:image"},
+				Execution: &executionSettings{Workloads: map[string]map[string]workload{
+					tenant: {user.SubjectID: {SubjectID: worker.SubjectID, Token: workerToken}},
+				}},
+				WorkspaceDelegation: strings.Repeat("d", 32),
+				Credentials: []auth.Credential{
+					{Token: userToken, Principal: user},
+					{Token: workerToken, Principal: worker},
+					{Token: otherToken, Principal: otherWorker},
+				},
+			}
+			var inboxConn, spaceConn, execConn *grpc.ClientConn
+			if split {
+				inboxServer := startRole(t, Inbox, cfg)
+				spaceServer := startRole(t, Workspace, cfg)
+				cfg.Execution.InboxAddress = inboxServer.listener.Addr().String()
+				cfg.Execution.WorkspaceAddress = spaceServer.listener.Addr().String()
+				inboxConn, spaceConn = testConnection(t, inboxServer), testConnection(t, spaceServer)
+				execConn = testConnection(t, startRole(t, Execution, cfg))
+			} else {
+				execConn = testConnection(t, startRole(t, All, cfg))
+				inboxConn, spaceConn = execConn, execConn
+			}
+			defer close(release)
+			ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+			defer cancel()
+			ownerCtx, consumerCtx := outgoingCredential(ctx, userToken), outgoingCredential(ctx, workerToken)
+			inbox, workspace := inboxv1.NewInboxServiceClient(inboxConn), workspacev1.NewWorkspaceServiceClient(spaceConn)
+			execution := executionv1.NewExecutionServiceClient(execConn)
+			if split {
+				checkInboxWorkloadMismatch(t, ownerCtx, inbox, otherToken, otherWorker, worker)
+			}
+			_, err := inbox.Subscribe(consumerCtx, &inboxv1.SubscribeRequest{Topic: "signal", SubscriptionId: "task-sub"})
+			mustWork(t, err)
+			created, err := workspace.CreateWorkspace(ownerCtx, &workspacev1.CreateWorkspaceRequest{OperationId: "create-workspace"})
+			mustWork(t, err)
+			workspaceID := created.GetWorkspace().GetId()
+			checkInvalidWorkspaceDelegation(t, consumerCtx, workspace, cfg.WorkspaceDelegation, user, worker, workspaceID, &providerCalls)
+			argv := []string{"program", "literal arg"}
+			task, err := execution.CreateTask(ownerCtx, &executionv1.CreateTaskRequest{OperationId: "task", Spec: &executionv1.TaskSpec{
+				WorkspaceId: workspaceID, Argv: argv,
+				Schedule:             &executionv1.Schedule{Kind: executionv1.ScheduleKind_SCHEDULE_KIND_MANUAL},
+				SignalSubscriptionId: "task-sub", SignalPublisher: &executionv1.Publisher{SubjectId: user.SubjectID, Kind: string(identity.User)},
+			}})
+			mustWork(t, err)
+			start, err := execution.StartRun(ownerCtx, &executionv1.StartRunRequest{TaskId: task.GetTask().GetId(), OperationId: "run"})
+			mustWork(t, err)
+			runID := start.GetRun().GetId()
+			first := awaitCommand(t, ctx, commands)
+			attempt := first.Env["AGENT_BOARD_ATTEMPT_ID"]
+			if first.Env["AGENT_BOARD_RUN_ID"] != runID || attempt == "" || !slices.Equal(first.Argv, argv) {
+				t.Fatalf("unexpected first Workspace command: %+v", first)
+			}
+			_, err = execution.PrepareWait(ownerCtx, &executionv1.PrepareWaitRequest{RunId: runID, AttemptId: attempt, Key: "wake"})
+			mustWork(t, err)
+			_, err = execution.SaveCheckpoint(ownerCtx, &executionv1.SaveCheckpointRequest{RunId: runID, AttemptId: attempt, Checkpoint: []byte("saved")})
+			mustWork(t, err)
+			_, err = execution.ParkAttempt(ownerCtx, &executionv1.ParkAttemptRequest{RunId: runID, AttemptId: attempt, Key: "wake"})
+			mustWork(t, err)
+			publication := &inboxv1.PublishRequest{Topic: "signal", MessageId: "unique-signal", Payload: fmt.Appendf(nil, `{"run_id":%q,"wait_key":"wake","payload":{"approved":true}}`, runID)}
+			_, err = inbox.Publish(ownerCtx, publication)
+			mustWork(t, err)
+			_, err = inbox.Publish(ownerCtx, publication)
+			mustWork(t, err)
+			second := awaitCommand(t, ctx, commands)
+			resumed := second.Env["AGENT_BOARD_ATTEMPT_ID"]
+			if second.Env["AGENT_BOARD_RUN_ID"] != runID || resumed == "" || resumed == attempt || !slices.Equal(second.Argv, argv) {
+				t.Fatalf("unexpected resumed Workspace command: %+v", second)
+			}
+			for {
+				run, err := execution.GetRun(ownerCtx, &executionv1.GetRunRequest{RunId: runID})
+				mustWork(t, err)
+				if run.GetRun().GetState() == "succeeded" {
+					if string(run.GetRun().GetCheckpoint()) != "saved" || string(run.GetRun().GetSignalPayload()) != `{"approved":true}` {
+						t.Fatalf("resume did not carry the checkpoint and signal: %v", run)
+					}
+					break
+				}
+				select {
+				case <-ctx.Done():
+					t.Fatalf("Run did not succeed: %v", run)
+				case <-time.After(10 * time.Millisecond):
+				}
+			}
+			attempts, err := execution.ListAttempts(ownerCtx, &executionv1.ListAttemptsRequest{RunId: runID})
+			mustWork(t, err)
+			gotAttempts := attempts.GetAttempts()
+			if len(gotAttempts) != 2 ||
+				!slices.ContainsFunc(gotAttempts, func(a *executionv1.Attempt) bool { return a.GetId() == attempt }) ||
+				!slices.ContainsFunc(gotAttempts, func(a *executionv1.Attempt) bool { return a.GetId() == resumed }) {
+				t.Fatalf("expected exactly the two observed Workspace attempts: %v", attempts)
+			}
+			awaitSignalAck(t, ctx, cfg.database("inbox"), tenant, "task-sub", publication.GetMessageId())
+		})
+	}
+}
+
+func checkInvalidWorkspaceDelegation(t *testing.T, workerCtx context.Context, workspace workspacev1.WorkspaceServiceClient, secret string, owner, worker identity.Principal, workspaceID string, providerCalls *atomic.Int64) {
+	t.Helper()
+	delegation, err := auth.NewDelegation(secret)
+	mustWork(t, err)
+	token, err := delegation.Issue(owner, worker.SubjectID, workspaceID+"-other", time.Now())
+	mustWork(t, err)
+	priorCalls := providerCalls.Load()
+	_, err = workspace.RunCommand(metadata.AppendToOutgoingContext(workerCtx, delegationHeader, token), &workspacev1.RunCommandRequest{
+		WorkspaceId: workspaceID,
+		Argv:        []string{"unauthorized-probe"},
+	})
+	if calls := providerCalls.Load() - priorCalls; status.Code(err) != codes.PermissionDenied || calls != 0 {
+		t.Fatalf("delegation for a different Workspace: error = %v, provider calls = %d; want PermissionDenied and no calls", err, calls)
+	}
+}
+
+func checkInboxWorkloadMismatch(t *testing.T, publisherCtx context.Context, client inboxv1.InboxServiceClient, token string, actual, expected identity.Principal) {
+	t.Helper()
+	const subscription = "other-work-sub"
+	const message = "other-work-message"
+	// This credential owns the probe subscription, so domain authorization alone would let all three calls through.
+	_, err := client.Subscribe(outgoingCredential(publisherCtx, token), &inboxv1.SubscribeRequest{Topic: "other-work", SubscriptionId: subscription})
+	mustWork(t, err)
+	_, err = client.Publish(publisherCtx, &inboxv1.PublishRequest{Topic: "other-work", MessageId: message})
+	mustWork(t, err)
+	mismatch := remoteInbox{client: client, token: token, expected: expected}
+	match := remoteInbox{client: client, token: token, expected: actual}
+	if _, _, err := mismatch.Claim(publisherCtx, subscription); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("claim with mismatched workload: %v; want PermissionDenied", err)
+	}
+	delivery, found, err := match.Claim(publisherCtx, subscription)
+	mustWork(t, err)
+	if !found || delivery.MessageID != message {
+		t.Fatalf("matching workload did not receive the probe delivery: %+v, found = %t", delivery, found)
+	}
+	if err := mismatch.Ack(publisherCtx, delivery.Lease); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("ack with mismatched workload: %v; want PermissionDenied", err)
+	}
+	if err := mismatch.Reject(publisherCtx, delivery.Lease, "mismatched workload"); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("reject with mismatched workload: %v; want PermissionDenied", err)
+	}
+	mustWork(t, match.Ack(publisherCtx, delivery.Lease))
+}
+
+func awaitSignalAck(t *testing.T, ctx context.Context, database, tenant, subscription, message string) {
+	t.Helper()
+	path := filepath.ToSlash(database)
+	if !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+	dsn := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro"}
+	db, err := sql.Open("sqlite", dsn.String())
+	mustWork(t, err)
+	defer func() { mustWork(t, db.Close()) }()
+
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		var count int
+		var state string
+		err := db.QueryRowContext(ctx, `
+SELECT COUNT(*), COALESCE(MAX(d.state), '')
+FROM inbox_deliveries d
+JOIN inbox_subscriptions s ON s.id = d.subscription
+JOIN inbox_messages m ON m.sequence = d.message
+WHERE s.tenant_id = ? AND s.name = ? AND m.message_id = ?`,
+			tenant, subscription, message).Scan(&count, &state)
+		mustWork(t, err)
+		if count != 1 {
+			t.Fatalf("signal %q has %d deliveries for subscription %q; want exactly one", message, count, subscription)
+		}
+		switch state {
+		case "acked":
+			return
+		case "pending":
+		default:
+			t.Fatalf("signal %q settled as %q; want acked", message, state)
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("signal %q remains unacknowledged: %v", message, ctx.Err())
+		case <-ticker.C:
+		}
+	}
+}
+
+type workflowCommand struct {
+	Argv []string          `json:"argv"`
+	Env  map[string]string `json:"envs"`
+}
+
+func workflowProvider(t *testing.T, commands chan<- workflowCommand, release <-chan struct{}, calls *atomic.Int64) *httptest.Server {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /v1/sandboxes", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		if err := json.NewEncoder(w).Encode(map[string]any{"id": "sandbox", "status": map[string]string{"state": "Running"}, "expiresAt": time.Now().Add(time.Hour)}); err != nil {
+			t.Error(err)
+		}
+	})
+	mux.HandleFunc("GET /v1/sandboxes/sandbox/endpoints/44772", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if err := json.NewEncoder(w).Encode(map[string]string{"endpoint": "http://" + r.Host + "/execd"}); err != nil {
+			t.Error(err)
+		}
+	})
+	var first atomic.Bool
+	mux.HandleFunc("POST /execd/command", func(w http.ResponseWriter, r *http.Request) {
+		var request workflowCommand
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Error(err)
+			http.Error(w, "invalid request", http.StatusBadRequest)
+			return
+		}
+		hold := request.Env["AGENT_BOARD_ATTEMPT_ID"] != "" && !first.Swap(true)
+		select {
+		case commands <- request:
+		case <-r.Context().Done():
+			return
+		}
+		if hold {
+			<-release
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		if _, err := io.WriteString(w, "data: {\"type\":\"execution_complete\",\"exit_code\":0}\n\n"); err != nil {
+			t.Error(err)
+		}
+	})
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		mux.ServeHTTP(w, r)
+	}))
+}
+
+func awaitCommand(t *testing.T, ctx context.Context, commands <-chan workflowCommand) workflowCommand {
+	t.Helper()
+	select {
+	case command := <-commands:
+		return command
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for Workspace command")
+		return workflowCommand{}
+	}
+}
+
+func testConnection(t *testing.T, server *transport) *grpc.ClientConn {
+	t.Helper()
+	conn, err := dialService(server.listener.Addr().String())
+	mustWork(t, err)
+	t.Cleanup(func() {
+		if err := conn.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return conn
+}
+
+func mustWork(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
