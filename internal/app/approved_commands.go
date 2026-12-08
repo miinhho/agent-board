@@ -11,6 +11,7 @@ import (
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/platform/auth"
 	"github.com/miinhho/agent-board/internal/platform/identity"
+	"github.com/miinhho/agent-board/internal/toolruntime"
 	"github.com/miinhho/agent-board/internal/workspace"
 	jsonschema "github.com/santhosh-tekuri/jsonschema/v6"
 	"go.uber.org/fx"
@@ -179,15 +180,16 @@ func (r *workspaceCommands) InvokeApprovedCommand(ctx context.Context, req *work
 	return &workspacev1.InvokeApprovedCommandResponse{ResultJson: result}, nil
 }
 
-type remoteCommand struct {
+type commandBackend struct {
 	*commandPolicy
+	program *toolruntime.Program
 	client  workspacev1.ApprovedCommandServiceClient
 	timeout time.Duration
 }
 
 type commandRouter struct {
 	local      *workspaceCommands
-	remote     map[gateway.CommandTarget]remoteCommand
+	backends   map[gateway.CommandTarget]commandBackend
 	delegation *auth.Delegation
 	workloads  map[string]workload
 }
@@ -202,6 +204,12 @@ type commandRouterInputs struct {
 
 func newCommandRouter(in commandRouterInputs, cfg *gatewaySettings, delegation *auth.Delegation) (*commandRouter, error) {
 	r := &commandRouter{local: in.Local, delegation: delegation, workloads: cfg.CommandWorkloads}
+	if n := len(cfg.Commands) + len(cfg.RegisteredRuntimes); n != 0 {
+		r.backends = make(map[gateway.CommandTarget]commandBackend, n)
+	}
+	if err := r.registerRuntimes(in, cfg); err != nil {
+		return nil, err
+	}
 	if len(cfg.Commands) == 0 {
 		return r, nil
 	}
@@ -213,7 +221,6 @@ func newCommandRouter(in commandRouterInputs, cfg *gatewaySettings, delegation *
 			return nil, errors.New("invalid approved command workload")
 		}
 	}
-	r.remote = make(map[gateway.CommandTarget]remoteCommand, len(cfg.Commands))
 	connections := make(map[string]workspacev1.ApprovedCommandServiceClient)
 	for _, item := range cfg.Commands {
 		policy, err := compileCommandPolicy(item.Policy)
@@ -245,29 +252,29 @@ func newCommandRouter(in commandRouterInputs, cfg *gatewaySettings, delegation *
 			client = workspacev1.NewApprovedCommandServiceClient(conn)
 			connections[item.Address] = client
 		}
-		r.remote[policy.target] = remoteCommand{commandPolicy: policy, client: client, timeout: timeout}
+		r.backends[policy.target] = commandBackend{commandPolicy: policy, client: client, timeout: timeout}
 	}
 	return r, nil
 }
 
-func (r *commandRouter) find(target gateway.CommandTarget) (remoteCommand, bool) {
+func (r *commandRouter) find(target gateway.CommandTarget) (commandBackend, bool) {
 	if r.local != nil {
 		if command, ok := r.local.commands[target]; ok {
-			return remoteCommand{commandPolicy: command.commandPolicy}, true
+			return commandBackend{commandPolicy: command.commandPolicy}, true
 		}
 	}
-	command, ok := r.remote[target]
+	command, ok := r.backends[target]
 	return command, ok
 }
 
-func (r *commandRouter) permits(actor identity.Principal, target gateway.CommandTarget) bool {
-	command, ok := r.find(target)
-	return ok && command.permits(actor)
+func (r *commandRouter) permits(actor identity.Principal, binding gateway.CommandBinding) bool {
+	command, ok := r.find(binding.Target)
+	return ok && command.permitsBinding(actor, binding)
 }
 
 func (r *commandRouter) Describe(_ context.Context, actor identity.Principal, binding gateway.CommandBinding) (*gateway.Definition, error) {
 	command, ok := r.find(binding.Target)
-	if !ok || !command.permits(actor) {
+	if !ok || !command.permitsBinding(actor, binding) {
 		return nil, gateway.ErrNotFound
 	}
 	return &command.definition, nil
@@ -276,7 +283,7 @@ func (r *commandRouter) Describe(_ context.Context, actor identity.Principal, bi
 func (r *commandRouter) Invoke(ctx context.Context, actor identity.Principal, binding gateway.CommandBinding, input json.RawMessage) (*gateway.InvocationResult, error) {
 	target := binding.Target
 	command, ok := r.find(target)
-	if !ok || !command.permits(actor) {
+	if !ok || !command.permitsBinding(actor, binding) {
 		return nil, gateway.ErrNotFound
 	}
 	if !command.inputAllowed(input) {
@@ -284,7 +291,9 @@ func (r *commandRouter) Invoke(ctx context.Context, actor identity.Principal, bi
 	}
 	var result json.RawMessage
 	var err error
-	if command.client == nil {
+	if command.program != nil {
+		result, err = command.program.Invoke(ctx, runtimeBinding(binding), actor, input)
+	} else if command.client == nil {
 		result, err = r.local.invoke(ctx, actor, target, input)
 	} else {
 		ctx, cancel := context.WithTimeout(ctx, command.timeout)
@@ -312,7 +321,7 @@ func (r *commandRouter) Invoke(ctx context.Context, actor identity.Principal, bi
 func commandToolFailure(err error) (*gateway.InvocationResult, error) {
 	var message string
 	switch {
-	case errors.Is(err, gateway.ErrNotFound), status.Code(err) == codes.NotFound, status.Code(err) == codes.PermissionDenied:
+	case errors.Is(err, toolruntime.ErrDenied), errors.Is(err, gateway.ErrNotFound), status.Code(err) == codes.NotFound, status.Code(err) == codes.PermissionDenied:
 		return nil, gateway.ErrNotFound
 	case errors.Is(err, gateway.ErrInvalid), errors.Is(err, workspace.ErrInvalidCommandInput), status.Code(err) == codes.InvalidArgument:
 		return nil, gateway.ErrInvalid
