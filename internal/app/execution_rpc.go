@@ -14,9 +14,9 @@ import (
 
 type executionRPC struct {
 	executionv1.UnimplementedExecutionServiceServer
-	svc    *execution.Service
-	config *executionSettings
-	split  bool
+	svc             *execution.Service
+	config          *executionSettings
+	remoteWorkspace bool
 }
 
 func (r *executionRPC) CreateTask(ctx context.Context, request *executionv1.CreateTaskRequest) (*executionv1.CreateTaskResponse, error) {
@@ -28,7 +28,7 @@ func (r *executionRPC) CreateTask(ctx context.Context, request *executionv1.Crea
 	if err != nil {
 		return nil, err
 	}
-	if _, ok := r.config.workloadFor(actor); !ok && (r.split || spec.SignalSubscriptionID != "") {
+	if _, ok := r.config.workloadFor(actor); !ok && (r.remoteWorkspace || spec.SignalSubscriptionID != "") {
 		return nil, status.Error(codes.PermissionDenied, "no Execution workload configured for caller")
 	}
 	task, err := r.svc.CreateTask(ctx, actor, request.GetOperationId(), spec)
@@ -165,7 +165,7 @@ func incomingTaskSpec(actor identity.Principal, spec *executionv1.TaskSpec) (exe
 	result := execution.TaskSpec{
 		WorkspaceID: spec.GetWorkspaceId(), Argv: spec.GetArgv(), SignalSubscriptionID: spec.GetSignalSubscriptionId(),
 		RunTimeout: runTimeout, AttemptTimeout: attemptTimeout, RetryDelay: retryDelay, MaxFailures: int(spec.GetMaxFailures()),
-		Schedule: execution.Schedule{Kind: kind, At: at, Every: every},
+		Schedule: execution.Schedule{Kind: kind, At: at, Every: every, Cron: schedule.GetCron()},
 	}
 	if publisher := spec.GetSignalPublisher(); publisher != nil {
 		result.SignalPublisher = identity.Principal{TenantID: actor.TenantID, SubjectID: publisher.GetSubjectId(), Kind: identity.Kind(publisher.GetKind())}
@@ -177,7 +177,8 @@ func asProtoTask(task execution.Task) *executionv1.Task {
 	spec := task.Spec
 	result := &executionv1.TaskSpec{
 		WorkspaceId: spec.WorkspaceID, Argv: spec.Argv, SignalSubscriptionId: spec.SignalSubscriptionID,
-		Schedule:   &executionv1.Schedule{Kind: protoScheduleKind(spec.Schedule.Kind), At: optionalTime(spec.Schedule.At), Every: durationpb.New(spec.Schedule.Every)},
+		Schedule: &executionv1.Schedule{Kind: protoScheduleKind(spec.Schedule.Kind), At: optionalTime(spec.Schedule.At),
+			Every: durationpb.New(spec.Schedule.Every), Cron: spec.Schedule.Cron},
 		RunTimeout: durationpb.New(spec.RunTimeout), AttemptTimeout: durationpb.New(spec.AttemptTimeout),
 		RetryDelay: durationpb.New(spec.RetryDelay), MaxFailures: int32(spec.MaxFailures),
 	}

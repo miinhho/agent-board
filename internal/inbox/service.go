@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/miinhho/agent-board/internal/platform/identity"
+	"github.com/miinhho/agent-board/internal/platform/tracecontext"
 )
 
 var (
@@ -18,9 +19,10 @@ var (
 )
 
 type PublishRequest struct {
-	Topic     string
-	MessageID string
-	Payload   []byte
+	Topic                string
+	MessageID            string
+	Payload              []byte
+	PublisherTraceparent string
 }
 
 type SubscribeRequest struct {
@@ -38,9 +40,10 @@ type Lease struct {
 
 type Delivery struct {
 	Lease
-	MessageID string
-	Publisher identity.Principal
-	Payload   []byte
+	MessageID            string
+	Publisher            identity.Principal
+	Payload              []byte
+	PublisherTraceparent string
 }
 
 type Service struct {
@@ -68,6 +71,9 @@ func (s *Service) Publish(ctx context.Context, actor identity.Principal, req Pub
 	}
 	if req.Topic == "" || req.MessageID == "" {
 		return ErrInvalidArgument
+	}
+	if req.PublisherTraceparent != "" && !tracecontext.Parse(req.PublisherTraceparent).IsValid() {
+		req.PublisherTraceparent = ""
 	}
 	return s.store.publish(ctx, actor, req)
 }

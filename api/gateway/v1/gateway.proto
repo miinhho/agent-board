@@ -26,6 +26,10 @@ message Upstream {
   string endpoint = 2;
   Protocol protocol = 3;
 }
+message CommandTarget {
+  string id = 1;
+  string revision = 2;
+}
 message Capability {
   string id = 1;
   string upstream_id = 2;
@@ -33,6 +37,7 @@ message Capability {
   string permission = 4;
   string description = 5;
   Protocol protocol = 6;
+  CommandTarget command = 7;
 }
 message ToolBinding {
   string alias = 1;

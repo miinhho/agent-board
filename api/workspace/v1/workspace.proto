@@ -14,6 +14,19 @@ service WorkspaceService {
   rpc RunCommand(RunCommandRequest) returns (RunCommandResponse);
 }
 
+service ApprovedCommandService {
+  rpc InvokeApprovedCommand(InvokeApprovedCommandRequest) returns (InvokeApprovedCommandResponse);
+}
+
+message InvokeApprovedCommandRequest {
+  string command_id = 1;
+  string revision = 2;
+  bytes arguments_json = 3;
+}
+message InvokeApprovedCommandResponse {
+  bytes result_json = 1;
+}
+
 message Workspace {
   string id = 1;
   string image = 2;

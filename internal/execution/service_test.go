@@ -9,6 +9,8 @@ import (
 
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/riverqueue/river/rivertype"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
 
 type queuedInbox <-chan Delivery
@@ -75,7 +77,11 @@ func TestRunnerOutcomeParksWithCheckpointAndResumes(t *testing.T) {
 	inbox := make(chan Delivery, 1)
 	resumed := make(chan AttemptInput, 1)
 	var runID string
+	recorder := tracetest.NewSpanRecorder()
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+	t.Cleanup(func() { check(t, provider.Shutdown(context.Background())) })
 	s := testOpen(t, "", func(cfg *Config) {
+		cfg.Tracer = provider.Tracer("test-runner-outcome")
 		cfg.InboxFor = func(identity.Principal) Inbox { return queuedInbox(inbox) }
 		cfg.DecodeSignal = func(d Delivery) (Signal, error) {
 			return Signal{RunID: runID, WaitKey: key, Payload: d.Payload}, nil
@@ -121,6 +127,19 @@ func TestRunnerOutcomeParksWithCheckpointAndResumes(t *testing.T) {
 	if len(attempts) != 2 || attempts[0].Status != AttemptWaiting || attempts[1].Status != AttemptSucceeded {
 		t.Fatalf("park/resume history = %+v", attempts)
 	}
+	eventually(t, "park span for runner wait outcome", func() bool {
+		spans := recorder.Ended()
+		for _, span := range spans {
+			if span.Name() == "execution.run.park" {
+				origin, parent := spans[0].SpanContext(), span.Parent()
+				if parent.TraceID() != origin.TraceID() || parent.SpanID() != origin.SpanID() {
+					t.Fatal("runner wait outcome did not trace to its Run origin")
+				}
+				return true
+			}
+		}
+		return false
+	})
 }
 
 func TestUnpreparedRunnerWaitCountsAsAttemptFailure(t *testing.T) {

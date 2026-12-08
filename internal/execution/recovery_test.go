@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/riverqueue/river"
@@ -99,7 +100,7 @@ func TestEventDispatchSurvivesProcessCrash(t *testing.T) {
 					return nil
 				}}
 				s.config.DecodeSignal = decodeEvent
-				check(t, s.consumeInbox(t.Context(), inbox, task))
+				check(t, s.consumeInbox(t.Context(), inbox, bindingForTask(task)))
 				if acknowledged == "" {
 					t.Fatal("redelivered signal was not acknowledged")
 				}
@@ -228,7 +229,7 @@ func TestExecutionCrashChild(t *testing.T) {
 			return errors.New("signal reached ACK without entering the pre-commit barrier")
 		}
 		return barrier()
-	}}, task))
+	}}, bindingForTask(task)))
 	t.Fatalf("unreached crash milestone %q", point)
 }
 
@@ -497,6 +498,114 @@ func TestInterruptedAttemptResumesCheckpointAfterLeaseExpiry(t *testing.T) {
 	}
 }
 
+func TestOrphanedLeaseWakesBeforePollAndSettlesRunDeadline(t *testing.T) {
+	for _, kind := range []string{"attempt", "dispatch"} {
+		t.Run(kind, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				const lease = 10 * time.Second
+				path := filepath.Join(t.TempDir(), "orphan.sqlite")
+				s := testOpen(t, path, func(cfg *Config) { cfg.DispatchTimeout = lease })
+				taskSpec := spec()
+				taskSpec.AttemptTimeout = lease
+				taskSpec.RetryDelay = taskSpec.RunTimeout // No retry can fit before the final deadline.
+				task := makeTask(t, s, "task", taskSpec)
+				run := makeRun(t, s, task, "run", nil)
+				runs := []Run{run}
+				leaseEnd := run.ReadyAt.Add(lease)
+				wantBefore, wantAttempts := RunQueued, 0
+				if kind == "attempt" {
+					active := claimRun(t, s, run.ID)
+					leaseEnd = active.Attempt.Deadline
+					wantBefore, wantAttempts = RunRunning, 1
+				} else {
+					// One expiry pass can settle only 32 Runs.
+					for i := range 32 {
+						runs = append(runs, makeRun(t, s, task, fmt.Sprintf("backlog-%d", i), nil))
+					}
+				}
+				// Nothing in River can wake the reopened service for this Run.
+				for _, job := range dispatchJobs(t, s) {
+					_, err := s.queue.JobDelete(t.Context(), job.ID)
+					check(t, err)
+				}
+				check(t, s.Close())
+
+				s = testOpen(t, path, func(cfg *Config) { cfg.PollInterval = time.Hour })
+				check(t, s.Start(t.Context()))
+				synctest.Wait()
+				if got := readRun(t, s, run.ID); !time.Now().Before(leaseEnd) || got.Status != wantBefore || got.Failures != 0 {
+					t.Fatalf("startup did not preserve the live %s lease: %+v", kind, got)
+				}
+
+				time.Sleep(time.Until(leaseEnd))
+				synctest.Wait()
+				for _, run := range runs {
+					if got := readRun(t, s, run.ID); got.Status != RunQueued || got.Failures != 1 || got.AttemptCount != wantAttempts ||
+						!got.ReadyAt.Equal(run.Deadline) || !got.Deadline.Equal(run.Deadline) {
+						t.Fatalf("lease expiry did not leave a deadline-only Run: %+v", got)
+					}
+				}
+				attempts, err := s.ListAttempts(t.Context(), testOwner, run.ID)
+				check(t, err)
+				if len(attempts) != wantAttempts || (kind == "attempt" && (attempts[0].Status != AttemptExpired || !attempts[0].FinishedAt.Equal(leaseEnd))) {
+					t.Fatalf("lease expiry produced unexpected attempt history: %+v", attempts)
+				}
+
+				time.Sleep(time.Until(run.Deadline))
+				synctest.Wait()
+				for _, run := range runs {
+					if got := readRun(t, s, run.ID); got.Status != RunDeadlineExceeded || got.Failures != 1 || got.AttemptCount != wantAttempts ||
+						!got.FinishedAt.Equal(run.Deadline) {
+						t.Fatalf("Run did not settle at its final deadline: %+v", got)
+					}
+				}
+			})
+		})
+	}
+}
+
+func TestFailedReconcileDoesNotMaskFutureRetry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const dispatchLease = 2 * time.Second
+		path := filepath.Join(t.TempDir(), "failed-reconcile.sqlite")
+		s := testOpen(t, path, func(cfg *Config) { cfg.DispatchTimeout = dispatchLease })
+		taskSpec := spec()
+		taskSpec.RetryDelay = 10 * time.Second
+		task := makeTask(t, s, "task", taskSpec)
+		poisoned := makeRun(t, s, task, "poisoned", nil)
+		healthy := makeRun(t, s, task, "healthy", nil)
+		check(t, s.finishProgram(t.Context(), claimRun(t, s, healthy.ID), Outcome{ExitCode: 1}, nil))
+		release(t, t.Context(), s, healthy.ID)
+		retry := readRun(t, s, healthy.ID)
+		for _, job := range dispatchJobs(t, s) {
+			_, err := s.queue.JobDelete(t.Context(), job.ID)
+			check(t, err)
+		}
+		_, err := s.db.ExecContext(t.Context(), `CREATE TRIGGER fail_dispatch_expiry BEFORE UPDATE OF failures ON execution_runs
+			WHEN OLD.dispatch_until <> 0 BEGIN SELECT RAISE(ABORT, 'forced expiry error'); END`)
+		check(t, err)
+		check(t, s.Close())
+
+		time.Sleep(dispatchLease)
+		s = testOpen(t, path, func(cfg *Config) { cfg.PollInterval = time.Hour })
+		check(t, s.Start(t.Context()))
+		synctest.Wait()
+		if got := readRun(t, s, healthy.ID); got.Status != RunQueued || got.AttemptCount != 1 {
+			t.Fatalf("retry started before its ready time: %+v", got)
+		}
+
+		time.Sleep(time.Until(retry.ReadyAt))
+		synctest.Wait()
+		if got := readRun(t, s, healthy.ID); got.Status != RunSucceeded || got.AttemptCount != 2 ||
+			got.Failures != 1 || !got.FinishedAt.Equal(retry.ReadyAt) {
+			t.Fatalf("failed expiry masked the healthy retry: %+v", got)
+		}
+		if got := readRun(t, s, poisoned.ID); got.Status != RunQueued || got.Failures != 0 {
+			t.Fatalf("failed expiry did not roll back: %+v", got)
+		}
+	})
+}
+
 func TestGracefulStopPreservesActiveLeaseUntilRestartRecovery(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "graceful-stop.sqlite")
 	started := make(chan AttemptInput, 1)
@@ -601,7 +710,7 @@ func TestSQLiteClaimsShareLimitAndBoundWriterContention(t *testing.T) {
 		go func() {
 			<-start
 			in, err := svc.claim(ctx)
-			claims <- claim{in, err}
+			claims <- claim{in.AttemptInput, err}
 		}()
 	}
 	close(start)
@@ -663,38 +772,54 @@ func TestRiverSchemaUpgradePreservesPendingDispatch(t *testing.T) {
 }
 
 func TestOneShotUsesDurableReadyTimeWithinShortWindow(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "one-shot.sqlite")
-	s := testOpen(t, path)
-	due := time.Now().Add(900 * time.Millisecond)
-	once := spec()
-	once.Schedule = Schedule{Kind: ScheduleOnce, At: due}
-	once.RunTimeout = 150 * time.Millisecond
-	task := makeTask(t, s, "once", once)
-	jobs := dispatchJobs(t, s)
-	if len(jobs) != 1 {
-		t.Fatalf("one-shot did not create a single River handoff: %+v", jobs)
-	}
-	check(t, s.Close())
+	synctest.Test(t, func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "one-shot.sqlite")
+		s := testOpen(t, path)
+		due := time.Now().Add(900 * time.Millisecond)
+		once := spec()
+		once.Schedule = Schedule{Kind: ScheduleOnce, At: due}
+		once.RunTimeout = 150 * time.Millisecond
+		task := makeTask(t, s, "once", once)
+		jobs := dispatchJobs(t, s)
+		if len(jobs) != 1 {
+			t.Fatalf("one-shot did not create a single River handoff: %+v", jobs)
+		}
+		check(t, s.Close())
 
-	started := make(chan AttemptInput, 1)
-	s = testOpen(t, path, func(cfg *Config) {
-		cfg.PollInterval = 5 * time.Second
-		cfg.Runner = programFunc(func(_ context.Context, in AttemptInput) (Outcome, error) {
-			started <- in
-			return Outcome{}, nil
+		started := make(chan AttemptInput, 1)
+		s = testOpen(t, path, func(cfg *Config) {
+			cfg.PollInterval = 5 * time.Second
+			cfg.Runner = programFunc(func(_ context.Context, in AttemptInput) (Outcome, error) {
+				started <- in
+				return Outcome{}, nil
+			})
 		})
-	})
-	check(t, s.Start(t.Context()))
-	waitForJob(t, s, jobs[0].ID, rivertype.JobStateCompleted)
-	if !time.Now().Before(due) {
-		t.Fatal("River handoff did not complete before the short Run window opened")
-	}
-	in := awaitAttempt(t, started)
-	if in.Run.ID != task.InitialRunID || in.Attempt.StartedAt.Before(in.Run.ReadyAt) || !in.Attempt.StartedAt.Before(in.Run.Deadline) {
-		t.Fatalf("Run did not start inside its durable claim window: %+v", in)
-	}
-	eventually(t, "one-shot success", func() bool {
-		return readRun(t, s, task.InitialRunID).Status == RunSucceeded
+		check(t, s.Start(t.Context()))
+		waitForJob(t, s, jobs[0].ID, rivertype.JobStateCompleted)
+		if !time.Now().Before(due) {
+			t.Fatal("River handoff did not complete before the short Run window opened")
+		}
+		time.Sleep(time.Until(due) - time.Microsecond)
+		synctest.Wait()
+		deadline := due.Add(once.RunTimeout)
+		run := readRun(t, s, task.InitialRunID)
+		if run.Status != RunQueued || run.AttemptCount != 0 || !run.ReadyAt.Equal(due) || !run.Deadline.Equal(deadline) {
+			t.Fatalf("one-shot before its claim window: %+v", run)
+		}
+
+		time.Sleep(time.Until(deadline))
+		synctest.Wait()
+		select {
+		case in := <-started:
+			if in.Run.ID != run.ID || in.Attempt.StartedAt.Before(due) || !in.Attempt.StartedAt.Before(deadline) {
+				t.Fatalf("Run did not start inside its durable claim window: %+v", in)
+			}
+		default:
+			t.Fatalf("program did not start before its deadline: %+v", readRun(t, s, run.ID))
+		}
+		if got := readRun(t, s, run.ID); got.Status != RunSucceeded || got.AttemptCount != 1 {
+			t.Fatalf("one-shot did not succeed on its only attempt: %+v", got)
+		}
 	})
 }
 

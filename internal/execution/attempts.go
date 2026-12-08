@@ -75,53 +75,58 @@ func (s *Service) ParkAttempt(ctx context.Context, actor identity.Principal, run
 	if key == "" {
 		return ErrInvalid
 	}
+	var parked runTrace
 	if err := s.write(ctx, func(tx *sql.Tx) error {
 		r, err := ownerRun(ctx, tx, actor, runID)
 		if err != nil {
 			return err
 		}
-		return s.park(ctx, tx, r, attemptID, key, nil, clockTime(s.now()))
+		parked, err = s.park(ctx, tx, r, attemptID, key, nil, clockTime(s.now()))
+		return err
 	}); err != nil {
 		return err
 	}
 	s.nudge()
+	s.observeRunTransition("execution.run.park", parked)
 	return nil
 }
 
-func (s *Service) park(ctx context.Context, tx *sql.Tx, r storedRun, attemptID, key string, checkpoint []byte, now time.Time) error {
+func (s *Service) park(ctx context.Context, tx *sql.Tx, r storedRun, attemptID, key string, checkpoint []byte, now time.Time) (runTrace, error) {
 	var preparedBy string
 	var registeredBy, messageID sql.NullString
 	var payload []byte
 	err := tx.QueryRowContext(ctx, `SELECT prepared_by, registered_by, message_id, payload FROM execution_waits WHERE run_id = ? AND key = ?`, r.ID, key).
 		Scan(&preparedBy, &registeredBy, &messageID, &payload)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
+		return runTrace{}, err
 	}
 	if registeredBy.Valid && registeredBy.String == attemptID {
-		return nil
+		return runTrace{}, nil
 	}
 	if !active(r, attemptID, now) {
-		return ErrStaleAttempt
+		return runTrace{}, ErrStaleAttempt
 	}
 	if err != nil {
-		return ErrInvalid
+		return runTrace{}, ErrInvalid
 	}
 	if preparedBy != attemptID {
-		return ErrConflict
+		return runTrace{}, ErrConflict
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE execution_waits SET registered_by = ? WHERE run_id = ? AND key = ?`, attemptID, r.ID, key); err != nil {
-		return err
+		return runTrace{}, err
 	}
 	if err := finishAttempt(ctx, tx, attemptID, AttemptWaiting, now, nil, ""); err != nil {
-		return err
+		return runTrace{}, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE execution_runs SET status = 'waiting', active_attempt = '', attempt_ends = 0, wait_key = ?, checkpoint = COALESCE(?, checkpoint), signal = NULL WHERE id = ?`, key, checkpoint, r.ID); err != nil {
-		return err
+		return runTrace{}, err
 	}
 	if messageID.Valid {
-		return s.wakeRun(ctx, tx, r.ID, payload, now)
+		if err := s.wakeRun(ctx, tx, r.ID, payload, now); err != nil {
+			return runTrace{}, err
+		}
 	}
-	return nil
+	return runTrace{id: r.ID, parent: r.traceContext}, nil
 }
 
 func (s *Service) wakeRun(ctx context.Context, tx *sql.Tx, id string, payload []byte, now time.Time) error {
@@ -226,7 +231,8 @@ func (s *Service) requeue(ctx context.Context, tx *sql.Tx, id string, now, due t
 }
 
 func (s *Service) finishProgram(ctx context.Context, input AttemptInput, result Outcome, runErr error) error {
-	return s.write(ctx, func(tx *sql.Tx) error {
+	var parked runTrace
+	err := s.write(ctx, func(tx *sql.Tx) error {
 		r, err := ownerRun(ctx, tx, input.Run.Owner, input.Run.ID)
 		if err != nil {
 			return err
@@ -238,7 +244,7 @@ func (s *Service) finishProgram(ctx context.Context, input AttemptInput, result 
 		}
 		if runErr == nil && result.Wait != nil {
 			if result.ExitCode == 0 && result.Wait.Key != "" {
-				err := s.park(ctx, tx, r, id, result.Wait.Key, result.Checkpoint, now)
+				parked, err = s.park(ctx, tx, r, id, result.Wait.Key, result.Checkpoint, now)
 				if !errors.Is(err, ErrInvalid) && !errors.Is(err, ErrConflict) {
 					return err
 				}
@@ -273,4 +279,8 @@ func (s *Service) finishProgram(ctx context.Context, input AttemptInput, result 
 		}
 		return s.failure(ctx, tx, r, input.Spec, now, exit, reason)
 	})
+	if err == nil {
+		s.observeRunTransition("execution.run.park", parked)
+	}
+	return err
 }

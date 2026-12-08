@@ -1,4 +1,3 @@
-// Package identity defines authenticated caller data shared by components.
 package identity
 
 // Only verified ingress credentials may establish a Principal.

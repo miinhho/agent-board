@@ -104,7 +104,7 @@ func TestUnavailableListenerClosesResourcesWithoutStartingWork(t *testing.T) {
 			}})
 		}),
 		fx.Provide(func() *gatewayHTTP {
-			return &gatewayHTTP{fx.Hook{OnStart: func(context.Context) error {
+			return &gatewayHTTP{Hook: fx.Hook{OnStart: func(context.Context) error {
 				started = true
 				return nil
 			}}}
@@ -124,7 +124,7 @@ func TestShutdownStopsWorkersBeforeDrainingGateway(t *testing.T) {
 	stopped := make(chan struct{})
 	drained := make(chan struct{})
 	gateway := fx.Module("gateway", fx.Provide(func() *gatewayHTTP {
-		return &gatewayHTTP{fx.Hook{OnStop: func(ctx context.Context) error {
+		return &gatewayHTTP{Hook: fx.Hook{OnStop: func(ctx context.Context) error {
 			select {
 			case <-stopped:
 				close(drained)

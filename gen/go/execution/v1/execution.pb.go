@@ -82,10 +82,12 @@ func (ScheduleKind) EnumDescriptor() ([]byte, []int) {
 }
 
 type Schedule struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Kind          ScheduleKind           `protobuf:"varint,1,opt,name=kind,proto3,enum=execution.v1.ScheduleKind" json:"kind,omitempty"`
-	At            *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=at,proto3" json:"at,omitempty"`
-	Every         *durationpb.Duration   `protobuf:"bytes,3,opt,name=every,proto3" json:"every,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Kind  ScheduleKind           `protobuf:"varint,1,opt,name=kind,proto3,enum=execution.v1.ScheduleKind" json:"kind,omitempty"`
+	At    *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=at,proto3" json:"at,omitempty"`
+	Every *durationpb.Duration   `protobuf:"bytes,3,opt,name=every,proto3" json:"every,omitempty"`
+	// Five-field UTC cron for recurring tasks, instead of at/every.
+	Cron          string `protobuf:"bytes,4,opt,name=cron,proto3" json:"cron,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -139,6 +141,13 @@ func (x *Schedule) GetEvery() *durationpb.Duration {
 		return x.Every
 	}
 	return nil
+}
+
+func (x *Schedule) GetCron() string {
+	if x != nil {
+		return x.Cron
+	}
+	return ""
 }
 
 type Publisher struct {
@@ -1493,11 +1502,12 @@ var File_execution_v1_execution_proto protoreflect.FileDescriptor
 
 const file_execution_v1_execution_proto_rawDesc = "" +
 	"\n" +
-	"\x1cexecution/v1/execution.proto\x12\fexecution.v1\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x97\x01\n" +
+	"\x1cexecution/v1/execution.proto\x12\fexecution.v1\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xab\x01\n" +
 	"\bSchedule\x12.\n" +
 	"\x04kind\x18\x01 \x01(\x0e2\x1a.execution.v1.ScheduleKindR\x04kind\x12*\n" +
 	"\x02at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\x12/\n" +
-	"\x05every\x18\x03 \x01(\v2\x19.google.protobuf.DurationR\x05every\">\n" +
+	"\x05every\x18\x03 \x01(\v2\x19.google.protobuf.DurationR\x05every\x12\x12\n" +
+	"\x04cron\x18\x04 \x01(\tR\x04cron\">\n" +
 	"\tPublisher\x12\x1d\n" +
 	"\n" +
 	"subject_id\x18\x01 \x01(\tR\tsubjectId\x12\x12\n" +

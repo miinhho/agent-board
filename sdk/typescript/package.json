@@ -1,0 +1,56 @@
+{
+  "name": "@agent-board/sdk",
+  "version": "0.1.0",
+  "description": "Agent Board v1 gRPC clients for Node.js",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/miinhho/agent-board.git",
+    "directory": "sdk/typescript"
+  },
+  "type": "commonjs",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./execution/v1": {
+      "types": "./dist/gen/execution/v1/execution.d.ts",
+      "default": "./dist/gen/execution/v1/execution.js"
+    },
+    "./gateway/v1": {
+      "types": "./dist/gen/gateway/v1/gateway.d.ts",
+      "default": "./dist/gen/gateway/v1/gateway.js"
+    },
+    "./inbox/v1": {
+      "types": "./dist/gen/inbox/v1/inbox.d.ts",
+      "default": "./dist/gen/inbox/v1/inbox.js"
+    },
+    "./workspace/v1": {
+      "types": "./dist/gen/workspace/v1/workspace.d.ts",
+      "default": "./dist/gen/workspace/v1/workspace.js"
+    }
+  },
+  "files": ["dist"],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "generate": "buf generate ../../api --template buf.gen.yaml",
+    "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc",
+    "prepack": "npm run build",
+    "test": "node --test test/packed.test.cjs"
+  },
+  "dependencies": {
+    "@bufbuild/protobuf": "2.17.0",
+    "@grpc/grpc-js": "1.14.7",
+    "@types/node": "22.20.7"
+  },
+  "devDependencies": {
+    "@bufbuild/buf": "1.76.0",
+    "ts-proto": "2.24.2",
+    "typescript": "5.9.3"
+  }
+}

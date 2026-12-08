@@ -29,8 +29,19 @@ import (
 )
 
 func TestExecutionWaitpointAcrossBindings(t *testing.T) {
-	for _, split := range []bool{false, true} {
-		t.Run(fmt.Sprintf("split=%t", split), func(t *testing.T) {
+	for _, tc := range []struct{ remoteInbox, remoteWorkspace, tracing, signalFirst bool }{
+		{}, {tracing: true}, {tracing: true, signalFirst: true},
+		{remoteInbox: true, remoteWorkspace: true},
+		{remoteInbox: true, remoteWorkspace: true, tracing: true},
+		{remoteInbox: true, remoteWorkspace: true, tracing: true, signalFirst: true},
+		{remoteInbox: true}, {remoteWorkspace: true},
+	} {
+		name := fmt.Sprintf("remote-inbox=%t/remote-workspace=%t/tracing=%t", tc.remoteInbox, tc.remoteWorkspace, tc.tracing)
+		if tc.signalFirst {
+			name += "/signal-first"
+		}
+		t.Run(name, func(t *testing.T) {
+			spans := collectExecutionSpans(t, tc.tracing)
 			const tenant = "test-tenant"
 			user := identity.Principal{TenantID: tenant, SubjectID: "owner", Kind: identity.User}
 			worker := identity.Principal{TenantID: tenant, SubjectID: "worker", Kind: identity.Workload}
@@ -55,16 +66,30 @@ func TestExecutionWaitpointAcrossBindings(t *testing.T) {
 				},
 			}
 			var inboxConn, spaceConn, execConn *grpc.ClientConn
-			if split {
+			role := Execution
+			if tc.remoteInbox {
 				inboxServer := startRole(t, Inbox, cfg)
-				spaceServer := startRole(t, Workspace, cfg)
 				cfg.Execution.InboxAddress = inboxServer.listener.Addr().String()
-				cfg.Execution.WorkspaceAddress = spaceServer.listener.Addr().String()
-				inboxConn, spaceConn = testConnection(t, inboxServer), testConnection(t, spaceServer)
-				execConn = testConnection(t, startRole(t, Execution, cfg))
+				inboxConn = testConnection(t, inboxServer)
 			} else {
-				execConn = testConnection(t, startRole(t, All, cfg))
-				inboxConn, spaceConn = execConn, execConn
+				role += ",inbox"
+			}
+			if tc.remoteWorkspace {
+				spaceServer := startRole(t, Workspace, cfg)
+				cfg.Execution.WorkspaceAddress = spaceServer.listener.Addr().String()
+				spaceConn = testConnection(t, spaceServer)
+			} else {
+				role += ",workspace"
+			}
+			if !tc.remoteInbox && !tc.remoteWorkspace {
+				role = All
+			}
+			execConn = testConnection(t, startRole(t, role, cfg))
+			if inboxConn == nil {
+				inboxConn = execConn
+			}
+			if spaceConn == nil {
+				spaceConn = execConn
 			}
 			defer close(release)
 			ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
@@ -72,7 +97,7 @@ func TestExecutionWaitpointAcrossBindings(t *testing.T) {
 			ownerCtx, consumerCtx := outgoingCredential(ctx, userToken), outgoingCredential(ctx, workerToken)
 			inbox, workspace := inboxv1.NewInboxServiceClient(inboxConn), workspacev1.NewWorkspaceServiceClient(spaceConn)
 			execution := executionv1.NewExecutionServiceClient(execConn)
-			if split {
+			if tc.remoteInbox {
 				checkInboxWorkloadMismatch(t, ownerCtx, inbox, otherToken, otherWorker, worker)
 			}
 			_, err := inbox.Subscribe(consumerCtx, &inboxv1.SubscribeRequest{Topic: "signal", SubscriptionId: "task-sub"})
@@ -88,7 +113,10 @@ func TestExecutionWaitpointAcrossBindings(t *testing.T) {
 				SignalSubscriptionId: "task-sub", SignalPublisher: &executionv1.Publisher{SubjectId: user.SubjectID, Kind: string(identity.User)},
 			}})
 			mustWork(t, err)
-			start, err := execution.StartRun(ownerCtx, &executionv1.StartRunRequest{TaskId: task.GetTask().GetId(), OperationId: "run"})
+			const runTraceID, runTraceState = "0123456789abcdef0123456789abcdef", "vendor=admission"
+			startCtx := metadata.AppendToOutgoingContext(ownerCtx, "traceparent", "00-"+runTraceID+"-0123456789abcdef-01",
+				"tracestate", runTraceState, "baggage", "admission=private")
+			start, err := execution.StartRun(startCtx, &executionv1.StartRunRequest{TaskId: task.GetTask().GetId(), OperationId: "run"})
 			mustWork(t, err)
 			runID := start.GetRun().GetId()
 			first := awaitCommand(t, ctx, commands)
@@ -100,13 +128,26 @@ func TestExecutionWaitpointAcrossBindings(t *testing.T) {
 			mustWork(t, err)
 			_, err = execution.SaveCheckpoint(ownerCtx, &executionv1.SaveCheckpointRequest{RunId: runID, AttemptId: attempt, Checkpoint: []byte("saved")})
 			mustWork(t, err)
-			_, err = execution.ParkAttempt(ownerCtx, &executionv1.ParkAttemptRequest{RunId: runID, AttemptId: attempt, Key: "wake"})
-			mustWork(t, err)
-			publication := &inboxv1.PublishRequest{Topic: "signal", MessageId: "unique-signal", Payload: fmt.Appendf(nil, `{"run_id":%q,"wait_key":"wake","payload":{"approved":true}}`, runID)}
-			_, err = inbox.Publish(ownerCtx, publication)
-			mustWork(t, err)
-			_, err = inbox.Publish(ownerCtx, publication)
-			mustWork(t, err)
+			park := func() {
+				_, err := execution.ParkAttempt(ownerCtx, &executionv1.ParkAttemptRequest{RunId: runID, AttemptId: attempt, Key: "wake"})
+				mustWork(t, err)
+			}
+			publish := func() {
+				publication := &inboxv1.PublishRequest{Topic: "signal", MessageId: "unique-signal", Payload: fmt.Appendf(nil, `{"run_id":%q,"wait_key":"wake","payload":{"approved":true}}`, runID)}
+				wakeCtx := metadata.AppendToOutgoingContext(ownerCtx, "traceparent", "00-abcdef0123456789abcdef0123456789-abcdef0123456789-01", "tracestate", "vendor=wake")
+				_, err := inbox.Publish(wakeCtx, publication)
+				mustWork(t, err)
+				_, err = inbox.Publish(ownerCtx, publication)
+				mustWork(t, err)
+				awaitSignalAck(t, ctx, cfg.database("inbox"), tenant, "task-sub", publication.GetMessageId())
+			}
+			if tc.signalFirst {
+				publish()
+				park()
+			} else {
+				park()
+				publish()
+			}
 			second := awaitCommand(t, ctx, commands)
 			resumed := second.Env["AGENT_BOARD_ATTEMPT_ID"]
 			if second.Env["AGENT_BOARD_RUN_ID"] != runID || resumed == "" || resumed == attempt || !slices.Equal(second.Argv, argv) {
@@ -135,7 +176,11 @@ func TestExecutionWaitpointAcrossBindings(t *testing.T) {
 				!slices.ContainsFunc(gotAttempts, func(a *executionv1.Attempt) bool { return a.GetId() == resumed }) {
 				t.Fatalf("expected exactly the two observed Workspace attempts: %v", attempts)
 			}
-			awaitSignalAck(t, ctx, cfg.database("inbox"), tenant, "task-sub", publication.GetMessageId())
+			outcome := "wake_ready"
+			if tc.signalFirst {
+				outcome = "wake_buffered"
+			}
+			verifyRunTrace(t, ctx, first.Env, second.Env, spans, runTraceID, runTraceState, outcome)
 		})
 	}
 }

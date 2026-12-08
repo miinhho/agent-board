@@ -1,0 +1,64 @@
+package app
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	executionv1 "github.com/miinhho/agent-board/gen/go/execution/v1"
+	"github.com/miinhho/agent-board/internal/platform/auth"
+	"github.com/miinhho/agent-board/internal/platform/identity"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/durationpb"
+	"google.golang.org/protobuf/types/known/timestamppb"
+)
+
+func TestCalendarSchedulePublicContract(t *testing.T) {
+	owner := identity.Principal{TenantID: "calendar", SubjectID: "owner", Kind: identity.User}
+	token := strings.Repeat("t", 32)
+	server := startRole(t, All, serviceSettings{
+		DataDir: t.TempDir(), Gateway: &gatewaySettings{}, Inbox: &inboxSettings{}, Execution: &executionSettings{},
+		Workspace:   &workspaceSettings{URL: "http://127.0.0.1:1", DefaultImage: "test:image"},
+		Credentials: []auth.Credential{{Token: token, Principal: owner}},
+	})
+	ctx := outgoingCredential(t.Context(), token)
+	client := executionv1.NewExecutionServiceClient(testConnection(t, server))
+	create := func(key string, schedule *executionv1.Schedule) (*executionv1.CreateTaskResponse, error) {
+		return client.CreateTask(ctx, &executionv1.CreateTaskRequest{OperationId: key, Spec: &executionv1.TaskSpec{
+			WorkspaceId: "workspace", Argv: []string{"program"}, Schedule: schedule,
+		}})
+	}
+	const recurring = executionv1.ScheduleKind_SCHEDULE_KIND_RECURRING
+	for _, tc := range []struct {
+		name     string
+		schedule *executionv1.Schedule
+	}{
+		{"timezone prefix", &executionv1.Schedule{Kind: recurring, Cron: "TZ=UTC 0 0 * * *"}},
+		{"seconds field", &executionv1.Schedule{Kind: recurring, Cron: "0 0 0 * * *"}},
+		{"descriptor", &executionv1.Schedule{Kind: recurring, Cron: "@daily"}},
+		{"white space", &executionv1.Schedule{Kind: recurring, Cron: " \t "}},
+		{"impossible date", &executionv1.Schedule{Kind: recurring, Cron: "0 0 31 2 *"}},
+		{"wildcard range", &executionv1.Schedule{Kind: recurring, Cron: "*-typo 0 * * *"}},
+		{"question wildcard range", &executionv1.Schedule{Kind: recurring, Cron: "0 0 ?-typo * *"}},
+		{"empty list member", &executionv1.Schedule{Kind: recurring, Cron: "0,,15 0 * * *"}},
+		{"anchor with cron", &executionv1.Schedule{Kind: recurring, At: timestamppb.Now(), Cron: "0 0 * * *"}},
+		{"interval with cron", &executionv1.Schedule{Kind: recurring, Every: durationpb.New(time.Minute), Cron: "0 0 * * *"}},
+		{"wrong kind", &executionv1.Schedule{Kind: executionv1.ScheduleKind_SCHEDULE_KIND_MANUAL, Cron: "0 0 * * *"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := create(tc.name, tc.schedule); status.Code(err) != codes.InvalidArgument {
+				t.Fatalf("CreateTask returned %v; want InvalidArgument", err)
+			}
+		})
+	}
+	created, err := create("calendar-task", &executionv1.Schedule{Kind: recurring, Cron: " 0\t0 29 2 * "})
+	mustWork(t, err)
+	got, err := client.GetTask(ctx, &executionv1.GetTaskRequest{TaskId: created.GetTask().GetId()})
+	mustWork(t, err)
+	schedule := got.GetTask().GetSpec().GetSchedule()
+	if schedule.GetKind() != recurring || schedule.GetCron() != "0 0 29 2 *" ||
+		schedule.GetAt() != nil || schedule.GetEvery().AsDuration() != 0 || got.GetTask().GetInitialRunId() != "" {
+		t.Fatalf("cron Task was not persisted and returned as a calendar schedule: %v", got)
+	}
+}

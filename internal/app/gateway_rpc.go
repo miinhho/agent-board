@@ -13,7 +13,9 @@ import (
 
 type gatewayRPC struct {
 	gatewayv1.UnimplementedGatewayServiceServer
-	svc *gateway.Service
+	svc      *gateway.Service
+	commands *commandRouter
+	mcp      mcphttp.Adapter
 }
 
 func (r *gatewayRPC) PutUpstream(ctx context.Context, request *gatewayv1.PutUpstreamRequest) (*gatewayv1.PutUpstreamResponse, error) {
@@ -33,10 +35,17 @@ func (r *gatewayRPC) PutCapability(ctx context.Context, request *gatewayv1.PutCa
 		return nil, err
 	}
 	capability := request.GetCapability()
-	err = r.svc.PutCapability(ctx, actor, gateway.Capability{
+	input := gateway.Capability{
 		ID: capability.GetId(), UpstreamID: capability.GetUpstreamId(), UpstreamTool: capability.GetUpstreamTool(),
 		Permission: capability.GetPermission(), Description: capability.GetDescription(), Protocol: gatewayProtocol(capability.GetProtocol()),
-	})
+	}
+	if command := capability.GetCommand(); command != nil {
+		if capability.GetProtocol() != gatewayv1.Protocol_PROTOCOL_UNSPECIFIED {
+			return nil, gatewayError(gateway.ErrInvalid)
+		}
+		input.Command = &gateway.CommandTarget{ID: command.GetId(), Revision: command.GetRevision()}
+	}
+	err = r.svc.PutCapability(ctx, actor, input)
 	return &gatewayv1.PutCapabilityResponse{}, gatewayError(err)
 }
 func (r *gatewayRPC) SetGrant(ctx context.Context, request *gatewayv1.SetGrantRequest) (*gatewayv1.SetGrantResponse, error) {
@@ -85,12 +94,19 @@ func (r *gatewayRPC) ListCapabilities(ctx context.Context, _ *gatewayv1.ListCapa
 	if err != nil {
 		return nil, gatewayError(err)
 	}
-	values := make([]*gatewayv1.Capability, len(items))
-	for i, item := range items {
-		values[i] = &gatewayv1.Capability{
+	values := make([]*gatewayv1.Capability, 0, len(items))
+	for _, item := range items {
+		if item.Command != nil && !r.commands.permits(actor, *item.Command) {
+			continue
+		}
+		value := &gatewayv1.Capability{
 			Id: item.ID, UpstreamId: item.UpstreamID, UpstreamTool: item.UpstreamTool,
 			Permission: item.Permission, Description: item.Description, Protocol: protoProtocol(item.Protocol),
 		}
+		if item.Command != nil {
+			value.Command = &gatewayv1.CommandTarget{Id: item.Command.ID, Revision: item.Command.Revision}
+		}
+		values = append(values, value)
 	}
 	return &gatewayv1.ListCapabilitiesResponse{Capabilities: values}, nil
 }
@@ -99,7 +115,9 @@ func (r *gatewayRPC) ListVirtualServers(ctx context.Context, _ *gatewayv1.ListVi
 	if err != nil {
 		return nil, err
 	}
-	ids, err := r.svc.ListVirtualServers(ctx, actor)
+	ids, err := r.svc.DiscoverVirtualServers(ctx, actor, func(target gateway.CommandTarget) bool {
+		return r.commands.permits(actor, target)
+	})
 	return &gatewayv1.ListVirtualServersResponse{Ids: ids}, gatewayError(err)
 }
 func (r *gatewayRPC) ListTools(ctx context.Context, request *gatewayv1.ListToolsRequest) (*gatewayv1.ListToolsResponse, error) {
@@ -111,9 +129,11 @@ func (r *gatewayRPC) ListTools(ctx context.Context, request *gatewayv1.ListTools
 	if err != nil {
 		return nil, gatewayError(err)
 	}
-	values := make([]*gatewayv1.ToolBinding, len(items))
-	for i, item := range items {
-		values[i] = &gatewayv1.ToolBinding{Alias: item.Alias, CapabilityId: item.CapabilityID}
+	values := make([]*gatewayv1.ToolBinding, 0, len(items))
+	for _, item := range items {
+		if item.Command == nil || r.commands.permits(actor, *item.Command) {
+			values = append(values, &gatewayv1.ToolBinding{Alias: item.Alias, CapabilityId: item.CapabilityID})
+		}
 	}
 	return &gatewayv1.ListToolsResponse{Tools: values}, nil
 }
@@ -122,7 +142,7 @@ func (r *gatewayRPC) CallTool(ctx context.Context, request *gatewayv1.CallToolRe
 	if err != nil {
 		return nil, err
 	}
-	result, err := mcphttp.CallTool(ctx, r.svc, actor, request.GetVirtualServerId(), request.GetAlias(), json.RawMessage(request.GetArgumentsJson()))
+	result, err := r.mcp.CallTool(ctx, r.svc, actor, request.GetVirtualServerId(), request.GetAlias(), json.RawMessage(request.GetArgumentsJson()), r.commands)
 	if err != nil {
 		return nil, gatewayError(err)
 	}

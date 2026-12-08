@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"modernc.org/sqlite"
 )
 
@@ -16,7 +18,11 @@ func TestSignalAndParkOverlapInBothCommitOrders(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
 			defer cancel()
 			path := filepath.Join(t.TempDir(), "overlapping-wait.sqlite")
-			a, b := testOpen(t, path), testOpen(t, path)
+			recorder := tracetest.NewSpanRecorder()
+			provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+			t.Cleanup(func() { check(t, provider.Shutdown(context.Background())) })
+			traced := func(cfg *Config) { cfg.Tracer = provider.Tracer("wait-test") }
+			a, b := testOpen(t, path, traced), testOpen(t, path, traced)
 			task := makeTask(t, a, "task", signalSpec())
 			run := makeRun(t, a, task, "run", nil)
 			in := claimRun(t, a, run.ID)
@@ -44,6 +50,9 @@ func TestSignalAndParkOverlapInBothCommitOrders(t *testing.T) {
 			finished := make(chan error, 2)
 			go func() { finished <- first(a) }()
 			awaitTransaction(t, ctx, firstCommitting, "first COMMIT")
+			if got := recorder.Ended(); len(got) != 1 || got[0].Name() != "execution.run.origin" {
+				t.Fatalf("wait transition exported before commit: %v", got)
+			}
 			go func() { finished <- second(b) }()
 			awaitTransaction(t, ctx, secondStarting, "second BEGIN while first COMMIT is held")
 			close(releaseCommit)
@@ -56,6 +65,24 @@ func TestSignalAndParkOverlapInBothCommitOrders(t *testing.T) {
 				}
 			}
 			check(t, accept(b)) // The same receipt must not create another wake.
+			check(t, park(b))
+			spans := recorder.Ended()
+			if len(spans) != 3 {
+				t.Fatalf("expected two committed transitions and no replay spans: %v", spans)
+			}
+			origin := spans[0].SpanContext()
+			seen := map[string]bool{}
+			for _, span := range spans[1:] {
+				attrs, parent := span.Attributes(), span.Parent()
+				if parent.TraceID() != origin.TraceID() || parent.SpanID() != origin.SpanID() ||
+					len(attrs) != 1 || string(attrs[0].Key) != "agent_board.run.id" || attrs[0].Value.AsString() != run.ID {
+					t.Fatalf("incorrect lineage or metadata for %s: %v %v", span.Name(), parent, attrs)
+				}
+				seen[span.Name()] = true
+			}
+			if !seen["execution.run.park"] || !seen["execution.run.resume_signal"] {
+				t.Fatalf("missing park or accepted signal span: %v", seen)
+			}
 			if got := readRun(t, a, run.ID); got.Status != RunQueued || string(got.Signal) != string(signal.Payload) {
 				t.Fatalf("overlapping park and signal lost the wake: %+v", got)
 			}

@@ -12,8 +12,11 @@ import (
 	inboxv1 "github.com/miinhho/agent-board/gen/go/inbox/v1"
 	"github.com/miinhho/agent-board/internal/platform/auth"
 	"github.com/miinhho/agent-board/internal/platform/identity"
+	"github.com/miinhho/agent-board/internal/platform/tracecontext"
 	"go.uber.org/fx"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
 
@@ -52,16 +55,30 @@ func TestInboxRoleAuthenticatesPublisherAndConsumer(t *testing.T) {
 	if _, err := client.Subscribe(consumer, &inboxv1.SubscribeRequest{Topic: "events", SubscriptionId: "waits"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := client.Publish(publisher, request); err != nil {
+	if _, err := client.Subscribe(consumer, &inboxv1.SubscribeRequest{Topic: "events", SubscriptionId: "traced"}); err != nil {
+		t.Fatal(err)
+	}
+	const parent = "00-abcdef0123456789abcdef0123456789-abcdef0123456789-01"
+	tracedPublisher := metadata.AppendToOutgoingContext(publisher, tracecontext.Header, parent)
+	if _, err := client.Publish(tracedPublisher, request); err != nil {
 		t.Fatal(err)
 	}
 	claim := &inboxv1.ClaimRequest{SubscriptionId: "waits"}
 	if _, err := client.Claim(publisher, claim); status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("user claiming workload subscription: %v", err)
 	}
-	response, err := client.Claim(consumer, claim)
+	// A valid public consumer may advertise a limit that fits normal gRPC
+	// framing but not the experimental peer trailer plus gRPC status.
+	tight, err := dialService(server.listener.Addr().String(), grpc.WithMaxHeaderListSize(150))
+	mustWork(t, err)
+	t.Cleanup(func() { mustWork(t, tight.Close()) })
+	var trailer metadata.MD
+	response, err := inboxv1.NewInboxServiceClient(tight).Claim(consumer, claim, grpc.Trailer(&trailer))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(trailer.Get(inboxPublisherTraceparent)) != 0 {
+		t.Fatal("public Claim received peer-only publisher metadata")
 	}
 	delivery := response.GetDelivery()
 	if delivery.GetMessageId() != "id" || delivery.GetPublisherSubjectId() != user.SubjectID || delivery.GetPublisherKind() != string(identity.User) {
@@ -72,6 +89,30 @@ func TestInboxRoleAuthenticatesPublisherAndConsumer(t *testing.T) {
 	}
 	if _, err := client.Ack(consumer, &inboxv1.AckRequest{Lease: delivery.GetLease()}); status.Code(err) != codes.FailedPrecondition {
 		t.Fatalf("settlement replay did not produce a stale lease: %v", err)
+	}
+	optedIn := metadata.AppendToOutgoingContext(consumer, wantInboxTraceparent, "1")
+	response, err = client.Claim(optedIn, &inboxv1.ClaimRequest{SubscriptionId: "traced"}, grpc.Trailer(&trailer))
+	mustWork(t, err)
+	if delivery := response.GetDelivery(); delivery.GetMessageId() != "id" || singleTraceparent(trailer.Get(inboxPublisherTraceparent)) != parent {
+		t.Fatalf("peer claim did not receive the persisted publisher parent: %v", delivery)
+	}
+	_, err = client.Ack(consumer, &inboxv1.AckRequest{Lease: response.GetDelivery().GetLease()})
+	mustWork(t, err)
+	for _, publication := range []struct {
+		id      string
+		headers []string
+	}{{"missing", nil}, {"malformed", []string{"not a parent"}}, {"duplicate", []string{parent, parent}}} {
+		carrier := metadata.MD{tracecontext.Header: publication.headers}
+		ctx := outgoingCredential(metadata.NewOutgoingContext(ctx, carrier), publisherToken)
+		_, err := client.Publish(ctx, &inboxv1.PublishRequest{Topic: "events", MessageId: publication.id})
+		mustWork(t, err)
+		response, err := client.Claim(optedIn, &inboxv1.ClaimRequest{SubscriptionId: "traced"}, grpc.Trailer(&trailer))
+		mustWork(t, err)
+		if response.GetDelivery().GetMessageId() != publication.id || len(trailer.Get(inboxPublisherTraceparent)) != 0 {
+			t.Fatalf("%s parent affected delivery or leaked into its trailer: %v", publication.id, response)
+		}
+		_, err = client.Ack(consumer, &inboxv1.AckRequest{Lease: response.GetDelivery().GetLease()})
+		mustWork(t, err)
 	}
 
 	longID := strings.Repeat("s", 1024)
@@ -96,7 +137,7 @@ func TestInboxRoleAuthenticatesPublisherAndConsumer(t *testing.T) {
 	}
 }
 
-func startRole(t *testing.T, role Role, settings serviceSettings) *transport {
+func writeTestSettings(t *testing.T, settings serviceSettings) string {
 	t.Helper()
 	data, err := json.Marshal(settings)
 	if err != nil {
@@ -106,13 +147,19 @@ func startRole(t *testing.T, role Role, settings serviceSettings) *transport {
 	if err := os.WriteFile(file, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	return file
+}
+
+func startRole(t *testing.T, role Role, settings serviceSettings, extra ...fx.Option) *transport {
+	t.Helper()
+	file := writeTestSettings(t, settings)
 	config := Config{Role: role, Listen: "127.0.0.1:0", ConfigFile: file}
 	options, err := configuredOptions(config)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var transport *transport
-	application := fx.New(options, fx.Populate(&transport), fx.NopLogger)
+	application := fx.New(options, fx.Populate(&transport), fx.NopLogger, fx.Options(extra...))
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	if err := application.Start(ctx); err != nil {

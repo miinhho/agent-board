@@ -1,0 +1,99 @@
+package app
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"os"
+	"testing"
+	"time"
+
+	workspacev1 "github.com/miinhho/agent-board/gen/go/workspace/v1"
+	"github.com/miinhho/agent-board/internal/platform/auth"
+	"github.com/miinhho/agent-board/internal/platform/identity"
+	"github.com/miinhho/agent-board/internal/workspace"
+	"github.com/miinhho/agent-board/internal/workspace/opensandbox"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+func TestLiveOpenSandboxLifecycle(t *testing.T) {
+	image := os.Getenv("AGENT_BOARD_TEST_OPENSANDBOX_IMAGE")
+	if image == "" {
+		t.Skip("set AGENT_BOARD_TEST_OPENSANDBOX_IMAGE to opt into the live lifecycle probe")
+	}
+	endpoint, key := os.Getenv("AGENT_BOARD_TEST_OPENSANDBOX_URL"), os.Getenv("AGENT_BOARD_TEST_OPENSANDBOX_KEY")
+	if endpoint == "" || key == "" {
+		t.Fatal("live lifecycle test requires AGENT_BOARD_TEST_OPENSANDBOX_URL and AGENT_BOARD_TEST_OPENSANDBOX_KEY")
+	}
+	ownerToken, otherToken := rand.Text()+rand.Text(), rand.Text()+rand.Text()
+	owner := identity.Principal{TenantID: "sandbox-test", SubjectID: "owner", Kind: identity.User}
+	other := identity.Principal{TenantID: owner.TenantID, SubjectID: "other", Kind: identity.User}
+	settings := serviceSettings{
+		DataDir:     t.TempDir(),
+		Workspace:   &workspaceSettings{URL: endpoint, APIKey: key, DefaultImage: image, DefaultTTL: "3m"},
+		Credentials: []auth.Credential{{Token: ownerToken, Principal: owner}, {Token: otherToken, Principal: other}},
+	}
+	client := workspacev1.NewWorkspaceServiceClient(testConnection(t, startRole(t, Workspace, settings)))
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	ownerCtx := outgoingCredential(ctx, ownerToken)
+	created, err := client.CreateWorkspace(ownerCtx, &workspacev1.CreateWorkspaceRequest{OperationId: rand.Text()})
+	mustWork(t, err)
+	id := created.GetWorkspace().GetId()
+	if id == "" {
+		t.Fatal("CreateWorkspace did not return an ID")
+	}
+	deleteRequest := &workspacev1.DeleteWorkspaceRequest{WorkspaceId: id}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if _, err := client.DeleteWorkspace(outgoingCredential(ctx, ownerToken), deleteRequest); err != nil {
+			t.Error(err)
+		}
+	})
+
+	get := &workspacev1.GetWorkspaceRequest{WorkspaceId: id}
+	awaitLiveSandbox(t, ctx, "Workspace to be running", func() bool {
+		current, err := client.GetWorkspace(ownerCtx, get)
+		mustWork(t, err)
+		return current.GetWorkspace().GetState() == "Running"
+	})
+	command := &workspacev1.RunCommandRequest{WorkspaceId: id, Argv: []string{"/bin/sh", "-c", "exit 23"}}
+	if _, err := client.RunCommand(outgoingCredential(ctx, otherToken), command); status.Code(err) != codes.NotFound {
+		t.Fatalf("non-owner command returned %v, want NotFound", err)
+	}
+	result, err := client.RunCommand(ownerCtx, command)
+	mustWork(t, err)
+	if result.GetExitCode() != 23 {
+		t.Fatalf("sandbox exit code = %d, want 23", result.GetExitCode())
+	}
+
+	provider, err := opensandbox.New(opensandbox.Config{URL: endpoint, APIKey: key})
+	mustWork(t, err)
+	underlying, err := provider.Find(ctx, id)
+	mustWork(t, err)
+	_, err = client.DeleteWorkspace(ownerCtx, deleteRequest)
+	mustWork(t, err)
+	awaitLiveSandbox(t, ctx, "OpenSandbox resource to disappear", func() bool {
+		_, err := provider.Get(ctx, underlying.ID)
+		if errors.Is(err, workspace.ErrNotFound) {
+			return true
+		}
+		mustWork(t, err)
+		return false
+	})
+}
+
+func awaitLiveSandbox(t *testing.T, ctx context.Context, subject string, check func() bool) {
+	t.Helper()
+	ticker := time.NewTicker(200 * time.Millisecond)
+	defer ticker.Stop()
+	for !check() {
+		select {
+		case <-ctx.Done():
+			t.Fatalf("waiting for %s: %v", subject, ctx.Err())
+		case <-ticker.C:
+		}
+	}
+}

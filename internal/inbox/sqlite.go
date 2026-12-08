@@ -46,6 +46,10 @@ CREATE TABLE IF NOT EXISTS inbox_deliveries (
     reason          TEXT
 ) STRICT;
 CREATE INDEX IF NOT EXISTS inbox_claim_order ON inbox_deliveries (subscription, message) WHERE state = 'pending';
+CREATE TABLE IF NOT EXISTS inbox_publisher_traces (
+    message     INTEGER PRIMARY KEY REFERENCES inbox_messages(sequence),
+    traceparent TEXT NOT NULL
+) STRICT;
 `
 
 type sqliteStore struct {
@@ -125,6 +129,12 @@ SELECT EXISTS(SELECT 1 FROM inbox_messages WHERE tenant_id = ? AND message_id = 
 	if err != nil {
 		return fmt.Errorf("store inbox message: %w", err)
 	}
+	if req.PublisherTraceparent != "" {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO inbox_publisher_traces (message, traceparent) VALUES (?, ?)`,
+			seq, req.PublisherTraceparent); err != nil {
+			return fmt.Errorf("store inbox publisher traceparent: %w", err)
+		}
+	}
 	if _, err := tx.ExecContext(ctx, `
 INSERT INTO inbox_deliveries (id, subscription, message)
 SELECT lower(hex(randomblob(16))), id, ? FROM inbox_subscriptions WHERE tenant_id = ? AND topic = ?`,
@@ -178,12 +188,14 @@ func (s *sqliteStore) claim(ctx context.Context, subscriptionKey int64, name str
 	now := clock()
 	var d Delivery
 	err = tx.QueryRowContext(ctx, `
-SELECT d.id, m.message_id, m.tenant_id, m.publisher_id, m.publisher_kind, m.payload
+SELECT d.id, m.message_id, m.tenant_id, m.publisher_id, m.publisher_kind, m.payload,
+       COALESCE(p.traceparent, '')
 FROM inbox_deliveries AS d JOIN inbox_messages AS m ON m.sequence = d.message
+LEFT JOIN inbox_publisher_traces AS p ON p.message = m.sequence
 WHERE d.subscription = ? AND d.state = 'pending'
       AND (d.expires_seconds IS NULL OR (d.expires_seconds, d.expires_nanos) <= (?, ?))
 ORDER BY d.message LIMIT 1`, subscriptionKey, now.Unix(), now.Nanosecond()).
-		Scan(&d.DeliveryID, &d.MessageID, &d.Publisher.TenantID, &d.Publisher.SubjectID, &d.Publisher.Kind, &d.Payload)
+		Scan(&d.DeliveryID, &d.MessageID, &d.Publisher.TenantID, &d.Publisher.SubjectID, &d.Publisher.Kind, &d.Payload, &d.PublisherTraceparent)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Delivery{}, false, nil
 	}

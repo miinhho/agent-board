@@ -9,7 +9,7 @@ import (
 )
 
 func main() {
-	role := flag.String("role", "all", "deployment role: all, gateway, workspace, inbox, or execution")
+	role := flag.String("role", "all", "deployment roles: all or a comma-separated list of gateway, workspace, inbox, execution")
 	listen := flag.String("listen", "127.0.0.1:8080", "gRPC listen address")
 	config := flag.String("config", "", "service configuration JSON; unset starts only bootstrap health")
 	flag.Parse()

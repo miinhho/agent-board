@@ -1,0 +1,316 @@
+package opensandbox
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	sdk "github.com/alibaba/OpenSandbox/sdks/sandbox/go"
+	"github.com/miinhho/agent-board/internal/workspace"
+)
+
+var _ workspace.ApprovedCommandProvider = (*Provider)(nil)
+
+func (p *Provider) RunApproved(ctx context.Context, providerID string, argv []string, maxOutputBytes int) ([]byte, error) {
+	transport := &commandTransport{
+		base: p.connection.HTTPClient.Transport,
+		// JSON can use six wire bytes per decoded byte. Allow metadata and
+		// delimiters as well, but cap the entire stream including ignored events.
+		frameLimit:  6*maxOutputBytes + 1024,
+		streamLimit: 16*maxOutputBytes + 64*1024,
+	}
+	client, err := p.approvedExecd(ctx, providerID, transport)
+	if err != nil {
+		return nil, err
+	}
+
+	request := sdk.RunCommandRequest{Argv: argv}
+	if deadline, ok := ctx.Deadline(); ok {
+		request.Timeout = max(1, time.Until(deadline).Milliseconds())
+	}
+	capture := commandCapture{remaining: maxOutputBytes}
+	err = client.RunCommand(ctx, request, capture.event)
+	if transport.overflow {
+		// In particular, the SDK may dispatch a pending event before reporting
+		// scanner failure, or make a body-read error part of an HTTP API error.
+		return nil, workspace.ErrCommandOutputOverflow
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !capture.complete {
+		return nil, workspace.ErrInvalidCommandOutput
+	}
+	if capture.outcome != nil {
+		return nil, capture.outcome
+	}
+	return capture.stdout, nil
+}
+
+// Use the direct, sandbox-authenticated data plane, like the ordinary workspace
+// path. The low-level SDK command client lets us distinguish actual stdout from
+// the high-level client's fallback that interprets unknown events as stdout.
+func (p *Provider) approvedExecd(ctx context.Context, providerID string, transport *commandTransport) (*sdk.ExecdClient, error) {
+	useProxy := false
+	var endpoint *sdk.Endpoint
+	for {
+		var err error
+		endpoint, err = p.lifecycle.GetEndpoint(ctx, providerID, sdk.DefaultExecdPort, &useProxy)
+		if err == nil {
+			break
+		}
+		var apiErr *sdk.APIError
+		if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusNotFound || apiErr.Response.Code != "KUBERNETES::POD_IP_NOT_AVAILABLE" {
+			return nil, err
+		}
+		if err := waitForExecd(ctx); err != nil {
+			return nil, err
+		}
+	}
+	if endpoint.Endpoint == "" {
+		return nil, errors.New("OpenSandbox did not return an execd endpoint")
+	}
+	address := p.connection.RewriteEndpointURL(endpoint.Endpoint)
+	if !strings.Contains(address, "://") {
+		address = p.connection.GetProtocol() + "://" + address
+	}
+	base, err := url.Parse(address)
+	if err != nil || (base.Scheme != "http" && base.Scheme != "https") || base.Hostname() == "" ||
+		base.User != nil || base.RawQuery != "" || base.ForceQuery || base.Fragment != "" {
+		return nil, errors.New("invalid OpenSandbox execd endpoint")
+	}
+	for name := range endpoint.Headers {
+		if strings.EqualFold(name, "OPEN-SANDBOX-API-KEY") {
+			delete(endpoint.Headers, name)
+		}
+	}
+	httpClient := *p.connection.HTTPClient
+	httpClient.Transport = transport
+	wakeRetry := false // A fresh private sandbox is never a suspended sandbox.
+	client := sdk.NewExecdClient(strings.TrimRight(address, "/"), "", sdk.WithHTTPClient(&httpClient),
+		sdk.WithHeaders(endpoint.Headers), sdk.WithRetry(sdk.RetryConfig{WakeRetryEnabled: &wakeRetry}))
+	for {
+		err := client.Ping(ctx)
+		if err == nil {
+			return client, nil
+		}
+		var apiErr *sdk.APIError
+		var netErr *net.OpError
+		retryable := errors.As(err, &apiErr) && apiErr.IsTransient() || errors.As(err, &netErr) ||
+			errors.Is(err, io.EOF) || errors.Is(err, context.DeadlineExceeded)
+		if !retryable {
+			return nil, err
+		}
+		if err := waitForExecd(ctx); err != nil {
+			return nil, err
+		}
+	}
+}
+
+func waitForExecd(ctx context.Context) error {
+	timer := time.NewTimer(sdk.DefaultHealthCheckPollingInterval)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+type commandCapture struct {
+	stdout           []byte
+	remaining        int
+	stdoutNeedsBreak bool
+	stderrNeedsBreak bool
+	complete         bool
+	outcome          error
+}
+
+func (c *commandCapture) event(event sdk.StreamEvent) error {
+	var data struct {
+		Type     string  `json:"type"`
+		Text     *string `json:"text"`
+		ExitCode *int    `json:"exit_code"`
+		Error    *struct {
+			Name     string `json:"ename"`
+			ExitCode *int   `json:"exit_code"`
+		} `json:"error"`
+	}
+	if !utf8.ValidString(event.Data) || json.Unmarshal([]byte(event.Data), &data) != nil {
+		return workspace.ErrInvalidCommandOutput
+	}
+	if data.Type == "ping" {
+		return nil
+	}
+	if c.complete {
+		return workspace.ErrInvalidCommandOutput
+	}
+	switch data.Type {
+	case "init":
+	case "stdout", "stderr":
+		if data.Text == nil {
+			return workspace.ErrInvalidCommandOutput
+		}
+		return c.output(*data.Text, data.Type == "stdout")
+	case "execution_complete":
+		if data.ExitCode == nil {
+			return workspace.ErrInvalidCommandOutput
+		}
+		c.complete = true
+		if *data.ExitCode != 0 {
+			c.outcome = workspace.ErrCommandNonzeroExit
+		}
+	case "error":
+		if data.Error == nil {
+			return workspace.ErrInvalidCommandOutput
+		}
+		c.complete = true
+		switch {
+		case data.Error.Name == "CommandTimeout":
+			c.outcome = workspace.ErrCommandDeadline
+		case data.Error.ExitCode != nil && *data.Error.ExitCode != 0:
+			c.outcome = workspace.ErrCommandNonzeroExit
+		default:
+			c.outcome = workspace.ErrCommandUnavailable
+		}
+	default:
+		return workspace.ErrInvalidCommandOutput
+	}
+	return nil
+}
+
+func (c *commandCapture) output(text string, stdout bool) error {
+	// Execd emits output as lines, dropping some line endings.
+	needsBreak := &c.stderrNeedsBreak
+	if stdout {
+		needsBreak = &c.stdoutNeedsBreak
+	}
+	separator := *needsBreak
+	n := len(text)
+	if separator {
+		n++
+	}
+	if n > c.remaining {
+		return workspace.ErrCommandOutputOverflow
+	}
+	c.remaining -= n
+	*needsBreak = !strings.HasSuffix(text, "\n") && !strings.HasSuffix(text, "\r")
+	if stdout {
+		if separator {
+			c.stdout = append(c.stdout, '\n')
+		}
+		c.stdout = append(c.stdout, text...)
+	}
+	return nil
+}
+
+// commandTransport bounds the decoded HTTP body before it gets to the SDK's
+// unbounded SSE Scanner. Limits are private to this command, including any
+// non-SSE HTTP error body. The readiness ping has its own small byte limit.
+type commandTransport struct {
+	base        http.RoundTripper
+	frameLimit  int
+	streamLimit int
+	overflow    bool
+}
+
+func (t *commandTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	stream := request.Method == http.MethodPost
+	if stream {
+		singleUse := *request
+		singleUse.Close = true
+		request = &singleUse
+	}
+	response, err := t.base.RoundTrip(request)
+	if err == nil {
+		body := &commandBody{ReadCloser: response.Body, remaining: 64 * 1024}
+		if stream {
+			body.remaining = t.streamLimit
+			body.frameLimit = t.frameLimit
+			body.overflow = &t.overflow
+		}
+		response.Body = body
+	}
+	return response, err
+}
+
+type commandBody struct {
+	io.ReadCloser
+	remaining  int
+	frameLimit int
+	overflow   *bool
+	frameBytes int
+	lineText   bool
+	rawLine    bool
+	cr         bool
+	endAfterCR bool
+	failed     bool
+}
+
+func (b *commandBody) Read(p []byte) (int, error) {
+	if b.failed {
+		return 0, workspace.ErrCommandOutputOverflow
+	}
+	n, err := b.ReadCloser.Read(p[:min(len(p), b.remaining+1)])
+	if n <= b.remaining && b.withinFrame(p[:n]) {
+		b.remaining -= n
+		return n, err
+	}
+	b.failed = true
+	if b.overflow != nil {
+		*b.overflow = true
+	}
+	return 0, workspace.ErrCommandOutputOverflow
+}
+
+func (b *commandBody) withinFrame(p []byte) bool {
+	if b.frameLimit == 0 {
+		return true
+	}
+	for _, ch := range p {
+		if b.cr {
+			b.cr = false
+			if ch == '\n' {
+				b.frameBytes++
+				if b.frameBytes > b.frameLimit {
+					return false
+				}
+				if b.endAfterCR {
+					b.frameBytes = 0
+				}
+				continue
+			}
+			if b.endAfterCR {
+				b.frameBytes = 0
+			}
+		}
+		if b.frameBytes == 0 {
+			b.rawLine = ch == '{' // The SDK also supports raw JSON per line.
+		}
+		b.frameBytes++
+		if b.frameBytes > b.frameLimit {
+			return false
+		}
+		switch ch {
+		case '\r':
+			b.cr, b.endAfterCR = true, !b.lineText || b.rawLine
+			b.lineText = false
+		case '\n':
+			if !b.lineText || b.rawLine {
+				b.frameBytes = 0
+			}
+			b.lineText = false
+		default:
+			b.lineText = true
+		}
+	}
+	return true
+}

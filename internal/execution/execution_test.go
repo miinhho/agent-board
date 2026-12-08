@@ -88,6 +88,15 @@ func signalSpec() TaskSpec {
 	return s
 }
 
+func (s *Service) acceptSignal(ctx context.Context, task Task, delivery Delivery, signal Signal) (string, error) {
+	accepted, err := s.persistSignal(ctx, task, delivery, signal)
+	s.observeSignal(accepted, err)
+	if err != nil {
+		return "", err
+	}
+	return accepted.runID, nil
+}
+
 func makeTask(t *testing.T, s *Service, key string, spec TaskSpec) Task {
 	t.Helper()
 	task, err := s.CreateTask(t.Context(), testOwner, key, spec)
@@ -134,7 +143,7 @@ func claimRun(t *testing.T, s *Service, runID string) AttemptInput {
 	if in.Run.ID != runID || in.Attempt.ID == "" {
 		t.Fatalf("claim = %+v; want Run %q", in, runID)
 	}
-	return in
+	return in.AttemptInput
 }
 
 func event(task Task, id string) Delivery {

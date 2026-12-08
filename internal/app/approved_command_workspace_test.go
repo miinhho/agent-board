@@ -1,0 +1,156 @@
+package app
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	gatewayv1 "github.com/miinhho/agent-board/gen/go/gateway/v1"
+	workspacev1 "github.com/miinhho/agent-board/gen/go/workspace/v1"
+	"github.com/miinhho/agent-board/internal/platform/auth"
+	"github.com/miinhho/agent-board/internal/platform/identity"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
+)
+
+func TestWorkspaceApprovedCommandLocal(t *testing.T) {
+	checkWorkspaceApprovedCommand(t, "")
+}
+
+func checkWorkspaceApprovedCommand(t *testing.T, tlsDir string) {
+	t.Helper()
+	owner := identity.Principal{TenantID: "tenant", SubjectID: "owner", Kind: identity.User}
+	worker := identity.Principal{TenantID: owner.TenantID, SubjectID: "gateway", Kind: identity.Workload}
+	userToken, workerToken := strings.Repeat("u", 32), strings.Repeat("w", 32)
+	secret, rawSecret := strings.Repeat("s", 32), strings.Repeat("d", 32)
+	policy := exampleCommandPolicy(owner.TenantID)
+	var creates, deletes atomic.Int32
+	var outsideOutputSchema atomic.Bool
+	policy.InputSchema = json.RawMessage(`{"type":"object","properties":{"n":{"type":"integer","maximum":9007199254740993}},"required":["n"]}`)
+	policy.OutputSchema = json.RawMessage(`{"type":"object","properties":{"result":{"type":"integer","maximum":9007199254740995}},"required":["result"]}`)
+	const input = `{"n":9007199254740993}`
+	const output = `{"result":9007199254740995}`
+	const image = "registry.test/command@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /v1/sandboxes", func(w http.ResponseWriter, r *http.Request) {
+		creates.Add(1)
+		var create struct{ Image struct{ URI string } }
+		if err := json.NewDecoder(r.Body).Decode(&create); err != nil || create.Image.URI != image {
+			t.Errorf("create did not use pinned image: %+v, %v", create, err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		if err := json.NewEncoder(w).Encode(map[string]any{"id": "private", "status": map[string]string{"state": "Running"}, "expiresAt": time.Now().Add(time.Minute)}); err != nil {
+			t.Error(err)
+		}
+	})
+	mux.HandleFunc("GET /v1/sandboxes/private/endpoints/44772", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if err := json.NewEncoder(w).Encode(map[string]string{"endpoint": "http://" + r.Host + "/execd"}); err != nil {
+			t.Error(err)
+		}
+	})
+	mux.HandleFunc("GET /execd/ping", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	mux.HandleFunc("POST /execd/command", func(w http.ResponseWriter, r *http.Request) {
+		var command struct{ Argv []string }
+		if err := json.NewDecoder(r.Body).Decode(&command); err != nil || len(command.Argv) != 2 || command.Argv[0] != "/usr/bin/approved" || command.Argv[1] != input {
+			t.Errorf("provider lost literal args: %+v, %v", command, err)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		value := output
+		if outsideOutputSchema.Load() {
+			value = `{"result":9007199254740996}`
+		}
+		if _, err := fmt.Fprintf(w, "data: {\"type\":\"stdout\",\"text\":%q}\n\ndata: {\"type\":\"execution_complete\",\"exit_code\":0}\n\n", value); err != nil {
+			t.Error(err)
+		}
+	})
+	mux.HandleFunc("DELETE /v1/sandboxes/private", func(w http.ResponseWriter, _ *http.Request) {
+		deletes.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	})
+	provider := httptest.NewServer(mux)
+	t.Cleanup(provider.Close)
+	cfg := serviceSettings{
+		DataDir: t.TempDir(), CommandDelegation: secret, WorkspaceDelegation: rawSecret,
+		Credentials: []auth.Credential{{Token: userToken, Principal: owner}, {Token: workerToken, Principal: worker}},
+		Gateway:     &gatewaySettings{Operators: []identity.Principal{owner}},
+		Workspace: &workspaceSettings{URL: provider.URL, DefaultImage: "unused", Commands: []workspaceCommandSettings{{
+			Policy: policy, Image: image, Argv: []string{"/usr/bin/approved"},
+		}}},
+	}
+	role := Role("gateway,workspace")
+	addr := ""
+	if tlsDir != "" {
+		peer := cfg
+		peer.TLS = tlsFiles{Cert: filepath.Join(tlsDir, "trusted-leaf.pem"), Key: filepath.Join(tlsDir, "trusted-key.pem")}
+		addr = "tls://" + startRole(t, Workspace, peer).listener.Addr().String()
+		cfg.Gateway.Commands = []remoteCommandSettings{{Address: addr, Policy: policy}}
+		cfg.Gateway.CommandWorkloads = map[string]workload{owner.TenantID: {SubjectID: worker.SubjectID, Token: workerToken}}
+		role = Gateway
+	}
+	conn := testConnection(t, startRole(t, role, cfg))
+	wsConn := conn
+	if addr != "" {
+		var err error
+		wsConn, err = dialService(addr)
+		mustWork(t, err)
+		t.Cleanup(func() { mustWork(t, wsConn.Close()) })
+	}
+	command := workspacev1.NewApprovedCommandServiceClient(wsConn)
+	workerCtx := outgoingCredential(t.Context(), workerToken)
+	cmdReq := &workspacev1.InvokeApprovedCommandRequest{CommandId: policy.ID, Revision: policy.Revision, ArgumentsJson: []byte(input)}
+	if _, err := command.InvokeApprovedCommand(workerCtx, cmdReq); status.Code(err) != codes.PermissionDenied || creates.Load() != 0 {
+		t.Fatalf("workload bypassed delegation: %v, created = %d", err, creates.Load())
+	}
+	delegation, err := auth.NewDelegation(secret)
+	mustWork(t, err)
+	badToken, err := delegation.IssueCommand(owner, worker.SubjectID, policy.ID, "wrong-revision", time.Now())
+	mustWork(t, err)
+	unscoped := metadata.AppendToOutgoingContext(workerCtx, commandDelegationHeader, badToken)
+	if _, err := command.InvokeApprovedCommand(unscoped, cmdReq); status.Code(err) != codes.PermissionDenied || creates.Load() != 0 {
+		t.Fatalf("mismatched revision allocated sandbox: %v, created = %d", err, creates.Load())
+	}
+	client := gatewayv1.NewGatewayServiceClient(conn)
+	ctx := outgoingCredential(t.Context(), userToken)
+	grant := registerApprovedCommandFixture(t, ctx, client, policy)
+	req := &gatewayv1.CallToolRequest{VirtualServerId: "tools", Alias: "increment", ArgumentsJson: []byte(`{"n":9007199254740993.1}`)}
+	if _, err := client.CallTool(ctx, req); status.Code(err) != codes.InvalidArgument || creates.Load() != 0 {
+		t.Fatalf("rounded fractional value bypassed typed input: %v, created = %d", err, creates.Load())
+	}
+	req.ArgumentsJson = []byte(`{"n":9007199254740994}`)
+	if _, err := client.CallTool(ctx, req); status.Code(err) != codes.InvalidArgument || creates.Load() != 0 {
+		t.Fatalf("value above exact integer maximum reached sandbox: %v, created = %d", err, creates.Load())
+	}
+	req.ArgumentsJson = []byte(input)
+	response, err := client.CallTool(ctx, req)
+	mustWork(t, err)
+	var result struct {
+		IsError           bool
+		StructuredContent json.RawMessage
+	}
+	mustWork(t, json.Unmarshal(response.GetResultJson(), &result))
+	if result.IsError || string(result.StructuredContent) != output || creates.Load() != 1 || deletes.Load() != 1 {
+		t.Fatalf("isolated tool result = %s, created = %d, deleted = %d", response.GetResultJson(), creates.Load(), deletes.Load())
+	}
+	outsideOutputSchema.Store(true)
+	response, err = client.CallTool(ctx, req)
+	mustWork(t, err)
+	result.StructuredContent = nil
+	mustWork(t, json.Unmarshal(response.GetResultJson(), &result))
+	if !result.IsError || result.StructuredContent != nil || creates.Load() != 2 || deletes.Load() != 2 {
+		t.Fatalf("out-of-schema result was exposed or not cleaned up: %s", response.GetResultJson())
+	}
+	_, err = client.SetGrant(ctx, &gatewayv1.SetGrantRequest{Grant: grant})
+	mustWork(t, err)
+	if _, err := client.CallTool(ctx, req); status.Code(err) != codes.NotFound || creates.Load() != 2 {
+		t.Fatalf("revoked tool allocated sandbox: %v, created = %d", err, creates.Load())
+	}
+}

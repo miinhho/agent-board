@@ -1,0 +1,40 @@
+package app
+
+import (
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/miinhho/agent-board/internal/gateway"
+	"github.com/miinhho/agent-board/internal/platform/auth"
+	"github.com/miinhho/agent-board/internal/platform/identity"
+	"go.uber.org/fx"
+)
+
+func TestGraphFailureClosesAcquiredGatewayStore(t *testing.T) {
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
+	t.Setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "")
+	t.Setenv("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", "")
+	actor := identity.Principal{Kind: identity.User, TenantID: "tenant", SubjectID: "user"}
+	settings := serviceSettings{
+		DataDir: t.TempDir(), Gateway: &gatewaySettings{},
+		Credentials: []auth.Credential{{Token: strings.Repeat("t", 32), Principal: actor}},
+	}
+	configured, err := configuredOptions(Config{Role: Gateway, Listen: "127.0.0.1:0", ConfigFile: writeTestSettings(t, settings)})
+	mustWork(t, err)
+	var acquired *gateway.Service
+	failure := errors.New("later graph initialization failed")
+	application := fx.New(configured, fx.Invoke(func(svc *gateway.Service) error {
+		if _, err := svc.ListCapabilities(t.Context(), actor); err != nil {
+			return err
+		}
+		acquired = svc
+		return failure
+	}), fx.NopLogger)
+	if err := application.Start(t.Context()); !errors.Is(err, failure) || acquired == nil {
+		t.Fatalf("expected graph failure after opening Gateway store, got %v", err)
+	}
+	if _, err := acquired.ListCapabilities(t.Context(), actor); err == nil || !strings.Contains(err.Error(), "database is closed") {
+		t.Fatalf("Gateway store remained usable after graph failure: %v", err)
+	}
+}

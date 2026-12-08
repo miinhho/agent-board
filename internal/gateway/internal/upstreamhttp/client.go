@@ -5,24 +5,40 @@ import (
 	"context"
 	"net/http"
 	"time"
+
+	"go.opentelemetry.io/otel/trace"
 )
 
 const Timeout = 30 * time.Second
 
-// Client has no cookie jar or ingress middleware and never follows a redirect
-// to a destination other than the exact operator-registered endpoint.
-var Client = &http.Client{
+// NewClient applies the Gateway policy to the supplied transport. It uses
+// the shared default client when no transport is supplied.
+func NewClient(transport http.RoundTripper) *http.Client {
+	if transport == nil {
+		return defaultClient
+	}
+	client := *defaultClient
+	client.Transport = transport
+	return &client
+}
+
+// The client has no cookie jar and never follows redirects.
+var defaultClient = &http.Client{
 	Timeout: Timeout,
 	CheckRedirect: func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	},
 }
 
-// Context keeps the deadline and cancellation, but does not allow SDKs to
-// translate ingress context values into service parameters, credentials, or
-// URL overrides. SDKs can still attach their own outbound context values.
+// Context keeps the deadline, cancellation, and span identity, but drops
+// tracestate and all other ingress values. SDKs can still attach their own
+// outbound context values.
 func Context(parent context.Context) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(noValues{parent}, Timeout)
+	var ctx context.Context = noValues{parent}
+	if span := trace.SpanContextFromContext(parent); span.IsValid() {
+		ctx = trace.ContextWithSpanContext(ctx, span.WithTraceState(trace.TraceState{}))
+	}
+	return context.WithTimeout(ctx, Timeout)
 }
 
 type noValues struct{ context.Context }

@@ -1,0 +1,70 @@
+package gateway
+
+import (
+	"errors"
+	"path/filepath"
+	"testing"
+
+	"github.com/miinhho/agent-board/internal/platform/identity"
+)
+
+func TestA2ATaskWriteRequiresCurrentGrantAndEndpoint(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		want error
+	}{
+		{"revoked grant", ErrNotFound},
+		{"changed endpoint", ErrUpstream},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			store, err := OpenSQLite(ctx, filepath.Join(t.TempDir(), "gateway.sqlite"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			must := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Cleanup(func() { must(store.Close()) })
+			alice := identity.Principal{TenantID: "tenant", Kind: identity.User, SubjectID: "alice"}
+			bob := identity.Principal{TenantID: "tenant", Kind: identity.User, SubjectID: "bob"}
+			upstream := Upstream{ID: "provider", Protocol: A2A, Endpoint: "https://agent.example/rpc"}
+			capability := Capability{ID: "agent", Protocol: A2A, UpstreamID: upstream.ID, Permission: "agent.send"}
+			grant := Grant{Kind: alice.Kind, SubjectID: alice.SubjectID, Permission: capability.Permission}
+			must(store.putUpstream(ctx, alice.TenantID, upstream))
+			must(store.putCapability(ctx, alice.TenantID, capability))
+			must(store.setGrant(ctx, alice.TenantID, grant, true))
+
+			// This is the authorized route the in-flight send used before the registry change.
+			endpoint, err := store.resolveA2A(ctx, alice, capability.ID)
+			must(err)
+			route := A2ATaskRoute{Endpoint: endpoint, UpstreamID: "upstream-task", ContextID: "context"}
+			key, err := a2aEndpointKey(endpoint)
+			must(err)
+			if tc.want == ErrNotFound {
+				must(store.setGrant(ctx, alice.TenantID, grant, false))
+			} else {
+				moved := upstream
+				moved.Endpoint += "/replacement"
+				must(store.putUpstream(ctx, alice.TenantID, moved))
+			}
+
+			// Exercise the write itself, without a service-layer gate masking a stale insert.
+			if id, err := store.bindA2ATask(ctx, alice, capability.ID, key, route); id != "" || !errors.Is(err, tc.want) {
+				t.Errorf("stale bind = (%q, %v), want no handle and %v", id, err, tc.want)
+			}
+			must(store.putUpstream(ctx, bob.TenantID, upstream))
+			grant.SubjectID = bob.SubjectID
+			must(store.setGrant(ctx, bob.TenantID, grant, true))
+			svc := NewService(store, nil)
+			id, err := svc.BindA2ATask(ctx, bob, capability.ID, route)
+			must(err)
+			if got, err := svc.ResolveA2ATask(ctx, bob, capability.ID, id); err != nil || got != route {
+				t.Fatalf("current owner's task route = (%+v, %v), want %+v", got, err, route)
+			}
+		})
+	}
+}

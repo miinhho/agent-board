@@ -10,19 +10,28 @@ import (
 	"net/http"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
+	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/gateway/internal/upstreamhttp"
 )
 
-// The SDK's unary client decodes structured part data as float64. Decode the
-// two unary reply shapes here so no value is rounded before reaching a2a.Data.
-func sendUnary(ctx context.Context, endpoint string, params *a2a.SendMessageRequest) (a2a.SendMessageResult, error) {
+const (
+	methodSendMessage = "SendMessage"
+	methodGetTask     = "GetTask"
+	methodCancelTask  = "CancelTask"
+	maxReplyBytes     = 4 << 20
+)
+
+// The SDK's unary client rounds structured numbers before returning a2a.Data.
+func callUnary[T any](ctx context.Context, client *http.Client, endpoint, method string, params any) (*T, error) {
+	ctx, cancel := upstreamhttp.Context(ctx)
+	defer cancel()
 	id := a2a.NewMessageID()
 	payload, err := json.Marshal(struct {
-		JSONRPC string                  `json:"jsonrpc"`
-		ID      string                  `json:"id"`
-		Method  string                  `json:"method"`
-		Params  *a2a.SendMessageRequest `json:"params"`
-	}{"2.0", id, "SendMessage", params})
+		JSONRPC string `json:"jsonrpc"`
+		ID      string `json:"id"`
+		Method  string `json:"method"`
+		Params  any    `json:"params"`
+	}{"2.0", id, method, params})
 	if err != nil {
 		return nil, err
 	}
@@ -32,38 +41,51 @@ func sendUnary(ctx context.Context, endpoint string, params *a2a.SendMessageRequ
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("A2A-Version", string(a2a.Version))
-	resp, err := upstreamhttp.Client.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 
+	if resp.ContentLength > maxReplyBytes {
+		return nil, errors.New("A2A reply exceeds byte limit")
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxReplyBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(body) > maxReplyBytes {
+		return nil, errors.New("A2A reply exceeds byte limit")
+	}
+
 	var reply struct {
 		JSONRPC string
 		ID      string
 		Error   *struct{ Code int }
-		Result  struct {
-			Message        *wireMessage
-			Task           *wireTask
-			StatusUpdate   *json.RawMessage
-			ArtifactUpdate *json.RawMessage
-		}
+		Result  *T
 	}
-	dec := json.NewDecoder(resp.Body)
+	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.UseNumber()
 	if err := dec.Decode(&reply); err != nil {
 		return nil, err
 	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+	if len(bytes.Trim(body[dec.InputOffset():], " \t\r\n")) != 0 {
 		return nil, errors.New("unexpected data after A2A reply")
 	}
 	if reply.JSONRPC != "2.0" || reply.ID != id {
 		return nil, errors.New("invalid A2A reply")
 	}
 	if reply.Error != nil {
+		if reply.Result != nil {
+			return nil, errors.New("A2A reply contains both result and error")
+		}
 		switch reply.Error.Code {
 		case -32602:
 			return nil, a2a.ErrInvalidParams
+		case -32001:
+			return nil, a2a.ErrTaskNotFound
+		case -32002:
+			return nil, a2a.ErrTaskNotCancelable
 		case -32004:
 			return nil, a2a.ErrUnsupportedOperation
 		default:
@@ -73,15 +95,80 @@ func sendUnary(ctx context.Context, endpoint string, params *a2a.SendMessageRequ
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("unexpected A2A HTTP status %d", resp.StatusCode)
 	}
-	r := reply.Result
+	if reply.Result == nil {
+		return nil, errors.New("A2A reply is missing a result")
+	}
+	return reply.Result, nil
+}
+
+func (h *messageEndpoint) sendUnary(ctx context.Context, endpoint string, params *a2a.SendMessageRequest) (a2a.SendMessageResult, error) {
+	type result struct {
+		Message        *wireMessage
+		Task           *wireTask
+		StatusUpdate   *json.RawMessage
+		ArtifactUpdate *json.RawMessage
+	}
+	r, err := callUnary[result](ctx, h.upstream, endpoint, methodSendMessage, params)
+	if err != nil {
+		return nil, err
+	}
 	switch {
 	case r.StatusUpdate != nil || r.ArtifactUpdate != nil || (r.Message == nil) == (r.Task == nil):
 		return nil, errors.New("A2A reply must contain exactly one message or task")
 	case r.Message != nil:
 		return r.Message.message(), nil
 	default:
-		return r.Task.task(), nil
+		return r.Task.task()
 	}
+}
+
+func (h *messageEndpoint) taskUnary(ctx context.Context, route gateway.A2ATaskRoute, id a2a.TaskID, method string, params any, historyLength *int) (*a2a.Task, error) {
+	wire, err := callUnary[wireTask](ctx, h.upstream, route.Endpoint, method, params)
+	if err != nil {
+		return nil, publicError(err)
+	}
+	task, err := wire.task()
+	if err != nil || !matchesTask(task, route) {
+		return nil, a2a.ErrInternalError
+	}
+	projectTask(task, id, historyLength)
+	return task, nil
+}
+
+func matchesTask(task *a2a.Task, route gateway.A2ATaskRoute) bool {
+	return string(task.ID) == route.UpstreamID && task.ContextID == route.ContextID
+}
+
+func projectTask(task *a2a.Task, id a2a.TaskID, historyLength *int) {
+	upstreamID := task.ID
+	task.ID = id
+	if historyLength != nil && len(task.History) > *historyLength {
+		task.History = task.History[len(task.History)-*historyLength:]
+	}
+	projectReplyMessage(task.Status.Message, upstreamID, id, task.ContextID)
+	for _, message := range task.History {
+		projectReplyMessage(message, upstreamID, id, task.ContextID)
+	}
+}
+
+func projectReplyMessage(message *a2a.Message, upstreamID, id a2a.TaskID, contextID string) {
+	if message == nil {
+		return
+	}
+	switch {
+	case upstreamID != "" && message.TaskID == upstreamID:
+		message.TaskID = id
+		message.ContextID = contextID
+	default:
+		message.TaskID = ""
+	}
+	refs := message.ReferenceTasks[:0]
+	for _, ref := range message.ReferenceTasks {
+		if upstreamID != "" && ref == upstreamID {
+			refs = append(refs, id)
+		}
+	}
+	message.ReferenceTasks = refs
 }
 
 type wirePart struct {
@@ -170,12 +257,17 @@ type wireTask struct {
 	Artifacts []*wireArtifact `json:"artifacts"`
 	Status    struct {
 		a2a.TaskStatus
-		Message *wireMessage `json:"message"`
+		State   *a2a.TaskState `json:"state"`
+		Message *wireMessage   `json:"message"`
 	} `json:"status"`
 }
 
-func (t *wireTask) task() *a2a.Task {
+func (t *wireTask) task() (*a2a.Task, error) {
+	if t.Status.State == nil {
+		return nil, errors.New("A2A task reply is missing a status state")
+	}
 	t.Task.Status = t.Status.TaskStatus
+	t.Task.Status.State = *t.Status.State
 	t.Task.Status.Message = t.Status.Message.message()
 	if len(t.History) != 0 {
 		t.Task.History = make([]*a2a.Message, len(t.History))
@@ -192,5 +284,5 @@ func (t *wireTask) task() *a2a.Task {
 			}
 		}
 	}
-	return &t.Task
+	return &t.Task, nil
 }

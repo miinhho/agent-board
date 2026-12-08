@@ -39,9 +39,10 @@ type Lease struct {
 // A message ID is stable across redelivery; a lease token is not.
 type Delivery struct {
 	Lease
-	MessageID string
-	Publisher identity.Principal
-	Payload   []byte
+	MessageID            string
+	Publisher            identity.Principal
+	Payload              []byte
+	PublisherTraceparent string // Optional correlation metadata, never publisher authority.
 }
 
 // ProgramRunner runs the attempt as its owner. Remote Workspace calls must

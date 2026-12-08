@@ -23,6 +23,7 @@ type serviceSettings struct {
 	Credentials         []auth.Credential  `json:"credentials"`
 	TLS                 tlsFiles           `json:"tls"`
 	WorkspaceDelegation string             `json:"workspace_delegation_secret"`
+	CommandDelegation   string             `json:"command_delegation_secret"`
 	Gateway             *gatewaySettings   `json:"gateway"`
 	Workspace           *workspaceSettings `json:"workspace"`
 	Inbox               *inboxSettings     `json:"inbox"`
@@ -35,19 +36,22 @@ type tlsFiles struct {
 }
 
 type gatewaySettings struct {
-	Operators  []identity.Principal `json:"operators"`
-	HTTPListen string               `json:"http_listen"`
-	MCP        map[string]string    `json:"mcp_paths"`
-	A2A        map[string]string    `json:"a2a_paths"`
+	Operators        []identity.Principal    `json:"operators"`
+	HTTPListen       string                  `json:"http_listen"`
+	MCP              map[string]string       `json:"mcp_paths"`
+	A2A              map[string]string       `json:"a2a_paths"`
+	Commands         []remoteCommandSettings `json:"commands"`
+	CommandWorkloads map[string]workload     `json:"command_workloads"`
 }
 
 type workspaceSettings struct {
-	URL           string   `json:"url"`
-	APIKey        string   `json:"api_key"`
-	DefaultImage  string   `json:"default_image"`
-	AllowedImages []string `json:"allowed_images"`
-	DefaultTTL    string   `json:"default_ttl"`
-	MaxTTL        string   `json:"max_ttl"`
+	URL           string                     `json:"url"`
+	APIKey        string                     `json:"api_key"`
+	DefaultImage  string                     `json:"default_image"`
+	AllowedImages []string                   `json:"allowed_images"`
+	DefaultTTL    string                     `json:"default_ttl"`
+	MaxTTL        string                     `json:"max_ttl"`
+	Commands      []workspaceCommandSettings `json:"commands"`
 }
 
 type inboxSettings struct {
