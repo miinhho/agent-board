@@ -138,21 +138,25 @@ func TestWorkspaceOpaqueBindings(t *testing.T) {
 	runWorkspaceStores(t, func(t *testing.T, db storeFixture) {
 		ctx := t.Context()
 		a, b := db.open(t), db.open(t)
-		record := workspace.Record{ID: "space", Owner: owner, Request: workspace.CreateRequest{OperationID: strings.Repeat("名", 2048)}}
+		actor := identity.Principal{Kind: identity.User, TenantID: "tenant\x00west", SubjectID: "owner\x00one"}
+		record := workspace.Record{ID: "space", Owner: actor, Request: workspace.CreateRequest{OperationID: strings.Repeat("名", 2048)}}
 		won, err := a.Reserve(ctx, record)
 		if !won || err != nil {
 			t.Fatalf("initial reservation: won=%t, err=%v", won, err)
 		}
 		for _, wrong := range []identity.Principal{
-			{Kind: identity.User, TenantID: strings.ToUpper(owner.TenantID), SubjectID: owner.SubjectID},
-			{Kind: identity.User, TenantID: owner.TenantID, SubjectID: owner.SubjectID + " "},
+			{Kind: identity.User, TenantID: strings.ToUpper(actor.TenantID), SubjectID: actor.SubjectID},
+			{Kind: identity.User, TenantID: actor.TenantID, SubjectID: actor.SubjectID + " "},
+			{Kind: identity.User, TenantID: "tenant\x00east", SubjectID: actor.SubjectID},
 		} {
 			_, err := b.FindWorkspace(ctx, wrong, record.ID)
 			requireError(t, err, workspace.ErrNotFound)
 			_, err = b.FindOperation(ctx, wrong, record.Request.OperationID)
 			requireError(t, err, workspace.ErrNotFound)
 		}
-		binding := workspace.Runtime{ID: strings.Repeat("opaque-ABC", 1024), ExpiresAt: time.Now().Add(time.Hour).UTC()}
+		_, err = b.FindWorkspace(ctx, actor, record.ID+"\x00other")
+		requireError(t, err, workspace.ErrNotFound)
+		binding := workspace.Runtime{ID: strings.Repeat("opaque-ABC", 1024) + "\x00private", ExpiresAt: time.Now().Add(time.Hour).UTC()}
 		_, err = a.Bind(ctx, record.ID, binding)
 		requireError(t, err, nil)
 		if err := b.ReleaseReservation(ctx, record.ID); err == nil {
@@ -168,9 +172,9 @@ func TestWorkspaceOpaqueBindings(t *testing.T) {
 		if _, err := b.Bind(ctx, record.ID, replay); err == nil {
 			t.Fatal("replay replaced the original provider binding")
 		}
-		got, err := a.FindOperation(ctx, owner, record.Request.OperationID)
-		if err != nil || got.ProviderID != binding.ID || !got.ExpiresAt.Equal(binding.ExpiresAt) {
-			t.Fatalf("lost opaque binding or original expiration: %v", err)
+		got, err := a.FindOperation(ctx, actor, record.Request.OperationID)
+		if err != nil || got.Owner != actor || got.ProviderID != binding.ID || !got.ExpiresAt.Equal(binding.ExpiresAt) {
+			t.Fatalf("lost opaque owner, provider binding or original expiration: %v", err)
 		}
 	})
 }

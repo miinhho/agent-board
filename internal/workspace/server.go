@@ -82,15 +82,15 @@ func (s *ServerStore) migrate(ctx context.Context) error {
 	// need fixed-width indexes, and identity comparisons must be byte-exact.
 	id, text, hash, blob, engine := "VARBINARY(255)", "LONGBLOB", "BINARY(32)", "LONGBLOB", " ENGINE=InnoDB"
 	if s.dialect == postgres {
-		id, text, hash, blob, engine = `TEXT COLLATE "C"`, `TEXT COLLATE "C"`, "BYTEA", "BYTEA", ""
+		id, text, hash, blob, engine = "BYTEA", `TEXT COLLATE "C"`, "BYTEA", "BYTEA", ""
 	}
 	stmts := [...]string{
 		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS workspaces (
 			id %[1]s PRIMARY KEY, operation_key %[3]s NOT NULL UNIQUE,
-			tenant_id %[2]s NOT NULL, owner_id %[2]s NOT NULL, operation_id %[2]s NOT NULL,
+			tenant_id %[5]s NOT NULL, owner_id %[5]s NOT NULL, operation_id %[2]s NOT NULL,
 			requested_image %[2]s NOT NULL, requested_ttl BIGINT NOT NULL, image %[2]s NOT NULL,
-			provider_id %[2]s NOT NULL, expires_at VARCHAR(40) NOT NULL DEFAULT '',
-			deleted BOOLEAN NOT NULL DEFAULT FALSE)%[4]s`, id, text, hash, engine),
+			provider_id %[5]s NOT NULL, expires_at VARCHAR(40) NOT NULL DEFAULT '',
+			deleted BOOLEAN NOT NULL DEFAULT FALSE)%[4]s`, id, text, hash, engine, blob),
 		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS workspace_attempt_commands (
 			workspace_id %s NOT NULL, attempt_key %s NOT NULL, handle %s NOT NULL,
 			stopping BOOLEAN NOT NULL DEFAULT FALSE, exited BOOLEAN NOT NULL DEFAULT FALSE,
@@ -188,11 +188,11 @@ var (
 
 func (s *ServerStore) FindOperation(ctx context.Context, actor identity.Principal, operationID string) (Record, error) {
 	key := operationKey(actor, operationID)
-	return scanRecord(s.db.QueryRowContext(ctx, findOperationSQL[s.dialect], key[:], actor.TenantID, actor.SubjectID, operationID))
+	return scanRecord(s.db.QueryRowContext(ctx, findOperationSQL[s.dialect], key[:], []byte(actor.TenantID), []byte(actor.SubjectID), operationID))
 }
 
 func (s *ServerStore) FindWorkspace(ctx context.Context, actor identity.Principal, id string) (Record, error) {
-	return scanRecord(s.db.QueryRowContext(ctx, findWorkspaceSQL[s.dialect], id, actor.TenantID, actor.SubjectID))
+	return scanRecord(s.db.QueryRowContext(ctx, findWorkspaceSQL[s.dialect], []byte(id), []byte(actor.TenantID), []byte(actor.SubjectID)))
 }
 
 func mysqlDuplicate(err error) bool {
@@ -202,12 +202,13 @@ func mysqlDuplicate(err error) bool {
 
 func (s *ServerStore) Reserve(ctx context.Context, record Record) (bool, error) {
 	key := operationKey(record.Owner, record.Request.OperationID)
-	result, err := s.db.ExecContext(ctx, reserveSQL[s.dialect], record.ID, key[:], record.Owner.TenantID, record.Owner.SubjectID,
+	id := []byte(record.ID)
+	result, err := s.db.ExecContext(ctx, reserveSQL[s.dialect], id, key[:], []byte(record.Owner.TenantID), []byte(record.Owner.SubjectID),
 		record.Request.OperationID, record.Request.Image, record.Request.TTL, record.Image)
 	if mysqlDuplicate(err) {
 		// Do not quietly retry a workspace ID collision as an operation replay.
 		var existing []byte
-		readErr := s.db.QueryRowContext(ctx, `SELECT operation_key FROM workspaces WHERE id = ?`, record.ID).Scan(&existing)
+		readErr := s.db.QueryRowContext(ctx, `SELECT operation_key FROM workspaces WHERE id = ?`, id).Scan(&existing)
 		switch {
 		case errors.Is(readErr, sql.ErrNoRows), readErr == nil && bytes.Equal(key[:], existing):
 			return false, nil
@@ -223,7 +224,7 @@ func (s *ServerStore) Reserve(ctx context.Context, record Record) (bool, error) 
 }
 
 func (s *ServerStore) ReleaseReservation(ctx context.Context, id string) error {
-	result, err := s.db.ExecContext(ctx, releaseSQL[s.dialect], id)
+	result, err := s.db.ExecContext(ctx, releaseSQL[s.dialect], []byte(id))
 	if err != nil {
 		return err
 	}
@@ -236,14 +237,15 @@ func (s *ServerStore) ReleaseReservation(ctx context.Context, id string) error {
 
 func (s *ServerStore) Bind(ctx context.Context, id string, runtime Runtime) (time.Time, error) {
 	var expiry time.Time
+	workspaceID := []byte(id)
 	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		var bound, expires string
-		if err := tx.QueryRowContext(ctx, lockBindingSQL[s.dialect], id).Scan(&bound, &expires); err != nil {
+		if err := tx.QueryRowContext(ctx, lockBindingSQL[s.dialect], workspaceID).Scan(&bound, &expires); err != nil {
 			return err
 		}
 		if bound == "" {
 			expiry = runtime.ExpiresAt.UTC()
-			_, err := tx.ExecContext(ctx, bindSQL[s.dialect], runtime.ID, expiry.Format(time.RFC3339Nano), id)
+			_, err := tx.ExecContext(ctx, bindSQL[s.dialect], []byte(runtime.ID), expiry.Format(time.RFC3339Nano), workspaceID)
 			return err
 		}
 		if bound != runtime.ID {
@@ -260,7 +262,7 @@ func (s *ServerStore) Bind(ctx context.Context, id string, runtime Runtime) (tim
 }
 
 func (s *ServerStore) MarkDeleted(ctx context.Context, id string) error {
-	_, err := s.db.ExecContext(ctx, deleteSQL[s.dialect], id)
+	_, err := s.db.ExecContext(ctx, deleteSQL[s.dialect], []byte(id))
 	return err
 }
 
@@ -279,7 +281,7 @@ var (
 
 func (s *ServerStore) ReserveCommand(ctx context.Context, workspaceID, attemptID string) (bool, error) {
 	key := sha256.Sum256([]byte(attemptID))
-	result, err := s.db.ExecContext(ctx, reserveCommandSQL[s.dialect], workspaceID, key[:])
+	result, err := s.db.ExecContext(ctx, reserveCommandSQL[s.dialect], []byte(workspaceID), key[:])
 	if mysqlDuplicate(err) {
 		return false, nil
 	}
@@ -292,9 +294,10 @@ func (s *ServerStore) ReserveCommand(ctx context.Context, workspaceID, attemptID
 
 func (s *ServerStore) BindCommand(ctx context.Context, workspaceID, attemptID, handle string) (bool, error) {
 	key := sha256.Sum256([]byte(attemptID))
+	id := []byte(workspaceID)
 	var stopping bool
 	err := s.transaction(ctx, func(tx *sql.Tx) error {
-		result, err := tx.ExecContext(ctx, bindCommandSQL[s.dialect], []byte(handle), workspaceID, key[:])
+		result, err := tx.ExecContext(ctx, bindCommandSQL[s.dialect], []byte(handle), id, key[:])
 		if err != nil {
 			return err
 		}
@@ -305,22 +308,23 @@ func (s *ServerStore) BindCommand(ctx context.Context, workspaceID, attemptID, h
 		if n != 1 {
 			return sql.ErrNoRows
 		}
-		return tx.QueryRowContext(ctx, stoppingSQL[s.dialect], workspaceID, key[:]).Scan(&stopping)
+		return tx.QueryRowContext(ctx, stoppingSQL[s.dialect], id, key[:]).Scan(&stopping)
 	})
 	return stopping, err
 }
 
 func (s *ServerStore) StopCommand(ctx context.Context, workspaceID, attemptID string) (string, bool, error) {
 	key := sha256.Sum256([]byte(attemptID))
+	id := []byte(workspaceID)
 	var handle string
 	var exited bool
 	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		// Only insertion proves no-start. On conflict, retain the original
 		// handle and exit evidence, even if no handle has arrived yet.
-		if _, err := tx.ExecContext(ctx, stopCommandSQL[s.dialect], workspaceID, key[:]); err != nil {
+		if _, err := tx.ExecContext(ctx, stopCommandSQL[s.dialect], id, key[:]); err != nil {
 			return err
 		}
-		return tx.QueryRowContext(ctx, evidenceSQL[s.dialect], workspaceID, key[:]).Scan(&handle, &exited)
+		return tx.QueryRowContext(ctx, evidenceSQL[s.dialect], id, key[:]).Scan(&handle, &exited)
 	})
 	if err != nil {
 		return "", false, err
@@ -330,6 +334,6 @@ func (s *ServerStore) StopCommand(ctx context.Context, workspaceID, attemptID st
 
 func (s *ServerStore) CommandExited(ctx context.Context, workspaceID, attemptID string) error {
 	key := sha256.Sum256([]byte(attemptID))
-	_, err := s.db.ExecContext(ctx, exitedSQL[s.dialect], workspaceID, key[:])
+	_, err := s.db.ExecContext(ctx, exitedSQL[s.dialect], []byte(workspaceID), key[:])
 	return err
 }
