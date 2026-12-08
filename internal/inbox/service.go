@@ -43,24 +43,30 @@ type Delivery struct {
 	Payload   []byte
 }
 
-type Service struct {
-	store         *sqliteStore
-	leaseDuration time.Duration
-	now           func() time.Time
+// Store publishes a message and its deliveries atomically. Repeating a
+// publication or subscription with the same identity and contents is a no-op.
+// Subscriptions are tenant-scoped and bound to their first workload and topic.
+// Only their owner can claim or settle; settlement checks the stored lease,
+// not the caller's expiry. A claim may replace an expired lease, never a live one.
+type Store interface {
+	Publish(ctx context.Context, actor identity.Principal, req PublishRequest) error
+	Subscribe(ctx context.Context, actor identity.Principal, req SubscribeRequest) error
+	Claim(ctx context.Context, actor identity.Principal, subscriptionID string, duration time.Duration) (Delivery, bool, error)
+	Ack(ctx context.Context, actor identity.Principal, lease Lease) error
+	Reject(ctx context.Context, actor identity.Principal, lease Lease, reason string) error
 }
 
-func Open(path string, leaseDuration time.Duration) (*Service, error) {
-	if path == "" || path == ":memory:" || leaseDuration <= 0 {
+type Service struct {
+	store         Store
+	leaseDuration time.Duration
+}
+
+func NewService(store Store, leaseDuration time.Duration) (*Service, error) {
+	if store == nil || leaseDuration <= 0 {
 		return nil, ErrInvalidArgument
 	}
-	store, err := openSQLite(path)
-	if err != nil {
-		return nil, err
-	}
-	return &Service{store: store, leaseDuration: leaseDuration, now: time.Now}, nil
+	return &Service{store: store, leaseDuration: leaseDuration}, nil
 }
-
-func (s *Service) Close() error { return s.store.db.Close() }
 
 func (s *Service) Publish(ctx context.Context, actor identity.Principal, req PublishRequest) error {
 	if !validActor(actor) {
@@ -69,7 +75,7 @@ func (s *Service) Publish(ctx context.Context, actor identity.Principal, req Pub
 	if req.Topic == "" || req.MessageID == "" {
 		return ErrInvalidArgument
 	}
-	return s.store.publish(ctx, actor, req)
+	return s.store.Publish(ctx, actor, req)
 }
 
 func (s *Service) Subscribe(ctx context.Context, actor identity.Principal, req SubscribeRequest) error {
@@ -79,62 +85,39 @@ func (s *Service) Subscribe(ctx context.Context, actor identity.Principal, req S
 	if req.Topic == "" || req.SubscriptionID == "" {
 		return ErrInvalidArgument
 	}
-	sub, err := s.store.subscribe(ctx, actor, req)
-	if err != nil {
-		return err
-	}
-	if sub.owner != actor.SubjectID {
-		return ErrPermissionDenied
-	}
-	if sub.topic != req.Topic {
-		return ErrConflict
-	}
-	return nil
+	return s.store.Subscribe(ctx, actor, req)
 }
 
 // A false result with no error means there was no eligible delivery.
 func (s *Service) Claim(ctx context.Context, actor identity.Principal, subscriptionID string) (Delivery, bool, error) {
-	subscriptionKey, err := s.authorizeConsumer(ctx, actor, subscriptionID)
-	if err != nil {
+	if err := validateConsumer(actor, subscriptionID); err != nil {
 		return Delivery{}, false, err
 	}
-	return s.store.claim(ctx, subscriptionKey, subscriptionID, s.now, s.leaseDuration)
+	return s.store.Claim(ctx, actor, subscriptionID, s.leaseDuration)
 }
 
 func (s *Service) Ack(ctx context.Context, actor identity.Principal, lease Lease) error {
-	return s.settle(ctx, actor, lease, "acked", "")
+	if err := validateConsumer(actor, lease.SubscriptionID); err != nil {
+		return err
+	}
+	return s.store.Ack(ctx, actor, lease)
 }
 
 func (s *Service) Reject(ctx context.Context, actor identity.Principal, lease Lease, reason string) error {
-	return s.settle(ctx, actor, lease, "rejected", reason)
-}
-
-func (s *Service) settle(ctx context.Context, actor identity.Principal, lease Lease, state, reason string) error {
-	subscriptionKey, err := s.authorizeConsumer(ctx, actor, lease.SubscriptionID)
-	if err != nil {
+	if err := validateConsumer(actor, lease.SubscriptionID); err != nil {
 		return err
 	}
-	if lease.DeliveryID == "" || lease.Token == "" {
-		return ErrInvalidArgument
-	}
-	return s.store.settle(ctx, subscriptionKey, lease, state, reason, s.now)
+	return s.store.Reject(ctx, actor, lease, reason)
 }
 
-func (s *Service) authorizeConsumer(ctx context.Context, actor identity.Principal, subscriptionID string) (int64, error) {
+func validateConsumer(actor identity.Principal, subscriptionID string) error {
 	if !validWorkload(actor) {
-		return 0, ErrPermissionDenied
+		return ErrPermissionDenied
 	}
 	if subscriptionID == "" {
-		return 0, ErrInvalidArgument
+		return ErrInvalidArgument
 	}
-	sub, err := s.store.subscription(ctx, actor.TenantID, subscriptionID)
-	if err != nil {
-		return 0, err
-	}
-	if sub.owner != actor.SubjectID {
-		return 0, ErrPermissionDenied
-	}
-	return sub.key, nil
+	return nil
 }
 
 func validWorkload(actor identity.Principal) bool {
