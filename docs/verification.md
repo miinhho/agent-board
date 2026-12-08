@@ -11,6 +11,21 @@ go test -count=1 -run '^TestExecutionWaitpointAcrossBindings$' ./internal/app
 The app workflow uses a sandbox fixture. Use the live scenarios below for
 claims about a real OpenSandbox deployment.
 
+`pr-gate` runs the Go race suite once with both server databases available.
+It checks the Go JSON test report for passing recovery, lease, ownership
+and model cases; a missing DSN or skipped parent test is not proof.
+To run the backend cases locally, see [database storage](db-storage.md).
+When a model fails in CI, download the `rapid-histories` artifact from that
+run and replay its minimized `.fail` file with the command below.
+
+`integrated-acceptance` checks the result of each applicable job. A docs-only
+change skips service tests; a change to one SDK runs that language's packaged
+consumer; shared service changes run the database and sandbox contracts too.
+The [CubeSandbox job](../.github/workflows/cubesandbox.yml) builds a pinned
+guest template on an ephemeral KVM host. The [OpenSandbox job](../.github/workflows/opensandbox.yml)
+uses a disposable K3s cluster. Both exercise real guests and can also be run
+manually. Do not run the CubeSandbox host installer on a developer workstation.
+
 ## Replay a domain history
 
 The Inbox and Execution models run against temporary SQLite files. Run one
