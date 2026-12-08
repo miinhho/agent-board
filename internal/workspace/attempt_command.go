@@ -3,6 +3,7 @@ package workspace
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/miinhho/agent-board/internal/platform/identity"
@@ -26,11 +27,6 @@ func (s *Service) runAttempt(ctx context.Context, record Record, command Command
 	if !reserved {
 		return RunResult{}, errors.New("workspace attempt already submitted or stopped")
 	}
-	provider, ok := s.provider.(attemptProvider)
-	if !ok {
-		result, err := s.provider.Run(ctx, record.ProviderID, command)
-		return s.recordCommandExit(ctx, record.ID, id, result, err)
-	}
 
 	// Workspace owns the foreground observation. If the RPC goes away before
 	// init, the provider may already have started the command. Keep its stream
@@ -53,30 +49,17 @@ func (s *Service) runAttempt(ctx context.Context, record Record, command Command
 		defer cancel()
 		stop := context.AfterFunc(s.lifetime, cancel)
 		defer stop()
-		var stopOnDisconnect func() bool
-		result, err := provider.RunAttempt(stream, record.ProviderID, command, func(handle string) error {
-			// Missing handle is not a process failure. Keep observing the
-			// foreground result; returning an error here aborts the SDK stream.
-			if handle == "" || stopOnDisconnect != nil {
-				return nil
-			}
-			bindCtx, finish := context.WithTimeout(stream, stopTimeout)
-			defer finish()
-			stopping, err := s.store.BindCommand(bindCtx, record.ID, id, handle)
-			if err != nil {
-				return nil // Still observe the exit if we cannot persist the handle.
-			}
-			if stopping {
-				_, _ = s.interrupt(bindCtx, record, id, handle)
-			}
-			stopOnDisconnect = context.AfterFunc(ctx, cancel)
-			return nil
-		})
-		if stopOnDisconnect != nil {
-			stopOnDisconnect()
-		}
-		result, err = s.recordCommandExit(stream, record.ID, id, result, err)
+		result, err := s.observeCommand(stream, ctx, cancel, record, command)
+		// The foreground exit is authoritative even when a stop-evidence write
+		// is slow or fails. Don't turn successful external effects into retries.
 		done <- outcome{result, err}
+		if err == nil {
+			exitCtx, finish := context.WithTimeout(context.WithoutCancel(stream), stopTimeout)
+			defer finish()
+			if err := s.store.CommandExited(exitCtx, record.ID, id); err != nil {
+				slog.WarnContext(exitCtx, "could not persist Workspace command exit", "workspace", record.ID, "attempt", id, "error", err)
+			}
+		}
 	})
 	s.observerGate.Unlock()
 	select {
@@ -87,11 +70,34 @@ func (s *Service) runAttempt(ctx context.Context, record Record, command Command
 	}
 }
 
-func (s *Service) recordCommandExit(ctx context.Context, workspaceID, id string, result RunResult, err error) (RunResult, error) {
-	if err == nil {
-		exitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stopTimeout)
-		defer cancel()
-		err = s.store.CommandExited(exitCtx, workspaceID, id)
+func (s *Service) observeCommand(stream, caller context.Context, cancel context.CancelFunc, record Record, command Command) (RunResult, error) {
+	provider, ok := s.provider.(attemptProvider)
+	if !ok {
+		stop := context.AfterFunc(caller, cancel)
+		defer stop()
+		return s.provider.Run(stream, record.ProviderID, command)
+	}
+	var stopOnDisconnect func() bool
+	result, err := provider.RunAttempt(stream, record.ProviderID, command, func(handle string) error {
+		// A missing handle is not a program failure. Returning an error here
+		// would abort the SDK stream before it reports the foreground outcome.
+		if handle == "" || stopOnDisconnect != nil {
+			return nil
+		}
+		bindCtx, finish := context.WithTimeout(stream, stopTimeout)
+		defer finish()
+		stopping, err := s.store.BindCommand(bindCtx, record.ID, command.AttemptID, handle)
+		if err != nil {
+			return nil
+		}
+		if stopping {
+			_, _ = s.interrupt(bindCtx, record, command.AttemptID, handle)
+		}
+		stopOnDisconnect = context.AfterFunc(caller, cancel)
+		return nil
+	})
+	if stopOnDisconnect != nil {
+		stopOnDisconnect()
 	}
 	return result, err
 }
