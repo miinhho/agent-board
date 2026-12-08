@@ -252,29 +252,29 @@ func (a Adapter) CallTool(ctx context.Context, svc *gateway.Service, p identity.
 }
 
 // InvokeUpstream implements the protocol-neutral Gateway upstream backend.
-func (a Adapter) InvokeUpstream(ctx context.Context, endpoint, operation string, input json.RawMessage) (*gateway.InvocationResult, error) {
-	return a.upstreamInvoker(nil)(ctx, endpoint, operation, input)
+func (a Adapter) InvokeUpstream(ctx context.Context, route gateway.ToolRoute, input json.RawMessage, beforeDispatch func() error) (*gateway.InvocationResult, error) {
+	return a.upstreamInvoker(nil)(ctx, route, input, beforeDispatch)
 }
 
 func (a Adapter) upstreamInvoker(native **mcp.CallToolResult) gateway.UpstreamInvoker {
-	return func(ctx context.Context, endpoint, operation string, args json.RawMessage) (*gateway.InvocationResult, error) {
+	return func(ctx context.Context, route gateway.ToolRoute, args json.RawMessage, beforeDispatch func() error) (*gateway.InvocationResult, error) {
 		ctx, cancel := upstreamhttp.Context(ctx)
 		defer cancel()
-		session, err := a.connect(ctx, endpoint)
+		session, err := a.connect(ctx, route.Endpoint)
 		if err != nil {
 			return nil, err
 		}
 		defer func() { _ = session.Close() }()
-		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: operation, Arguments: args})
+		if err := beforeDispatch(); err != nil {
+			return nil, err
+		}
+		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: route.UpstreamTool, Arguments: args})
 		if err != nil {
 			return nil, fmt.Errorf("%w: call MCP upstream tool: %w", gateway.ErrUpstream, err)
 		}
 		result, err = singleRoundResult(result)
 		if err != nil {
 			return nil, err
-		}
-		if native != nil {
-			*native = result
 		}
 		value := result.StructuredContent
 		if value == nil {
@@ -285,6 +285,15 @@ func (a Adapter) upstreamInvoker(native **mcp.CallToolResult) gateway.UpstreamIn
 		raw, err := json.Marshal(value)
 		if err != nil {
 			return nil, fmt.Errorf("%w: invalid upstream content: %v", gateway.ErrUpstream, err)
+		}
+		if native != nil {
+			// A versioned tool advertises an output schema. Supply its canonical
+			// fallback alongside (not instead of) the original content blocks.
+			// The invoker validates raw before returning the native result.
+			if route.Revision != "" && result.StructuredContent == nil && !result.IsError {
+				result.StructuredContent = json.RawMessage(raw)
+			}
+			*native = result
 		}
 		return &gateway.InvocationResult{Output: raw, Failed: result.IsError}, nil
 	}
