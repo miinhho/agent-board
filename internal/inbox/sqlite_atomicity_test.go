@@ -15,7 +15,7 @@ func TestInboxSQLitePublishRollsBackFailedFanOut(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "fan-out.sqlite")
 	now := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
 	clock := func() time.Time { return now }
-	s := openTestInbox(t, path, time.Minute, clock)
+	s, store := openTestInbox(t, path, time.Minute, clock)
 	publisher := identity.Principal{TenantID: "tenant", SubjectID: "owner", Kind: identity.User}
 	consumers := []identity.Principal{
 		{TenantID: publisher.TenantID, SubjectID: "first", Kind: identity.Workload},
@@ -28,7 +28,7 @@ func TestInboxSQLitePublishRollsBackFailedFanOut(t *testing.T) {
 
 	// FAIL leaves prior rows from the INSERT intact, so only a transaction rollback
 	// removes both the message and the first delivery. The trigger needs no row order.
-	_, err := s.store.db.ExecContext(ctx, `
+	_, err := store.db.ExecContext(ctx, `
 CREATE TRIGGER fail_second_delivery BEFORE INSERT ON inbox_deliveries
 WHEN EXISTS (SELECT 1 FROM inbox_messages WHERE sequence = NEW.message)
  AND EXISTS (SELECT 1 FROM inbox_deliveries WHERE message = NEW.message)
@@ -39,13 +39,13 @@ END;`)
 	if err := s.Publish(ctx, publisher, req); err == nil || !strings.Contains(err.Error(), "injected second delivery failure") {
 		t.Fatalf("publish should hit the second-delivery fault: %v", err)
 	}
-	requireInboxError(t, s.Close(), nil)
+	requireInboxError(t, store.Close(), nil)
 
-	s = openTestInbox(t, path, time.Minute, clock)
+	s, store = openTestInbox(t, path, time.Minute, clock)
 	for _, consumer := range consumers {
 		assertNoInboxDelivery(t, s, consumer, consumer.SubjectID)
 	}
-	_, err = s.store.db.ExecContext(ctx, `DROP TRIGGER fail_second_delivery`)
+	_, err = store.db.ExecContext(ctx, `DROP TRIGGER fail_second_delivery`)
 	requireInboxError(t, err, nil)
 	requireInboxError(t, s.Publish(ctx, publisher, req), nil)
 	for _, consumer := range consumers {

@@ -302,11 +302,15 @@ func inboxModule(settings serviceSettings) fx.Option {
 			if err != nil {
 				return nil, err
 			}
-			service, err := inbox.Open(settings.database("inbox"), lease)
+			store, err := inbox.OpenSQLite(context.Background(), settings.database("inbox"))
 			if err != nil {
 				return nil, err
 			}
-			resources.own(lifecycle, func(context.Context) error { return service.Close() })
+			service, err := inbox.NewService(store, lease)
+			if err != nil {
+				return nil, errors.Join(err, store.Close())
+			}
+			resources.own(lifecycle, func(context.Context) error { return store.Close() })
 			return service, nil
 		}),
 		fx.Invoke(func(server *grpc.Server, service *inbox.Service) {

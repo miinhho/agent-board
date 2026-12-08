@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -140,7 +141,7 @@ func initializeSQLite(ctx context.Context, db *sql.DB) error {
 
 func (s *SQLiteStore) Close() error { return s.db.Close() }
 
-func (s *SQLiteStore) putUpstream(ctx context.Context, tenant string, upstream Upstream) error {
+func (s *SQLiteStore) PutUpstream(ctx context.Context, tenant string, upstream Upstream) error {
 	res, err := s.db.ExecContext(ctx, `
 INSERT INTO gateway_upstreams(tenant, id, protocol, endpoint) VALUES (?, ?, ?, ?)
 ON CONFLICT(tenant, id) DO UPDATE SET endpoint = excluded.endpoint
@@ -148,7 +149,10 @@ WHERE protocol = excluded.protocol`, tenant, upstream.ID, upstream.Protocol, ups
 	return requireChange(res, err, ErrConflict)
 }
 
-func (s *SQLiteStore) putCapability(ctx context.Context, tenant string, c Capability) error {
+func (s *SQLiteStore) PutCapability(ctx context.Context, tenant string, c Capability) error {
+	if c.Command != nil {
+		return s.putCommandCapability(ctx, tenant, c)
+	}
 	res, err := s.db.ExecContext(ctx, `
 INSERT INTO gateway_capabilities(tenant, id, upstream_id, protocol, upstream_tool, permission, description)
 SELECT ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (
@@ -176,7 +180,7 @@ WHERE command_id = excluded.command_id AND revision = excluded.revision`,
 	return requireChange(res, err, ErrConflict)
 }
 
-func (s *SQLiteStore) setGrant(ctx context.Context, tenant string, grant Grant, allowed bool) error {
+func (s *SQLiteStore) SetGrant(ctx context.Context, tenant string, grant Grant, allowed bool) error {
 	if allowed {
 		_, err := s.db.ExecContext(ctx, `INSERT INTO gateway_grants(tenant, kind, subject, permission)
 VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING`, tenant, grant.Kind, grant.SubjectID, grant.Permission)
@@ -187,7 +191,7 @@ VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING`, tenant, grant.Kind, grant.SubjectID
 	return err
 }
 
-func (s *SQLiteStore) putVirtualServer(ctx context.Context, tenant string, server VirtualServer) error {
+func (s *SQLiteStore) PutVirtualServer(ctx context.Context, tenant string, server VirtualServer) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -219,13 +223,13 @@ SELECT tenant, ?, ?, id FROM gateway_command_capabilities WHERE tenant = ? AND i
 	return tx.Commit()
 }
 
-func (s *SQLiteStore) listUpstreams(ctx context.Context, tenant string) ([]Upstream, error) {
+func (s *SQLiteStore) ListUpstreams(ctx context.Context, tenant string) ([]Upstream, error) {
 	return queryMany(ctx, s.db, func(rows *sql.Rows, out *Upstream) error {
 		return rows.Scan(&out.ID, &out.Protocol, &out.Endpoint)
 	}, `SELECT id, protocol, endpoint FROM gateway_upstreams WHERE tenant = ? ORDER BY id`, tenant)
 }
 
-func (s *SQLiteStore) listCapabilities(ctx context.Context, p identity.Principal) ([]Capability, error) {
+func (s *SQLiteStore) ListCapabilities(ctx context.Context, p identity.Principal) ([]Capability, error) {
 	return queryMany(ctx, s.db, func(rows *sql.Rows, out *Capability) error {
 		var target CommandTarget
 		err := rows.Scan(&out.ID, &out.UpstreamID, &out.Protocol, &out.UpstreamTool, &out.Permission, &out.Description, &target.ID, &target.Revision)
@@ -238,13 +242,13 @@ FROM gateway_grants g JOIN gateway_all_capabilities c ON c.tenant = g.tenant AND
 WHERE g.tenant = ? AND g.kind = ? AND g.subject = ? ORDER BY c.id`, p.TenantID, p.Kind, p.SubjectID)
 }
 
-func (s *SQLiteStore) listVirtualServers(ctx context.Context, p identity.Principal) ([]string, error) {
+func (s *SQLiteStore) ListVirtualServers(ctx context.Context, p identity.Principal) ([]string, error) {
 	return queryMany(ctx, s.db, func(rows *sql.Rows, out *string) error {
 		return rows.Scan(out)
 	}, `SELECT DISTINCT b.server_id `+authorizedToolJoin+` ORDER BY b.server_id`, p.TenantID, p.Kind, p.SubjectID)
 }
 
-func (s *SQLiteStore) discoverVirtualServers(ctx context.Context, p identity.Principal, eligible func(CommandTarget) bool) ([]string, error) {
+func (s *SQLiteStore) DiscoverVirtualServers(ctx context.Context, p identity.Principal, eligible func(CommandTarget) bool) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx, `
 SELECT DISTINCT b.server_id, c.command_id, c.revision `+authorizedToolJoin+`
 ORDER BY b.server_id, c.command_id, c.revision`, p.TenantID, p.Kind, p.SubjectID)
@@ -269,7 +273,7 @@ ORDER BY b.server_id, c.command_id, c.revision`, p.TenantID, p.Kind, p.SubjectID
 	return ids, rows.Err()
 }
 
-func (s *SQLiteStore) checkVirtualServer(ctx context.Context, tenant, serverID string) error {
+func (s *SQLiteStore) CheckVirtualServer(ctx context.Context, tenant, serverID string) error {
 	var exists int
 	return classifyLookup(s.db.QueryRowContext(ctx, `SELECT 1 FROM gateway_virtual_servers WHERE tenant = ? AND id = ?`,
 		tenant, serverID).Scan(&exists))
@@ -305,13 +309,13 @@ func scanToolRoute(row scanner, out *ToolRoute) error {
 	return nil
 }
 
-func (s *SQLiteStore) listTools(ctx context.Context, p identity.Principal, serverID string) ([]ToolRoute, error) {
+func (s *SQLiteStore) ListTools(ctx context.Context, p identity.Principal, serverID string) ([]ToolRoute, error) {
 	return queryMany(ctx, s.db, func(rows *sql.Rows, out *ToolRoute) error {
 		return scanToolRoute(rows, out)
 	}, authorizedToolRouteQuery+` ORDER BY b.alias`, p.TenantID, p.Kind, p.SubjectID, serverID)
 }
 
-func (s *SQLiteStore) resolveTool(ctx context.Context, p identity.Principal, serverID, alias string) (ToolRoute, error) {
+func (s *SQLiteStore) ResolveTool(ctx context.Context, p identity.Principal, serverID, alias string) (ToolRoute, error) {
 	var out ToolRoute
 	row := s.db.QueryRowContext(ctx, authorizedToolRouteQuery+` AND b.alias = ?`, p.TenantID, p.Kind, p.SubjectID, serverID, alias)
 	err := scanToolRoute(row, &out)
@@ -324,10 +328,60 @@ JOIN gateway_grants g ON g.tenant = c.tenant AND g.permission = c.permission
 JOIN gateway_upstreams u ON u.tenant = c.tenant AND u.id = c.upstream_id
 WHERE c.tenant = ? AND c.id = ? AND c.protocol = 'a2a' AND g.kind = ? AND g.subject = ?`
 
-func (s *SQLiteStore) resolveA2A(ctx context.Context, p identity.Principal, id string) (string, error) {
+func (s *SQLiteStore) ResolveA2A(ctx context.Context, p identity.Principal, id string) (string, error) {
 	var endpoint string
 	err := s.db.QueryRowContext(ctx, `SELECT u.endpoint `+authorizedA2ARoute, p.TenantID, id, p.Kind, p.SubjectID).Scan(&endpoint)
 	return endpoint, classifyLookup(err)
+}
+
+func (s *SQLiteStore) BindA2ATask(ctx context.Context, p identity.Principal, capabilityID, key string, route A2ATaskRoute) (string, error) {
+	// Keep the denial classification on the same authority snapshot as the
+	// conditional write, even if another connection is updating the registry.
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var id string
+	err = tx.QueryRowContext(ctx, `
+INSERT INTO gateway_a2a_tasks(id, tenant, kind, subject, capability_id, endpoint, endpoint_key, upstream_id, context_id)
+SELECT ?, c.tenant, g.kind, g.subject, c.id, u.endpoint, ?, ?, ? `+authorizedA2ARoute+` AND u.endpoint = ?
+ON CONFLICT(endpoint_key, upstream_id) DO UPDATE SET id = gateway_a2a_tasks.id
+WHERE tenant = excluded.tenant AND kind = excluded.kind AND subject = excluded.subject
+  AND capability_id = excluded.capability_id AND endpoint = excluded.endpoint AND context_id = excluded.context_id
+RETURNING id`, rand.Text(), key, route.UpstreamID, route.ContextID, p.TenantID, capabilityID, p.Kind, p.SubjectID, route.Endpoint).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		var endpoint string
+		err := tx.QueryRowContext(ctx, `SELECT u.endpoint `+authorizedA2ARoute, p.TenantID, capabilityID, p.Kind, p.SubjectID).Scan(&endpoint)
+		if err != nil {
+			return "", classifyLookup(err)
+		}
+		if endpoint != route.Endpoint {
+			return "", ErrUpstream
+		}
+		return "", fmt.Errorf("%w: conflicting A2A task binding", ErrUpstream)
+	}
+	if err != nil {
+		return "", err
+	}
+	if err := tx.Commit(); err != nil {
+		return "", err
+	}
+	return id, nil
+}
+
+func (s *SQLiteStore) ResolveA2ATask(ctx context.Context, p identity.Principal, capabilityID, id string) (A2ATaskRoute, error) {
+	var route A2ATaskRoute
+	err := s.db.QueryRowContext(ctx, `
+SELECT t.endpoint, t.upstream_id, t.context_id
+FROM gateway_a2a_tasks t
+JOIN gateway_capabilities c ON c.tenant = t.tenant AND c.id = t.capability_id AND c.protocol = 'a2a'
+JOIN gateway_upstreams u ON u.tenant = c.tenant AND u.id = c.upstream_id AND u.endpoint = t.endpoint
+JOIN gateway_grants g ON g.tenant = t.tenant AND g.kind = t.kind AND g.subject = t.subject AND g.permission = c.permission
+WHERE t.id = ? AND t.tenant = ? AND t.kind = ? AND t.subject = ? AND t.capability_id = ?`,
+		id, p.TenantID, p.Kind, p.SubjectID, capabilityID).Scan(&route.Endpoint, &route.UpstreamID, &route.ContextID)
+	return route, classifyLookup(err)
 }
 
 func requireChange(res sql.Result, err, absent error) error {

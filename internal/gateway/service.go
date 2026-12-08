@@ -82,12 +82,34 @@ type OperatorPolicy func(identity.Principal) bool
 // request's context. It must never establish identity from request input.
 type PrincipalResolver func(context.Context) (identity.Principal, bool)
 
+// Store owns the tenant registry. Replacing a virtual server is atomic.
+// Discovery and route resolution with a principal must use its current grants;
+// a route hidden from that principal is indistinguishable from a missing route.
+type Store interface {
+	PutUpstream(ctx context.Context, tenant string, upstream Upstream) error
+	PutCapability(ctx context.Context, tenant string, capability Capability) error
+	SetGrant(ctx context.Context, tenant string, grant Grant, allowed bool) error
+	PutVirtualServer(ctx context.Context, tenant string, server VirtualServer) error
+	ListUpstreams(ctx context.Context, tenant string) ([]Upstream, error)
+	ListCapabilities(ctx context.Context, actor identity.Principal) ([]Capability, error)
+	ListVirtualServers(ctx context.Context, actor identity.Principal) ([]string, error)
+	DiscoverVirtualServers(ctx context.Context, actor identity.Principal, eligible func(CommandTarget) bool) ([]string, error)
+	CheckVirtualServer(ctx context.Context, tenant, serverID string) error
+	ListTools(ctx context.Context, actor identity.Principal, serverID string) ([]ToolRoute, error)
+	ResolveTool(ctx context.Context, actor identity.Principal, serverID, alias string) (ToolRoute, error)
+	ResolveA2A(ctx context.Context, actor identity.Principal, capabilityID string) (string, error)
+	// Bind only while the grant and original endpoint still match. Replays of
+	// the same binding return the original handle without transferring ownership.
+	BindA2ATask(ctx context.Context, actor identity.Principal, capabilityID, endpointKey string, route A2ATaskRoute) (string, error)
+	ResolveA2ATask(ctx context.Context, actor identity.Principal, capabilityID, id string) (A2ATaskRoute, error)
+}
+
 type Service struct {
-	store      *SQLiteStore
+	store      Store
 	isOperator OperatorPolicy
 }
 
-func NewService(store *SQLiteStore, isOperator OperatorPolicy) *Service {
+func NewService(store Store, isOperator OperatorPolicy) *Service {
 	return &Service{store: store, isOperator: isOperator}
 }
 
@@ -139,7 +161,7 @@ func (s *Service) PutUpstream(ctx context.Context, p identity.Principal, upstrea
 	if err := validateEndpoint(upstream.Endpoint); err != nil {
 		return err
 	}
-	return s.store.putUpstream(ctx, p.TenantID, upstream)
+	return s.store.PutUpstream(ctx, p.TenantID, upstream)
 }
 
 func (s *Service) PutCapability(ctx context.Context, p identity.Principal, capability Capability) error {
@@ -156,7 +178,7 @@ func (s *Service) PutCapability(ctx context.Context, p identity.Principal, capab
 		if !registryID.MatchString(target.ID) || !registryID.MatchString(target.Revision) {
 			return fmt.Errorf("%w: malformed command ID or revision", ErrInvalid)
 		}
-		return s.store.putCommandCapability(ctx, p.TenantID, capability)
+		return s.store.PutCapability(ctx, p.TenantID, capability)
 	}
 	if err := ValidateID(capability.UpstreamID); err != nil {
 		return err
@@ -173,7 +195,7 @@ func (s *Service) PutCapability(ctx context.Context, p identity.Principal, capab
 	default:
 		return fmt.Errorf("%w: unsupported capability protocol", ErrInvalid)
 	}
-	return s.store.putCapability(ctx, p.TenantID, capability)
+	return s.store.PutCapability(ctx, p.TenantID, capability)
 }
 
 func (s *Service) SetGrant(ctx context.Context, p identity.Principal, grant Grant, allowed bool) error {
@@ -183,7 +205,7 @@ func (s *Service) SetGrant(ctx context.Context, p identity.Principal, grant Gran
 	if !validKind(grant.Kind) || !validIdentityID(grant.SubjectID) || !registryID.MatchString(grant.Permission) {
 		return fmt.Errorf("%w: malformed grant", ErrInvalid)
 	}
-	return s.store.setGrant(ctx, p.TenantID, grant, allowed)
+	return s.store.SetGrant(ctx, p.TenantID, grant, allowed)
 }
 
 // PutVirtualServer atomically replaces the complete explicit alias allowlist.
@@ -204,21 +226,21 @@ func (s *Service) PutVirtualServer(ctx context.Context, p identity.Principal, se
 		}
 		aliases[binding.Alias] = struct{}{}
 	}
-	return s.store.putVirtualServer(ctx, p.TenantID, server)
+	return s.store.PutVirtualServer(ctx, p.TenantID, server)
 }
 
 func (s *Service) ListUpstreams(ctx context.Context, p identity.Principal) ([]Upstream, error) {
 	if err := s.authorizeOperator(p); err != nil {
 		return nil, err
 	}
-	return s.store.listUpstreams(ctx, p.TenantID)
+	return s.store.ListUpstreams(ctx, p.TenantID)
 }
 
 func (s *Service) ListCapabilities(ctx context.Context, p identity.Principal) ([]Capability, error) {
 	if err := ValidatePrincipal(p); err != nil {
 		return nil, err
 	}
-	return s.store.listCapabilities(ctx, p)
+	return s.store.ListCapabilities(ctx, p)
 }
 
 // ListVirtualServers discovers only servers with tools visible to the caller.
@@ -226,7 +248,7 @@ func (s *Service) ListVirtualServers(ctx context.Context, p identity.Principal) 
 	if err := ValidatePrincipal(p); err != nil {
 		return nil, err
 	}
-	return s.store.listVirtualServers(ctx, p)
+	return s.store.ListVirtualServers(ctx, p)
 }
 
 // DiscoverVirtualServers also applies the deployment's in-memory command
@@ -235,7 +257,7 @@ func (s *Service) DiscoverVirtualServers(ctx context.Context, p identity.Princip
 	if err := ValidatePrincipal(p); err != nil {
 		return nil, err
 	}
-	return s.store.discoverVirtualServers(ctx, p, eligible)
+	return s.store.DiscoverVirtualServers(ctx, p, eligible)
 }
 
 func (s *Service) CheckVirtualServer(ctx context.Context, p identity.Principal, serverID string) error {
@@ -245,14 +267,14 @@ func (s *Service) CheckVirtualServer(ctx context.Context, p identity.Principal, 
 	if err := ValidateID(serverID); err != nil {
 		return err
 	}
-	return s.store.checkVirtualServer(ctx, p.TenantID, serverID)
+	return s.store.CheckVirtualServer(ctx, p.TenantID, serverID)
 }
 
 func (s *Service) ListTools(ctx context.Context, p identity.Principal, serverID string) ([]ToolRoute, error) {
 	if err := s.CheckVirtualServer(ctx, p, serverID); err != nil {
 		return nil, err
 	}
-	return s.store.listTools(ctx, p, serverID)
+	return s.store.ListTools(ctx, p, serverID)
 }
 
 // ResolveTool makes unauthorized aliases indistinguishable from unknown aliases.
@@ -266,7 +288,7 @@ func (s *Service) ResolveTool(ctx context.Context, p identity.Principal, serverI
 	if !toolName.MatchString(alias) {
 		return ToolRoute{}, fmt.Errorf("%w: malformed virtual tool alias", ErrInvalid)
 	}
-	return s.store.resolveTool(ctx, p, serverID, alias)
+	return s.store.ResolveTool(ctx, p, serverID, alias)
 }
 
 // ResolveA2A returns the configured destination after a tenant and grant
@@ -278,5 +300,5 @@ func (s *Service) ResolveA2A(ctx context.Context, p identity.Principal, capabili
 	if err := ValidateID(capabilityID); err != nil {
 		return "", err
 	}
-	return s.store.resolveA2A(ctx, p, capabilityID)
+	return s.store.ResolveA2A(ctx, p, capabilityID)
 }

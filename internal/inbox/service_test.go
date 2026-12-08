@@ -15,7 +15,7 @@ import (
 
 func TestInboxRoutesAndAuthorizes(t *testing.T) {
 	ctx := t.Context()
-	s := openTestInbox(t, filepath.Join(t.TempDir(), "events.sqlite"), time.Minute, time.Now)
+	s, _ := openTestInbox(t, filepath.Join(t.TempDir(), "events.sqlite"), time.Minute, time.Now)
 	consumer := identity.Principal{TenantID: "tenant-a", SubjectID: "execution", Kind: identity.Workload}
 	publisher := identity.Principal{TenantID: "tenant-a", SubjectID: "owner", Kind: identity.User}
 	otherWorkload := identity.Principal{TenantID: "tenant-a", SubjectID: "other", Kind: identity.Workload}
@@ -91,7 +91,7 @@ func TestInboxReopenPreservesSubscriptionsMessagesAndLeases(t *testing.T) {
 	clock := func() time.Time { return now }
 	actor := identity.Principal{TenantID: "tenant", SubjectID: "worker", Kind: identity.Workload}
 	sub := SubscribeRequest{Topic: "topic", SubscriptionID: "subscription"}
-	s := openTestInbox(t, path, time.Second, clock)
+	s, store := openTestInbox(t, path, time.Second, clock)
 	requireInboxError(t, s.Subscribe(ctx, actor, sub), nil)
 	for _, message := range []string{"ack", "reject", "held", "confirm", "queued"} {
 		requireInboxError(t, s.Publish(ctx, actor, PublishRequest{Topic: sub.Topic, MessageID: message, Payload: []byte(message)}), nil)
@@ -105,12 +105,12 @@ func TestInboxReopenPreservesSubscriptionsMessagesAndLeases(t *testing.T) {
 	if ack.MessageID != "ack" || reject.MessageID != "reject" || held.MessageID != "held" || confirm.MessageID != "confirm" {
 		t.Fatalf("unexpected claim order before reopening: %q, %q, %q, %q", ack.MessageID, reject.MessageID, held.MessageID, confirm.MessageID)
 	}
-	requireInboxError(t, s.Close(), nil)
+	requireInboxError(t, store.Close(), nil)
 	if _, err := os.Stat(path); err != nil {
 		t.Fatalf("expected the database at its configured file path: %v", err)
 	}
 
-	s = openTestInbox(t, path, 2*time.Second, clock)
+	s, _ = openTestInbox(t, path, 2*time.Second, clock)
 	requireInboxError(t, s.Ack(ctx, actor, confirm.Lease), nil)
 	requireInboxError(t, s.Publish(ctx, actor, PublishRequest{Topic: sub.Topic, MessageID: "ack", Payload: []byte("ack")}), nil)
 	requireInboxError(t, s.Publish(ctx, actor, PublishRequest{Topic: sub.Topic, MessageID: "ack", Payload: []byte("changed")}), ErrConflict)
@@ -144,7 +144,7 @@ func TestInboxExpiredTokenStaysStaleAfterClockRollback(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "events.sqlite")
 			now := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
 			clock := func() time.Time { return now }
-			s := openTestInbox(t, path, time.Second, clock)
+			s, store := openTestInbox(t, path, time.Second, clock)
 			actor := identity.Principal{TenantID: "tenant", SubjectID: "worker", Kind: identity.Workload}
 			sub := SubscribeRequest{Topic: "topic", SubscriptionID: "subscription"}
 			requireInboxError(t, s.Subscribe(ctx, actor, sub), nil)
@@ -157,10 +157,10 @@ func TestInboxExpiredTokenStaysStaleAfterClockRollback(t *testing.T) {
 			} else {
 				requireInboxError(t, s.Reject(ctx, actor, old.Lease, "expired"), ErrStaleLease)
 			}
-			requireInboxError(t, s.Close(), nil)
+			requireInboxError(t, store.Close(), nil)
 
 			now = now.Add(-time.Millisecond)
-			s = openTestInbox(t, path, time.Second, clock)
+			s, _ = openTestInbox(t, path, time.Second, clock)
 			requireInboxError(t, s.Ack(ctx, actor, old.Lease), ErrStaleLease)
 			requireInboxError(t, s.Reject(ctx, actor, old.Lease, "retry"), ErrStaleLease)
 			fresh := claimTestDelivery(t, s, actor, sub.SubscriptionID)
@@ -175,7 +175,7 @@ func TestInboxExpiredTokenStaysStaleAfterClockRollback(t *testing.T) {
 func TestInboxLongLeaseDoesNotExpireEarly(t *testing.T) {
 	ctx := t.Context()
 	now := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
-	s := openTestInbox(t, filepath.Join(t.TempDir(), "events.sqlite"), math.MaxInt64, func() time.Time { return now })
+	s, _ := openTestInbox(t, filepath.Join(t.TempDir(), "events.sqlite"), math.MaxInt64, func() time.Time { return now })
 	actor := identity.Principal{TenantID: "tenant", SubjectID: "worker", Kind: identity.Workload}
 	sub := SubscribeRequest{Topic: "topic", SubscriptionID: "subscription"}
 	requireInboxError(t, s.Subscribe(ctx, actor, sub), nil)
@@ -202,10 +202,9 @@ func TestInboxConcurrentPublishAndClaim(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "shared.sqlite")
 	now := time.Now()
 	clock := func() time.Time { return now }
-	instances := []*Service{
-		openTestInbox(t, path, time.Minute, clock),
-		openTestInbox(t, path, time.Minute, clock),
-	}
+	first, _ := openTestInbox(t, path, time.Minute, clock)
+	second, _ := openTestInbox(t, path, time.Minute, clock)
+	instances := []*Service{first, second}
 	actor := identity.Principal{TenantID: "tenant", SubjectID: "worker", Kind: identity.Workload}
 	sub := SubscribeRequest{Topic: "topic", SubscriptionID: "subscription"}
 	requireInboxError(t, instances[0].Subscribe(ctx, actor, sub), nil)
@@ -258,19 +257,23 @@ func TestInboxConcurrentPublishAndClaim(t *testing.T) {
 	assertNoInboxDelivery(t, instances[0], actor, sub.SubscriptionID)
 }
 
-func openTestInbox(t *testing.T, path string, duration time.Duration, clock func() time.Time) *Service {
+func openTestInbox(t *testing.T, path string, duration time.Duration, clock func() time.Time) (*Service, *SQLiteStore) {
 	t.Helper()
-	s, err := Open(path, duration)
+	store, err := OpenSQLite(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.now = clock
+	store.now = clock
 	t.Cleanup(func() {
-		if err := s.Close(); err != nil {
+		if err := store.Close(); err != nil {
 			t.Error(err)
 		}
 	})
-	return s
+	s, err := NewService(store, duration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s, store
 }
 
 func claimTestDelivery(t *testing.T, s *Service, actor identity.Principal, sub string) Delivery {
@@ -298,7 +301,7 @@ func requireInboxError(t *testing.T, got, want error) {
 
 // Check that an already-canceled call cannot claim a lease or consume a message.
 func TestInboxCanceledClaimDoesNotLease(t *testing.T) {
-	s := openTestInbox(t, filepath.Join(t.TempDir(), "events.sqlite"), time.Minute, time.Now)
+	s, _ := openTestInbox(t, filepath.Join(t.TempDir(), "events.sqlite"), time.Minute, time.Now)
 	actor := identity.Principal{TenantID: "tenant", SubjectID: "worker", Kind: identity.Workload}
 	sub := SubscribeRequest{Topic: "topic", SubscriptionID: "subscription"}
 	requireInboxError(t, s.Subscribe(t.Context(), actor, sub), nil)
