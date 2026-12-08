@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"os"
 	"slices"
 	"time"
 
@@ -88,9 +87,6 @@ func configuredOptions(cfg Config) (fx.Option, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(settings.DataDir, 0o700); err != nil {
-		return nil, err
-	}
 	resources := &buildResources{}
 	return fx.Options(
 		base,
@@ -121,7 +117,7 @@ func gatewayModule(settings serviceSettings, secured *auth.Credentials, delegati
 	cfg := settings.Gateway
 	return fx.Module("gateway",
 		fx.Provide(func(lifecycle fx.Lifecycle, resources *buildResources) (*gateway.Service, error) {
-			store, err := gateway.OpenSQLite(context.Background(), settings.database("gateway"))
+			store, err := settings.openGatewayStore(context.Background())
 			if err != nil {
 				return nil, err
 			}
@@ -296,7 +292,7 @@ func workspaceModule(settings serviceSettings, delegation, commandDelegation *au
 			if err != nil {
 				return nil, err
 			}
-			store, err := workspace.OpenSQLite(context.Background(), settings.database("workspace"))
+			store, err := settings.openWorkspaceStore(context.Background())
 			if err != nil {
 				return nil, err
 			}
@@ -329,7 +325,7 @@ func inboxModule(settings serviceSettings) fx.Option {
 			if err != nil {
 				return nil, err
 			}
-			store, err := inbox.OpenSQLite(context.Background(), settings.database("inbox"))
+			store, err := settings.openInboxStore(context.Background())
 			if err != nil {
 				return nil, err
 			}
@@ -422,8 +418,8 @@ func executionModule(settings serviceSettings, delegation *auth.Delegation) fx.O
 				}
 				runner.remote = workspacev1.NewWorkspaceServiceClient(workspaceConnection)
 			}
-			service, err := execution.Open(context.Background(), execution.Config{
-				Path: settings.database("execution"), Runner: runner, InboxFor: inboxFor, DecodeSignal: decodeSignal, MaxConcurrent: cfg.MaxConcurrent,
+			service, err := settings.openExecutionService(context.Background(), execution.Config{
+				Runner: runner, InboxFor: inboxFor, DecodeSignal: decodeSignal, MaxConcurrent: cfg.MaxConcurrent,
 				Tracer: tracer, ObserveSignal: observeSignal,
 			})
 			if err != nil {

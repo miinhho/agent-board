@@ -43,10 +43,15 @@ func DSN(t testing.TB, driver string) string {
 		dsn = cfg.FormatDSN()
 	} else {
 		u, err := url.Parse(base)
-		if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") || u.Query().Has("database") {
-			t.Fatal("PostgreSQL fixture DSN must be a URL with the database in its path")
+		if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
+			t.Fatal("PostgreSQL fixture DSN must be a URL")
 		}
 		u.Path, u.RawPath = "/"+name, ""
+		// Both pgx database aliases in a URL query override its path.
+		query := u.Query()
+		query.Del("database")
+		query.Del("dbname")
+		u.RawQuery = query.Encode()
 		dsn = u.String()
 	}
 	admin, err := serverdb.Open(t.Context(), driver, base)

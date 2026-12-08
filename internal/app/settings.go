@@ -39,6 +39,7 @@ type tlsFiles struct {
 }
 
 type gatewaySettings struct {
+	Database           *databaseSettings            `json:"database,omitempty"`
 	Operators          []identity.Principal         `json:"operators"`
 	HTTPListen         string                       `json:"http_listen"`
 	MCP                map[string]string            `json:"mcp_paths"`
@@ -52,6 +53,7 @@ type gatewaySettings struct {
 }
 
 type workspaceSettings struct {
+	Database      *databaseSettings          `json:"database,omitempty"`
 	URL           string                     `json:"url"`
 	APIKey        string                     `json:"api_key"`
 	DefaultImage  string                     `json:"default_image"`
@@ -62,10 +64,12 @@ type workspaceSettings struct {
 }
 
 type inboxSettings struct {
-	LeaseDuration string `json:"lease_duration"`
+	Database      *databaseSettings `json:"database,omitempty"`
+	LeaseDuration string            `json:"lease_duration"`
 }
 
 type executionSettings struct {
+	Database         *databaseSettings              `json:"database,omitempty"`
 	MaxConcurrent    int                            `json:"max_concurrent"`
 	InboxAddress     string                         `json:"inbox_address"`
 	WorkspaceAddress string                         `json:"workspace_address"`
@@ -115,9 +119,6 @@ func readSettings(path string) (serviceSettings, error) {
 	}
 	if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
 		return config, errors.New("configuration must contain exactly one JSON object")
-	}
-	if config.DataDir == "" {
-		return config, errors.New("configuration requires data_dir")
 	}
 	return config, nil
 }
