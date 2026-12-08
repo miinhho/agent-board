@@ -202,7 +202,15 @@ func (s *Service) requestApprovedSandboxDeletion(ctx context.Context, reference,
 	if providerID == "" {
 		// An ambiguous create can complete after this lookup; its finite TTL
 		// remains the backstop even when the provider cannot find it yet.
-		runtime, err := s.provider.Find(ctx, reference)
+		find := s.provider.Find
+		if p, ok := s.provider.(interface {
+			FindForDeletion(context.Context, string) (Runtime, error)
+		}); ok {
+			// Some providers can recover an orphan's deletion reference but
+			// cannot reissue the credential needed for command execution.
+			find = p.FindForDeletion
+		}
+		runtime, err := find(ctx, reference)
 		if err != nil || runtime.ID == "" {
 			return ErrCommandCleanup
 		}

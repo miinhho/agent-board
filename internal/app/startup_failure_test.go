@@ -8,6 +8,7 @@ import (
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/platform/auth"
 	"github.com/miinhho/agent-board/internal/platform/identity"
+	"github.com/miinhho/agent-board/internal/workspace"
 	"go.uber.org/fx"
 )
 
@@ -37,4 +38,20 @@ func TestGraphFailureClosesAcquiredGatewayStore(t *testing.T) {
 	if _, err := acquired.ListCapabilities(t.Context(), actor); err == nil || !strings.Contains(err.Error(), "database is closed") {
 		t.Fatalf("Gateway store remained usable after graph failure: %v", err)
 	}
+}
+
+func TestInvalidWorkspacePolicyLeavesUnusedStoreAvailable(t *testing.T) {
+	settings := serviceSettings{
+		DataDir:     t.TempDir(),
+		Workspace:   &workspaceSettings{Provider: "opensandbox", URL: "http://127.0.0.1:1", DefaultImage: "template", DefaultTTL: "30s"},
+		Credentials: []auth.Credential{{Token: strings.Repeat("t", 32), Principal: identity.Principal{Kind: identity.User, TenantID: "tenant", SubjectID: "user"}}},
+	}
+	configured, err := configuredOptions(Config{Role: Workspace, Listen: "127.0.0.1:0", ConfigFile: writeTestSettings(t, settings)})
+	mustWork(t, err)
+	if err := fx.New(configured, fx.NopLogger).Err(); !errors.Is(err, workspace.ErrInvalidArgument) {
+		t.Fatalf("starting Workspace with a 30-second TTL: got %v, want invalid argument", err)
+	}
+	settings.Workspace.Provider = "cubesandbox"
+	settings.Workspace.DefaultTTL = "1m"
+	startRole(t, Workspace, settings)
 }
