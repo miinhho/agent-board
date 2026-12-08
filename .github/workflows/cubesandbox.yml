@@ -13,7 +13,6 @@ jobs:
     timeout-minutes: 40
     env:
       GOTOOLCHAIN: local
-      AGENT_BOARD_TEST_CUBESANDBOX_IMAGE: ghcr.io/tencentcloud/cubesandbox-base@sha256:a1dd972a4eef85448f967daed3bda42c6be2b7f42bf64c1f4d38e63b3e935472
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -23,6 +22,28 @@ jobs:
           go-version: '1.26.10'
       - name: Compile the Workspace test before installing the runtime
         run: go test -c -o "$RUNNER_TEMP/workspace.test" ./internal/app
+      - name: Build the compatible guest in a loopback-only registry
+        shell: bash
+        run: |
+          certs="$RUNNER_TEMP/registry-certs"
+          mkdir -m 0700 "$certs"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=Cube fixture registry' \
+            -addext 'subjectAltName=IP:127.0.0.1' -keyout "$certs/tls.key" -out "$certs/tls.crt"
+          sudo install -m 0644 "$certs/tls.crt" /usr/local/share/ca-certificates/cube-fixture-registry.crt
+          sudo update-ca-certificates
+          for trust in /etc/docker/certs.d /etc/containers/certs.d; do
+            sudo install -D -m 0644 "$certs/tls.crt" "$trust/127.0.0.1:5107/ca.crt"
+          done
+          docker run -d --name fixture-registry -p 127.0.0.1:5107:5000 -v "$certs:/certs:ro" \
+            -e REGISTRY_HTTP_TLS_CERTIFICATE=/certs/tls.crt -e REGISTRY_HTTP_TLS_KEY=/certs/tls.key \
+            registry:2.8.3@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
+          image=127.0.0.1:5107/agent-board-cube:verified
+          docker build --provenance=false -t "$image" - < scripts/cube-template.Dockerfile
+          test "$(docker run --rm --entrypoint /usr/bin/envd "$image" -commit)" = 67b318240f4b6acc497411aa968b817b338f62e6
+          docker push "$image"
+          digest=$(docker image inspect --format '{{index .RepoDigests 0}}' "$image")
+          [[ $digest =~ ^127\.0\.0\.1:5107/agent-board-cube@sha256:[a-f0-9]{64}$ ]]
+          echo "AGENT_BOARD_TEST_CUBESANDBOX_IMAGE=$digest" >> "$GITHUB_ENV"
       - name: Prepare KVM and disposable XFS for Cubelet
         run: |
           test -c /dev/kvm
