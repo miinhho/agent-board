@@ -23,6 +23,7 @@ func TestTaskLifecycleAcrossGatewayReopen(t *testing.T) {
 	const exact = `9007199254741005`
 	var calls atomic.Int32
 	var canceled atomic.Bool
+	var followStarted atomic.Bool
 	var idsMu sync.Mutex
 	var initialID, followUpID string
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -69,7 +70,7 @@ func TestTaskLifecycleAcrossGatewayReopen(t *testing.T) {
 			}
 			_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":%s}`, call.ID, task)
 			return
-		case "/":
+		case "/", "/cancelable":
 		default:
 			t.Errorf("unexpected upstream path: %s", r.URL.Path)
 		}
@@ -90,8 +91,12 @@ func TestTaskLifecycleAcrossGatewayReopen(t *testing.T) {
 				if m.ID == initialID || (followUpID != "" && followUpID != m.ID) {
 					t.Errorf("follow-up ID %q must differ from the initial ID %q and match prior follow-up %q", m.ID, initialID, followUpID)
 				}
+				if followStarted.Swap(true) {
+					state = "TASK_STATE_COMPLETED"
+				} else {
+					state = "TASK_STATE_WORKING"
+				}
 				followUpID = m.ID
-				state = "TASK_STATE_WORKING"
 			} else if initialID == "" {
 				initialID = m.ID
 			}
@@ -101,7 +106,7 @@ func TestTaskLifecycleAcrossGatewayReopen(t *testing.T) {
 				t.Errorf("%s requested upstream ID %q", call.Method, call.Params.ID)
 			}
 			if call.Method == "CancelTask" {
-				if canceled.Swap(true) {
+				if r.URL.Path != "/cancelable" || canceled.Swap(true) {
 					code = -32002
 				}
 				state = "TASK_STATE_CANCELED"
@@ -117,6 +122,9 @@ func TestTaskLifecycleAcrossGatewayReopen(t *testing.T) {
 					state = ""
 				}
 			}
+			if call.Method == "GetTask" && call.Params.HistoryLength == nil && followStarted.Load() {
+				state = "TASK_STATE_COMPLETED"
+			}
 		default:
 			t.Errorf("unexpected upstream method: %s", call.Method)
 		}
@@ -125,9 +133,12 @@ func TestTaskLifecycleAcrossGatewayReopen(t *testing.T) {
 			_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"error":{"code":%d,"message":"private upstream detail"}}`, call.ID, code)
 			return
 		}
-		task := fmt.Sprintf(`{"id":%q,"contextId":%q,"status":{"state":%q,"message":{"taskId":%q,"contextId":"unrelated","referenceTaskIds":[%q,"unrelated"],"parts":[{"data":%s}]}},`+
-			`"history":[{"messageId":"older","parts":[{"text":"old"}]},{"messageId":"recent","taskId":%q,"parts":[{"data":%s}]}]}`,
+		task := fmt.Sprintf(`{"id":%q,"contextId":%q,"status":{"state":%q,"message":{"messageId":"update","role":"ROLE_AGENT","taskId":%q,"contextId":"unrelated","referenceTaskIds":[%q,"unrelated"],"parts":[{"data":%s}]}},`+
+			`"history":[{"messageId":"older","role":"ROLE_USER","parts":[{"text":"old"}]},{"messageId":"recent","role":"ROLE_AGENT","taskId":%q,"parts":[{"data":%s}]}]}`,
 			taskID, taskContext, state, upstreamID, upstreamID, exact, upstreamID, exact)
+		if state == "TASK_STATE_COMPLETED" {
+			task = strings.TrimSuffix(task, "}") + `,"artifacts":[{"artifactId":"answer","parts":[{"text":"finished"}]}]}`
+		}
 		if state == "" {
 			task = fmt.Sprintf(`{"id":%q,"contextId":%q}`, taskID, taskContext)
 		}
@@ -198,15 +209,16 @@ func TestTaskLifecycleAcrossGatewayReopen(t *testing.T) {
 			Error  struct{ Code int }
 		}
 		must(t, json.Unmarshal(w.Body.Bytes(), &response))
-		if response.Error.Code != wantCode || strings.Contains(w.Body.String(), "private upstream detail") ||
+		if response.Error.Code != wantCode || (wantCode != 0 && response.Result != nil) || strings.Contains(w.Body.String(), "private upstream detail") ||
 			strings.Contains(w.Body.String(), upstreamID) || strings.Contains(w.Body.String(), "unrelated") {
 			t.Fatalf("%s expected code %d and projected response: %s", method, wantCode, w.Body)
 		}
 		return response.Result
 	}
 	type taskReply struct {
-		ID     string
-		Status struct {
+		ID        string
+		Artifacts []struct{ Parts []struct{ Text string } }
+		Status    struct {
 			State   string
 			Message struct {
 				TaskID           string
@@ -284,21 +296,24 @@ func TestTaskLifecycleAcrossGatewayReopen(t *testing.T) {
 	for n, code := range map[int]int{2: -32603, 3: -32603, 4: -32001, 5: -32603} {
 		invoke(alice, "agent", "GetTask", fmt.Sprintf(`{"id":%q,"historyLength":%d}`, created.ID, n), 200, code)
 	}
-	if reply := decodeSend(invoke(alice, "agent", "SendMessage", follow, 200, 0)); reply.ID != created.ID || reply.Status.State != "TASK_STATE_WORKING" {
+	if reply := decodeSend(invoke(alice, "agent", "SendMessage", follow, 200, 0)); reply.ID != created.ID || reply.Status.State != "TASK_STATE_COMPLETED" || len(reply.Artifacts) != 1 || len(reply.Artifacts[0].Parts) != 1 || reply.Artifacts[0].Parts[0].Text != "finished" {
 		t.Fatalf("follow-up did not address the persisted task: %+v", reply)
 	}
 	if retry := decodeSend(invoke(alice, "agent", "SendMessage", follow, 200, 0)); retry.ID != created.ID {
 		t.Fatalf("follow-up retry returned another Task: %+v", retry)
 	}
+	invoke(alice, "agent", "CancelTask", get, 200, -32002)
+	register(alice.TenantID, "cancelable", "cancelable", provider.URL+"/cancelable")
+	pending := decodeSend(invoke(alice, "cancelable", "SendMessage", initial, 200, 0))
 	var canceledTask taskReply
-	must(t, json.Unmarshal(invoke(alice, "agent", "CancelTask", fmt.Sprintf(`{"id":%q,"metadata":{"private":true}}`, created.ID), 200, 0), &canceledTask))
-	if canceledTask.ID != created.ID || canceledTask.Status.State != "TASK_STATE_CANCELED" {
+	must(t, json.Unmarshal(invoke(alice, "cancelable", "CancelTask", fmt.Sprintf(`{"id":%q,"metadata":{"private":true}}`, pending.ID), 200, 0), &canceledTask))
+	if canceledTask.ID != pending.ID || canceledTask.Status.State != "TASK_STATE_CANCELED" {
 		t.Fatalf("invalid CancelTask result: %+v", canceledTask)
 	}
-	invoke(alice, "agent", "CancelTask", get, 200, -32002)
+	invoke(alice, "cancelable", "CancelTask", fmt.Sprintf(`{"id":%q}`, pending.ID), 200, -32002)
 
 	register(alice.TenantID, "contextless", "contextless", provider.URL+"/contextless")
-	contextless := decodeSend(invoke(alice, "contextless", "SendMessage", initial, 200, 0))
+	contextless := decodeSend(invoke(alice, "contextless", "SendMessage", `{"configuration":{"returnImmediately":true},"message":{`+message+`}}`, 200, 0))
 	var fetched taskReply
 	must(t, json.Unmarshal(invoke(alice, "contextless", "GetTask", fmt.Sprintf(`{"id":%q}`, contextless.ID), 200, 0), &fetched))
 	if contextless.ID == "" || fetched.ID != contextless.ID || fetched.Status.State != "TASK_STATE_UNSPECIFIED" {
