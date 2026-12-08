@@ -45,13 +45,17 @@ jobs:
         if: matrix.language == 'go'
         run: python sdk/verification/run.py
 
-      - name: Install wheel and verify wire and server behavior
+      - name: Verify installed wheel types, wire and server behavior
         if: matrix.language == 'python'
         run: |
           python -m venv "$RUNNER_TEMP/consumer"
           source "$RUNNER_TEMP/consumer/bin/activate"
           python -m pip wheel --no-deps --wheel-dir "$RUNNER_TEMP" ./sdk/python
-          python -m pip install -c sdk/python/requirements-codegen.txt "$RUNNER_TEMP"/agent_board-*.whl typing-extensions
+          wheel=("$RUNNER_TEMP"/agent_board-*.whl)
+          python -m pip install -c sdk/python/requirements-codegen.txt "${wheel[0]}[typing]" \
+            types-grpcio==1.85.0.20261122 typing-extensions mypy==2.4.1
+          cp sdk/python/verify_installed.py "$RUNNER_TEMP/"
+          (cd "$RUNNER_TEMP" && python -I -m mypy --strict verify_installed.py)
           python -I sdk/python/verify_installed.py
           python sdk/verification/run.py python -I sdk/python/verify_live.py
 
