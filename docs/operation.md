@@ -68,6 +68,13 @@ gRPC `CallTool`. Unknown revisions, revoked grants, and malformed arguments
 do not start a command. Failed commands do not expose partial output. Use
 a new revision when the executable, arguments, or schemas change.
 
+Workspace requests deletion of each private command sandbox. Its cleanup log
+includes the sandbox reference so operators can match the request to provider
+records. An accepted deletion, a lifecycle `NotFound`, and expiry of the
+configured TTL are not proof that the runtime stopped. If termination matters,
+check the container or pod through the runtime backend using that reference.
+Command success reports the program's result, not sandbox termination.
+
 ## Tracing a Run
 
 Configure a collector and send the program's telemetry there too. Extract

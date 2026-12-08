@@ -1,0 +1,97 @@
+name: SDK consumers
+
+on:
+  pull_request:
+    paths: &inputs
+      - '.github/workflows/sdk.yml'
+      - 'sdk/**'
+      - 'api/**'
+      - 'gen/go/**'
+      - 'cmd/**'
+      - 'internal/**'
+      - 'go.mod'
+      - 'go.sum'
+      - 'buf*.yaml'
+      - 'LICENSE'
+  push:
+    branches: [main]
+    paths: *inputs
+
+permissions:
+  contents: read
+
+jobs:
+  consumer:
+    name: Packaged consumer (${{ matrix.language }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [go, python, typescript, rust]
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: '1.26.10'
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.13.12'
+      - name: Run external Go module against the server
+        if: matrix.language == 'go'
+        run: python sdk/verification/run.py
+
+      - name: Verify installed wheel types, wire and server behavior
+        if: matrix.language == 'python'
+        run: |
+          python -m venv "$RUNNER_TEMP/consumer"
+          source "$RUNNER_TEMP/consumer/bin/activate"
+          python -m pip wheel --no-deps --wheel-dir "$RUNNER_TEMP" ./sdk/python
+          wheel=("$RUNNER_TEMP"/agent_board-*.whl)
+          python -m pip install -c sdk/python/requirements-codegen.txt "${wheel[0]}[typing]" \
+            types-grpcio==1.85.0.20261122 typing-extensions mypy==2.4.1
+          cp sdk/python/verify_installed.py "$RUNNER_TEMP/"
+          (cd "$RUNNER_TEMP" && python -I -m mypy --strict verify_installed.py)
+          python -I sdk/python/verify_installed.py
+          python sdk/verification/run.py python -I sdk/python/verify_live.py
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        if: matrix.language == 'typescript'
+        with:
+          node-version: '22.23.5'
+          cache: npm
+          cache-dependency-path: sdk/typescript/package-lock.json
+      - name: Install tarball and verify wire and server behavior
+        if: matrix.language == 'typescript'
+        working-directory: sdk/typescript
+        run: |
+          npm ci
+          consumer=$(mktemp -d)
+          npm pack --pack-destination "$consumer"
+          cp test/{consumer,live}.mts "$consumer/"
+          tsc="$PWD/node_modules/.bin/tsc"
+          grpc_version=$(node -p 'require("./package.json").dependencies["@grpc/grpc-js"]')
+          cd "$consumer"
+          echo '{"private":true}' > package.json
+          npm install --no-audit --no-fund --ignore-scripts ./*.tgz "@grpc/grpc-js@$grpc_version"
+          "$tsc" --strict --module Node16 --target ES2022 consumer.mts live.mts
+          node consumer.mjs
+          python "$GITHUB_WORKSPACE/sdk/verification/run.py" node "$PWD/live.mjs"
+
+      - name: Package crate and verify wire and server behavior
+        if: matrix.language == 'rust'
+        working-directory: sdk/rust
+        env:
+          RUSTUP_TOOLCHAIN: '1.98.1'
+          CARGO_TARGET_DIR: ${{ github.workspace }}/sdk/rust/target
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          cargo package --locked
+          cargo test --locked --manifest-path target/package/agent-board-sdk-0.1.0/Cargo.toml --test wire
+          cp Cargo.lock verification/Cargo.lock
+          cargo build --offline --manifest-path verification/Cargo.toml
+          python "$GITHUB_WORKSPACE/sdk/verification/run.py" "$CARGO_TARGET_DIR/debug/agent-board-sdk-live"

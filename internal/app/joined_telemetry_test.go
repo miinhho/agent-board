@@ -358,6 +358,10 @@ func (s signalSink) verify(t *testing.T, ctx context.Context, runID string, publ
 	var logIDs, exemplarIDs []string
 	client := tracecontext.Parse(joinedParent)
 	publisherTrace, publisherSpan, clientSpan := publisher.TraceID(), publisher.SpanID(), client.SpanID()
+	clientTrace := client.TraceID()
+	fromCaller := func(span *tracev1.Span) bool {
+		return bytes.Equal(span.GetTraceId(), clientTrace[:]) && bytes.Equal(span.GetParentSpanId(), clientSpan[:])
+	}
 	mcpParents := make(map[string]string)
 	spanKey := func(traceID, spanID []byte) string { return string(traceID) + string(spanID) }
 	mcpParentKind := func(span *tracev1.Span) string {
@@ -387,9 +391,9 @@ func (s signalSink) verify(t *testing.T, ctx context.Context, runID string, publ
 							outbound = span
 						case span.GetName() == "gateway.a2a.http" && bytes.Equal(span.GetParentSpanId(), clientSpan[:]):
 							a2aHandlers[string(span.GetSpanId())] = span
-						case span.GetName() == "gateway.mcp.http":
+						case span.GetName() == "gateway.mcp.http" && fromCaller(span):
 							mcpParents[spanKey(span.GetTraceId(), span.GetSpanId())] = "http"
-						case strings.HasSuffix(span.GetName(), "GatewayService/CallTool"):
+						case strings.HasSuffix(span.GetName(), "GatewayService/CallTool") && fromCaller(span):
 							mcpParents[spanKey(span.GetTraceId(), span.GetSpanId())] = "grpc"
 						case span.GetName() == "gateway.mcp.upstream":
 							for i, header := range mcpWire {

@@ -98,7 +98,7 @@ func compileObjectSchema(raw json.RawMessage) (*jsonschema.Schema, error) {
 	const resource = "https://agent-board.invalid/command-schema"
 	compiler := jsonschema.NewCompiler()
 	compiler.DefaultDraft(jsonschema.Draft2020)
-	// Do not set a URL loader: schemas must not load external resources.
+	compiler.UseLoader(jsonschema.SchemeURLLoader{}) // Only resolve resources within this document.
 	if err := compiler.AddResource(resource, object); err != nil {
 		return nil, err
 	}
