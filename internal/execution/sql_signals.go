@@ -6,8 +6,8 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"errors"
+
 	"github.com/miinhho/agent-board/internal/platform/identity"
-	"time"
 )
 
 type wakeTrace struct {
@@ -15,9 +15,12 @@ type wakeTrace struct {
 	parked bool
 }
 
-func (s *sqliteStore) CommitSignal(ctx context.Context, task Task, messageID string, signal Signal, origin RunOrigin) (SignalCommit, error) {
+func (s *sqlStore) CommitSignal(ctx context.Context, task Task, messageID string, signal Signal, origin RunOrigin) (SignalCommit, error) {
 	var accepted SignalCommit
-	err := s.write(ctx, func(tx *sql.Tx) error {
+	err := s.write(ctx, func(tx queries) error {
+		if err := tx.checkTaskOwner(ctx, task.Owner, task.ID, true); err != nil {
+			return err
+		}
 		var err error
 		accepted, err = s.recordSignal(ctx, tx, task, messageID, signal, origin)
 		return err
@@ -25,11 +28,11 @@ func (s *sqliteStore) CommitSignal(ctx context.Context, task Task, messageID str
 	return accepted, err
 }
 
-func (s *sqliteStore) recordSignal(ctx context.Context, tx *sql.Tx, task Task, messageID string, signal Signal, origin RunOrigin) (SignalCommit, error) {
+func (s *sqlStore) recordSignal(ctx context.Context, tx queries, task Task, messageID string, signal Signal, origin RunOrigin) (SignalCommit, error) {
 	hash := sha256.Sum256(signal.Payload)
 	var id, key string
 	var priorHash []byte
-	err := tx.QueryRowContext(ctx, `SELECT run_id, wait_key, payload_hash FROM execution_receipts WHERE task_id = ? AND message_id = ?`, task.ID, messageID).
+	err := tx.QueryRowContext(ctx, `SELECT run_id, wait_key, payload_hash FROM execution_receipts WHERE task_id = ? AND message_id = ?`, tx.value(task.ID), tx.key(messageID)).
 		Scan(&id, &key, &priorHash)
 	if err == nil {
 		if key != signal.WaitKey || (signal.RunID != "" && id != signal.RunID) || !bytes.Equal(priorHash, hash[:]) {
@@ -40,10 +43,10 @@ func (s *sqliteStore) recordSignal(ctx context.Context, tx *sql.Tx, task Task, m
 	if !errors.Is(err, sql.ErrNoRows) {
 		return SignalCommit{}, err
 	}
-	now := clockTime(s.now())
 	var accepted SignalCommit
 	if signal.RunID == "" {
 		var run Run
+		now := clockTime(s.now())
 		run, err = s.createRun(ctx, tx, task, "event", messageID, signal.Payload, now, now, origin)
 		if err != nil {
 			return accepted, err
@@ -51,7 +54,7 @@ func (s *sqliteStore) recordSignal(ctx context.Context, tx *sql.Tx, task Task, m
 		accepted.RunID = run.ID
 		accepted.Outcome = "event"
 	} else {
-		wake, err := s.acceptWake(ctx, tx, task, messageID, signal, now)
+		wake, err := s.acceptWake(ctx, tx, task, messageID, signal)
 		if err != nil {
 			return accepted, err
 		}
@@ -64,12 +67,12 @@ func (s *sqliteStore) recordSignal(ctx context.Context, tx *sql.Tx, task Task, m
 			}
 		}
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO execution_receipts (task_id, message_id, run_id, wait_key, payload_hash) VALUES (?, ?, ?, ?, ?)`, task.ID, messageID, accepted.RunID, signal.WaitKey, hash[:])
+	_, err = tx.ExecContext(ctx, `INSERT INTO execution_receipts (task_id, message_id, run_id, wait_key, payload_hash) VALUES (?, ?, ?, ?, ?)`, tx.value(task.ID), tx.key(messageID), tx.value(accepted.RunID), tx.value(signal.WaitKey), hash[:])
 	return accepted, err
 }
 
-func (s *sqliteStore) acceptWake(ctx context.Context, tx *sql.Tx, task Task, messageID string, signal Signal, now time.Time) (wakeTrace, error) {
-	r, err := ownerRun(ctx, tx, task.Owner, signal.RunID)
+func (s *sqlStore) acceptWake(ctx context.Context, tx queries, task Task, messageID string, signal Signal) (wakeTrace, error) {
+	r, err := lockedRun(ctx, tx, task.Owner, signal.RunID)
 	if errors.Is(err, ErrNotFound) {
 		return wakeTrace{}, ErrInvalidSignal
 	}
@@ -81,7 +84,7 @@ func (s *sqliteStore) acceptWake(ctx context.Context, tx *sql.Tx, task Task, mes
 	}
 	var preparedBy string
 	var registeredBy, firstMessage sql.NullString
-	err = tx.QueryRowContext(ctx, `SELECT prepared_by, registered_by, message_id FROM execution_waits WHERE run_id = ? AND key = ?`, r.ID, signal.WaitKey).
+	err = tx.QueryRowContext(ctx, `SELECT prepared_by, registered_by, message_id FROM execution_waits WHERE run_id = ? AND "key" = ?`, tx.value(r.ID), tx.key(signal.WaitKey)).
 		Scan(&preparedBy, &registeredBy, &firstMessage)
 	if errors.Is(err, sql.ErrNoRows) {
 		return wakeTrace{}, ErrInvalidSignal
@@ -89,6 +92,8 @@ func (s *sqliteStore) acceptWake(ctx context.Context, tx *sql.Tx, task Task, mes
 	if err != nil {
 		return wakeTrace{}, err
 	}
+	// Waiting for the Run lock may have crossed an attempt or Run deadline.
+	now := clockTime(s.now())
 	if registeredBy.Valid {
 		if r.Status != RunWaiting || r.WaitKey != signal.WaitKey || !now.Before(r.Deadline) {
 			return wakeTrace{}, ErrInvalidSignal
@@ -99,7 +104,7 @@ func (s *sqliteStore) acceptWake(ctx context.Context, tx *sql.Tx, task Task, mes
 	if firstMessage.Valid {
 		return wakeTrace{}, nil
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE execution_waits SET message_id = ?, payload = ? WHERE run_id = ? AND key = ?`, messageID, signal.Payload, r.ID, signal.WaitKey); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE execution_waits SET message_id = ?, payload = ? WHERE run_id = ? AND "key" = ?`, tx.key(messageID), signal.Payload, tx.value(r.ID), tx.key(signal.WaitKey)); err != nil {
 		return wakeTrace{}, err
 	}
 	if registeredBy.Valid {
@@ -110,8 +115,8 @@ func (s *sqliteStore) acceptWake(ctx context.Context, tx *sql.Tx, task Task, mes
 	return wakeTrace{RunTrace: RunTrace{RunID: r.ID, Parent: r.traceContext}, parked: registeredBy.Valid}, nil
 }
 
-func (s *sqliteStore) InboxBindings(ctx context.Context) ([]InboxBinding, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, tenant, owner, subscription FROM execution_tasks
+func (s *sqlStore) InboxBindings(ctx context.Context) ([]InboxBinding, error) {
+	rows, err := s.QueryContext(ctx, `SELECT id, tenant, owner, subscription FROM execution_tasks
 		WHERE subscription <> '' ORDER BY tenant, owner, subscription`)
 	if err != nil {
 		return nil, err

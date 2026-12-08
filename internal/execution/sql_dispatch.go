@@ -10,8 +10,8 @@ import (
 	"time"
 )
 
-func (s *sqliteStore) ActiveAttempts(ctx context.Context) (map[string]struct{}, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT active_attempt FROM execution_runs WHERE status = 'running'`)
+func (s *sqlStore) ActiveAttempts(ctx context.Context) (map[string]struct{}, error) {
+	rows, err := s.QueryContext(ctx, `SELECT active_attempt FROM execution_runs WHERE status = 'running'`)
 	if err != nil {
 		return nil, err
 	}
@@ -27,14 +27,14 @@ func (s *sqliteStore) ActiveAttempts(ctx context.Context) (map[string]struct{}, 
 	return active, rows.Err()
 }
 
-const runnable = ` WHERE r.status = 'queued' AND r.deadline > max(r.ready_at, ?)
+const runnable = ` WHERE r.status = 'queued' AND r.deadline > r.ready_at AND r.deadline > ?
 	AND (SELECT count(*) FROM execution_runs WHERE status = 'running') < ?`
 
 type WakeBackoff struct {
 	Schedule, Reconcile, Claim bool
 }
 
-func (s *sqliteStore) NextWake(ctx context.Context, capacity int, canClaim bool, backoff WakeBackoff) (time.Time, error) {
+func (s *sqlStore) NextWake(ctx context.Context, capacity int, canClaim bool, backoff WakeBackoff) (time.Time, error) {
 	now := micros(s.now())
 	// Successful passes may leave a bounded backlog ready to run now.
 	// Only suppress overdue wakes for a failed pass, not its future wakes
@@ -45,20 +45,50 @@ func (s *sqliteStore) NextWake(ctx context.Context, capacity int, canClaim bool,
 		}
 		return math.MinInt64
 	}
-	expiriesAfter := after(backoff.Reconcile)
-	var due sql.NullInt64
-	err := s.db.QueryRowContext(ctx, `
-		SELECT min(at) FROM (
-			SELECT (SELECT next_at FROM execution_tasks WHERE next_at <> 0 AND next_at > ? ORDER BY next_at LIMIT 1) AS at
+	find := func(query string, scheduleAfter, claimAfter, expiryAfter, through int64) (sql.NullInt64, error) {
+		var due sql.NullInt64
+		err := s.QueryRowContext(ctx, query, scheduleAfter, through, now, capacity, claimAfter, through,
+			canClaim, expiryAfter, through, expiryAfter, through).Scan(&due)
+		return due, err
+	}
+	schedule, claim, expiry := after(backoff.Schedule), after(backoff.Claim), after(backoff.Reconcile)
+	due, err := find(visibleWake, schedule, claim, expiry, math.MaxInt64)
+	if err != nil || s.driver == "" || !due.Valid || due.Int64 > now {
+		return instant(due.Int64), err
+	}
+	// Only currently eligible work has to be lockable. A peer holding a future
+	// timer now can release it before its due time.
+	due, err = find(availableWake, schedule, claim, expiry, now)
+	if err != nil || due.Valid {
+		return instant(due.Int64), err
+	}
+	due, err = find(visibleWake, now, now, now, math.MaxInt64)
+	if err != nil {
+		return time.Time{}, err
+	}
+	retry := clockTime(s.now()).Add(lockedWorkRetry)
+	if !due.Valid || due.Int64 > micros(retry) {
+		return retry, nil
+	}
+	return instant(due.Int64), nil
+}
+
+const lockedWorkRetry = 50 * time.Millisecond
+
+var visibleWake = nextWakeQuery("")
+var availableWake = nextWakeQuery(" FOR UPDATE SKIP LOCKED")
+
+func nextWakeQuery(lock string) string {
+	return `
+		SELECT min(wake_at) FROM (
+			SELECT (SELECT next_at FROM execution_tasks WHERE next_at <> 0 AND next_at > ? AND next_at <= ? ORDER BY next_at LIMIT 1` + lock + `) AS wake_at
 			UNION ALL
-			SELECT (SELECT r.ready_at FROM execution_runs r`+runnable+` AND r.ready_at > ? ORDER BY r.ready_at LIMIT 1) WHERE ?
+			SELECT (SELECT r.ready_at FROM execution_runs r` + runnable + ` AND r.ready_at > ? AND r.ready_at <= ? ORDER BY r.ready_at LIMIT 1` + lock + `) WHERE ?
 			UNION ALL
-			SELECT (SELECT deadline FROM execution_runs WHERE status IN ('queued', 'running', 'waiting') AND deadline > ? ORDER BY deadline LIMIT 1)
+			SELECT (SELECT deadline FROM execution_runs WHERE status IN ('queued', 'running', 'waiting') AND deadline > ? AND deadline <= ? ORDER BY deadline LIMIT 1` + lock + `)
 			UNION ALL
-			SELECT (SELECT attempt_ends FROM execution_runs WHERE status = 'running' AND attempt_ends > ? ORDER BY attempt_ends LIMIT 1)
-		)`, after(backoff.Schedule), now, capacity, after(backoff.Claim), canClaim,
-		expiriesAfter, expiriesAfter).Scan(&due)
-	return instant(due.Int64), err
+			SELECT (SELECT attempt_ends FROM execution_runs WHERE status = 'running' AND attempt_ends > ? AND attempt_ends <= ? ORDER BY attempt_ends LIMIT 1` + lock + `)
+		) wakes`
 }
 
 type ClaimedAttempt struct {
@@ -66,11 +96,18 @@ type ClaimedAttempt struct {
 	TraceContext string
 }
 
-func (s *sqliteStore) Claim(ctx context.Context, capacity int, commandTracked bool) (ClaimedAttempt, error) {
+func (s *sqlStore) Claim(ctx context.Context, capacity int, commandTracked bool) (ClaimedAttempt, error) {
 	var input ClaimedAttempt
-	err := s.write(ctx, func(tx *sql.Tx) error {
+	err := s.write(ctx, func(tx queries) error {
+		// Only claims increase active leases. Serialize that capacity decision across workers.
+		if tx.driver != "" {
+			var slot int
+			if err := tx.QueryRowContext(ctx, `SELECT id FROM execution_capacity WHERE id=1 FOR UPDATE`).Scan(&slot); err != nil {
+				return err
+			}
+		}
 		now := clockTime(s.now())
-		r, err := scanRun(tx.QueryRowContext(ctx, runView+runnable+` AND r.ready_at <= ? ORDER BY r.ready_at, r.id LIMIT 1`,
+		r, err := scanRun(tx.QueryRowContext(ctx, runView+runnable+` AND r.ready_at <= ? ORDER BY r.ready_at, r.id LIMIT 1`+tx.lock("r", true),
 			micros(now), capacity, micros(now)))
 		if errors.Is(err, ErrNotFound) {
 			return nil
@@ -88,11 +125,11 @@ func (s *sqliteStore) Claim(ctx context.Context, capacity int, commandTracked bo
 		}
 		a := Attempt{ID: rand.Text(), RunID: r.ID, Number: r.AttemptCount + 1, Status: AttemptRunning, StartedAt: now, Deadline: end}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO execution_attempts (id, run_id, number, status, started_at, deadline, command_tracked) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			a.ID, r.ID, a.Number, a.Status, micros(now), micros(end), commandTracked); err != nil {
+			tx.value(a.ID), tx.value(r.ID), a.Number, a.Status, micros(now), micros(end), commandTracked); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE execution_runs SET status = 'running', active_attempt = ?, attempt_ends = ?, attempt_count = ?, exit_code = NULL, error = '' WHERE id = ?`,
-			a.ID, micros(end), a.Number, r.ID); err != nil {
+			tx.value(a.ID), micros(end), a.Number, tx.value(r.ID)); err != nil {
 			return err
 		}
 		r.Status, r.ActiveAttemptID, r.AttemptCount, r.ExitCode, r.Error = RunRunning, a.ID, a.Number, nil, ""
@@ -102,8 +139,8 @@ func (s *sqliteStore) Claim(ctx context.Context, capacity int, commandTracked bo
 	return input, err
 }
 
-func (s *sqliteStore) Reconcile(ctx context.Context) error {
-	return s.write(ctx, func(tx *sql.Tx) error {
+func (s *sqlStore) Reconcile(ctx context.Context) error {
+	return s.write(ctx, func(tx queries) error {
 		now := clockTime(s.now())
 		runs, err := overdueRuns(ctx, tx, micros(now))
 		if err != nil {
@@ -132,10 +169,10 @@ func (s *sqliteStore) Reconcile(ctx context.Context) error {
 	})
 }
 
-func overdueRuns(ctx context.Context, tx *sql.Tx, now int64) ([]storedRun, error) {
+func overdueRuns(ctx context.Context, tx queries, now int64) ([]storedRun, error) {
 	rows, err := tx.QueryContext(ctx, runView+` WHERE (r.status IN ('queued', 'running', 'waiting') AND r.deadline <= ?)
 		OR (r.status = 'running' AND r.attempt_ends <= ?)
-		ORDER BY r.deadline, r.id LIMIT 32`, now, now)
+		ORDER BY r.deadline, r.id LIMIT 32`+tx.lock("r", true), now, now)
 	if err != nil {
 		return nil, err
 	}
@@ -151,10 +188,10 @@ func overdueRuns(ctx context.Context, tx *sql.Tx, now int64) ([]storedRun, error
 	return runs, rows.Err()
 }
 
-func (s *sqliteStore) ScheduleOccurrences(ctx context.Context, origin RunOrigin) error {
-	return s.write(ctx, func(tx *sql.Tx) error {
+func (s *sqlStore) ScheduleOccurrences(ctx context.Context, origin RunOrigin) error {
+	return s.write(ctx, func(tx queries) error {
 		now := clockTime(s.now())
-		rows, err := tx.QueryContext(ctx, `SELECT id, next_at FROM execution_tasks WHERE next_at <> 0 AND next_at <= ? ORDER BY next_at, id LIMIT 32`, micros(now))
+		rows, err := tx.QueryContext(ctx, `SELECT id, next_at FROM execution_tasks WHERE next_at <> 0 AND next_at <= ? ORDER BY next_at, id LIMIT 32`+tx.lock("", true), micros(now))
 		if err != nil {
 			return err
 		}
@@ -175,7 +212,7 @@ func (s *sqliteStore) ScheduleOccurrences(ctx context.Context, origin RunOrigin)
 			return err
 		}
 		for _, occurrence := range occurrences {
-			task, err := scanTask(tx.QueryRowContext(ctx, `SELECT `+taskColumns+` FROM execution_tasks WHERE id = ?`, occurrence.id))
+			task, err := scanTask(tx.QueryRowContext(ctx, `SELECT `+taskColumns+` FROM execution_tasks WHERE id = ?`, tx.value(occurrence.id)))
 			if err != nil {
 				return err
 			}
@@ -187,7 +224,7 @@ func (s *sqliteStore) ScheduleOccurrences(ctx context.Context, origin RunOrigin)
 			if err != nil {
 				return err
 			}
-			if _, err := tx.ExecContext(ctx, `UPDATE execution_tasks SET next_at = ? WHERE id = ?`, micros(next), task.ID); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE execution_tasks SET next_at = ? WHERE id = ?`, micros(next), tx.value(task.ID)); err != nil {
 				return err
 			}
 		}
