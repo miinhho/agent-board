@@ -275,6 +275,9 @@ func (s *Service) CreateTask(ctx context.Context, actor identity.Principal, key 
 	if err != nil {
 		return Task{}, err
 	}
+	if spec.Schedule.Kind == ScheduleRecurring {
+		s.nudge()
+	}
 	return task, nil
 }
 

@@ -142,7 +142,6 @@ func (s *Service) runLoop(ctx context.Context) {
 				s.config.Logger.Error("check execution attempt leases", "error", err)
 			}
 		}
-		var ready <-chan time.Time
 		for inFlight < callLimit && ctx.Err() == nil {
 			input, err := s.claim(ctx)
 			if err != nil && ctx.Err() == nil {
@@ -152,19 +151,6 @@ func (s *Service) runLoop(ctx context.Context) {
 				break
 			}
 			if input.Attempt.ID == "" {
-				next, err := s.nextReady(ctx)
-				if err != nil && ctx.Err() == nil {
-					s.config.Logger.Error("find next execution ready time", "error", err)
-				}
-				if !next.IsZero() {
-					delay := next.Sub(s.now())
-					if readyTimer == nil {
-						readyTimer = time.NewTimer(delay)
-					} else {
-						readyTimer.Reset(delay)
-					}
-					ready = readyTimer.C
-				}
 				break
 			}
 			id := input.Attempt.ID
@@ -179,6 +165,20 @@ func (s *Service) runLoop(ctx context.Context) {
 				case <-ctx.Done():
 				}
 			})
+		}
+		var ready <-chan time.Time
+		next, err := s.nextWake(ctx, inFlight < callLimit)
+		if err != nil && ctx.Err() == nil {
+			s.config.Logger.Error("find next execution wake time", "error", err)
+		}
+		if !next.IsZero() {
+			delay := next.Sub(s.now())
+			if readyTimer == nil {
+				readyTimer = time.NewTimer(delay)
+			} else {
+				readyTimer.Reset(delay)
+			}
+			ready = readyTimer.C
 		}
 		select {
 		case id := <-finished:
@@ -245,14 +245,15 @@ func (s *Service) cancelRevoked(ctx context.Context, cancels map[string]context.
 const runnable = ` WHERE r.status = 'queued' AND r.dispatch_until = 0 AND r.deadline > max(r.ready_at, ?)
 	AND (SELECT count(*) FROM execution_runs WHERE status = 'running') < ?`
 
-func (s *Service) nextReady(ctx context.Context) (time.Time, error) {
-	var ready int64
-	err := s.db.QueryRowContext(ctx, `SELECT r.ready_at FROM execution_runs r`+runnable+` ORDER BY r.ready_at LIMIT 1`,
-		micros(s.now()), s.config.MaxConcurrent).Scan(&ready)
-	if errors.Is(err, sql.ErrNoRows) {
-		return time.Time{}, nil
-	}
-	return instant(ready), err
+func (s *Service) nextWake(ctx context.Context, canClaim bool) (time.Time, error) {
+	var due sql.NullInt64
+	err := s.db.QueryRowContext(ctx, `
+		SELECT min(at) FROM (
+			SELECT (SELECT next_at FROM execution_tasks WHERE next_at <> 0 ORDER BY next_at LIMIT 1) AS at
+			UNION ALL
+			SELECT (SELECT r.ready_at FROM execution_runs r`+runnable+` ORDER BY r.ready_at LIMIT 1) WHERE ?
+		)`, micros(s.now()), s.config.MaxConcurrent, canClaim).Scan(&due)
+	return instant(due.Int64), err
 }
 
 func (s *Service) claim(ctx context.Context) (AttemptInput, error) {

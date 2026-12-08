@@ -698,6 +698,34 @@ func TestOneShotUsesDurableReadyTimeWithinShortWindow(t *testing.T) {
 	})
 }
 
+func TestRecurringTaskWakesFromPersistedCadence(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "recurring.sqlite")
+	s := testOpen(t, path)
+	recurring := spec()
+	recurring.Schedule = Schedule{Kind: ScheduleRecurring, At: time.Now().Add(700 * time.Millisecond), Every: 10 * time.Second}
+	recurring.RunTimeout = 600 * time.Millisecond
+	task := makeTask(t, s, "recurring", recurring)
+	check(t, s.Close())
+
+	started := make(chan AttemptInput, 1)
+	s = testOpen(t, path, func(cfg *Config) {
+		cfg.PollInterval = 5 * time.Second
+		cfg.Runner = programFunc(func(_ context.Context, in AttemptInput) (Outcome, error) {
+			started <- in
+			return Outcome{}, nil
+		})
+	})
+	check(t, s.Start(t.Context()))
+	in := awaitAttempt(t, started)
+	if in.Run.TaskID != task.ID || !in.Run.ReadyAt.Equal(task.Spec.Schedule.At) ||
+		in.Attempt.StartedAt.Before(in.Run.ReadyAt) || !in.Attempt.StartedAt.Before(in.Run.Deadline) {
+		t.Fatalf("wrong recurring occurrence or claim time: %+v", in)
+	}
+	eventually(t, "recurring Run success", func() bool {
+		return readRun(t, s, in.Run.ID).Status == RunSucceeded
+	})
+}
+
 func TestCancelRunRequestsProgramCancellation(t *testing.T) {
 	started := make(chan AttemptInput, 1)
 	interrupted := make(chan error, 1)
