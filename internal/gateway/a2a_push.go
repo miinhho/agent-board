@@ -166,7 +166,7 @@ func (t sqlitePushBindings) Binding(ctx context.Context, id string) (PushBinding
 	return b, classifyLookup(err)
 }
 func (t sqlitePushBindings) Bindings(ctx context.Context, after string, n int) ([]PushBinding, error) {
-	return queryMany(ctx, t.db, func(rows *sql.Rows, b *PushBinding) error {
+	return queryMany(ctx, t.db.QueryContext, func(rows *sql.Rows, b *PushBinding) error {
 		return rows.Scan(&b.ID, &b.RemoteID, &b.Destination, &b.Token)
 	}, `SELECT id,remote_id,destination,notification_token FROM gateway_a2a_push WHERE task_id=? AND id>? ORDER BY id LIMIT ?`, t.id, after, n)
 }
@@ -186,15 +186,4 @@ type PushDelivery struct {
 // checks the task owner's current grant and endpoint before every callback.
 func (s *Service) ResolvePushDelivery(ctx context.Context, bearer string) (PushDelivery, error) {
 	return s.store.ResolvePushDelivery(ctx, sha256.Sum256([]byte(bearer)))
-}
-
-func (s *SQLiteStore) ResolvePushDelivery(ctx context.Context, hash [sha256.Size]byte) (PushDelivery, error) {
-	var d PushDelivery
-	err := s.db.QueryRowContext(ctx, `SELECT t.tenant,t.kind,t.subject,t.capability_id,t.id,b.destination,b.notification_token,t.endpoint,t.upstream_id,t.context_id
-	FROM gateway_a2a_push b JOIN gateway_a2a_tasks t ON t.id=b.task_id
-	JOIN gateway_capabilities c ON c.tenant=t.tenant AND c.id=t.capability_id AND c.protocol='a2a'
-	JOIN gateway_upstreams u ON u.tenant=c.tenant AND u.id=c.upstream_id AND u.endpoint=t.endpoint
-	JOIN gateway_grants g ON g.tenant=t.tenant AND g.kind=t.kind AND g.subject=t.subject AND g.permission=c.permission
-	WHERE b.credential_hash=?`, hash[:]).Scan(&d.Owner.TenantID, &d.Owner.Kind, &d.Owner.SubjectID, &d.Capability, &d.Task, &d.Destination, &d.Token, &d.Endpoint, &d.UpstreamID, &d.ContextID)
-	return d, classifyLookup(err)
 }
