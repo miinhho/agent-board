@@ -15,6 +15,10 @@ import (
 )
 
 func TestRejectedCreateCanRetryAcrossRestart(t *testing.T) {
+	runWorkspaceStores(t, testRejectedCreateCanRetryAcrossRestart)
+}
+
+func testRejectedCreateCanRetryAcrossRestart(t *testing.T, db storeFixture) {
 	ctx := testContext(t)
 	var creates atomic.Int32
 	mux := http.NewServeMux()
@@ -31,14 +35,13 @@ func TestRejectedCreateCanRetryAcrossRestart(t *testing.T) {
 		http.Error(w, "unexpected reconciliation", http.StatusInternalServerError)
 	})
 	provider := newProvider(t, mux)
-	path := filepath.Join(t.TempDir(), "rejection.db")
-	store, service := openWorkspace(t, path, provider)
+	store, service := db.service(t, provider)
 	req := workspace.CreateRequest{OperationID: "retry-rejected-create"}
 	_, err := service.Create(ctx, owner, req)
 	requireError(t, err, workspace.ErrCreateRejected)
 	closeWorkspace(t, store)
 
-	_, service = openWorkspace(t, path, provider)
+	_, service = db.service(t, provider)
 	got, err := service.Create(ctx, owner, req)
 	if err != nil || got.ID == "" || creates.Load() != 2 {
 		t.Fatalf("retry after reopening database = %+v, %v; provider creates = %d, want 2", got, err, creates.Load())
@@ -76,6 +79,10 @@ func TestCreateTTLMinimumDoesNotConsumeOperation(t *testing.T) {
 }
 
 func TestAmbiguousCreateReconcilesAcrossRestart(t *testing.T) {
+	runWorkspaceStores(t, testAmbiguousCreateReconcilesAcrossRestart)
+}
+
+func testAmbiguousCreateReconcilesAcrossRestart(t *testing.T, db storeFixture) {
 	ctx := testContext(t)
 	expiry := time.Now().UTC().Add(time.Minute)
 	var creates, searches atomic.Int32
@@ -116,14 +123,13 @@ func TestAmbiguousCreateReconcilesAcrossRestart(t *testing.T) {
 		writeSandbox(t, w, http.StatusOK, "Running", expiry)
 	})
 	provider := newProvider(t, mux)
-	path := filepath.Join(t.TempDir(), "recovery.db")
-	store, service := openWorkspace(t, path, provider)
+	store, service := db.service(t, provider)
 	req := workspace.CreateRequest{OperationID: "attempt-create"}
 	_, err := service.Create(ctx, owner, req)
 	requireError(t, err, workspace.ErrCreateUnknown)
 	closeWorkspace(t, store)
 
-	store, service = openWorkspace(t, path, provider)
+	store, service = db.service(t, provider)
 	conflicting := req
 	conflicting.TTL = 2 * time.Minute
 	_, err = service.Create(ctx, owner, conflicting)
@@ -140,7 +146,7 @@ func TestAmbiguousCreateReconcilesAcrossRestart(t *testing.T) {
 	}
 	closeWorkspace(t, store)
 
-	_, service = openWorkspace(t, path, provider)
+	_, service = db.service(t, provider)
 	read, err := service.Get(ctx, owner, got.ID)
 	if err != nil || read != got {
 		t.Fatalf("get bound workspace after another restart = %+v, %v; want %+v", read, err, got)
@@ -174,6 +180,10 @@ func (b lookupMissBarrier) FindOperation(ctx context.Context, actor identity.Pri
 }
 
 func TestConcurrentCreateDoesNotResubmitMutation(t *testing.T) {
+	runWorkspaceStores(t, testConcurrentCreateDoesNotResubmitMutation)
+}
+
+func testConcurrentCreateDoesNotResubmitMutation(t *testing.T, db storeFixture) {
 	ctx := testContext(t)
 	started := make(chan string, 1)
 	release := make(chan struct{})
@@ -196,7 +206,6 @@ func TestConcurrentCreateDoesNotResubmitMutation(t *testing.T) {
 		writeJSON(t, w, http.StatusOK, map[string]any{"items": []any{}})
 	})
 	provider := newProvider(t, mux)
-	path := filepath.Join(t.TempDir(), "concurrent.db")
 	missed, proceed := make(chan struct{}), make(chan struct{})
 	req := workspace.CreateRequest{OperationID: "identical-create"}
 	type result struct {
@@ -204,11 +213,9 @@ func TestConcurrentCreateDoesNotResubmitMutation(t *testing.T) {
 		err   error
 	}
 	results := make(chan result, 2)
-	var stores [2]*workspace.SQLiteStore
+	var stores [2]durableStore
 	for i := range stores {
-		store, err := workspace.OpenSQLite(ctx, path)
-		requireError(t, err, nil)
-		t.Cleanup(func() { closeWorkspace(t, store) })
+		store := db.open(t)
 		stores[i] = store
 		service, err := workspace.NewService(lookupMissBarrier{store, missed, proceed}, provider, policy)
 		requireError(t, err, nil)
@@ -248,7 +255,7 @@ func TestConcurrentCreateDoesNotResubmitMutation(t *testing.T) {
 	for _, store := range stores {
 		closeWorkspace(t, store)
 	}
-	reopened, _ := openWorkspace(t, path, provider)
+	reopened := db.open(t)
 	record, err := reopened.FindOperation(ctx, owner, req.OperationID)
 	requireError(t, err, nil)
 	if creates.Load() != 1 || record.ID != providerReference || record.ID != winner.space.ID || record.ProviderID != providerID {
