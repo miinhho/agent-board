@@ -114,7 +114,7 @@ func TestSignalAndParkOverlapInBothCommitOrders(t *testing.T) {
 func watchSQLTransaction(t *testing.T, ctx context.Context, s *Service, statement string, proceed <-chan struct{}) <-chan struct{} {
 	t.Helper()
 	reached := make(chan struct{}, 1)
-	conn, err := s.store.(*sqliteStore).db.Conn(ctx)
+	conn, err := s.store.(*sqlStore).db.Conn(ctx)
 	check(t, err)
 	check(t, conn.Raw(func(raw any) error {
 		return raw.(sqlite.AuthorizerRegisterer).RegisterAuthorizer(func(action sqlite.AuthorizerActionCode, arg, _, _, _ string) sqlite.AuthorizerReturnCode {

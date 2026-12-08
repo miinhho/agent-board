@@ -196,7 +196,7 @@ func TestRunTraceUpgradePreservesQueuedRun(t *testing.T) {
 	old := testOpen(t, path)
 	task := makeTask(t, old, "task", spec())
 	run := makeRun(t, old, task, "run", []byte("prior input"))
-	_, err := old.store.(*sqliteStore).db.ExecContext(t.Context(), `ALTER TABLE execution_runs DROP COLUMN trace_context`)
+	_, err := old.store.(*sqlStore).db.ExecContext(t.Context(), `ALTER TABLE execution_runs DROP COLUMN trace_context`)
 	check(t, err)
 	check(t, old.Close())
 	upgraded := testOpen(t, path)
@@ -226,7 +226,7 @@ func TestRunTraceMarksRolledBackOrigin(t *testing.T) {
 	t.Cleanup(func() { check(t, provider.Shutdown(context.Background())) })
 	s := testOpen(t, "", func(cfg *Config) { cfg.Tracer = provider.Tracer("test-rollback") })
 	task := makeTask(t, s, "task", spec())
-	_, err := s.store.(*sqliteStore).db.ExecContext(t.Context(), `CREATE TRIGGER fail_trace_dispatch BEFORE INSERT ON execution_runs
+	_, err := s.store.(*sqlStore).db.ExecContext(t.Context(), `CREATE TRIGGER fail_trace_dispatch BEFORE INSERT ON execution_runs
 		BEGIN SELECT RAISE(ABORT, 'cannot enqueue Run'); END`)
 	check(t, err)
 	if _, err := s.StartRun(t.Context(), testOwner, task.ID, "run", nil); err == nil {
