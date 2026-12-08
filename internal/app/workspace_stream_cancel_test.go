@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -23,6 +24,7 @@ import (
 func TestCancelRunCancelsWorkspaceProviderStream(t *testing.T) {
 	for _, tc := range []struct{ name, binding string }{
 		{"local", "local"}, {"split", "split"}, {"delayed-init", "split"}, {"missing-handle", "local"},
+		{"exit-write-failure", "split"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			streams := make(chan workspaceCommandStream, 1)
@@ -96,20 +98,46 @@ func TestCancelRunCancelsWorkspaceProviderStream(t *testing.T) {
 				t.Fatalf("provider request ended before CancelRun: %v", err)
 			default:
 			}
-			if tc.name == "missing-handle" {
+			if tc.name == "missing-handle" || tc.name == "exit-write-failure" {
+				var faultDB *sql.DB
+				if tc.name == "exit-write-failure" {
+					faultDB, err = sql.Open("sqlite", cfg.database("workspace"))
+					mustWork(t, err)
+					defer func() { mustWork(t, faultDB.Close()) }()
+					// FAIL preserves the trigger's witness but rejects the exit
+					// update. No other Workspace or Execution write is faulted.
+					_, err = faultDB.ExecContext(ctx, `CREATE TABLE test_exit_fault (attempt TEXT);
+						CREATE TRIGGER reject_exit BEFORE UPDATE OF exited ON workspace_attempt_commands
+						WHEN NEW.exited = 1 BEGIN
+							INSERT INTO test_exit_fault VALUES (NEW.attempt_id);
+							SELECT RAISE(FAIL, 'injected exit evidence write failure');
+						END;`)
+					mustWork(t, err)
+				}
 				close(exitAllowed)
 				awaitLiveSandbox(t, ctx, "original attempt to report its exit", func() bool {
 					current, err := execution.GetRun(ownerCtx, &executionv1.GetRunRequest{RunId: runID})
 					mustWork(t, err)
 					if current.GetRun().GetState() == "failed" {
-						t.Fatal("missing init handle failed a command that reported a successful exit")
+						t.Fatal("command reported a successful exit but Execution failed its Run")
 					}
 					return current.GetRun().GetState() == "succeeded"
 				})
 				attempts, err := execution.ListAttempts(ownerCtx, &executionv1.ListAttemptsRequest{RunId: runID})
 				mustWork(t, err)
 				if len(attempts.GetAttempts()) != 1 || attempts.GetAttempts()[0].GetId() != stream.command.Env["AGENT_BOARD_ATTEMPT_ID"] {
-					t.Fatalf("missing stop handle caused another attempt: %v", attempts.GetAttempts())
+					t.Fatalf("expected one successful attempt for the original command: %v", attempts.GetAttempts())
+				}
+				if faultDB != nil {
+					awaitLiveSandbox(t, ctx, "failed exit write for this attempt", func() bool {
+						var rejected bool
+						err := faultDB.QueryRowContext(ctx, `SELECT EXISTS (
+							SELECT 1 FROM test_exit_fault f JOIN workspace_attempt_commands c ON c.attempt_id = f.attempt
+							WHERE c.workspace_id = ? AND c.attempt_id = ? AND c.exited = 0)`,
+							created.GetWorkspace().GetId(), attempts.GetAttempts()[0].GetId()).Scan(&rejected)
+						mustWork(t, err)
+						return rejected
+					})
 				}
 				return
 			}
