@@ -25,11 +25,16 @@ func TestSendMessageScopesForwardingAndRevocation(t *testing.T) {
 	}
 	calls := make(chan upstreamCall, 16)
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("A2A-Version") != "1.0" {
+			t.Errorf("upstream version = %q, want 1.0", r.Header.Get("A2A-Version"))
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
 		if r.URL.Path == "/redirect" {
 			http.Redirect(w, r, "/provider", http.StatusTemporaryRedirect)
 			return
 		}
-		if (r.URL.RequestURI() != "/provider" && r.URL.RequestURI() != "/task") || r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" || r.Header.Get("X-Tenant") != "" {
+		if r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" || r.Header.Get("X-Tenant") != "" {
 			t.Errorf("unexpected upstream URL or caller authority: %s", r.URL)
 		}
 		var call upstreamCall
@@ -38,12 +43,19 @@ func TestSendMessageScopesForwardingAndRevocation(t *testing.T) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
+		w.Header().Set("Content-Type", "application/json")
+		if code, ok := map[string]int{"/invalid": -32602, "/unsupported": -32004}[r.URL.Path]; ok {
+			_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"error":{"code":%d,"message":"private upstream detail"}}`, call.ID, code)
+			return
+		}
 		select {
 		case calls <- call:
 		default:
 			t.Error("too many upstream calls")
 		}
-		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path != "/provider" && r.URL.Path != "/task" {
+			t.Errorf("unexpected upstream URL: %s", r.URL)
+		}
 		result := `{"message":{"messageId":"reply","role":"ROLE_AGENT","parts":[{"text":"received"},{"data":{"id":9007199254740999,"magnitude":1e400}}]}}`
 		if r.URL.Path == "/task" {
 			result = `{"task":{"id":"task","contextId":"context","status":{"state":"TASK_STATE_COMPLETED","message":{"parts":[{"data":9007199254741001}]}},"history":[{"parts":[{"data":9007199254741003}]}],"artifacts":[{"artifactId":"artifact","parts":[{"data":{"id":9007199254741005,"magnitude":1e400}}]}]}}`
@@ -204,6 +216,14 @@ func TestSendMessageScopesForwardingAndRevocation(t *testing.T) {
 		t.Fatalf("task reply request count = %d, want 1", len(calls))
 	}
 	<-calls
+
+	for path, code := range map[string]int{"/invalid": -32602, "/unsupported": -32004} {
+		must(t, svc.PutUpstream(ctx, operator, gateway.Upstream{ID: "provider", Protocol: gateway.A2A, Endpoint: provider.URL + path}))
+		reply := invoke(bob, "SendMessage", params, http.StatusOK, code)
+		if strings.Contains(reply.Body.String(), "private upstream detail") {
+			t.Fatalf("upstream error details reached the caller: %s", reply.Body)
+		}
+	}
 
 	must(t, svc.PutUpstream(ctx, operator, gateway.Upstream{ID: "provider", Protocol: gateway.A2A, Endpoint: provider.URL + "/redirect"}))
 	w := invoke(bob, "SendMessage", params, http.StatusOK, -32603)

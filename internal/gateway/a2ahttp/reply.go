@@ -31,6 +31,7 @@ func sendUnary(ctx context.Context, endpoint string, params *a2a.SendMessageRequ
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("A2A-Version", string(a2a.Version))
 	resp, err := upstreamhttp.Client.Do(req)
 	if err != nil {
 		return nil, err
@@ -43,7 +44,7 @@ func sendUnary(ctx context.Context, endpoint string, params *a2a.SendMessageRequ
 	var reply struct {
 		JSONRPC string
 		ID      string
-		Error   *json.RawMessage
+		Error   *struct{ Code int }
 		Result  struct {
 			Message        *wireMessage
 			Task           *wireTask
@@ -59,8 +60,18 @@ func sendUnary(ctx context.Context, endpoint string, params *a2a.SendMessageRequ
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return nil, errors.New("unexpected data after A2A reply")
 	}
-	if reply.JSONRPC != "2.0" || reply.ID != id || reply.Error != nil {
-		return nil, errors.New("invalid or unsuccessful A2A reply")
+	if reply.JSONRPC != "2.0" || reply.ID != id {
+		return nil, errors.New("invalid A2A reply")
+	}
+	if reply.Error != nil {
+		switch reply.Error.Code {
+		case -32602:
+			return nil, a2a.ErrInvalidParams
+		case -32004:
+			return nil, a2a.ErrUnsupportedOperation
+		default:
+			return nil, errors.New("unsuccessful A2A reply")
+		}
 	}
 	r := reply.Result
 	switch {
