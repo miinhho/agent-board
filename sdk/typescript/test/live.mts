@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
+import { Client, RunPart } from "@agent-board/sdk";
+import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { credentials, Metadata, status, type CallOptions, type ClientUnaryCall, type requestCallback } from "@grpc/grpc-js";
 import { ExecutionServiceClient, ScheduleKind, type TaskSpec } from "@agent-board/sdk/execution/v1";
 import { GatewayServiceClient, Protocol } from "@agent-board/sdk/gateway/v1";
-import { InboxServiceClient } from "@agent-board/sdk/inbox/v1";
 import { RunCommandRequest, WorkspaceServiceClient } from "@agent-board/sdk/workspace/v1";
 
 function requiredEnv(name: string): string {
@@ -24,10 +25,11 @@ const workerToken = requiredEnv("AGENT_BOARD_SDK_WORKLOAD_TOKEN");
 const commandStartedUrl = requiredEnv("AGENT_BOARD_SDK_COMMAND_STARTED_URL");
 assert.notEqual(userToken, workerToken, "Expected separate user and workload credentials");
 const user = bearer(userToken);
-const worker = bearer(workerToken);
-const channel = credentials.createInsecure();
+
+const channel = credentials.createSsl(readFileSync(requiredEnv("AGENT_BOARD_SDK_CA")));
+const client = new Client(endpoint,userToken,channel);
 const gateway = new GatewayServiceClient(endpoint, channel);
-const inbox = new InboxServiceClient(endpoint, channel);
+const consumer = new Client(endpoint,workerToken,channel);
 const workspace = new WorkspaceServiceClient(endpoint, channel);
 const execution = new ExecutionServiceClient(endpoint, channel);
 const id = `ts-sdk-${randomUUID()}`;
@@ -47,17 +49,27 @@ function call<Request, Response>(
 }
 
 try {
+  const result = await client.invokeCapability("echo", "r1", Buffer.from('{"text":"ts"}'));
+  assert.equal(result.failed, false);
+  assert.deepEqual(JSON.parse(result.outputJson.toString()), {text:"ts"});
+  const taskId = requiredEnv("AGENT_BOARD_SDK_TASK"), first = requiredEnv("AGENT_BOARD_SDK_FIRST"), second = requiredEnv("AGENT_BOARD_SDK_SECOND");
+  let page = await client.listRunIds(taskId,"",1);
+  assert.deepEqual(page.runIds,[first]); assert.ok(page.nextAfterRunId);
+  page = await client.listRunIds(taskId,page.nextAfterRunId,1);
+  assert.deepEqual(page.runIds,[second]); assert.equal(page.nextAfterRunId,"");
+  const chunks: Buffer[] = [];
+  for await (const chunk of client.readRun(first, RunPart.RUN_PART_INPUT)) chunks.push(chunk);
+  assert.deepEqual(Buffer.concat(chunks), Buffer.alloc(65537*4,Buffer.from([0,255,128,65])));
   const upstream = { id, endpoint: "http://127.0.0.1:1/mcp", protocol: Protocol.PROTOCOL_MCP };
   await call(gateway.putUpstream.bind(gateway), { upstream });
   const { upstreams } = await call(gateway.listUpstreams.bind(gateway), {});
   assert.deepEqual(upstreams.find((entry) => entry.id === id), upstream);
 
-  const claim = { subscriptionId: id };
   const payload = Buffer.from([0, 255, 128, 65]);
-  await call(inbox.subscribe.bind(inbox), { ...claim, topic: id }, worker);
-  await call(inbox.publish.bind(inbox), { topic: id, messageId: id, payload });
-  await assert.rejects(call(inbox.claim.bind(inbox), claim), { code: status.PERMISSION_DENIED });
-  const { delivery } = await call(inbox.claim.bind(inbox), claim, worker);
+  await consumer.subscribe(id,id);
+  await client.publish(id, id, payload);
+  await assert.rejects(client.claim(id), { code: status.PERMISSION_DENIED });
+  const delivery = await consumer.claim(id);
   assert.ok(delivery?.lease);
   assert.equal(delivery.lease.subscriptionId, id);
   assert.equal(delivery.messageId, id);
@@ -65,9 +77,9 @@ try {
   assert.equal(delivery.publisherSubjectId, "sdk-consumer");
   assert.equal(delivery.publisherKind, "user");
   assert.deepEqual(delivery.payload, payload);
-  const ack = { lease: delivery.lease };
-  await call(inbox.ack.bind(inbox), ack, worker);
-  await assert.rejects(call(inbox.ack.bind(inbox), ack, worker), { code: status.FAILED_PRECONDITION });
+  await consumer.ack(delivery.lease);
+  await assert.rejects(consumer.ack(delivery.lease), { code: status.FAILED_PRECONDITION });
+  assert.equal(await consumer.claim(id),undefined);
 
   const image = "sdk:fixture";
   const { workspace: created } = await call(workspace.createWorkspace.bind(workspace), {
@@ -77,7 +89,7 @@ try {
   const ref = { workspaceId: created.id };
   const getWorkspace = workspace.getWorkspace.bind(workspace);
   try {
-    const { workspace: persisted } = await call(getWorkspace, ref);
+    const persisted = await client.getWorkspace(ref.workspaceId);
     assert.equal(persisted?.id, ref.workspaceId);
     assert.equal(persisted.image, image);
     assert.equal(persisted.state, "Running");
@@ -118,8 +130,9 @@ try {
   }
   await assert.rejects(call(getWorkspace, ref), { code: status.NOT_FOUND });
 } finally {
+  client.close();
   gateway.close();
-  inbox.close();
+  consumer.close();
   workspace.close();
   execution.close();
 }

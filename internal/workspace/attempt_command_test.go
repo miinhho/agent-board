@@ -2,7 +2,6 @@ package workspace_test
 
 import (
 	"net/http"
-	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -11,6 +10,10 @@ import (
 )
 
 func TestAttemptCommandFenceAndHandleSurviveRestart(t *testing.T) {
+	runWorkspaceStores(t, testAttemptCommandFenceAndHandleSurviveRestart)
+}
+
+func testAttemptCommandFenceAndHandleSurviveRestart(t *testing.T, db storeFixture) {
 	ctx := testContext(t)
 	var launches, stops atomic.Int32
 	mux := http.NewServeMux()
@@ -35,9 +38,8 @@ func TestAttemptCommandFenceAndHandleSurviveRestart(t *testing.T) {
 	mux.HandleFunc("GET /execd/command/status/provider-handle", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(t, w, http.StatusOK, map[string]any{"id": "provider-handle", "finished_at": time.Now().UTC()})
 	})
-	path := filepath.Join(t.TempDir(), "commands.db")
 	provider := newProvider(t, mux)
-	store, svc := openWorkspace(t, path, provider)
+	store, svc := db.service(t, provider)
 	space, err := svc.Create(ctx, owner, workspace.CreateRequest{OperationID: "shared"})
 	if err != nil {
 		t.Fatal(err)
@@ -50,7 +52,7 @@ func TestAttemptCommandFenceAndHandleSurviveRestart(t *testing.T) {
 		t.Fatalf("stop before launch = %t, %v", confirmed, err)
 	}
 	closeWorkspace(t, store)
-	_, svc = openWorkspace(t, path, provider)
+	_, svc = db.service(t, provider)
 	command.AttemptID = "not-started"
 	if _, err := svc.Run(ctx, owner, space.ID, command); err == nil || launches.Load() != 1 {
 		t.Fatalf("late launch crossed the fence: err=%v provider launches=%d", err, launches.Load())

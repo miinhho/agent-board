@@ -1,0 +1,25 @@
+name: Feature request
+description: Propose a new capability or an improvement to an existing workflow.
+body:
+  - type: markdown
+    attributes:
+      value: Use examples without credentials, connection strings, or private payloads.
+  - type: textarea
+    id: use-case
+    attributes:
+      label: What are you trying to do?
+      description: Describe who needs this and what gets in the way today.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What would success look like?
+      description: Give an example of what a user could do or observe after the change.
+    validations:
+      required: true
+  - type: textarea
+    id: constraints
+    attributes:
+      label: Constraints or alternatives
+      description: Mention a workaround, a compatibility requirement, or an alternative if it affects the request.

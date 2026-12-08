@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import zipfile
 import time
 
 
@@ -40,6 +41,12 @@ def sandbox_fixture(expiry, started, disconnected):
 
         def hold_command(self):
             request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if request.get("argv") == ["sdk-finish"]:
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.end_headers()
+                self.wfile.write(b'data: {"type":"execution_complete","exit_code":0}\n\n')
+                return
             if request.get("argv") != ["sdk-cancel"]:
                 self.send_error(400, "unexpected test command")
                 return
@@ -122,14 +129,46 @@ def read_startup(process, ready, logs):
     ready.put(None)
 
 
-def go_command(directory):
+def tls_files(directory):
+    # Ephemeral issuer and non-CA server leaf. Never change the host trust store.
+    def openssl(*args):
+        subprocess.run(["openssl", *args], cwd=directory, check=True, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.PIPE)
+
+    openssl("req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",
+            "-subj", "/CN=SDK test CA", "-days", "1", "-keyout", "ca.key", "-out", "ca.pem",
+            "-addext", "basicConstraints=critical,CA:TRUE")
+    openssl("req", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-subj",
+            "/CN=localhost", "-keyout", "server.key", "-out", "server.csr")
+    (directory / "extensions").write_text("subjectAltName=IP:127.0.0.1,DNS:localhost\nextendedKeyUsage=serverAuth\n")
+    openssl("x509", "-req", "-in", "server.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial",
+            "-days", "1", "-extfile", "extensions", "-out", "server.pem")
+    return {"cert": str(directory / "server.pem"), "key": str(directory / "server.key")}
+
+
+def go_command(directory, env):
     consumer = directory / "consumer"
     consumer.mkdir()
     shutil.copyfile(HERE / "go_consumer.go", consumer / "main.go")
     module = "github.com/miinhho/agent-board"
+    # Keep the module proxy local. Use a fresh prerelease version for each archive so
+    # Go cannot satisfy the SDK dependency from a previous run's module cache.
+    names = subprocess.check_output(["git", "ls-files", "--cached", "-z"], cwd=ROOT)
+    names += subprocess.check_output(["git", "ls-files", "--others", "--exclude-standard", "-z", "--", "sdk/go/*.go"], cwd=ROOT)
+    files = [Path(os.fsdecode(p)) for p in names.split(b"\0") if p and (ROOT / os.fsdecode(p)).is_file()]
+    version = "v0.0.0-sdk-" + secrets.token_hex(8)
+    proxy = directory / "proxy"
+    versions = proxy / module / "@v"
+    versions.mkdir(parents=True)
+    (versions / f"{version}.info").write_text(json.dumps({"Version": version, "Time": "2000-01-01T00:00:00Z"}))
+    shutil.copyfile(ROOT / "go.mod", versions / f"{version}.mod")
+    with zipfile.ZipFile(versions / f"{version}.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+        for path in files:
+            archive.write(ROOT / path, f"{module}@{version}/{path.as_posix()}")
+    env["GOPROXY"] = proxy.as_uri() + "," + subprocess.check_output(["go", "env", "GOPROXY"], text=True).strip()
+    env["GONOSUMDB"] = module
     (consumer / "go.mod").write_text(
-        f'module sdk-smoke.invalid/consumer\n\ngo 1.26.0\n\nrequire {module} v0.0.0\n'
-        f'replace {module} => "{ROOT.as_posix()}"\n', encoding="utf-8",
+        f'module sdk-smoke.invalid/consumer\n\ngo 1.26.0\n\nrequire {module} {version}\n', encoding="utf-8",
     )
     return ["go", "-C", str(consumer), "run", "-mod=mod", "main.go"]
 
@@ -146,6 +185,8 @@ def main(command):
         build_env = {**os.environ, "GOWORK": "off"}
         subprocess.run(["go", "build", "-o", str(binary), "./cmd/agent-board"],
                        cwd=ROOT, env=build_env, check=True)
+        seed = directory / ("seed.exe" if os.name == "nt" else "seed")
+        subprocess.run(["go", "build", "-o", str(seed), str(HERE / "seed.go")], cwd=ROOT, env=build_env, check=True)
         started, disconnected = threading.Event(), threading.Event()
         with sandbox_fixture(expires_at, started, disconnected) as sandbox, (
             directory / "server.log"
@@ -153,6 +194,7 @@ def main(command):
             threading.Thread(target=sandbox.serve_forever, daemon=True).start()
             config = directory / "config.json"
             config.write_text(json.dumps({
+                "tls": tls_files(directory),
                 "data_dir": str(directory / "data"),
                 "credentials": [{"token": token, "principal": user}, {"token": worker_token, "principal": worker}],
                 "gateway": {"operators": [user]},
@@ -172,12 +214,19 @@ def main(command):
                     endpoint = ready.get(timeout=15)
                     if endpoint is None:
                         raise RuntimeError("Agent Board exited before listening")
-                    env = {**build_env, "AGENT_BOARD_SDK_ENDPOINT": endpoint, "AGENT_BOARD_SDK_TOKEN": token,
+                    env = {**build_env, "AGENT_BOARD_SDK_ENDPOINT": endpoint.replace("127.0.0.1:", "localhost:"),
+                           "AGENT_BOARD_SDK_CA": str(directory / "ca.pem"), "AGENT_BOARD_SDK_TOKEN": token,
                            "AGENT_BOARD_SDK_WORKLOAD_TOKEN": worker_token,
                            "AGENT_BOARD_SDK_EXPIRY_SECONDS": str(int(expiry.timestamp())),
                            "AGENT_BOARD_SDK_EXPIRY_NANOS": str(expiry.microsecond * 1000),
                            "AGENT_BOARD_SDK_COMMAND_STARTED_URL": f"http://127.0.0.1:{sandbox.server_port}/__verify/run-started"}
-                    subprocess.run(command or go_command(directory), env=env, timeout=120, check=True)
+                    with subprocess.Popen([str(seed)], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as fixture:
+                        try:
+                            env.update(json.loads(fixture.stdout.readline()))
+                            subprocess.run(command or go_command(directory, env), env=env, timeout=120, check=True)
+                        finally:
+                            fixture.stdin.close()
+                            fixture.wait(timeout=5)
                     if not started.is_set() or not disconnected.wait(4):
                         raise RuntimeError("consumer did not cancel the active Workspace command stream")
                 finally:

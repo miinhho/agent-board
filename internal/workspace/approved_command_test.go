@@ -45,6 +45,10 @@ func (s *reservationObserver) Reserve(ctx context.Context, record workspace.Reco
 }
 
 func TestApprovedCommandExactResultAndPrivateFreshSandbox(t *testing.T) {
+	runWorkspaceStores(t, testApprovedCommandExactResultAndPrivateFreshSandbox)
+}
+
+func testApprovedCommandExactResultAndPrivateFreshSandbox(t *testing.T, db storeFixture) {
 	mux := http.NewServeMux()
 	ids := [...]string{"private-first", "private-second"}
 	var creates atomic.Int32
@@ -99,10 +103,7 @@ func TestApprovedCommandExactResultAndPrivateFreshSandbox(t *testing.T) {
 	}
 
 	provider := newProvider(t, mux)
-	db, err := workspace.OpenSQLite(t.Context(), filepath.Join(t.TempDir(), "workspaces.db"))
-	requireError(t, err, nil)
-	t.Cleanup(func() { closeWorkspace(t, db) })
-	store := &reservationObserver{Store: db}
+	store := &reservationObserver{Store: db.open(t)}
 	service, err := workspace.NewService(store, provider, policy)
 	requireError(t, err, nil)
 	ctx := testContext(t)

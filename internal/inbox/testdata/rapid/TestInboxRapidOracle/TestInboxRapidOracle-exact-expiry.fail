@@ -1,0 +1,9 @@
+# Claim A at tick 0. The final backlog check reclaims A at its exact expiry (3).
+# A strictly-before comparison incorrectly reports an empty subscription.
+v0.4.8#72
+0x1084210842108
+0x38e38e38e38e4
+0x2
+0xe7bbaf7f3dbf8
+0x0
+0x103480f649221

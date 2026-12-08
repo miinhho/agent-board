@@ -33,6 +33,10 @@ var (
 )
 
 func TestOwnerLifecycle(t *testing.T) {
+	runWorkspaceStores(t, testOwnerLifecycle)
+}
+
+func testOwnerLifecycle(t *testing.T, db storeFixture) {
 	ctx := t.Context()
 	expiry := time.Now().UTC().Add(2 * time.Minute)
 	command := workspace.Command{
@@ -87,8 +91,7 @@ func TestOwnerLifecycle(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	provider := newProvider(t, mux)
-	dbPath := filepath.Join(t.TempDir(), "owner-workspaces.db")
-	store, service := openWorkspace(t, dbPath, provider)
+	store, service := db.service(t, provider)
 
 	_, err := service.Create(ctx, owner, workspace.CreateRequest{OperationID: "image", Image: "untrusted:latest"})
 	requireError(t, err, workspace.ErrInvalidArgument)
@@ -103,7 +106,7 @@ func TestOwnerLifecycle(t *testing.T) {
 		t.Fatalf("expected exactly one provider call for allowed create, got %d", lifecycleCalls.Load())
 	}
 	closeWorkspace(t, store)
-	store, service = openWorkspace(t, dbPath, provider)
+	store, service = db.service(t, provider)
 
 	for _, wrong := range []struct {
 		actor identity.Principal
@@ -146,7 +149,7 @@ func TestOwnerLifecycle(t *testing.T) {
 		t.Fatalf("repeated delete: %v; provider deletions = %d", err, deletionCalls.Load())
 	}
 	closeWorkspace(t, store)
-	_, service = openWorkspace(t, dbPath, provider)
+	_, service = db.service(t, provider)
 	_, err = service.Get(ctx, owner, created.ID)
 	requireError(t, err, workspace.ErrNotFound)
 	_, err = service.Run(ctx, owner, created.ID, command)
@@ -295,21 +298,12 @@ func newProvider(t *testing.T, handler http.Handler) *opensandbox.Provider {
 	return provider
 }
 
-func openWorkspace(t *testing.T, path string, provider workspace.Provider) (*workspace.SQLiteStore, *workspace.Service) {
+func openWorkspace(t *testing.T, path string, provider workspace.Provider) (durableStore, *workspace.Service) {
 	t.Helper()
-	store, err := workspace.OpenSQLite(t.Context(), path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { closeWorkspace(t, store) })
-	service, err := workspace.NewService(store, provider, policy)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return store, service
+	return (storeFixture{"sqlite", path}).service(t, provider)
 }
 
-func closeWorkspace(t *testing.T, store *workspace.SQLiteStore) {
+func closeWorkspace(t *testing.T, store io.Closer) {
 	t.Helper()
 	if err := store.Close(); err != nil {
 		t.Error(err)

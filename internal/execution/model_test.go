@@ -60,14 +60,19 @@ func (m *runOracle) wake() {
 	m.signal = "signal for " + m.waitKey
 }
 
+func openModelService(t *rapid.T, path string) *Service {
+	s, err := Open(t.Context(), Config{Path: path,
+		Runner: programFunc(func(context.Context, AttemptInput) (Outcome, error) { return Outcome{}, nil })})
+	check(t, err)
+	return s
+}
+
 func TestExecutionModel(t *testing.T) {
 	ctx := t.Context()
 	rapid.Check(t, func(rt *rapid.T) {
 		budget := rapid.IntRange(1, 4).Draw(rt, "failure budget")
 		delay := rapid.IntRange(0, 4).Draw(rt, "retry delay")
-		s, err := Open(ctx, Config{Path: filepath.Join(t.TempDir(), "rapid.sqlite"),
-			Runner: programFunc(func(context.Context, AttemptInput) (Outcome, error) { return Outcome{}, nil })})
-		check(rt, err)
+		s := openModelService(rt, filepath.Join(t.TempDir(), "rapid.sqlite"))
 		defer func() { check(rt, s.Close()) }()
 		base := time.Date(2025, 7, 1, 12, 0, 0, 0, time.UTC)
 		at := func(seconds int) time.Time { return base.Add(time.Duration(seconds) * time.Second) }
@@ -81,12 +86,16 @@ func TestExecutionModel(t *testing.T) {
 		run, err := s.StartRun(ctx, testOwner, task.ID, "run", []byte("original input"))
 		check(rt, err)
 		var attempts []AttemptInput
+		var received []string // wait keys whose immutable message was accepted
 
 		for step, n := 0, rapid.IntRange(12, 35).Draw(rt, "steps"); step < n; step++ {
-			choices := []string{"advance", "replay"}
+			choices := []string{"advance", "replay", "claim"}
+			if len(received) > 0 {
+				choices = append(choices, "redeliver", "conflict")
+			}
 			switch m.status {
 			case RunQueued:
-				choices = append(choices, "claim", "cancel")
+				choices = append(choices, "cancel")
 			case RunRunning:
 				choices = append(choices, "checkpoint", "finish", "fail", "cancel")
 				if m.prepared {
@@ -96,6 +105,11 @@ func TestExecutionModel(t *testing.T) {
 				}
 			case RunWaiting:
 				choices = append(choices, "signal", "signal", "cancel")
+			default:
+				choices = append(choices, "cancel terminal")
+				if m.prepared {
+					choices = append(choices, "late signal")
+				}
 			}
 			if len(attempts) > 0 && (m.status != RunRunning || len(attempts) > 1) {
 				choices = append(choices, "stale")
@@ -114,20 +128,21 @@ func TestExecutionModel(t *testing.T) {
 				replay, err := s.StartRun(ctx, testOwner, task.ID, "run", []byte("original input"))
 				check(rt, err)
 				if replay.ID != run.ID {
-					rt.Fatalf("replay created a second Run: %q != %q", replay.ID, run.ID)
+					rt.Fatal("replay created a second Run")
 				}
 			case "claim":
 				input, err := s.claim(ctx)
 				check(rt, err)
-				if m.now < m.ready || m.ready >= modelRunLimit {
+				if m.status != RunQueued || m.now < m.ready || m.ready >= modelRunLimit {
 					if input.Attempt.ID != "" {
-						rt.Fatalf("premature attempt: %+v", input.Attempt)
+						rt.Fatalf("claimed ineligible Run: status %s, tick %d, ready %d", m.status, m.now, m.ready)
 					}
 					break
 				}
 				m.leaseUntil = min(m.now+modelAttemptLimit, modelRunLimit)
 				if input.Attempt.ID == "" || input.Run.ID != run.ID || !input.Attempt.Deadline.Equal(at(m.leaseUntil)) || !input.Attempt.StartedAt.Equal(at(m.now)) {
-					rt.Fatalf("claim = %+v; want a live attempt until %v", input, at(m.leaseUntil))
+					rt.Logf("claim = %+v; want a live attempt until %v", input, at(m.leaseUntil))
+					rt.Fatal("claim assigned the wrong Run or Attempt lifetime")
 				}
 				attempts = append(attempts, input.AttemptInput)
 				m.attempts = append(m.attempts, AttemptRunning)
@@ -143,10 +158,30 @@ func TestExecutionModel(t *testing.T) {
 				msg.Token = fmt.Sprintf("lease-for-step-%d", step)
 				_, err := s.acceptSignal(ctx, task, msg, Signal{RunID: run.ID, WaitKey: key, Payload: []byte("signal for " + key)})
 				check(rt, err)
+				if !m.earlySignal {
+					received = append(received, key)
+				}
 				if m.status == RunWaiting {
 					m.wake()
 				} else {
 					m.earlySignal = true
+				}
+			case "redeliver", "conflict":
+				prior := rapid.SampledFrom(received).Draw(rt, "accepted wait")
+				msg := event(task, prior)
+				msg.Token = fmt.Sprintf("redelivery-%d", step)
+				signal := Signal{RunID: run.ID, WaitKey: prior, Payload: []byte("signal for " + prior)}
+				if action == "conflict" {
+					signal.Payload = []byte("different payload")
+				}
+				got, err := s.acceptSignal(ctx, task, msg, signal)
+				if action == "conflict" {
+					wantError(rt, err, ErrInvalidSignal)
+				} else {
+					check(rt, err)
+					if got != run.ID {
+						rt.Fatal("redelivery did not return the Run that accepted the message")
+					}
 				}
 			case "park":
 				check(rt, s.ParkAttempt(ctx, testOwner, run.ID, id, key))
@@ -175,6 +210,16 @@ func TestExecutionModel(t *testing.T) {
 					m.attempts[len(attempts)-1] = AttemptCanceled
 				}
 				m.status, m.finished = RunCanceled, m.now
+			case "cancel terminal":
+				got, err := s.CancelRun(ctx, testOwner, run.ID)
+				check(rt, err)
+				if got.Status != m.status || !got.FinishedAt.Equal(at(m.finished)) {
+					rt.Fatalf("cancel changed terminal %s at %ds: got %s at %s", m.status, m.finished, got.Status, got.FinishedAt)
+				}
+			case "late signal":
+				msg := event(task, fmt.Sprintf("late-%d", step))
+				_, err := s.acceptSignal(ctx, task, msg, Signal{RunID: run.ID, WaitKey: key, Payload: []byte("too late")})
+				wantError(rt, err, ErrInvalidSignal)
 			case "stale":
 				old := attempts[0]
 				wantError(rt, s.CheckpointAttempt(ctx, testOwner, run.ID, old.Attempt.ID, []byte("stale")), ErrStaleAttempt)
@@ -192,20 +237,26 @@ func TestExecutionModel(t *testing.T) {
 			if m.status != RunQueued && m.status != RunRunning && m.status != RunWaiting {
 				finished = at(m.finished)
 			}
+			commandStop := ""
+			if len(m.attempts) > 0 && m.attempts[len(m.attempts)-1] == AttemptCanceled {
+				commandStop = "unconfirmed" // this runner has no process-stop capability
+			}
 			if got.Status != m.status || got.ActiveAttemptID != active || got.Failures != m.failures || got.AttemptCount != len(attempts) ||
-				got.Owner != testOwner || got.TaskID != task.ID || string(got.Input) != "original input" || string(got.Checkpoint) != m.checkpoint ||
+				got.CommandStop != commandStop || got.Owner != testOwner || got.TaskID != task.ID || string(got.Input) != "original input" || string(got.Checkpoint) != m.checkpoint ||
 				got.WaitKey != m.waitKey || string(got.Signal) != m.signal || !got.ReadyAt.Equal(at(m.ready)) ||
 				!got.Deadline.Equal(at(modelRunLimit)) || !got.FinishedAt.Equal(finished) {
-				rt.Fatalf("Run differs from model:\n got %+v\nwant %+v", got, m)
+				rt.Logf("got %+v\nwant %+v, command stop %q", got, m, commandStop)
+				rt.Fatal("Run differs from model")
 			}
 			history, err := s.ListAttempts(ctx, testOwner, run.ID)
 			check(rt, err)
 			if len(history) != len(m.attempts) {
-				rt.Fatalf("attempt history = %+v; want statuses %v", history, m.attempts)
+				rt.Fatalf("got %d attempts; want statuses %v", len(history), m.attempts)
 			}
 			for i, a := range history {
 				if a.Status != m.attempts[i] || a.ID != attempts[i].Attempt.ID || a.Number != i+1 || a.FinishedAt.IsZero() != (a.Status == AttemptRunning) {
-					rt.Fatalf("attempt %d = %+v; want status %s", i+1, a, m.attempts[i])
+					rt.Logf("attempt %d = %+v; want status %s", i+1, a, m.attempts[i])
+					rt.Fatal("Attempt differs from model")
 				}
 			}
 		}

@@ -14,8 +14,13 @@ import (
 )
 
 func TestInboxRoutesAndAuthorizes(t *testing.T) {
-	ctx := t.Context()
 	s, _ := openTestInbox(t, filepath.Join(t.TempDir(), "events.sqlite"), time.Minute, time.Now)
+	testInboxRoutesAndAuthorizes(t, s)
+}
+
+func testInboxRoutesAndAuthorizes(t *testing.T, s *Service) {
+	t.Helper()
+	ctx := t.Context()
 	consumer := identity.Principal{TenantID: "tenant-a", SubjectID: "execution", Kind: identity.Workload}
 	publisher := identity.Principal{TenantID: "tenant-a", SubjectID: "owner", Kind: identity.User}
 	otherWorkload := identity.Principal{TenantID: "tenant-a", SubjectID: "other", Kind: identity.Workload}
@@ -204,6 +209,11 @@ func TestInboxConcurrentPublishAndClaim(t *testing.T) {
 	clock := func() time.Time { return now }
 	first, _ := openTestInbox(t, path, time.Minute, clock)
 	second, _ := openTestInbox(t, path, time.Minute, clock)
+	testInboxConcurrentPublishAndClaim(t, ctx, first, second)
+}
+
+func testInboxConcurrentPublishAndClaim(t *testing.T, ctx context.Context, first, second *Service) {
+	t.Helper()
 	instances := []*Service{first, second}
 	actor := identity.Principal{TenantID: "tenant", SubjectID: "worker", Kind: identity.Workload}
 	sub := SubscribeRequest{Topic: "topic", SubscriptionID: "subscription"}
