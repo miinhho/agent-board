@@ -33,13 +33,14 @@ func TestLegacyScheduleReservationReplay(t *testing.T) {
 			} else {
 				valid.RunTimeout = time.Microsecond
 			}
-			// Keep the real reservation, Run and River job; restore the bytes and deadline stored before the bounds check.
+			// Restore the canonical spec and deadline written before the bounds check.
 			original := makeTask(t, s, "original", valid)
-			_, err := s.db.ExecContext(t.Context(), `UPDATE execution_tasks SET spec = ? WHERE id = ?`, []byte(tc.raw), original.ID)
+			db := s.store.(*sqliteStore).db
+			_, err := db.ExecContext(t.Context(), `UPDATE execution_tasks SET spec = ? WHERE id = ?`, []byte(tc.raw), original.ID)
 			check(t, err)
 			deadline := tc.schedule.At.Add(tc.timeout)
 			if tc.schedule.Kind == ScheduleOnce {
-				_, err = s.db.ExecContext(t.Context(), `UPDATE execution_runs SET deadline = ? WHERE id = ?`, deadline.UnixMicro(), original.InitialRunID)
+				_, err = db.ExecContext(t.Context(), `UPDATE execution_runs SET deadline = ? WHERE id = ?`, deadline.UnixMicro(), original.InitialRunID)
 				check(t, err)
 			}
 			check(t, s.Close())

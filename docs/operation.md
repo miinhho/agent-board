@@ -157,6 +157,26 @@ Attempts, including those after a restart. An accepted Inbox signal can link
 the publisher's trace to the Run without replacing the Run's parent. Signal
 logs and metric exemplars carry the span IDs when the observation is sampled.
 
+## Upgrading an Execution shard from River
+
+Withdraw traffic and stop every Execution process that can open the shard,
+including combined-role processes. Wait for them to exit and prevent automatic
+restarts. Old and new writers must not share the file.
+
+Before starting the new version, use SQLite’s backup facility from the shard’s
+data directory: `sqlite3 -readonly execution.sqlite ".backup 'execution-before.sqlite'"`.
+It includes committed data still in the WAL. Do not copy the database alone
+or delete its `-wal` file. Keep the backup off the active path and check that
+`sqlite3 execution-before.sqlite 'PRAGMA quick_check;'` returns `ok`.
+
+The first open migrates the file in place. Queued Runs retain their ready times;
+running Attempts retain their leases and checkpoints. Check known Runs and their
+Attempt histories before restoring traffic. There is no reverse migration:
+to return to the old binary, stop all writers again and restore the pre-upgrade
+backup into a clean location without sidecar files from the newer database.
+Restoring it discards every subsequent Execution write and does not undo Inbox
+ACKs or external program effects. Reconcile those effects before resuming work.
+
 ## Partitioned deployments
 
 Assign whole tenants to role endpoints and issue receiver credentials only

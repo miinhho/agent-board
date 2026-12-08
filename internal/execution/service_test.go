@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/miinhho/agent-board/internal/platform/identity"
-	"github.com/riverqueue/river/rivertype"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
@@ -183,7 +182,7 @@ func TestExpiredLeasesAndUnwindingCallLimit(t *testing.T) {
 	})
 	var now atomic.Int64
 	now.Store(time.Now().UnixMicro())
-	s.now = func() time.Time { return time.UnixMicro(now.Load()).UTC() }
+	s.setTestClock(func() time.Time { return time.UnixMicro(now.Load()).UTC() })
 	spec := spec()
 	spec.MaxFailures = 1
 	task := makeTask(t, s, "task", spec)
@@ -214,11 +213,6 @@ func TestExpiredLeasesAndUnwindingCallLimit(t *testing.T) {
 		t.Fatalf("expected the second Run to claim freed capacity: %+v", next)
 	}
 	third := makeRun(t, s, task, "third", nil)
-	var latest int64
-	for _, job := range dispatchJobs(t, s) {
-		latest = max(latest, job.ID)
-	}
-	waitForJob(t, s, latest, rivertype.JobStateCompleted)
 	expire(next)
 
 	// Two deadline-only transitions bracket a complete scheduler pass with both calls held.

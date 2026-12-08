@@ -9,18 +9,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/url"
 	"path/filepath"
-	"strings"
-	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/miinhho/agent-board/internal/platform/identity"
-	"github.com/riverqueue/river"
-	"github.com/riverqueue/river/riverdriver/riversqlite"
-	"github.com/riverqueue/river/rivermigrate"
 	"github.com/robfig/cron/v3"
 	_ "modernc.org/sqlite"
 )
@@ -28,38 +21,30 @@ import (
 //go:embed schema.sql
 var schema string
 
-const dispatchQueue = "execution_dispatch"
-
-type Service struct {
-	db     *sql.DB
-	queue  *river.Client[*sql.Tx]
-	config Config
-	now    func() time.Time
-	wake   chan struct{}
-
-	lifecycle sync.Mutex
-	stop      context.CancelFunc
-	done      chan struct{}
+type sqliteStore struct {
+	db  *sql.DB
+	now func() time.Time
 }
 
-// Open migrates the SQLite file without starting consumers.
+// Open opens the configured SQLite file without starting consumers.
 func Open(ctx context.Context, config Config) (*Service, error) {
-	if config.Path == "" || config.Path == ":memory:" || config.Runner == nil || config.MaxConcurrent < 0 || config.PollInterval < 0 || config.DispatchTimeout < 0 || (config.InboxFor == nil) != (config.DecodeSignal == nil) {
+	s, err := newService(config)
+	if err != nil {
+		return nil, err
+	}
+	s.store, err = OpenSQLiteStore(ctx, config.Path)
+	if err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// OpenSQLiteStore opens or migrates a file without starting consumers.
+func OpenSQLiteStore(ctx context.Context, path string) (Store, error) {
+	if path == "" || path == ":memory:" {
 		return nil, ErrInvalid
 	}
-	if config.MaxConcurrent == 0 {
-		config.MaxConcurrent = 4
-	}
-	if config.PollInterval == 0 {
-		config.PollInterval = 100 * time.Millisecond
-	}
-	if config.DispatchTimeout == 0 {
-		config.DispatchTimeout = 30 * time.Second
-	}
-	if config.Logger == nil {
-		config.Logger = slog.Default()
-	}
-	path, err := filepath.Abs(config.Path)
+	path, err := filepath.Abs(path)
 	if err != nil {
 		return nil, err
 	}
@@ -68,16 +53,23 @@ func Open(ctx context.Context, config Config) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Service{db: db, config: config, now: time.Now, wake: make(chan struct{}, 1)}
+	s := &sqliteStore{db: db, now: time.Now}
 	db.SetMaxOpenConns(1)
-	if err := s.initialize(ctx); err != nil {
-		return nil, errors.Join(err, db.Close())
-	}
-	return s, nil
-}
-
-func (s *Service) initialize(ctx context.Context) error {
 	if err := s.write(ctx, func(tx *sql.Tx) error {
+		var legacy bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pragma_table_info('execution_runs') WHERE name = 'dispatch_until')`).Scan(&legacy); err != nil {
+			return err
+		}
+		if legacy {
+			// A queued Run is the durable dispatch, regardless of whether River
+			// had acknowledged its handoff. Running Attempts retain their leases.
+			if _, err := tx.ExecContext(ctx, `DROP INDEX IF EXISTS execution_runs_dispatch;
+       DROP INDEX IF EXISTS execution_runs_ready;
+       ALTER TABLE execution_runs DROP COLUMN dispatch_id;
+       ALTER TABLE execution_runs DROP COLUMN dispatch_until;`); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.ExecContext(ctx, schema); err != nil {
 			return err
 		}
@@ -91,32 +83,14 @@ func (s *Service) initialize(ctx context.Context) error {
 		_, err := tx.ExecContext(ctx, `ALTER TABLE execution_runs ADD COLUMN trace_context TEXT NOT NULL DEFAULT ''`)
 		return err
 	}); err != nil {
-		return fmt.Errorf("migrate execution: %w", err)
+		return nil, errors.Join(fmt.Errorf("migrate execution: %w", err), db.Close())
 	}
-	driver := riversqlite.New(s.db)
-	migrator, err := rivermigrate.New(driver, nil)
-	if err != nil {
-		return err
-	}
-	if _, err := migrator.Migrate(ctx, rivermigrate.DirectionUp, nil); err != nil {
-		return fmt.Errorf("migrate execution dispatch: %w", err)
-	}
-	workers := river.NewWorkers()
-	river.AddWorker(workers, &dispatchWorker{service: s})
-	s.queue, err = river.NewClient(driver, &river.Config{
-		Queues:            map[string]river.QueueConfig{dispatchQueue: {MaxWorkers: 1}},
-		Workers:           workers,
-		PollOnly:          true,
-		FetchPollInterval: 100 * time.Millisecond,
-		Logger:            s.config.Logger,
-	})
-	return err
+	return s, nil
 }
 
-// Close releases the SQLite store. Stop must have succeeded first if started.
-func (s *Service) Close() error { return s.db.Close() }
+func (s *sqliteStore) Close() error { return s.db.Close() }
 
-func (s *Service) write(ctx context.Context, change func(*sql.Tx) error) error {
+func (s *sqliteStore) write(ctx context.Context, change func(*sql.Tx) error) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -143,79 +117,6 @@ func instant(n int64) time.Time {
 }
 
 func clockTime(t time.Time) time.Time { return t.UTC().Truncate(time.Microsecond) }
-
-func verifiedUser(actor identity.Principal) bool {
-	return actor.Kind == identity.User && actor.TenantID != "" && actor.SubjectID != ""
-}
-
-func validPublisher(actor identity.Principal) bool {
-	return actor.TenantID != "" && actor.SubjectID != "" && (actor.Kind == identity.User || actor.Kind == identity.Workload)
-}
-
-func normalizeSpec(actor identity.Principal, spec TaskSpec) (TaskSpec, error) {
-	if spec.WorkspaceID == "" || len(spec.Argv) == 0 || spec.Argv[0] == "" || spec.RunTimeout < 0 || spec.AttemptTimeout < 0 || spec.RetryDelay < 0 || spec.MaxFailures < 0 {
-		return TaskSpec{}, ErrInvalid
-	}
-	for _, arg := range spec.Argv {
-		if !utf8.ValidString(arg) || strings.IndexByte(arg, 0) >= 0 {
-			return TaskSpec{}, ErrInvalid
-		}
-	}
-	if spec.RunTimeout == 0 {
-		spec.RunTimeout = time.Hour
-	}
-	if spec.AttemptTimeout == 0 {
-		spec.AttemptTimeout = min(spec.RunTimeout, 5*time.Minute)
-	}
-	if spec.MaxFailures == 0 {
-		spec.MaxFailures = 3
-	}
-	if spec.RunTimeout < time.Microsecond || spec.AttemptTimeout < time.Microsecond {
-		return TaskSpec{}, ErrInvalid
-	}
-	if spec.SignalSubscriptionID == "" {
-		if spec.SignalPublisher != (identity.Principal{}) {
-			return TaskSpec{}, ErrInvalid
-		}
-	} else if !validPublisher(spec.SignalPublisher) || spec.SignalPublisher.TenantID != actor.TenantID {
-		return TaskSpec{}, ErrInvalid
-	}
-	if spec.Schedule.Kind == "" {
-		spec.Schedule.Kind = ScheduleManual
-	}
-	spec.Schedule.At = clockTime(spec.Schedule.At)
-	if spec.Schedule.Cron != "" {
-		if spec.Schedule.Kind != ScheduleRecurring || !spec.Schedule.At.IsZero() || spec.Schedule.Every != 0 {
-			return TaskSpec{}, ErrInvalid
-		}
-		fields := strings.Fields(spec.Schedule.Cron)
-		if len(fields) != 5 {
-			return TaskSpec{}, ErrInvalid
-		}
-		spec.Schedule.Cron = strings.Join(fields, " ")
-		return spec, nil
-	}
-	switch spec.Schedule.Kind {
-	case ScheduleOnce, ScheduleRecurring:
-		at := spec.Schedule.At
-		if at.IsZero() || at.UnixMicro() == 0 || at.Year() < 1 || at.Year() > 9999 {
-			return TaskSpec{}, ErrInvalid
-		}
-		if spec.Schedule.Kind == ScheduleRecurring && spec.Schedule.Every < time.Microsecond {
-			return TaskSpec{}, ErrInvalid
-		}
-	case ScheduleManual, ScheduleImmediate, ScheduleEvent:
-		if !spec.Schedule.At.IsZero() || (spec.Schedule.Kind == ScheduleEvent && spec.SignalSubscriptionID == "") {
-			return TaskSpec{}, ErrInvalid
-		}
-	default:
-		return TaskSpec{}, ErrInvalid
-	}
-	if spec.Schedule.Kind != ScheduleRecurring && spec.Schedule.Every != 0 {
-		return TaskSpec{}, ErrInvalid
-	}
-	return spec, nil
-}
 
 type scanner interface{ Scan(...any) error }
 
@@ -263,14 +164,16 @@ func replayTask(ctx context.Context, db queryer, key string, raw []byte, task Ta
 	return task, nil
 }
 
-func (s *Service) CreateTask(ctx context.Context, actor identity.Principal, key string, spec TaskSpec) (Task, error) {
-	if !verifiedUser(actor) {
-		return Task{}, ErrUnauthorized
+func (s *sqliteStore) ReplayTask(ctx context.Context, actor identity.Principal, key string, spec TaskSpec) (Task, error) {
+	raw, err := json.Marshal(spec)
+	if err != nil {
+		return Task{}, err
 	}
-	spec, err := normalizeSpec(actor, spec)
-	if err != nil || key == "" {
-		return Task{}, ErrInvalid
-	}
+	return replayTask(ctx, s.db, key, raw, Task{Owner: actor, Spec: spec})
+}
+
+func (s *sqliteStore) CreateTask(ctx context.Context, actor identity.Principal, key string, spec TaskSpec, origin RunOrigin) (Task, error) {
+	var err error
 	var calendar cron.Schedule
 	if spec.Schedule.Cron != "" {
 		calendar, err = parseCalendar(spec.Schedule.Cron)
@@ -283,15 +186,6 @@ func (s *Service) CreateTask(ctx context.Context, actor identity.Principal, key 
 		return Task{}, err
 	}
 	task := Task{Owner: actor, Spec: spec}
-	if spec.Schedule.Every%time.Microsecond != 0 || spec.Schedule.At.Add(spec.RunTimeout).Year() > 9999 {
-		// Older versions admitted these schedules. Only replay a matching reservation.
-		task, err := replayTask(ctx, s.db, key, raw, task)
-		if errors.Is(err, ErrNotFound) {
-			return Task{}, ErrInvalid
-		}
-		return task, err
-	}
-	var origin originSpan
 	err = s.write(ctx, func(tx *sql.Tx) error {
 		now := clockTime(s.now())
 		task.ID, task.CreatedAt = rand.Text(), now
@@ -329,7 +223,7 @@ func (s *Service) CreateTask(ctx context.Context, actor identity.Principal, key 
 			due = spec.Schedule.At
 		}
 		var run Run
-		run, origin, err = s.createRun(ctx, tx, task, "initial", "", nil, now, due)
+		run, err = s.createRun(ctx, tx, task, "initial", "", nil, now, due, origin)
 		if err != nil {
 			return err
 		}
@@ -337,20 +231,13 @@ func (s *Service) CreateTask(ctx context.Context, actor identity.Principal, key 
 		_, err = tx.ExecContext(ctx, `UPDATE execution_tasks SET initial_run_id = ? WHERE id = ?`, run.ID, task.ID)
 		return err
 	})
-	origin.finish(err)
 	if err != nil {
 		return Task{}, err
-	}
-	if spec.Schedule.Kind == ScheduleRecurring {
-		s.nudge()
 	}
 	return task, nil
 }
 
-func (s *Service) GetTask(ctx context.Context, actor identity.Principal, id string) (Task, error) {
-	if !verifiedUser(actor) {
-		return Task{}, ErrUnauthorized
-	}
+func (s *sqliteStore) GetTask(ctx context.Context, actor identity.Principal, id string) (Task, error) {
 	return ownerTask(ctx, s.db, actor, id)
 }
 
@@ -381,18 +268,12 @@ func ownerRun(ctx context.Context, db queryer, actor identity.Principal, id stri
 	return scanRun(db.QueryRowContext(ctx, runView+` WHERE r.id = ? AND t.tenant = ? AND t.owner = ?`, id, actor.TenantID, actor.SubjectID))
 }
 
-func (s *Service) GetRun(ctx context.Context, actor identity.Principal, id string) (Run, error) {
-	if !verifiedUser(actor) {
-		return Run{}, ErrUnauthorized
-	}
+func (s *sqliteStore) GetRun(ctx context.Context, actor identity.Principal, id string) (Run, error) {
 	run, err := ownerRun(ctx, s.db, actor, id)
 	return run.Run, err
 }
 
-func (s *Service) ListRuns(ctx context.Context, actor identity.Principal, taskID string) ([]Run, error) {
-	if !verifiedUser(actor) {
-		return nil, ErrUnauthorized
-	}
+func (s *sqliteStore) ListRuns(ctx context.Context, actor identity.Principal, taskID string) ([]Run, error) {
 	var found int
 	err := s.db.QueryRowContext(ctx, `SELECT 1 FROM execution_tasks WHERE id = ? AND tenant = ? AND owner = ?`, taskID, actor.TenantID, actor.SubjectID).Scan(&found)
 	if err != nil {
@@ -415,15 +296,8 @@ func (s *Service) ListRuns(ctx context.Context, actor identity.Principal, taskID
 }
 
 // StartRun requests an immediate invocation independently of the task schedule.
-func (s *Service) StartRun(ctx context.Context, actor identity.Principal, taskID, key string, input []byte) (Run, error) {
-	if !verifiedUser(actor) {
-		return Run{}, ErrUnauthorized
-	}
-	if key == "" {
-		return Run{}, ErrInvalid
-	}
+func (s *sqliteStore) StartRun(ctx context.Context, actor identity.Principal, taskID, key string, input []byte, origin RunOrigin) (Run, error) {
 	var run Run
-	var origin originSpan
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		task, err := ownerTask(ctx, tx, actor, taskID)
 		if err != nil {
@@ -441,32 +315,31 @@ func (s *Service) StartRun(ctx context.Context, actor identity.Principal, taskID
 			return err
 		}
 		now := clockTime(s.now())
-		run, origin, err = s.createRun(ctx, tx, task, "manual", key, input, now, now)
+		run, err = s.createRun(ctx, tx, task, "manual", key, input, now, now, origin)
 		return err
 	})
-	origin.finish(err)
 	if err != nil {
 		return Run{}, err
 	}
 	return run, nil
 }
 
-func (s *Service) createRun(ctx context.Context, tx *sql.Tx, task Task, trigger, key string, input []byte, now, due time.Time) (Run, originSpan, error) {
+func (s *sqliteStore) createRun(ctx context.Context, tx *sql.Tx, task Task, trigger, key string, input []byte, now, due time.Time, origin RunOrigin) (Run, error) {
 	run := Run{ID: rand.Text(), TaskID: task.ID, Owner: task.Owner, Status: RunQueued, CreatedAt: now, ReadyAt: due,
 		Deadline: clockTime(due.Add(task.Spec.RunTimeout)), Input: input}
 	if !now.Before(run.Deadline) {
 		run.Status, run.FinishedAt, run.Error = RunDeadlineExceeded, now, "run deadline exceeded"
 	}
-	traceContext, origin := s.startRunOrigin(ctx, run.ID, trigger)
+	var traceContext string
+	if origin != nil {
+		traceContext = origin(run.ID, trigger)
+	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO execution_runs (id, task_id, trigger, trigger_key, status, created_at, ready_at, deadline, input, finished_at, error, trace_context) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		run.ID, run.TaskID, trigger, key, run.Status, micros(now), micros(due), micros(run.Deadline), input, micros(run.FinishedAt), run.Error, traceContext)
 	if err != nil {
-		return Run{}, origin, err
+		return Run{}, err
 	}
-	if run.Status == RunQueued {
-		err = s.enqueue(ctx, tx, run.ID, now, due)
-	}
-	return run, origin, err
+	return run, nil
 }
 
 func scanAttempt(row scanner) (Attempt, error) {
@@ -477,10 +350,7 @@ func scanAttempt(row scanner) (Attempt, error) {
 	return a, err
 }
 
-func (s *Service) ListAttempts(ctx context.Context, actor identity.Principal, runID string) ([]Attempt, error) {
-	if !verifiedUser(actor) {
-		return nil, ErrUnauthorized
-	}
+func (s *sqliteStore) ListAttempts(ctx context.Context, actor identity.Principal, runID string) ([]Attempt, error) {
 	var found int
 	err := s.db.QueryRowContext(ctx, `SELECT 1 FROM execution_runs r JOIN execution_tasks t ON t.id = r.task_id WHERE r.id = ? AND t.tenant = ? AND t.owner = ?`, runID, actor.TenantID, actor.SubjectID).Scan(&found)
 	if err != nil {

@@ -11,16 +11,14 @@ import (
 )
 
 const (
-	modelRunLimit      = 23
-	modelAttemptLimit  = 5
-	modelDispatchLimit = 4
+	modelRunLimit     = 23
+	modelAttemptLimit = 5
 )
 
 type runOracle struct {
 	status           RunStatus
 	now, ready       int
 	leaseUntil       int
-	dispatchUntil    int
 	finished         int
 	failures, budget int
 	retryDelay       int
@@ -38,9 +36,6 @@ func (m *runOracle) fail() {
 		return
 	}
 	m.status, m.ready = RunQueued, min(m.now+m.retryDelay, modelRunLimit)
-	if m.ready < modelRunLimit {
-		m.dispatchUntil = m.ready + modelDispatchLimit
-	}
 }
 
 func (m *runOracle) expire() {
@@ -57,14 +52,11 @@ func (m *runOracle) expire() {
 	} else if m.status == RunRunning && m.now >= m.leaseUntil {
 		m.attempts[len(m.attempts)-1] = AttemptExpired
 		m.fail()
-	} else if m.status == RunQueued && m.dispatchUntil != 0 && m.now >= m.dispatchUntil {
-		m.dispatchUntil = 0
-		m.fail()
 	}
 }
 
 func (m *runOracle) wake() {
-	m.status, m.ready, m.dispatchUntil = RunQueued, m.now, m.now+modelDispatchLimit
+	m.status, m.ready = RunQueued, m.now
 	m.signal = "signal for " + m.waitKey
 }
 
@@ -73,14 +65,14 @@ func TestExecutionModel(t *testing.T) {
 	rapid.Check(t, func(rt *rapid.T) {
 		budget := rapid.IntRange(1, 4).Draw(rt, "failure budget")
 		delay := rapid.IntRange(0, 4).Draw(rt, "retry delay")
-		s, err := Open(ctx, Config{Path: filepath.Join(t.TempDir(), "rapid.sqlite"), DispatchTimeout: modelDispatchLimit * time.Second,
+		s, err := Open(ctx, Config{Path: filepath.Join(t.TempDir(), "rapid.sqlite"),
 			Runner: programFunc(func(context.Context, AttemptInput) (Outcome, error) { return Outcome{}, nil })})
 		check(rt, err)
 		defer func() { check(rt, s.Close()) }()
 		base := time.Date(2025, 7, 1, 12, 0, 0, 0, time.UTC)
 		at := func(seconds int) time.Time { return base.Add(time.Duration(seconds) * time.Second) }
-		m := runOracle{status: RunQueued, budget: budget, retryDelay: delay, dispatchUntil: modelDispatchLimit}
-		s.now = func() time.Time { return at(m.now) }
+		m := runOracle{status: RunQueued, budget: budget, retryDelay: delay}
+		s.setTestClock(func() time.Time { return at(m.now) })
 		spec := signalSpec()
 		spec.RunTimeout, spec.AttemptTimeout = modelRunLimit*time.Second, modelAttemptLimit*time.Second
 		spec.MaxFailures, spec.RetryDelay = budget, time.Duration(delay)*time.Second
@@ -95,9 +87,6 @@ func TestExecutionModel(t *testing.T) {
 			switch m.status {
 			case RunQueued:
 				choices = append(choices, "claim", "cancel")
-				if m.dispatchUntil > 0 {
-					choices = append(choices, "dispatch", "dispatch")
-				}
 			case RunRunning:
 				choices = append(choices, "checkpoint", "finish", "fail", "cancel")
 				if m.prepared {
@@ -120,20 +109,17 @@ func TestExecutionModel(t *testing.T) {
 			case "advance":
 				m.now += rapid.IntRange(1, 7).Draw(rt, "seconds")
 				m.expire()
-				check(rt, s.reconcile(ctx))
+				check(rt, s.store.Reconcile(ctx))
 			case "replay":
 				replay, err := s.StartRun(ctx, testOwner, task.ID, "run", []byte("original input"))
 				check(rt, err)
 				if replay.ID != run.ID {
 					rt.Fatalf("replay created a second Run: %q != %q", replay.ID, run.ID)
 				}
-			case "dispatch":
-				release(rt, ctx, s, run.ID)
-				m.dispatchUntil = 0
 			case "claim":
-				input, err := s.claim(ctx)
+				input, err := s.store.Claim(ctx, s.config.MaxConcurrent)
 				check(rt, err)
-				if m.dispatchUntil != 0 || m.now < m.ready {
+				if m.now < m.ready || m.ready >= modelRunLimit {
 					if input.Attempt.ID != "" {
 						rt.Fatalf("premature attempt: %+v", input.Attempt)
 					}

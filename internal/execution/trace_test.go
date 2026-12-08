@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/miinhho/agent-board/internal/platform/identity"
-	"github.com/riverqueue/river/rivertype"
 	"go.opentelemetry.io/otel/baggage"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/propagation"
@@ -15,6 +14,42 @@ import (
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"go.opentelemetry.io/otel/trace"
 )
+
+// traced.sqlite.gz was created by the River-backed foundation at 754a18f0
+// with a caller-traced manual Run and an hourly cron Task due at :15.
+func TestUpgradeRiverDeploymentPreservesTraceAndCron(t *testing.T) {
+	ctx := t.Context()
+	tracer := sdktrace.NewTracerProvider()
+	t.Cleanup(func() { check(t, tracer.Shutdown(context.Background())) })
+	path := restoreRiverFixture(t, "traced")
+	s := testOpen(t, path, func(cfg *Config) { cfg.Tracer = tracer.Tracer("upgrade") })
+	now := fixedClock(s)
+	*now = time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	in, err := s.store.Claim(ctx, 1)
+	check(t, err)
+	parent := trace.SpanContextFromContext(s.runTraceParent(ctx, in.TraceContext))
+	if string(in.Run.Input) != "existing input" || !parent.IsRemote() ||
+		parent.TraceID().String() != "0123456789abcdef0123456789abcdef" || parent.TraceState().String() != "vendor=before-cutover" {
+		t.Fatalf("migrated claim lost its input or origin: Run %q, parent %v", in.Run.ID, parent)
+	}
+	check(t, s.finishProgram(ctx, in.AttemptInput, Outcome{}, nil))
+
+	base := *now
+	*now = base.Add(75 * time.Minute)
+	spec := spec()
+	spec.Schedule = Schedule{Kind: ScheduleRecurring, Cron: "15 * * * *"}
+	task := makeTask(t, s, "calendar", spec)
+	if !task.CreatedAt.Equal(base) {
+		t.Fatal("replay reserved a new cron task")
+	}
+	check(t, s.scheduleOccurrences(ctx))
+	check(t, s.scheduleOccurrences(ctx))
+	runs, err := s.ListRuns(ctx, testOwner, task.ID)
+	check(t, err)
+	if len(runs) != 1 || runs[0].Status != RunQueued || !runs[0].ReadyAt.Equal(*now) {
+		t.Fatalf("migrated cron did not coalesce to its latest scheduled slot: %+v", runs)
+	}
+}
 
 func TestRunTraceSurvivesQueueAndRetryReopen(t *testing.T) {
 	const state = "vendor=caller"
@@ -35,7 +70,6 @@ func TestRunTraceSurvivesQueueAndRetryReopen(t *testing.T) {
 	task := makeTask(t, created, "task", spec)
 	run, err := created.StartRun(caller, testOwner, task.ID, "run", nil)
 	check(t, err)
-	initialJob := dispatchJobs(t, created)[0].ID
 	check(t, created.Close())
 	check(t, originProvider.Shutdown(t.Context()))
 
@@ -79,7 +113,6 @@ func TestRunTraceSurvivesQueueAndRetryReopen(t *testing.T) {
 		}
 		check(t, s.Start(startup))
 		if number == 1 {
-			waitForJob(t, s, initialJob, rivertype.JobStateCompleted)
 			eventually(t, "persisted queued retry", func() bool {
 				r := readRun(t, s, run.ID)
 				return r.Status == RunQueued && r.Failures == 1
@@ -163,7 +196,7 @@ func TestRunTraceUpgradePreservesQueuedRun(t *testing.T) {
 	old := testOpen(t, path)
 	task := makeTask(t, old, "task", spec())
 	run := makeRun(t, old, task, "run", []byte("prior input"))
-	_, err := old.db.ExecContext(t.Context(), `ALTER TABLE execution_runs DROP COLUMN trace_context`)
+	_, err := old.store.(*sqliteStore).db.ExecContext(t.Context(), `ALTER TABLE execution_runs DROP COLUMN trace_context`)
 	check(t, err)
 	check(t, old.Close())
 	upgraded := testOpen(t, path)
@@ -193,7 +226,7 @@ func TestRunTraceMarksRolledBackOrigin(t *testing.T) {
 	t.Cleanup(func() { check(t, provider.Shutdown(context.Background())) })
 	s := testOpen(t, "", func(cfg *Config) { cfg.Tracer = provider.Tracer("test-rollback") })
 	task := makeTask(t, s, "task", spec())
-	_, err := s.db.ExecContext(t.Context(), `CREATE TRIGGER fail_trace_dispatch BEFORE INSERT ON river_job
+	_, err := s.store.(*sqliteStore).db.ExecContext(t.Context(), `CREATE TRIGGER fail_trace_dispatch BEFORE INSERT ON execution_runs
 		BEGIN SELECT RAISE(ABORT, 'cannot enqueue Run'); END`)
 	check(t, err)
 	if _, err := s.StartRun(t.Context(), testOwner, task.ID, "run", nil); err == nil {
