@@ -234,7 +234,12 @@ func TestPreparedWaitCheckpointAndStaleResults(t *testing.T) {
 	s = testOpen(t, path)
 	*fixedClock(s) = base
 	_, err = s.acceptSignal(t.Context(), task, event(task, "late"), wake)
+	wantError(t, err, ErrInvalidSignal)
+	replay, err := s.acceptSignal(t.Context(), task, event(task, "early"), wake)
 	check(t, err)
+	if replay != r.ID {
+		t.Fatalf("receipt replay returned %q instead of %q", replay, r.ID)
+	}
 	if got := readRun(t, s, r.ID); got.Status != RunWaiting || got.WaitKey != "second" || len(got.Signal) != 0 {
 		t.Fatalf("late first signal changed second wait: %+v", got)
 	}

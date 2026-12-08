@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"os"
@@ -55,7 +56,7 @@ func TestEventDispatchSurvivesProcessCrash(t *testing.T) {
 			spec.Schedule.Kind = ScheduleEvent
 			task := makeTask(t, s, "event", spec)
 			check(t, s.Close())
-			killAtSignalMilestone(t, point, path, task.ID)
+			killAtMilestone(t, point, path, task.ID)
 
 			var invocations atomic.Int32
 			s = testOpen(t, path, func(cfg *Config) {
@@ -77,6 +78,10 @@ func TestEventDispatchSurvivesProcessCrash(t *testing.T) {
 			}
 			if len(runs) != want || len(jobs.Jobs) != want {
 				t.Fatalf("after %s crash: %d Runs, %d dispatch jobs; want %d of each", point, len(runs), len(jobs.Jobs), want)
+			}
+			if point == "before-commit" {
+				_, err := s.db.ExecContext(t.Context(), `DROP TRIGGER test_signal_barrier`)
+				check(t, err)
 			}
 			delivery := crashDelivery(task)
 			delivery.Token = "redelivered lease"
@@ -109,14 +114,14 @@ func TestEventDispatchSurvivesProcessCrash(t *testing.T) {
 	}
 }
 
-func killAtSignalMilestone(t *testing.T, point, path, taskID string) {
+func killAtMilestone(t *testing.T, point, path, resourceID string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
 	defer cancel()
 	executable, err := os.Executable()
 	check(t, err)
 	cmd := exec.CommandContext(ctx, executable, "-test.run=^TestExecutionCrashChild$")
-	cmd.Env = append(os.Environ(), crashPointEnv+"="+point, "AGENT_BOARD_EXECUTION_DB="+path, "AGENT_BOARD_EXECUTION_TASK="+taskID)
+	cmd.Env = append(os.Environ(), crashPointEnv+"="+point, "AGENT_BOARD_EXECUTION_DB="+path, "AGENT_BOARD_EXECUTION_RESOURCE="+resourceID)
 	cmd.Stderr = os.Stderr
 	_, err = cmd.StdinPipe()
 	check(t, err)
@@ -164,10 +169,6 @@ func TestExecutionCrashChild(t *testing.T) {
 	if point == "" {
 		t.Skip("only run by the crash test")
 	}
-	s := testOpen(t, os.Getenv("AGENT_BOARD_EXECUTION_DB"))
-	task, err := s.GetTask(t.Context(), testOwner, os.Getenv("AGENT_BOARD_EXECUTION_TASK"))
-	check(t, err)
-	delivery := crashDelivery(task)
 	barrier := func() error {
 		if _, err := fmt.Fprintln(os.Stdout, point); err != nil {
 			return err
@@ -176,21 +177,61 @@ func TestExecutionCrashChild(t *testing.T) {
 		_, err := os.Stdin.Read(b[:])
 		return fmt.Errorf("crash barrier returned instead of child being killed: %v", err)
 	}
-	switch point {
-	case "before-commit":
-		check(t, s.write(t.Context(), func(tx *sql.Tx) error {
-			if _, err := s.recordSignal(t.Context(), tx, task, delivery.MessageID, Signal{Payload: delivery.Payload}); err != nil {
-				return err
-			}
-			return barrier()
-		}))
-	case "before-ack":
-		s.config.DecodeSignal = decodeEvent
-		check(t, s.consumeInbox(t.Context(), &oneDelivery{delivery: delivery, ack: func(Lease) error { return barrier() }}, task))
-	default:
-		t.Fatalf("unrecognized crash milestone %q", point)
+	path, id := os.Getenv("AGENT_BOARD_EXECUTION_DB"), os.Getenv("AGENT_BOARD_EXECUTION_RESOURCE")
+	if point == "checkpoint" {
+		crashWhileRunning(t, path, id, barrier)
+		return
 	}
+	if point == "before-commit" {
+		check(t, sqlite.RegisterScalarFunction("test_execution_crash", 0, func(*sqlite.FunctionContext, []driver.Value) (driver.Value, error) {
+			return nil, barrier()
+		}))
+	}
+	s := testOpen(t, path)
+	task, err := s.GetTask(t.Context(), testOwner, id)
+	check(t, err)
+	if point == "before-commit" {
+		// The production transaction must have written both rows before pausing.
+		_, err := s.db.ExecContext(t.Context(), `CREATE TRIGGER test_signal_barrier AFTER INSERT ON execution_receipts
+			WHEN EXISTS (SELECT 1 FROM execution_runs WHERE id = NEW.run_id)
+			  AND EXISTS (SELECT 1 FROM river_job WHERE json_extract(args, '$.run_id') = NEW.run_id)
+			BEGIN SELECT test_execution_crash(); END`)
+		check(t, err)
+	}
+	s.config.DecodeSignal = decodeEvent
+	check(t, s.consumeInbox(t.Context(), &oneDelivery{delivery: crashDelivery(task), ack: func(Lease) error {
+		if point != "before-ack" {
+			return errors.New("signal reached ACK without entering the pre-commit barrier")
+		}
+		return barrier()
+	}}, task))
 	t.Fatalf("unreached crash milestone %q", point)
+}
+
+func crashWhileRunning(t *testing.T, path, runID string, barrier func() error) {
+	t.Helper()
+	returned := make(chan error, 1)
+	s := testOpen(t, path, func(cfg *Config) {
+		cfg.Runner = programFunc(func(ctx context.Context, in AttemptInput) (Outcome, error) {
+			if in.Run.ID != runID {
+				returned <- fmt.Errorf("unexpected Run %q at checkpoint barrier", in.Run.ID)
+			} else if err := in.SaveCheckpoint(ctx, []byte("committed progress")); err != nil {
+				returned <- err
+			} else {
+				returned <- barrier()
+			}
+			return Outcome{}, nil
+		})
+	})
+	check(t, s.Start(t.Context()))
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	select {
+	case err := <-returned:
+		t.Fatalf("checkpoint crash barrier was not held: %v", err)
+	case <-ctx.Done():
+		t.Fatal("checkpoint crash barrier was not reached")
+	}
 }
 
 func startQueue(t *testing.T, queue *river.Client[*sql.Tx]) func() {
@@ -328,12 +369,20 @@ func TestStaleDispatchCannotReleaseReplacement(t *testing.T) {
 	_, err = s.db.ExecContext(t.Context(), `UPDATE river_job SET state = 'pending' WHERE id = ?`, replacement)
 	check(t, err)
 	close(resume)
-	waitForJob(t, s, old, rivertype.JobStateCompleted)
+	stale := waitForJob(t, s, old, rivertype.JobStateCompleted)
+	if stale.MaxAttempts != 1 || stale.Attempt != stale.MaxAttempts || stale.FinalizedAt == nil {
+		t.Fatalf("old handoff did not reach terminal disposition: %+v", stale)
+	}
 	stop()
 	check(t, s.Close())
 
 	s = testOpen(t, path)
 	*fixedClock(s) = *now
+	reopened, err := s.queue.JobGet(t.Context(), old)
+	check(t, err)
+	if reopened.State != rivertype.JobStateCompleted {
+		t.Fatalf("old dispatch was not terminal after reopen: %+v", reopened)
+	}
 	in, err := s.claim(t.Context())
 	check(t, err)
 	if in.Attempt.ID != "" {
@@ -341,6 +390,16 @@ func TestStaleDispatchCannotReleaseReplacement(t *testing.T) {
 	}
 	_, err = s.queue.JobRetry(t.Context(), replacement)
 	check(t, err)
+	stop = startQueue(t, s.queue)
+	waitForJob(t, s, replacement, rivertype.JobStateCompleted)
+	stop()
+	if got := readRun(t, s, run.ID); got.Status != RunQueued || got.AttemptCount != 0 {
+		t.Fatalf("River handoff should not start a domain attempt: %+v", got)
+	}
+	check(t, s.Close())
+
+	s = testOpen(t, path)
+	*fixedClock(s) = *now
 	check(t, s.Start(t.Context()))
 	eventually(t, "completion from the replacement dispatch", func() bool { return readRun(t, s, run.ID).Status == RunSucceeded })
 	if got := readRun(t, s, run.ID); got.Failures != 1 || got.AttemptCount != 1 {
@@ -350,26 +409,11 @@ func TestStaleDispatchCannotReleaseReplacement(t *testing.T) {
 
 func TestInterruptedAttemptResumesCheckpointAfterLeaseExpiry(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "attempt.sqlite")
-	saved := make(chan AttemptInput, 1)
-	s := testOpen(t, path, func(cfg *Config) {
-		cfg.Runner = programFunc(func(ctx context.Context, in AttemptInput) (Outcome, error) {
-			if err := in.SaveCheckpoint(ctx, []byte("committed progress")); err != nil {
-				return Outcome{}, err
-			}
-			saved <- in
-			<-ctx.Done()
-			return Outcome{ExitCode: 42}, nil
-		})
-	})
-	base := *fixedClock(s)
+	s := testOpen(t, path)
 	task := makeTask(t, s, "task", spec())
 	run := makeRun(t, s, task, "run", []byte("original input"))
-	check(t, s.Start(t.Context()))
-	old := awaitAttempt(t, saved)
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
-	defer cancel()
-	check(t, s.Stop(ctx))
 	check(t, s.Close())
+	killAtMilestone(t, "checkpoint", path, run.ID)
 
 	resumed := make(chan AttemptInput, 1)
 	finish := make(chan struct{})
@@ -385,10 +429,14 @@ func TestInterruptedAttemptResumesCheckpointAfterLeaseExpiry(t *testing.T) {
 		})
 	})
 	now := fixedClock(s)
-	*now = base
-	if reopened := readRun(t, s, run.ID); reopened.Status != RunRunning || reopened.ActiveAttemptID != old.Attempt.ID {
-		t.Fatalf("shutdown incorrectly settled live attempt: %+v", reopened)
+	reopened := readRun(t, s, run.ID)
+	attempts, err := s.ListAttempts(t.Context(), testOwner, run.ID)
+	check(t, err)
+	if reopened.Status != RunRunning || len(attempts) != 1 || reopened.ActiveAttemptID != attempts[0].ID ||
+		attempts[0].Status != AttemptRunning || string(reopened.Checkpoint) != "committed progress" {
+		t.Fatalf("crash lost the live lease or committed checkpoint: Run %+v; attempts %+v", reopened, attempts)
 	}
+	old := AttemptInput{Run: reopened, Attempt: attempts[0], Spec: task.Spec}
 	*now = old.Attempt.Deadline
 	check(t, s.Start(t.Context()))
 	next := awaitAttempt(t, resumed)
@@ -400,7 +448,7 @@ func TestInterruptedAttemptResumesCheckpointAfterLeaseExpiry(t *testing.T) {
 	wantError(t, s.CheckpointAttempt(t.Context(), testOwner, run.ID, old.Attempt.ID, []byte("stale write")), ErrStaleAttempt)
 	close(finish)
 	eventually(t, "resumed Run success", func() bool { return readRun(t, s, run.ID).Status == RunSucceeded })
-	attempts, err := s.ListAttempts(t.Context(), testOwner, run.ID)
+	attempts, err = s.ListAttempts(t.Context(), testOwner, run.ID)
 	check(t, err)
 	if len(attempts) != 2 || attempts[0].Status != AttemptExpired || attempts[1].Status != AttemptSucceeded {
 		t.Fatalf("attempt history after recovery = %+v", attempts)
@@ -512,34 +560,34 @@ func TestRiverSchemaUpgradePreservesPendingDispatch(t *testing.T) {
 	eventually(t, "Run from the previous River schema", func() bool { return readRun(t, s, run.ID).Status == RunSucceeded })
 }
 
-func TestOneShotUsesPersistedRiverSchedule(t *testing.T) {
+func TestOneShotUsesDurableReadyTimeWithinShortWindow(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "one-shot.sqlite")
 	s := testOpen(t, path)
-	due := time.Now().UTC().Truncate(time.Second).Add(-time.Second)
-	*fixedClock(s) = due.Add(-time.Second)
+	base := *fixedClock(s)
+	due := base.Add(time.Minute)
 	once := spec()
 	once.Schedule = Schedule{Kind: ScheduleOnce, At: due}
+	once.RunTimeout = 75 * time.Millisecond
 	task := makeTask(t, s, "once", once)
 	jobs := dispatchJobs(t, s)
-	if len(jobs) != 1 || jobs[0].State != rivertype.JobStateScheduled || !jobs[0].ScheduledAt.Equal(due) {
-		t.Fatalf("one-shot dispatch not scheduled at %v: %+v", due, jobs)
+	if len(jobs) != 1 {
+		t.Fatalf("one-shot did not create a single River handoff: %+v", jobs)
 	}
+	stop := startQueue(t, s.queue)
+	waitForJob(t, s, jobs[0].ID, rivertype.JobStateCompleted)
+	stop()
 	if in, err := s.claim(t.Context()); err != nil || in.Attempt.ID != "" {
 		t.Fatalf("claim before scheduled time = %+v, %v", in.Attempt, err)
 	}
 	check(t, s.Close())
 
 	s = testOpen(t, path)
+	*fixedClock(s) = due.Add(25 * time.Millisecond)
 	check(t, s.Start(t.Context()))
-	// Allow a full five-second River scheduler cycle plus startup staggering.
-	eventuallyWithin(t, 8*time.Second, "one-shot Run after reopen", func() bool {
-		return readRun(t, s, task.InitialRunID).Status == RunSucceeded
+	eventually(t, "one-shot inside its short claim window after reopen", func() bool {
+		run := readRun(t, s, task.InitialRunID)
+		return run.Status == RunSucceeded && run.AttemptCount == 1
 	})
-	job, err := s.queue.JobGet(t.Context(), jobs[0].ID)
-	check(t, err)
-	if job.State != rivertype.JobStateCompleted {
-		t.Fatalf("original one-shot job was not completed: %+v", job)
-	}
 }
 
 func TestCancelRunRequestsProgramCancellation(t *testing.T) {

@@ -132,14 +132,6 @@ type Attempt struct {
 	Error      string
 }
 
-// ProgramRunner invokes the program as input.Run.Owner. An integration must
-// obtain separately verifiable, narrowly scoped delegation for remote calls;
-// it must not treat its own workload identity as the owner or persist secrets.
-// Cancellation requests termination but do not prove the program stopped.
-type ProgramRunner interface {
-	Run(context.Context, AttemptInput) (Outcome, error)
-}
-
 type AttemptInput struct {
 	Run            Run
 	Attempt        Attempt

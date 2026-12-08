@@ -56,11 +56,8 @@ func (s *Service) enqueue(ctx context.Context, tx *sql.Tx, runID string, now, du
 		args.ID, micros(until.Add(s.config.DispatchTimeout)), runID); err != nil {
 		return err
 	}
-	opts := river.InsertOpts{Queue: dispatchQueue, MaxAttempts: 1}
-	if due.After(now) {
-		opts.ScheduledAt = due
-	}
-	_, err := s.queue.InsertTx(ctx, tx, args, &opts)
+	// Deliver eligibility now; SQLite owns when the Run can actually be claimed.
+	_, err := s.queue.InsertTx(ctx, tx, args, &river.InsertOpts{Queue: dispatchQueue, MaxAttempts: 1})
 	return err
 }
 
@@ -130,6 +127,9 @@ func (s *Service) runLoop(ctx context.Context) {
 	defer workers.Wait()
 	finished := make(chan string, s.config.MaxConcurrent)
 	cancels := make(map[string]context.CancelFunc)
+	inFlight := 0
+	// Reserve one winding-down call per slot without letting a stuck adapter leak goroutines indefinitely.
+	callLimit := 2 * s.config.MaxConcurrent
 	for ctx.Err() == nil {
 		if err := s.scheduleOccurrences(ctx); err != nil && ctx.Err() == nil {
 			s.config.Logger.Error("schedule execution occurrences", "error", err)
@@ -142,7 +142,7 @@ func (s *Service) runLoop(ctx context.Context) {
 				s.config.Logger.Error("check execution attempt leases", "error", err)
 			}
 		}
-		for len(cancels) < s.config.MaxConcurrent && ctx.Err() == nil {
+		for inFlight < callLimit && ctx.Err() == nil {
 			input, err := s.claim(ctx)
 			if err != nil && ctx.Err() == nil {
 				s.config.Logger.Error("claim execution attempt", "error", err)
@@ -153,6 +153,7 @@ func (s *Service) runLoop(ctx context.Context) {
 			id := input.Attempt.ID
 			attemptCtx, cancel := context.WithDeadline(ctx, input.Attempt.Deadline)
 			cancels[id] = cancel
+			inFlight++
 			workers.Go(func() {
 				defer cancel()
 				s.runProgram(attemptCtx, input)
@@ -164,6 +165,7 @@ func (s *Service) runLoop(ctx context.Context) {
 		}
 		select {
 		case id := <-finished:
+			inFlight--
 			delete(cancels, id)
 		case <-s.wake:
 		case <-tick.C:
@@ -214,6 +216,7 @@ func (s *Service) cancelRevoked(ctx context.Context, cancels map[string]context.
 	for id, cancel := range cancels {
 		if _, ok := active[id]; !ok {
 			cancel()
+			delete(cancels, id)
 		}
 	}
 	return nil

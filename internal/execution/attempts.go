@@ -195,12 +195,16 @@ func expireRun(ctx context.Context, tx *sql.Tx, r storedRun, now time.Time) erro
 	return finishRun(ctx, tx, r.ID, RunDeadlineExceeded, now, nil, reason)
 }
 
+func recordFailure(ctx context.Context, tx *sql.Tx, runID string) error {
+	_, err := tx.ExecContext(ctx, `UPDATE execution_runs SET failures = failures + 1 WHERE id = ?`, runID)
+	return err
+}
+
 func (s *Service) failure(ctx context.Context, tx *sql.Tx, r storedRun, spec TaskSpec, now time.Time, exit *int, reason string) error {
-	failures := r.Failures + 1
-	if _, err := tx.ExecContext(ctx, `UPDATE execution_runs SET failures = ? WHERE id = ?`, failures, r.ID); err != nil {
+	if err := recordFailure(ctx, tx, r.ID); err != nil {
 		return err
 	}
-	if failures >= spec.MaxFailures {
+	if r.Failures+1 >= spec.MaxFailures {
 		return finishRun(ctx, tx, r.ID, RunFailed, now, exit, reason)
 	}
 	due := clockTime(now.Add(spec.RetryDelay))
@@ -243,6 +247,9 @@ func (s *Service) finishProgram(ctx context.Context, input AttemptInput, result 
 			}
 			const reason = "program requested an unprepared or invalid wait"
 			if err := finishAttempt(ctx, tx, id, AttemptFailed, now, nil, reason); err != nil {
+				return err
+			}
+			if err := recordFailure(ctx, tx, r.ID); err != nil {
 				return err
 			}
 			return finishRun(ctx, tx, r.ID, RunFailed, now, nil, reason)
