@@ -13,9 +13,9 @@ func active(r storedRun, attemptID string, now time.Time) bool {
 	return r.Status == RunRunning && r.ActiveAttemptID == attemptID && now.Before(r.attemptEnds)
 }
 
-func (s *sqliteStore) CheckpointAttempt(ctx context.Context, actor identity.Principal, runID, attemptID string, payload []byte) error {
-	return s.write(ctx, func(tx *sql.Tx) error {
-		r, err := ownerRun(ctx, tx, actor, runID)
+func (s *sqlStore) CheckpointAttempt(ctx context.Context, actor identity.Principal, runID, attemptID string, payload []byte) error {
+	return s.write(ctx, func(tx queries) error {
+		r, err := lockedRun(ctx, tx, actor, runID)
 		if err != nil {
 			return err
 		}
@@ -29,9 +29,9 @@ func (s *sqliteStore) CheckpointAttempt(ctx context.Context, actor identity.Prin
 
 // Call PrepareWait before exposing the correlation to the publisher so a
 // signal arriving before the park is not lost.
-func (s *sqliteStore) PrepareWait(ctx context.Context, actor identity.Principal, runID, attemptID, key string) error {
-	return s.write(ctx, func(tx *sql.Tx) error {
-		r, err := ownerRun(ctx, tx, actor, runID)
+func (s *sqlStore) PrepareWait(ctx context.Context, actor identity.Principal, runID, attemptID, key string) error {
+	return s.write(ctx, func(tx queries) error {
+		r, err := lockedRun(ctx, tx, actor, runID)
 		if err != nil {
 			return err
 		}
@@ -45,11 +45,11 @@ func (s *sqliteStore) PrepareWait(ctx context.Context, actor identity.Principal,
 		if subscription == "" {
 			return ErrInvalid
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO execution_waits (run_id, key, prepared_by) VALUES (?, ?, ?) ON CONFLICT DO NOTHING`, runID, key, attemptID); err != nil {
+		if _, err := tx.insertUnique(ctx, `INSERT INTO execution_waits (run_id, "key", prepared_by) VALUES (?, ?, ?)`, runID, tx.key(key), attemptID); err != nil {
 			return err
 		}
 		var prior string
-		if err := tx.QueryRowContext(ctx, `SELECT prepared_by FROM execution_waits WHERE run_id = ? AND key = ?`, runID, key).Scan(&prior); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT prepared_by FROM execution_waits WHERE run_id = ? AND "key" = ?`, runID, tx.key(key)).Scan(&prior); err != nil {
 			return err
 		}
 		if prior != attemptID {
@@ -59,10 +59,10 @@ func (s *sqliteStore) PrepareWait(ctx context.Context, actor identity.Principal,
 	})
 }
 
-func (s *sqliteStore) ParkAttempt(ctx context.Context, actor identity.Principal, runID, attemptID, key string) (RunTrace, error) {
+func (s *sqlStore) ParkAttempt(ctx context.Context, actor identity.Principal, runID, attemptID, key string) (RunTrace, error) {
 	var parked RunTrace
-	err := s.write(ctx, func(tx *sql.Tx) error {
-		r, err := ownerRun(ctx, tx, actor, runID)
+	err := s.write(ctx, func(tx queries) error {
+		r, err := lockedRun(ctx, tx, actor, runID)
 		if err != nil {
 			return err
 		}
@@ -72,11 +72,11 @@ func (s *sqliteStore) ParkAttempt(ctx context.Context, actor identity.Principal,
 	return parked, err
 }
 
-func (s *sqliteStore) park(ctx context.Context, tx *sql.Tx, r storedRun, attemptID, key string, checkpoint []byte, now time.Time) (RunTrace, error) {
+func (s *sqlStore) park(ctx context.Context, tx queries, r storedRun, attemptID, key string, checkpoint []byte, now time.Time) (RunTrace, error) {
 	var preparedBy string
 	var registeredBy, messageID sql.NullString
 	var payload []byte
-	err := tx.QueryRowContext(ctx, `SELECT prepared_by, registered_by, message_id, payload FROM execution_waits WHERE run_id = ? AND key = ?`, r.ID, key).
+	err := tx.QueryRowContext(ctx, `SELECT prepared_by, registered_by, message_id, payload FROM execution_waits WHERE run_id = ? AND "key" = ?`, r.ID, tx.key(key)).
 		Scan(&preparedBy, &registeredBy, &messageID, &payload)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return RunTrace{}, err
@@ -93,13 +93,13 @@ func (s *sqliteStore) park(ctx context.Context, tx *sql.Tx, r storedRun, attempt
 	if preparedBy != attemptID {
 		return RunTrace{}, ErrConflict
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE execution_waits SET registered_by = ? WHERE run_id = ? AND key = ?`, attemptID, r.ID, key); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE execution_waits SET registered_by = ? WHERE run_id = ? AND "key" = ?`, attemptID, r.ID, tx.key(key)); err != nil {
 		return RunTrace{}, err
 	}
 	if err := finishAttempt(ctx, tx, attemptID, AttemptWaiting, now, nil, ""); err != nil {
 		return RunTrace{}, err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE execution_runs SET status = 'waiting', active_attempt = '', attempt_ends = 0, wait_key = ?, checkpoint = COALESCE(?, checkpoint), signal = NULL WHERE id = ?`, key, checkpoint, r.ID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE execution_runs SET status = 'waiting', active_attempt = '', attempt_ends = 0, wait_key = ?, checkpoint = COALESCE(?, checkpoint), "signal" = NULL WHERE id = ?`, tx.value(key), checkpoint, r.ID); err != nil {
 		return RunTrace{}, err
 	}
 	if messageID.Valid {
@@ -110,16 +110,16 @@ func (s *sqliteStore) park(ctx context.Context, tx *sql.Tx, r storedRun, attempt
 	return RunTrace{RunID: r.ID, Parent: r.traceContext}, nil
 }
 
-func (s *sqliteStore) wakeRun(ctx context.Context, tx *sql.Tx, id string, payload []byte, now time.Time) error {
-	_, err := tx.ExecContext(ctx, `UPDATE execution_runs SET status = 'queued', signal = ?, ready_at = ? WHERE id = ?`, payload, micros(now), id)
+func (s *sqlStore) wakeRun(ctx context.Context, tx queries, id string, payload []byte, now time.Time) error {
+	_, err := tx.ExecContext(ctx, `UPDATE execution_runs SET status = 'queued', "signal" = ?, ready_at = ? WHERE id = ?`, payload, micros(now), id)
 	return err
 }
 
-func (s *sqliteStore) CancelRun(ctx context.Context, actor identity.Principal, id string) (Run, string, error) {
+func (s *sqlStore) CancelRun(ctx context.Context, actor identity.Principal, id string) (Run, string, error) {
 	var out Run
 	var target string
-	err := s.write(ctx, func(tx *sql.Tx) error {
-		r, err := ownerRun(ctx, tx, actor, id)
+	err := s.write(ctx, func(tx queries) error {
+		r, err := lockedRun(ctx, tx, actor, id)
 		if err != nil {
 			return err
 		}
@@ -168,17 +168,25 @@ func (s *sqliteStore) CancelRun(ctx context.Context, actor identity.Principal, i
 	return out, target, nil
 }
 
-func (s *sqliteStore) ConfirmCommandStop(ctx context.Context, actor identity.Principal, runID, attemptID string) error {
-	var id string
-	err := s.db.QueryRowContext(ctx, `UPDATE execution_command_stops SET state = 'confirmed'
-		WHERE run_id = ? AND attempt_id = ? AND state IN ('pending', 'confirmed')
+func (s *sqlStore) ConfirmCommandStop(ctx context.Context, actor identity.Principal, runID, attemptID string) error {
+	const target = ` WHERE run_id = ? AND attempt_id = ?
 		AND EXISTS (SELECT 1 FROM execution_runs r JOIN execution_tasks t ON t.id = r.task_id
-		WHERE r.id = execution_command_stops.run_id AND t.tenant = ? AND t.owner = ?)
-		RETURNING run_id`, runID, attemptID, actor.TenantID, actor.SubjectID).Scan(&id)
-	return asNotFound(err)
+		WHERE r.id = execution_command_stops.run_id AND t.tenant = ? AND t.owner = ?)`
+	args := []any{runID, attemptID, s.value(actor.TenantID), s.value(actor.SubjectID)}
+	res, err := s.ExecContext(ctx, `UPDATE execution_command_stops SET state = 'confirmed'`+target+` AND state = 'pending'`, args...)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil || n != 0 {
+		return err
+	}
+	// Confirmed is terminal; an exact replay succeeds even if another worker won.
+	var found int
+	return asNotFound(s.QueryRowContext(ctx, `SELECT 1 FROM execution_command_stops`+target+` AND state = 'confirmed'`, args...).Scan(&found))
 }
 
-func finishAttempt(ctx context.Context, tx *sql.Tx, id string, status AttemptStatus, now time.Time, exit *int, reason string) error {
+func finishAttempt(ctx context.Context, tx queries, id string, status AttemptStatus, now time.Time, exit *int, reason string) error {
 	if id == "" {
 		return nil
 	}
@@ -186,13 +194,13 @@ func finishAttempt(ctx context.Context, tx *sql.Tx, id string, status AttemptSta
 	return err
 }
 
-func finishRun(ctx context.Context, tx *sql.Tx, id string, status RunStatus, now time.Time, exit *int, reason string) error {
+func finishRun(ctx context.Context, tx queries, id string, status RunStatus, now time.Time, exit *int, reason string) error {
 	_, err := tx.ExecContext(ctx, `UPDATE execution_runs SET status = ?, finished_at = ?, exit_code = ?, error = ?, active_attempt = '', attempt_ends = 0 WHERE id = ?`,
 		status, micros(now), exit, reason, id)
 	return err
 }
 
-func expireRun(ctx context.Context, tx *sql.Tx, r storedRun, now time.Time) error {
+func expireRun(ctx context.Context, tx queries, r storedRun, now time.Time) error {
 	const reason = "run deadline exceeded"
 	if err := finishAttempt(ctx, tx, r.ActiveAttemptID, AttemptExpired, now, nil, reason); err != nil {
 		return err
@@ -200,12 +208,12 @@ func expireRun(ctx context.Context, tx *sql.Tx, r storedRun, now time.Time) erro
 	return finishRun(ctx, tx, r.ID, RunDeadlineExceeded, now, nil, reason)
 }
 
-func recordFailure(ctx context.Context, tx *sql.Tx, runID string) error {
+func recordFailure(ctx context.Context, tx queries, runID string) error {
 	_, err := tx.ExecContext(ctx, `UPDATE execution_runs SET failures = failures + 1 WHERE id = ?`, runID)
 	return err
 }
 
-func (s *sqliteStore) failure(ctx context.Context, tx *sql.Tx, r storedRun, spec TaskSpec, now time.Time, exit *int, reason string) error {
+func (s *sqlStore) failure(ctx context.Context, tx queries, r storedRun, spec TaskSpec, now time.Time, exit *int, reason string) error {
 	if err := recordFailure(ctx, tx, r.ID); err != nil {
 		return err
 	}
@@ -221,10 +229,10 @@ func (s *sqliteStore) failure(ctx context.Context, tx *sql.Tx, r storedRun, spec
 	return err
 }
 
-func (s *sqliteStore) CompleteAttempt(ctx context.Context, input AttemptInput, result Outcome, runErr error) (RunTrace, error) {
+func (s *sqlStore) CompleteAttempt(ctx context.Context, input AttemptInput, result Outcome, runErr error) (RunTrace, error) {
 	var parked RunTrace
-	err := s.write(ctx, func(tx *sql.Tx) error {
-		r, err := ownerRun(ctx, tx, input.Run.Owner, input.Run.ID)
+	err := s.write(ctx, func(tx queries) error {
+		r, err := lockedRun(ctx, tx, input.Run.Owner, input.Run.ID)
 		if err != nil {
 			return err
 		}

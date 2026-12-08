@@ -343,5 +343,5 @@ func TestOwnerAndPublisherScopes(t *testing.T) {
 }
 func (s *Service) setTestClock(now func() time.Time) {
 	s.now = now
-	s.store.(*sqliteStore).now = now
+	s.store.(*sqlStore).now = now
 }
