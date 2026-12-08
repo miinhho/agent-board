@@ -14,6 +14,26 @@ clients manage Inbox subscriptions, Workspace lifecycle, and Execution
 tasks using the component APIs. There is no RPC to read or change server
 secrets, switch storage, or change the process's role.
 
+## Invoke a registered tool
+
+Use [`PutCapability`](../api/gateway/v1/gateway.proto) to register a tool
+revision with its input and output JSON object schemas, required permission,
+and backend. Grant that permission to the intended principal. The client can
+then use `ListCapabilities` and `InvokeCapability` without a virtual server.
+Use a new public revision to change the contract or backend binding.
+
+For MCP clients, publish the same ID and revision under an alias with
+`PutVirtualServer`. Publishing grants no permission; removing the alias does
+not withdraw direct access. Revoke the grant to deny both paths. Existing
+alias clients, including gRPC `CallTool`, keep their MCP result format.
+Existing registrations and bindings use an empty revision, which always
+identifies the unversioned registration, never the newest revision.
+
+Direct calls return the tool's JSON output and indicate whether execution
+failed. For an MCP upstream, the output is its structured result if present,
+otherwise a JSON object containing its `content` blocks. MCP clients retain
+the native blocks even when the upstream also returns a structured result.
+
 ## A2A task calls
 
 Keep the Task ID from the original A2A reply. Poll, cancel, or send a
@@ -61,12 +81,10 @@ with peers trusted to mint command delegations; use independent workload
 credentials and do not reuse the raw Workspace execution secret. A Gateway
 with only external executors does not need Workspace or OpenSandbox.
 
-Register the approved ID and revision as `Capability.command` via Gateway's
-`PutCapability`, bind it to an alias with `PutVirtualServer`, and grant the
-capability permission. Clients send JSON arguments through MCP or Gateway's
-gRPC `CallTool`. Unknown revisions, revoked grants, and malformed arguments
-do not start a command. Failed commands do not expose partial output. Use
-a new revision when the executable, arguments, or schemas change.
+Bind `Capability.command` to the approved executable ID and revision. This
+revision identifies the deployment, not the public tool contract. Unknown
+executables, revoked grants, and malformed arguments do not start a command.
+Failed commands do not expose partial output.
 
 Workspace requests deletion of each private command sandbox. Its cleanup log
 includes the sandbox reference so operators can match the request to provider

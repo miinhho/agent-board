@@ -156,7 +156,7 @@ func TestStreamableHTTPProjectsAndCallsOnlyAuthorizedAliases(t *testing.T) {
 	}))
 	result, err = adapter.CallTool(direct, svc, alice, "virtual", "stable.echo", json.RawMessage(`{"text":"direct"}`))
 	must(t, err)
-	if len(result.Content) != 1 || result.Content[0].(*mcp.TextContent).Text != "echo: direct" {
+	if result.StructuredContent != nil || len(result.Content) != 1 || result.Content[0].(*mcp.TextContent).Text != "echo: direct" {
 		t.Fatalf("unexpected directly dispatched result: %+v", result)
 	}
 
@@ -179,6 +179,62 @@ func TestStreamableHTTPProjectsAndCallsOnlyAuthorizedAliases(t *testing.T) {
 	must(t, err)
 	if len(listed.Tools) != 0 || calls.Load() != 2 || upstreamRequests.Load() != callsBefore || command.invoked.Load() != 1 {
 		t.Fatalf("revocation after discovery: listed=%d remote=%d command=%d upstream=%d→%d", len(listed.Tools), calls.Load(), command.invoked.Load(), callsBefore, upstreamRequests.Load())
+	}
+}
+
+func TestReauthorizeUpstreamAfterHandshake(t *testing.T) {
+	for _, operation := range []string{"revoke-direct", "revoke-alias", "rebind-alias"} {
+		t.Run(operation, func(t *testing.T) {
+			ctx := t.Context()
+			actor := identity.Principal{TenantID: "tenant", SubjectID: "alice", Kind: identity.User}
+			store, err := gateway.OpenSQLite(ctx, filepath.Join(t.TempDir(), "registry.sqlite"))
+			must(t, err)
+			t.Cleanup(func() { must(t, store.Close()) })
+			svc := gateway.NewService(store, func(p identity.Principal) bool { return p == actor })
+			grant := gateway.Grant{Kind: actor.Kind, SubjectID: actor.SubjectID, Permission: "read"}
+			bind := func(rev string) error {
+				return svc.PutVirtualServer(ctx, actor, gateway.VirtualServer{ID: "catalog", Tools: []gateway.ToolBinding{{Alias: "published", CapabilityID: "lookup", Revision: rev}}})
+			}
+			var handshakes, calls atomic.Int32
+			upstream := mcp.NewServer(&mcp.Implementation{Name: "provider"}, nil)
+			upstream.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+				return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+					if method == "initialize" {
+						var changeErr error
+						if operation == "rebind-alias" {
+							changeErr = bind("r2")
+						} else {
+							changeErr = svc.SetGrant(ctx, actor, grant, false)
+						}
+						if changeErr != nil {
+							return nil, changeErr
+						}
+						handshakes.Add(1)
+					}
+					if method == "tools/call" {
+						calls.Add(1)
+					}
+					return next(ctx, method, req)
+				}
+			})
+			server := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return upstream }, &mcp.StreamableHTTPOptions{JSONResponse: true}))
+			t.Cleanup(server.Close)
+			must(t, svc.PutUpstream(ctx, actor, gateway.Upstream{ID: "peer", Protocol: gateway.MCP, Endpoint: server.URL}))
+			for _, rev := range []string{"r1", "r2"} {
+				must(t, svc.PutCapability(ctx, actor, gateway.Capability{ID: "lookup", Revision: rev, InputSchema: `{"type":"object"}`, OutputSchema: `{"type":"object"}`, Permission: grant.Permission, UpstreamID: "peer", UpstreamTool: "lookup", Protocol: gateway.MCP}))
+			}
+			must(t, svc.SetGrant(ctx, actor, grant, true))
+			must(t, bind("r1"))
+			if operation == "revoke-direct" {
+				invoker := gateway.Invoker{Service: svc, Upstream: mcphttp.Adapter{}.InvokeUpstream}
+				_, err = invoker.InvokeCapability(ctx, actor, "lookup", "r1", nil)
+			} else {
+				_, err = mcphttp.CallTool(ctx, svc, actor, "catalog", "published", nil)
+			}
+			if !errors.Is(err, gateway.ErrNotFound) || handshakes.Load() != 1 || calls.Load() != 0 {
+				t.Fatalf("stale dispatch: err=%v handshakes=%d tools/call=%d", err, handshakes.Load(), calls.Load())
+			}
+		})
 	}
 }
 

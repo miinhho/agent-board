@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"unicode"
 
 	"github.com/miinhho/agent-board/internal/platform/identity"
@@ -41,6 +42,9 @@ type CommandTarget struct {
 
 type Capability struct {
 	ID           string
+	Revision     string
+	InputSchema  string
+	OutputSchema string
 	UpstreamID   string
 	Protocol     Protocol
 	UpstreamTool string // Required for MCP; empty for A2A.
@@ -58,6 +62,7 @@ type Grant struct {
 type ToolBinding struct {
 	Alias        string
 	CapabilityID string
+	Revision     string
 }
 
 type VirtualServer struct {
@@ -69,6 +74,10 @@ type VirtualServer struct {
 type ToolRoute struct {
 	Alias        string
 	CapabilityID string
+	Revision     string
+	Description  string
+	InputSchema  string
+	OutputSchema string
 	UpstreamTool string
 	Endpoint     string
 	Command      *CommandTarget
@@ -97,6 +106,7 @@ type Store interface {
 	CheckVirtualServer(ctx context.Context, tenant, serverID string) error
 	ListTools(ctx context.Context, actor identity.Principal, serverID string) ([]ToolRoute, error)
 	ResolveTool(ctx context.Context, actor identity.Principal, serverID, alias string) (ToolRoute, error)
+	ResolveRevision(ctx context.Context, actor identity.Principal, capabilityID, revision string) (ToolRoute, error)
 	ResolveA2A(ctx context.Context, actor identity.Principal, capabilityID string) (string, error)
 	// Bind only while the grant and original endpoint still match. Replays of
 	// the same binding return the original handle without transferring ownership.
@@ -107,6 +117,7 @@ type Store interface {
 type Service struct {
 	store      Store
 	isOperator OperatorPolicy
+	schemas    sync.Map // immutable registered schema text -> compiled schema
 }
 
 func NewService(store Store, isOperator OperatorPolicy) *Service {
@@ -171,6 +182,20 @@ func (s *Service) PutCapability(ctx context.Context, p identity.Principal, capab
 	if !registryID.MatchString(capability.ID) || !registryID.MatchString(capability.Permission) {
 		return fmt.Errorf("%w: malformed capability or permission ID", ErrInvalid)
 	}
+	if capability.Revision == "" {
+		if capability.InputSchema != "" || capability.OutputSchema != "" {
+			return fmt.Errorf("%w: a public schema requires a revision", ErrInvalid)
+		}
+	} else {
+		if ValidateID(capability.Revision) != nil || capability.Protocol == A2A {
+			return fmt.Errorf("%w: invalid tool revision", ErrInvalid)
+		}
+		for _, schema := range []string{capability.InputSchema, capability.OutputSchema} {
+			if _, err := CompileObjectSchema([]byte(schema)); err != nil {
+				return fmt.Errorf("%w: invalid capability schema: %v", ErrInvalid, err)
+			}
+		}
+	}
 	if target := capability.Command; target != nil {
 		if capability.UpstreamID != "" || capability.Protocol != "" || capability.UpstreamTool != "" {
 			return fmt.Errorf("%w: a command cannot specify an upstream", ErrInvalid)
@@ -218,7 +243,7 @@ func (s *Service) PutVirtualServer(ctx context.Context, p identity.Principal, se
 	}
 	aliases := make(map[string]struct{}, len(server.Tools))
 	for _, binding := range server.Tools {
-		if !toolName.MatchString(binding.Alias) || !registryID.MatchString(binding.CapabilityID) {
+		if !toolName.MatchString(binding.Alias) || !registryID.MatchString(binding.CapabilityID) || (binding.Revision != "" && ValidateID(binding.Revision) != nil) {
 			return fmt.Errorf("%w: malformed virtual tool alias or capability ID", ErrInvalid)
 		}
 		if _, duplicate := aliases[binding.Alias]; duplicate {

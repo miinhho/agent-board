@@ -14,6 +14,7 @@ service GatewayService {
   rpc ListVirtualServers(ListVirtualServersRequest) returns (ListVirtualServersResponse);
   rpc ListTools(ListToolsRequest) returns (ListToolsResponse);
   rpc CallTool(CallToolRequest) returns (CallToolResponse);
+  rpc InvokeCapability(InvokeCapabilityRequest) returns (InvokeCapabilityResponse);
 }
 
 enum Protocol {
@@ -38,10 +39,16 @@ message Capability {
   string description = 5;
   Protocol protocol = 6;
   CommandTarget command = 7;
+  // Public tool contract, independent of the command or upstream revision.
+  // Omitted by legacy clients; an empty revision never selects "latest".
+  string revision = 8;
+  bytes input_schema_json = 9;
+  bytes output_schema_json = 10;
 }
 message ToolBinding {
   string alias = 1;
   string capability_id = 2;
+  string revision = 3;
 }
 message VirtualServer {
   string id = 1;
@@ -94,4 +101,13 @@ message CallToolRequest {
 }
 message CallToolResponse {
   bytes result_json = 1;
+}
+message InvokeCapabilityRequest {
+  string capability_id = 1;
+  string revision = 2;
+  bytes input_json = 3;
+}
+message InvokeCapabilityResponse {
+  bytes output_json = 1;
+  bool failed = 2;
 }

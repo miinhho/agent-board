@@ -14,7 +14,7 @@ import (
 	sqlite3 "modernc.org/sqlite/lib"
 )
 
-const schema = `
+const legacySchema = `
 CREATE TABLE IF NOT EXISTS gateway_upstreams (
     tenant TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -100,6 +100,40 @@ UNION ALL
 SELECT tenant, server_id, alias, capability_id FROM gateway_command_bindings;
 `
 
+// The empty public revision is the existing, unversioned registration. Never
+// infer it from an executable revision or move an alias to the newest revision.
+const revisionMigration = `
+CREATE TABLE gateway_tool_revisions (
+    tenant TEXT NOT NULL, id TEXT NOT NULL, public_revision TEXT NOT NULL,
+    upstream_id TEXT, protocol TEXT, upstream_tool TEXT NOT NULL,
+    command_id TEXT NOT NULL, command_revision TEXT NOT NULL,
+    permission TEXT NOT NULL, description TEXT NOT NULL,
+    input_schema TEXT NOT NULL, output_schema TEXT NOT NULL,
+    PRIMARY KEY (tenant, id, public_revision),
+    FOREIGN KEY (tenant, upstream_id, protocol) REFERENCES gateway_upstreams(tenant, id, protocol),
+    CHECK ((command_id <> '' AND upstream_id IS NULL AND protocol IS NULL)
+        OR (command_id = '' AND upstream_id IS NOT NULL AND protocol = 'mcp'))
+);
+CREATE INDEX gateway_tool_revision_grant ON gateway_tool_revisions(tenant, permission);
+CREATE TABLE gateway_publications (
+    tenant TEXT NOT NULL, server_id TEXT NOT NULL, alias TEXT NOT NULL,
+    capability_id TEXT NOT NULL, public_revision TEXT NOT NULL,
+    PRIMARY KEY (tenant, server_id, alias),
+    FOREIGN KEY (tenant, server_id) REFERENCES gateway_virtual_servers(tenant, id),
+    FOREIGN KEY (tenant, capability_id, public_revision) REFERENCES gateway_tool_revisions(tenant, id, public_revision)
+);
+INSERT INTO gateway_tool_revisions
+SELECT tenant, id, '', NULLIF(upstream_id,''), NULLIF(protocol,''), upstream_tool, command_id, revision,
+       permission, description, '', '' FROM gateway_all_capabilities WHERE protocol <> 'a2a';
+INSERT INTO gateway_publications SELECT *, '' FROM gateway_all_tool_bindings;
+DROP VIEW gateway_all_tool_bindings;
+DROP VIEW gateway_all_capabilities;
+DROP TABLE gateway_tool_bindings;
+DROP TABLE gateway_command_bindings;
+DROP TABLE gateway_command_capabilities;
+DELETE FROM gateway_capabilities WHERE protocol = 'mcp';
+`
+
 type SQLiteStore struct {
 	db *sql.DB
 }
@@ -133,8 +167,14 @@ func initializeSQLite(ctx context.Context, db *sql.DB) error {
 		return fmt.Errorf("begin gateway schema transaction: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, schema); err != nil {
-		return fmt.Errorf("create gateway schema: %w", err)
+	var migrated bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='gateway_tool_revisions')`).Scan(&migrated); err != nil {
+		return err
+	}
+	if !migrated {
+		if _, err := tx.ExecContext(ctx, legacySchema+revisionMigration); err != nil {
+			return fmt.Errorf("migrate gateway registry: %w", err)
+		}
 	}
 	return tx.Commit()
 }
@@ -150,13 +190,13 @@ WHERE protocol = excluded.protocol`, tenant, upstream.ID, upstream.Protocol, ups
 }
 
 func (s *SQLiteStore) PutCapability(ctx context.Context, tenant string, c Capability) error {
-	if c.Command != nil {
-		return s.putCommandCapability(ctx, tenant, c)
+	if c.Command != nil || c.Protocol == MCP {
+		return s.putToolRevision(ctx, tenant, c)
 	}
 	res, err := s.db.ExecContext(ctx, `
 INSERT INTO gateway_capabilities(tenant, id, upstream_id, protocol, upstream_tool, permission, description)
 SELECT ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (
-    SELECT 1 FROM gateway_command_capabilities WHERE tenant = ? AND id = ?
+    SELECT 1 FROM gateway_tool_revisions WHERE tenant = ? AND id = ?
 )
 ON CONFLICT(tenant, id) DO UPDATE SET permission = excluded.permission, description = excluded.description
 WHERE upstream_id = excluded.upstream_id AND protocol = excluded.protocol AND upstream_tool = excluded.upstream_tool`,
@@ -168,15 +208,27 @@ WHERE upstream_id = excluded.upstream_id AND protocol = excluded.protocol AND up
 	return requireChange(res, err, ErrConflict)
 }
 
-func (s *SQLiteStore) putCommandCapability(ctx context.Context, tenant string, c Capability) error {
+func (s *SQLiteStore) putToolRevision(ctx context.Context, tenant string, c Capability) error {
+	var target CommandTarget
+	if c.Command != nil {
+		target = *c.Command
+	}
 	res, err := s.db.ExecContext(ctx, `
-INSERT INTO gateway_command_capabilities(tenant, id, command_id, revision, permission, description)
-SELECT ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (
-    SELECT 1 FROM gateway_capabilities WHERE tenant = ? AND id = ?
+INSERT INTO gateway_tool_revisions(tenant,id,public_revision,upstream_id,protocol,upstream_tool,command_id,command_revision,permission,description,input_schema,output_schema)
+SELECT ?,?,?,NULLIF(?,''),NULLIF(?,''),?,?,?,?,?,?,? WHERE NOT EXISTS (
+    SELECT 1 FROM gateway_capabilities WHERE tenant=? AND id=?
 )
-ON CONFLICT(tenant, id) DO UPDATE SET permission = excluded.permission, description = excluded.description
-WHERE command_id = excluded.command_id AND revision = excluded.revision`,
-		tenant, c.ID, c.Command.ID, c.Command.Revision, c.Permission, c.Description, tenant, c.ID)
+ON CONFLICT(tenant,id,public_revision) DO UPDATE SET description=excluded.description, permission=excluded.permission
+WHERE upstream_id IS excluded.upstream_id AND protocol IS excluded.protocol AND upstream_tool=excluded.upstream_tool
+  AND command_id=excluded.command_id AND command_revision=excluded.command_revision
+  AND input_schema=excluded.input_schema AND output_schema=excluded.output_schema
+  AND (public_revision='' OR (permission=excluded.permission AND description=excluded.description))`,
+		tenant, c.ID, c.Revision, c.UpstreamID, c.Protocol, c.UpstreamTool, target.ID, target.Revision,
+		c.Permission, c.Description, c.InputSchema, c.OutputSchema, tenant, c.ID)
+	var sqlErr *sqlite.Error
+	if errors.As(err, &sqlErr) && sqlErr.Code() == sqlite3.SQLITE_CONSTRAINT_FOREIGNKEY {
+		return ErrNotFound
+	}
 	return requireChange(res, err, ErrConflict)
 }
 
@@ -200,23 +252,14 @@ func (s *SQLiteStore) PutVirtualServer(ctx context.Context, tenant string, serve
 	if _, err := tx.ExecContext(ctx, `INSERT INTO gateway_virtual_servers(tenant, id) VALUES (?, ?) ON CONFLICT DO NOTHING`, tenant, server.ID); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM gateway_tool_bindings WHERE tenant = ? AND server_id = ?`, tenant, server.ID); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM gateway_command_bindings WHERE tenant = ? AND server_id = ?`, tenant, server.ID); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM gateway_publications WHERE tenant = ? AND server_id = ?`, tenant, server.ID); err != nil {
 		return err
 	}
 	for _, binding := range server.Tools {
-		res, err := tx.ExecContext(ctx, `INSERT INTO gateway_tool_bindings(tenant, server_id, alias, capability_id)
-SELECT tenant, ?, ?, id FROM gateway_capabilities WHERE tenant = ? AND id = ? AND protocol = 'mcp'`,
-			server.ID, binding.Alias, tenant, binding.CapabilityID)
-		if err = requireChange(res, err, ErrNotFound); errors.Is(err, ErrNotFound) {
-			res, err = tx.ExecContext(ctx, `INSERT INTO gateway_command_bindings(tenant, server_id, alias, capability_id)
-SELECT tenant, ?, ?, id FROM gateway_command_capabilities WHERE tenant = ? AND id = ?`,
-				server.ID, binding.Alias, tenant, binding.CapabilityID)
-			err = requireChange(res, err, ErrNotFound)
-		}
-		if err != nil {
+		res, err := tx.ExecContext(ctx, `INSERT INTO gateway_publications(tenant,server_id,alias,capability_id,public_revision)
+SELECT tenant, ?, ?, id, public_revision FROM gateway_tool_revisions WHERE tenant=? AND id=? AND public_revision=?`,
+			server.ID, binding.Alias, tenant, binding.CapabilityID, binding.Revision)
+		if err := requireChange(res, err, ErrNotFound); err != nil {
 			return fmt.Errorf("bind virtual tool %q: %w", binding.Alias, err)
 		}
 	}
@@ -232,14 +275,17 @@ func (s *SQLiteStore) ListUpstreams(ctx context.Context, tenant string) ([]Upstr
 func (s *SQLiteStore) ListCapabilities(ctx context.Context, p identity.Principal) ([]Capability, error) {
 	return queryMany(ctx, s.db, func(rows *sql.Rows, out *Capability) error {
 		var target CommandTarget
-		err := rows.Scan(&out.ID, &out.UpstreamID, &out.Protocol, &out.UpstreamTool, &out.Permission, &out.Description, &target.ID, &target.Revision)
+		err := rows.Scan(&out.ID, &out.UpstreamID, &out.Protocol, &out.UpstreamTool, &out.Permission, &out.Description, &target.ID, &target.Revision, &out.Revision, &out.InputSchema, &out.OutputSchema)
 		if err == nil && target.ID != "" {
 			out.Command = &target
 		}
 		return err
-	}, `SELECT c.id, c.upstream_id, c.protocol, c.upstream_tool, c.permission, c.description, c.command_id, c.revision
-FROM gateway_grants g JOIN gateway_all_capabilities c ON c.tenant = g.tenant AND c.permission = g.permission
-WHERE g.tenant = ? AND g.kind = ? AND g.subject = ? ORDER BY c.id`, p.TenantID, p.Kind, p.SubjectID)
+	}, `SELECT c.id, COALESCE(c.upstream_id,''), COALESCE(c.protocol,''), c.upstream_tool, c.permission, c.description, c.command_id, c.command_revision, c.public_revision, c.input_schema, c.output_schema
+FROM gateway_grants g JOIN (
+  SELECT tenant,id,upstream_id,protocol,upstream_tool,permission,description,command_id,command_revision,public_revision,input_schema,output_schema FROM gateway_tool_revisions
+  UNION ALL SELECT tenant,id,upstream_id,protocol,upstream_tool,permission,description,'','','','','' FROM gateway_capabilities
+) c ON c.tenant=g.tenant AND c.permission=g.permission
+WHERE g.tenant=? AND g.kind=? AND g.subject=? ORDER BY c.id,c.public_revision`, p.TenantID, p.Kind, p.SubjectID)
 }
 
 func (s *SQLiteStore) ListVirtualServers(ctx context.Context, p identity.Principal) ([]string, error) {
@@ -250,8 +296,8 @@ func (s *SQLiteStore) ListVirtualServers(ctx context.Context, p identity.Princip
 
 func (s *SQLiteStore) DiscoverVirtualServers(ctx context.Context, p identity.Principal, eligible func(CommandTarget) bool) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx, `
-SELECT DISTINCT b.server_id, c.command_id, c.revision `+authorizedToolJoin+`
-ORDER BY b.server_id, c.command_id, c.revision`, p.TenantID, p.Kind, p.SubjectID)
+SELECT DISTINCT b.server_id, c.command_id, c.command_revision `+authorizedToolJoin+`
+ORDER BY b.server_id, c.command_id, c.command_revision`, p.TenantID, p.Kind, p.SubjectID)
 	if err != nil {
 		return nil, err
 	}
@@ -279,20 +325,21 @@ func (s *SQLiteStore) CheckVirtualServer(ctx context.Context, tenant, serverID s
 		tenant, serverID).Scan(&exists))
 }
 
-const authorizedToolTables = `
+const authorizedRevisions = `
 FROM gateway_grants g
-JOIN gateway_all_capabilities c ON c.tenant = g.tenant AND c.permission = g.permission
-JOIN gateway_all_tool_bindings b ON b.tenant = c.tenant AND b.capability_id = c.id`
+JOIN gateway_tool_revisions c ON c.tenant=g.tenant AND c.permission=g.permission`
+
+const publishedRevisions = authorizedRevisions + `
+JOIN gateway_publications b ON b.tenant=c.tenant AND b.capability_id=c.id AND b.public_revision=c.public_revision`
 
 const authorizedToolFilter = `
-WHERE g.tenant = ? AND g.kind = ? AND g.subject = ? AND (c.protocol = 'mcp' OR c.command_id <> '')`
+WHERE g.tenant = ? AND g.kind = ? AND g.subject = ?`
 
-const authorizedToolJoin = authorizedToolTables + authorizedToolFilter
+const authorizedToolJoin = publishedRevisions + authorizedToolFilter
 
-const authorizedToolRouteQuery = `
-SELECT b.alias, b.capability_id, c.upstream_tool, COALESCE(u.endpoint, ''), c.command_id, c.revision ` + authorizedToolTables + `
-LEFT JOIN gateway_upstreams u ON u.tenant = c.tenant AND u.id = c.upstream_id AND u.protocol = c.protocol` + authorizedToolFilter + `
-AND b.server_id = ?`
+const routeFields = `c.id,c.public_revision,c.input_schema,c.output_schema,c.description,c.upstream_tool,COALESCE(u.endpoint,''),c.command_id,c.command_revision `
+const routeEndpoint = ` LEFT JOIN gateway_upstreams u ON u.tenant=c.tenant AND u.id=c.upstream_id `
+const authorizedToolRouteQuery = `SELECT b.alias,` + routeFields + publishedRevisions + routeEndpoint + authorizedToolFilter + ` AND b.server_id=?`
 
 type scanner interface {
 	Scan(...any) error
@@ -300,7 +347,7 @@ type scanner interface {
 
 func scanToolRoute(row scanner, out *ToolRoute) error {
 	var target CommandTarget
-	if err := row.Scan(&out.Alias, &out.CapabilityID, &out.UpstreamTool, &out.Endpoint, &target.ID, &target.Revision); err != nil {
+	if err := row.Scan(&out.Alias, &out.CapabilityID, &out.Revision, &out.InputSchema, &out.OutputSchema, &out.Description, &out.UpstreamTool, &out.Endpoint, &target.ID, &target.Revision); err != nil {
 		return err
 	}
 	if target.ID != "" {
@@ -318,6 +365,14 @@ func (s *SQLiteStore) ListTools(ctx context.Context, p identity.Principal, serve
 func (s *SQLiteStore) ResolveTool(ctx context.Context, p identity.Principal, serverID, alias string) (ToolRoute, error) {
 	var out ToolRoute
 	row := s.db.QueryRowContext(ctx, authorizedToolRouteQuery+` AND b.alias = ?`, p.TenantID, p.Kind, p.SubjectID, serverID, alias)
+	err := scanToolRoute(row, &out)
+	return out, classifyLookup(err)
+}
+
+func (s *SQLiteStore) ResolveRevision(ctx context.Context, p identity.Principal, id, revision string) (ToolRoute, error) {
+	var out ToolRoute
+	row := s.db.QueryRowContext(ctx, `SELECT '',`+routeFields+authorizedRevisions+routeEndpoint+authorizedToolFilter+` AND c.id=? AND c.public_revision=?`,
+		p.TenantID, p.Kind, p.SubjectID, id, revision)
 	err := scanToolRoute(row, &out)
 	return out, classifyLookup(err)
 }

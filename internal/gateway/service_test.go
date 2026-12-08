@@ -2,8 +2,12 @@ package gateway_test
 
 import (
 	"errors"
+	"fmt"
+	"net/url"
+	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/miinhho/agent-board/internal/gateway"
@@ -59,7 +63,7 @@ func TestRegistryReopenTenantIsolationAndRevocation(t *testing.T) {
 	_, err = service.ListUpstreams(ctx, alice)
 	wantError(t, err, gateway.ErrForbidden)
 
-	wantRoute := gateway.ToolRoute{Endpoint: "https://alpha.example/mcp", Alias: "stable.echo", CapabilityID: "echo", UpstreamTool: "upstream.echo"}
+	wantRoute := gateway.ToolRoute{Endpoint: "https://alpha.example/mcp", Alias: "stable.echo", CapabilityID: "echo", UpstreamTool: "upstream.echo", Description: capability.Description}
 	tools, err := service.ListTools(ctx, alice, virtual.ID)
 	must(t, err)
 	if !reflect.DeepEqual(tools, []gateway.ToolRoute{wantRoute}) {
@@ -155,6 +159,24 @@ func TestRegistryRejectsBadDestinationsAndRollsBackReplacement(t *testing.T) {
 	wantError(t, err, gateway.ErrNotFound)
 	_, err = service.ResolveTool(ctx, actor, virtual.ID, "../malformed")
 	wantError(t, err, gateway.ErrInvalid)
+}
+
+func TestRegisterSelfContainedSchemas(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "field.json")
+	must(t, os.WriteFile(file, []byte(`{"type":"string"}`), 0o600))
+	ref := (&url.URL{Scheme: "file", Path: "/" + strings.TrimLeft(filepath.ToSlash(file), "/")}).String()
+	external := fmt.Sprintf(`{"type":"object","properties":{"name":{"$ref":%q}}}`, ref)
+	const local = `{"type":"object","properties":{"name":{"$ref":"#/$defs/name"}},"$defs":{"name":{"type":"string"}}}`
+	_, svc := openRegistry(t, filepath.Join(dir, "registry.sqlite"))
+	operator := principal("tenant", "registry", identity.Workload)
+	c := gateway.Capability{ID: "lookup", Revision: "v1", Permission: "read", Command: &gateway.CommandTarget{ID: "lookup", Revision: "build-123"}}
+	c.InputSchema, c.OutputSchema = external, local
+	wantError(t, svc.PutCapability(t.Context(), operator, c), gateway.ErrInvalid)
+	c.InputSchema, c.OutputSchema = local, external
+	wantError(t, svc.PutCapability(t.Context(), operator, c), gateway.ErrInvalid)
+	c.InputSchema, c.OutputSchema = local, local
+	must(t, svc.PutCapability(t.Context(), operator, c))
 }
 
 func openRegistry(t *testing.T, path string) (*gateway.SQLiteStore, *gateway.Service) {
