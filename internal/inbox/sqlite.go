@@ -212,11 +212,17 @@ func (s *sqliteStore) settle(ctx context.Context, subscriptionKey int64, lease L
 	defer func() { _ = tx.Rollback() }()
 
 	now := clock()
-	var id string
+	var result string
+	// Revoke a matching expired token before reporting it stale: wall time
+	// can move backwards before a consumer retries settlement.
 	err = tx.QueryRowContext(ctx, `
-UPDATE inbox_deliveries SET state = ?, reason = ?, token = NULL, expires_seconds = NULL, expires_nanos = NULL
-WHERE subscription = ? AND id = ? AND state = 'pending' AND token = ? AND (expires_seconds, expires_nanos) > (?, ?)
-RETURNING id`, state, reason, subscriptionKey, lease.DeliveryID, lease.Token, now.Unix(), now.Nanosecond()).Scan(&id)
+UPDATE inbox_deliveries
+SET (state, reason) = (CASE WHEN (expires_seconds, expires_nanos) > (?, ?) THEN ? ELSE state END,
+                       CASE WHEN (expires_seconds, expires_nanos) > (?, ?) THEN ? ELSE reason END),
+    token = NULL, expires_seconds = NULL, expires_nanos = NULL
+WHERE subscription = ? AND id = ? AND state = 'pending' AND token = ?
+RETURNING state`, now.Unix(), now.Nanosecond(), state, now.Unix(), now.Nanosecond(), reason,
+		subscriptionKey, lease.DeliveryID, lease.Token).Scan(&result)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrStaleLease
 	}
@@ -225,6 +231,9 @@ RETURNING id`, state, reason, subscriptionKey, lease.DeliveryID, lease.Token, no
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit inbox settlement: %w", err)
+	}
+	if result == "pending" {
+		return ErrStaleLease
 	}
 	return nil
 }

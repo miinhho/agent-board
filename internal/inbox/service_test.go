@@ -77,7 +77,6 @@ func TestInboxRoutesAndAuthorizes(t *testing.T) {
 	requireInboxError(t, s.Ack(ctx, consumer, second.Lease), nil)
 	assertNoInboxDelivery(t, s, consumer, sub.SubscriptionID)
 
-	// The same caller-supplied message ID can be used independently in another tenant.
 	requireInboxError(t, s.Publish(ctx, otherTenant, req), nil)
 	if d := claimTestDelivery(t, s, otherTenant, sub.SubscriptionID); d.Publisher != otherTenant || d.MessageID != req.MessageID {
 		t.Fatalf("unexpected other-tenant publication: %+v", d)
@@ -136,6 +135,41 @@ func TestInboxReopenPreservesSubscriptionsMessagesAndLeases(t *testing.T) {
 	requireInboxError(t, s.Reject(ctx, actor, held.Lease, "old token"), ErrStaleLease)
 	requireInboxError(t, s.Ack(ctx, actor, redelivery.Lease), nil)
 	assertNoInboxDelivery(t, s, actor, sub.SubscriptionID)
+}
+
+func TestInboxExpiredTokenStaysStaleAfterClockRollback(t *testing.T) {
+	for _, kind := range []string{"ack", "reject"} {
+		t.Run(kind, func(t *testing.T) {
+			ctx := t.Context()
+			path := filepath.Join(t.TempDir(), "events.sqlite")
+			now := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
+			clock := func() time.Time { return now }
+			s := openTestInbox(t, path, time.Second, clock)
+			actor := identity.Principal{TenantID: "tenant", SubjectID: "worker", Kind: identity.Workload}
+			sub := SubscribeRequest{Topic: "topic", SubscriptionID: "subscription"}
+			requireInboxError(t, s.Subscribe(ctx, actor, sub), nil)
+			requireInboxError(t, s.Publish(ctx, actor, PublishRequest{Topic: sub.Topic, MessageID: "message"}), nil)
+			old := claimTestDelivery(t, s, actor, sub.SubscriptionID)
+
+			now = old.ExpiresAt
+			if kind == "ack" {
+				requireInboxError(t, s.Ack(ctx, actor, old.Lease), ErrStaleLease)
+			} else {
+				requireInboxError(t, s.Reject(ctx, actor, old.Lease, "expired"), ErrStaleLease)
+			}
+			requireInboxError(t, s.Close(), nil)
+
+			now = now.Add(-time.Millisecond)
+			s = openTestInbox(t, path, time.Second, clock)
+			requireInboxError(t, s.Ack(ctx, actor, old.Lease), ErrStaleLease)
+			requireInboxError(t, s.Reject(ctx, actor, old.Lease, "retry"), ErrStaleLease)
+			fresh := claimTestDelivery(t, s, actor, sub.SubscriptionID)
+			if fresh.DeliveryID != old.DeliveryID || fresh.Token == old.Token {
+				t.Fatalf("expected the original delivery under a fresh lease: %+v", fresh)
+			}
+			requireInboxError(t, s.Ack(ctx, actor, fresh.Lease), nil)
+		})
+	}
 }
 
 func TestInboxLongLeaseDoesNotExpireEarly(t *testing.T) {
