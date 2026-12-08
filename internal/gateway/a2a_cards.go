@@ -190,11 +190,3 @@ func (s *Service) A2AFeatures(ctx context.Context, p identity.Principal, capabil
 	}
 	return s.store.A2AFeatures(ctx, p, capability, endpoint)
 }
-
-func (s *SQLiteStore) A2AFeatures(ctx context.Context, p identity.Principal, capability, endpoint string) (streaming, push bool, err error) {
-	err = s.db.QueryRowContext(ctx, `SELECT
-		COALESCE((SELECT streaming FROM gateway_a2a_cards WHERE tenant=c.tenant AND upstream_id=u.id),1),
-		COALESCE((SELECT push FROM gateway_a2a_cards WHERE tenant=c.tenant AND upstream_id=u.id),1)
-		`+authorizedA2ARoute+` AND u.endpoint=?`, p.TenantID, capability, p.Kind, p.SubjectID, endpoint).Scan(&streaming, &push)
-	return streaming, push, classifyLookup(err)
-}
