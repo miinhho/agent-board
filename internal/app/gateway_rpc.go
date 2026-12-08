@@ -37,6 +37,7 @@ func (r *gatewayRPC) PutCapability(ctx context.Context, request *gatewayv1.PutCa
 	capability := request.GetCapability()
 	input := gateway.Capability{
 		ID: capability.GetId(), UpstreamID: capability.GetUpstreamId(), UpstreamTool: capability.GetUpstreamTool(),
+		Revision: capability.GetRevision(), InputSchema: string(capability.GetInputSchemaJson()), OutputSchema: string(capability.GetOutputSchemaJson()),
 		Permission: capability.GetPermission(), Description: capability.GetDescription(), Protocol: gatewayProtocol(capability.GetProtocol()),
 	}
 	if command := capability.GetCommand(); command != nil {
@@ -65,7 +66,7 @@ func (r *gatewayRPC) PutVirtualServer(ctx context.Context, request *gatewayv1.Pu
 	server := request.GetVirtualServer()
 	bindings := make([]gateway.ToolBinding, len(server.GetTools()))
 	for i, binding := range server.GetTools() {
-		bindings[i] = gateway.ToolBinding{Alias: binding.GetAlias(), CapabilityID: binding.GetCapabilityId()}
+		bindings[i] = gateway.ToolBinding{Alias: binding.GetAlias(), CapabilityID: binding.GetCapabilityId(), Revision: binding.GetRevision()}
 	}
 	err = r.svc.PutVirtualServer(ctx, actor, gateway.VirtualServer{ID: server.GetId(), Tools: bindings})
 	return &gatewayv1.PutVirtualServerResponse{}, gatewayError(err)
@@ -96,11 +97,12 @@ func (r *gatewayRPC) ListCapabilities(ctx context.Context, _ *gatewayv1.ListCapa
 	}
 	values := make([]*gatewayv1.Capability, 0, len(items))
 	for _, item := range items {
-		if item.Command != nil && !r.commands.permits(actor, *item.Command) {
+		if item.Command != nil && !r.commands.permits(actor, gateway.CommandBinding{CapabilityID: item.ID, CapabilityRevision: item.Revision, Target: *item.Command}) {
 			continue
 		}
 		value := &gatewayv1.Capability{
 			Id: item.ID, UpstreamId: item.UpstreamID, UpstreamTool: item.UpstreamTool,
+			Revision: item.Revision, InputSchemaJson: []byte(item.InputSchema), OutputSchemaJson: []byte(item.OutputSchema),
 			Permission: item.Permission, Description: item.Description, Protocol: protoProtocol(item.Protocol),
 		}
 		if item.Command != nil {
@@ -115,8 +117,8 @@ func (r *gatewayRPC) ListVirtualServers(ctx context.Context, _ *gatewayv1.ListVi
 	if err != nil {
 		return nil, err
 	}
-	ids, err := r.svc.DiscoverVirtualServers(ctx, actor, func(target gateway.CommandTarget) bool {
-		return r.commands.permits(actor, target)
+	ids, err := r.svc.DiscoverVirtualServers(ctx, actor, func(binding gateway.CommandBinding) bool {
+		return r.commands.permits(actor, binding)
 	})
 	return &gatewayv1.ListVirtualServersResponse{Ids: ids}, gatewayError(err)
 }
@@ -131,8 +133,8 @@ func (r *gatewayRPC) ListTools(ctx context.Context, request *gatewayv1.ListTools
 	}
 	values := make([]*gatewayv1.ToolBinding, 0, len(items))
 	for _, item := range items {
-		if item.Command == nil || r.commands.permits(actor, *item.Command) {
-			values = append(values, &gatewayv1.ToolBinding{Alias: item.Alias, CapabilityId: item.CapabilityID})
+		if item.Command == nil || r.commands.permits(actor, item.CommandBinding()) {
+			values = append(values, &gatewayv1.ToolBinding{Alias: item.Alias, CapabilityId: item.CapabilityID, Revision: item.Revision})
 		}
 	}
 	return &gatewayv1.ListToolsResponse{Tools: values}, nil
@@ -152,6 +154,20 @@ func (r *gatewayRPC) CallTool(ctx context.Context, request *gatewayv1.CallToolRe
 	}
 	return &gatewayv1.CallToolResponse{ResultJson: raw}, nil
 }
+
+func (r *gatewayRPC) InvokeCapability(ctx context.Context, request *gatewayv1.InvokeCapabilityRequest) (*gatewayv1.InvokeCapabilityResponse, error) {
+	actor, err := actorFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	invoker := gateway.Invoker{Service: r.svc, Commands: r.commands, Upstream: r.mcp.InvokeUpstream}
+	result, err := invoker.InvokeCapability(ctx, actor, request.GetCapabilityId(), request.GetRevision(), request.GetInputJson())
+	if err != nil {
+		return nil, gatewayError(err)
+	}
+	return &gatewayv1.InvokeCapabilityResponse{OutputJson: result.Output, Failed: result.Failed}, nil
+}
+
 func gatewayProtocol(protocol gatewayv1.Protocol) gateway.Protocol {
 	switch protocol {
 	case gatewayv1.Protocol_PROTOCOL_MCP:

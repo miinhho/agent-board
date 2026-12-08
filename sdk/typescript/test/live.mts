@@ -4,7 +4,7 @@ import { credentials, Metadata, status, type CallOptions, type ClientUnaryCall, 
 import { ExecutionServiceClient, ScheduleKind, type TaskSpec } from "@agent-board/sdk/execution/v1";
 import { GatewayServiceClient, Protocol } from "@agent-board/sdk/gateway/v1";
 import { InboxServiceClient } from "@agent-board/sdk/inbox/v1";
-import { WorkspaceServiceClient } from "@agent-board/sdk/workspace/v1";
+import { RunCommandRequest, WorkspaceServiceClient } from "@agent-board/sdk/workspace/v1";
 
 function requiredEnv(name: string): string {
   const value = process.env[name];
@@ -100,7 +100,7 @@ try {
     let command!: ClientUnaryCall;
     const completion = new Promise<status | undefined>((resolve) => {
       command = workspace.runCommand(
-        { ...ref, argv: ["sdk-cancel"], env: {} },
+        RunCommandRequest.create({ ...ref, argv: ["sdk-cancel"] }),
         user,
         { deadline: Date.now() + 10000 },
         (error) => resolve(error?.code),
