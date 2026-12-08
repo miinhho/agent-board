@@ -433,13 +433,35 @@ func serverBusyRun(t *testing.T, f *serverFixture) {
 	checkLockedWake(t, f)
 	// A different future timer must not be rounded up to the contention retry.
 	req.Schedule.At = f.clock.Add(time.Millisecond)
-	_, err = stores[0].CreateTask(ctx, testOwner, "next-timer", req, nil)
+	req.RunTimeout = time.Millisecond
+	future, err := stores[0].CreateTask(ctx, testOwner, "next-timer", req, nil)
 	check(t, err)
 	nextTimer, err := stores[1].NextWake(ctx, 1, true, WakeBackoff{})
 	check(t, err)
 	if !nextTimer.Equal(req.Schedule.At) {
 		t.Fatalf("future timer %v, want %v", nextTimer, req.Schedule.At)
 	}
+	// Both rows are now locked. Releasing only the future one just before it
+	// is due must leave enough time to claim it during its one-millisecond window.
+	futureLock, err := s.db.BeginTx(ctx, nil)
+	check(t, err)
+	defer func() { _ = futureLock.Rollback() }()
+	lockServerRow(t, s, futureLock, "execution_runs", future.InitialRunID)
+	nextTimer, err = stores[1].NextWake(ctx, 1, true, WakeBackoff{})
+	check(t, err)
+	if !nextTimer.Equal(req.Schedule.At) {
+		t.Fatalf("locked future timer %v, want %v", nextTimer, req.Schedule.At)
+	}
+	f.clock = req.Schedule.At.Add(-time.Microsecond)
+	check(t, futureLock.Rollback())
+	f.clock = nextTimer
+	timed, err := stores[1].Claim(ctx, 1, false)
+	check(t, err)
+	if timed.Run.ID != future.InitialRunID {
+		t.Fatalf("missed released run's execution window: %+v", timed)
+	}
+	_, err = stores[1].CompleteAttempt(ctx, timed.AttemptInput, Outcome{}, nil)
+	check(t, err)
 	next, err := stores[0].StartRun(ctx, testOwner, task.ID, "later", nil, nil)
 	check(t, err)
 	wake, err := stores[1].NextWake(ctx, 1, true, WakeBackoff{})
