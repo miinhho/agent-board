@@ -61,6 +61,9 @@ func TestServerStore(t *testing.T) {
 		}{
 			{"reservations_and_receipts", serverReplay}, {"lease_recovery", serverLeaseRecovery},
 			{"cron", serverCron}, {"wait_order", serverWaitOrder}, {"busy_run", serverBusyRun},
+			{"locked_signal_lease", func(t *testing.T, f *serverFixture) { serverDelayedSignal(t, f, false) }},
+			{"locked_signal_deadline", func(t *testing.T, f *serverFixture) { serverDelayedSignal(t, f, true) }},
+			{"locked_maintenance", serverLockedMaintenance}, {"idle_locked_worker", serverIdleLockedWorker},
 		} {
 			t.Run(driver+"/"+tc.name, func(t *testing.T) {
 				f := &serverFixture{driver: driver, dsn: dbtest.DSN(t, driver), clock: time.Date(2030, 1, 7, 9, 0, 0, 0, time.UTC)}
@@ -412,8 +415,6 @@ func serverBusyRun(t *testing.T, f *serverFixture) {
 		t.Fatalf("claimed before due: %+v", early)
 	}
 	f.clock = req.Schedule.At.Add(time.Microsecond)
-	next, err := stores[0].StartRun(ctx, testOwner, task.ID, "later", nil, nil)
-	check(t, err)
 	// Hold the first ready run on a third connection. The worker must claim
 	// different eligible work without waiting for this transaction to finish.
 	s := stores[0].(*sqlStore)
@@ -424,9 +425,44 @@ func serverBusyRun(t *testing.T, f *serverFixture) {
 	check(t, tx.QueryRowContext(ctx, s.bind(`SELECT id FROM execution_runs WHERE id=? FOR UPDATE`), s.value(task.InitialRunID)).Scan(&id))
 	claimCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
+	empty, err := stores[1].Claim(claimCtx, 1, false)
+	check(t, err)
+	if empty.Attempt.ID != "" {
+		t.Fatalf("locked run was claimable: %+v", empty)
+	}
+	checkLockedWake(t, f)
+	// A different future timer must not be rounded up to the contention retry.
+	req.Schedule.At = f.clock.Add(time.Millisecond)
+	_, err = stores[0].CreateTask(ctx, testOwner, "next-timer", req, nil)
+	check(t, err)
+	nextTimer, err := stores[1].NextWake(ctx, 1, true, WakeBackoff{})
+	check(t, err)
+	if !nextTimer.Equal(req.Schedule.At) {
+		t.Fatalf("future timer %v, want %v", nextTimer, req.Schedule.At)
+	}
+	next, err := stores[0].StartRun(ctx, testOwner, task.ID, "later", nil, nil)
+	check(t, err)
+	wake, err := stores[1].NextWake(ctx, 1, true, WakeBackoff{})
+	check(t, err)
+	if !wake.Equal(next.ReadyAt) {
+		t.Fatalf("independent ready run delayed to %v; ready at %v", wake, next.ReadyAt)
+	}
 	claim, err := stores[1].Claim(claimCtx, 1, false)
 	check(t, err)
 	if claim.Run.ID != next.ID {
 		t.Fatalf("claimed locked run: %+v", claim)
+	}
+	check(t, tx.Rollback())
+	_, err = stores[1].CompleteAttempt(ctx, claim.AttemptInput, Outcome{}, nil)
+	check(t, err)
+	wake, err = stores[1].NextWake(ctx, 1, true, WakeBackoff{})
+	check(t, err)
+	if !wake.Equal(task.Spec.Schedule.At) {
+		t.Fatalf("released run not visible: %v", wake)
+	}
+	resumed, err := stores[1].Claim(ctx, 1, false)
+	check(t, err)
+	if resumed.Run.ID != task.InitialRunID {
+		t.Fatalf("did not resume unlocked work: %+v", resumed)
 	}
 }

@@ -46,19 +46,42 @@ func (s *sqlStore) NextWake(ctx context.Context, capacity int, canClaim bool, ba
 		return math.MinInt64
 	}
 	expiriesAfter := after(backoff.Reconcile)
+	args := []any{after(backoff.Schedule), now, capacity, after(backoff.Claim), canClaim, expiriesAfter, expiriesAfter}
 	var due sql.NullInt64
-	err := s.QueryRowContext(ctx, `
+	err := s.QueryRowContext(ctx, visibleWake, args...).Scan(&due)
+	if err != nil || s.driver == "" || !due.Valid || due.Int64 > now {
+		return instant(due.Int64), err
+	}
+	// The nonlocking snapshot can see overdue rows that all three maintenance
+	// passes skipped. Only probe locks when something looks overdue. An unlocked
+	// backlog still wakes immediately; an earlier future timer also takes priority.
+	err = s.QueryRowContext(ctx, availableWake, args...).Scan(&due)
+	if err != nil {
+		return time.Time{}, err
+	}
+	retry := clockTime(s.now()).Add(lockedWorkRetry)
+	if !due.Valid || due.Int64 > micros(retry) {
+		return retry, nil
+	}
+	return instant(due.Int64), nil
+}
+
+const lockedWorkRetry = 50 * time.Millisecond
+
+var visibleWake = nextWakeQuery("")
+var availableWake = nextWakeQuery(" FOR UPDATE SKIP LOCKED")
+
+func nextWakeQuery(lock string) string {
+	return `
 		SELECT min(wake_at) FROM (
-			SELECT (SELECT next_at FROM execution_tasks WHERE next_at <> 0 AND next_at > ? ORDER BY next_at LIMIT 1) AS wake_at
+			SELECT (SELECT next_at FROM execution_tasks WHERE next_at <> 0 AND next_at > ? ORDER BY next_at LIMIT 1` + lock + `) AS wake_at
 			UNION ALL
-			SELECT (SELECT r.ready_at FROM execution_runs r`+runnable+` AND r.ready_at > ? ORDER BY r.ready_at LIMIT 1) WHERE ?
+			SELECT (SELECT r.ready_at FROM execution_runs r` + runnable + ` AND r.ready_at > ? ORDER BY r.ready_at LIMIT 1` + lock + `) WHERE ?
 			UNION ALL
-			SELECT (SELECT deadline FROM execution_runs WHERE status IN ('queued', 'running', 'waiting') AND deadline > ? ORDER BY deadline LIMIT 1)
+			SELECT (SELECT deadline FROM execution_runs WHERE status IN ('queued', 'running', 'waiting') AND deadline > ? ORDER BY deadline LIMIT 1` + lock + `)
 			UNION ALL
-			SELECT (SELECT attempt_ends FROM execution_runs WHERE status = 'running' AND attempt_ends > ? ORDER BY attempt_ends LIMIT 1)
-		) wakes`, after(backoff.Schedule), now, capacity, after(backoff.Claim), canClaim,
-		expiriesAfter, expiriesAfter).Scan(&due)
-	return instant(due.Int64), err
+			SELECT (SELECT attempt_ends FROM execution_runs WHERE status = 'running' AND attempt_ends > ? ORDER BY attempt_ends LIMIT 1` + lock + `)
+		) wakes`
 }
 
 type ClaimedAttempt struct {

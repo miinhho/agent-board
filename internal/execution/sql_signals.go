@@ -6,8 +6,8 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"errors"
+
 	"github.com/miinhho/agent-board/internal/platform/identity"
-	"time"
 )
 
 type wakeTrace struct {
@@ -43,10 +43,10 @@ func (s *sqlStore) recordSignal(ctx context.Context, tx queries, task Task, mess
 	if !errors.Is(err, sql.ErrNoRows) {
 		return SignalCommit{}, err
 	}
-	now := clockTime(s.now())
 	var accepted SignalCommit
 	if signal.RunID == "" {
 		var run Run
+		now := clockTime(s.now())
 		run, err = s.createRun(ctx, tx, task, "event", messageID, signal.Payload, now, now, origin)
 		if err != nil {
 			return accepted, err
@@ -54,7 +54,7 @@ func (s *sqlStore) recordSignal(ctx context.Context, tx queries, task Task, mess
 		accepted.RunID = run.ID
 		accepted.Outcome = "event"
 	} else {
-		wake, err := s.acceptWake(ctx, tx, task, messageID, signal, now)
+		wake, err := s.acceptWake(ctx, tx, task, messageID, signal)
 		if err != nil {
 			return accepted, err
 		}
@@ -71,7 +71,7 @@ func (s *sqlStore) recordSignal(ctx context.Context, tx queries, task Task, mess
 	return accepted, err
 }
 
-func (s *sqlStore) acceptWake(ctx context.Context, tx queries, task Task, messageID string, signal Signal, now time.Time) (wakeTrace, error) {
+func (s *sqlStore) acceptWake(ctx context.Context, tx queries, task Task, messageID string, signal Signal) (wakeTrace, error) {
 	r, err := lockedRun(ctx, tx, task.Owner, signal.RunID)
 	if errors.Is(err, ErrNotFound) {
 		return wakeTrace{}, ErrInvalidSignal
@@ -92,6 +92,8 @@ func (s *sqlStore) acceptWake(ctx context.Context, tx queries, task Task, messag
 	if err != nil {
 		return wakeTrace{}, err
 	}
+	// Waiting for the Run lock may have crossed an attempt or Run deadline.
+	now := clockTime(s.now())
 	if registeredBy.Valid {
 		if r.Status != RunWaiting || r.WaitKey != signal.WaitKey || !now.Before(r.Deadline) {
 			return wakeTrace{}, ErrInvalidSignal
