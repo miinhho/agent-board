@@ -123,16 +123,26 @@ func (h *messageEndpoint) CreateTaskPushConfig(ctx context.Context, req *a2a.Pus
 	upstream := &a2a.PushConfig{TaskID: a2a.TaskID(t.UpstreamID), ID: r.RemoteID, URL: h.push.relayURL, Auth: &a2a.PushAuthInfo{Scheme: "Bearer", Credentials: r.Credential}}
 	var result *a2a.PushConfig
 	outcome := gateway.PushUncertain
+	lookup := func() (*a2a.PushConfig, error) {
+		return callUnary[a2a.PushConfig](upctx, h.upstream, t.Endpoint, "GetTaskPushNotificationConfig", &a2a.GetTaskPushConfigRequest{TaskID: upstream.TaskID, ID: r.RemoteID})
+	}
 	if r.Retry {
 		// The earlier Create may have succeeded before its acknowledgement was lost.
-		result, err = callUnary[a2a.PushConfig](upctx, h.upstream, t.Endpoint, "GetTaskPushNotificationConfig", &a2a.GetTaskPushConfigRequest{TaskID: upstream.TaskID, ID: r.RemoteID})
+		result, err = lookup()
 		if errors.Is(err, a2a.ErrTaskNotFound) {
 			err = nil
 		}
 	}
 	if result == nil && err == nil {
 		result, err = callUnary[a2a.PushConfig](upctx, h.upstream, t.Endpoint, "CreateTaskPushNotificationConfig", upstream)
-		if errors.Is(err, a2a.ErrInvalidParams) || errors.Is(err, a2a.ErrTaskNotFound) || errors.Is(err, a2a.ErrPushNotificationNotSupported) || errors.Is(err, a2a.ErrUnsupportedOperation) {
+		if err != nil && r.Retry {
+			// The first Create can commit after our Get returned not found.
+			// Even a duplicate-ID rejection cannot settle the original attempt.
+			result, err = lookup()
+			if err != nil {
+				err = a2a.ErrInternalError
+			}
+		} else if errors.Is(err, a2a.ErrInvalidParams) || errors.Is(err, a2a.ErrTaskNotFound) || errors.Is(err, a2a.ErrPushNotificationNotSupported) || errors.Is(err, a2a.ErrUnsupportedOperation) {
 			outcome = gateway.PushRejected
 		}
 	}

@@ -71,7 +71,9 @@ The Gateway checks whether the provider already accepted an interrupted request.
 While a request is in flight, a concurrent retry can receive a temporary error;
 after a Gateway crash, its claim expires within 30 seconds. Unconfirmed
 registrations are neither listed nor authorized to deliver. If the provider
-rejects the parameters, correct them and reuse the ID.
+rejects the initial Create, correct the parameters and reuse the ID. After an
+uncertain result, keep retrying with the original parameters: a retry rejection
+does not rule out a late success for the first request.
 
 Before changing an upstream URL, finish the Tasks you still need on the old
 route. The new endpoint is not a migration target for their IDs. Configure

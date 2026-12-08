@@ -19,7 +19,12 @@ import (
 )
 
 func TestPushCreateRecovery(t *testing.T) {
-	for _, first := range []string{"unconfirmed", "accepted", "rejected"} {
+	for _, tc := range []struct {
+		first         string
+		gets, creates int
+	}{{"unconfirmed", 1, 2}, {"accepted", 1, 1}, {"rejected", 0, 2}, {"late", 2, 2}, {"late-unavailable", 3, 2}} {
+		first := tc.first
+		late := first == "late" || first == "late-unavailable"
 		t.Run(first, func(t *testing.T) {
 			ctx := t.Context()
 			path := filepath.Join(t.TempDir(), "registry.db")
@@ -59,8 +64,14 @@ func TestPushCreateRecovery(t *testing.T) {
 							t.Error("corrected registration reused rejected provider credential or ID")
 						}
 						remote = req.Params
-					} else if accepted || req.Params.ID != remote.ID || req.Params.TaskID != remote.TaskID || req.Params.Auth.Credentials != remote.Auth.Credentials {
-						t.Error("retry duplicated or changed the provider registration")
+					} else if req.Params.ID != remote.ID || req.Params.TaskID != remote.TaskID || req.Params.Auth.Credentials != remote.Auth.Credentials {
+						t.Error("retry changed the provider registration")
+					} else if accepted {
+						if !late || creates != 2 || gets != 1 {
+							t.Error("unexpected duplicate create")
+						}
+						_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%q,"error":{"code":-32602,"message":"ID already registered"}}`, req.ID)
+						return
 					}
 					accepted = true
 				case "GetTaskPushNotificationConfig":
@@ -70,6 +81,13 @@ func TestPushCreateRecovery(t *testing.T) {
 					}
 					if !accepted {
 						_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%q,"error":{"code":-32001,"message":"not found"}}`, req.ID)
+						// Commit the original Create after taking the not-found
+						// snapshot, before the caller can issue its retry Create.
+						accepted = late
+						return
+					}
+					if first == "late-unavailable" && gets == 2 {
+						w.WriteHeader(http.StatusServiceUnavailable)
 						return
 					}
 				default:
@@ -142,6 +160,14 @@ func TestPushCreateRecovery(t *testing.T) {
 				t.Fatal("pending registration was listed as active")
 			}
 			notify(401)
+			if first == "late-unavailable" {
+				invokeRPC(t, web.URL, create, params, -32603)
+				notify(401)
+				invokeRPC(t, web.URL, "GetTaskPushNotificationConfig", lookup, -32001)
+				web.Close()
+				must(t, db.Close())
+				_, db, web, relay = open()
+			}
 			// Drop the client's reply after the gateway has processed the request.
 			// In the ID-less case, the caller cannot use a returned ID on retry.
 			resp, err := rpc(ctx, web.URL, create, params)
@@ -164,19 +190,8 @@ func TestPushCreateRecovery(t *testing.T) {
 			}
 			lookup = fmt.Sprintf(`{"taskId":%q,"id":%q}`, id, cfg.ID)
 			_, c, g := snapshot()
-			switch first {
-			case "accepted":
-				if g != 1 || c != 1 {
-					t.Fatalf("duplicate registration: gets=%d creates=%d", g, c)
-				}
-			case "unconfirmed":
-				if g != 1 || c != 2 {
-					t.Fatalf("wrong recovery: gets=%d creates=%d", g, c)
-				}
-			case "rejected":
-				if g != 0 || c != 2 {
-					t.Fatalf("rejection not released: gets=%d creates=%d", g, c)
-				}
+			if g != tc.gets || c != tc.creates {
+				t.Fatalf("provider calls: got Get=%d Create=%d, want Get=%d Create=%d", g, c, tc.gets, tc.creates)
 			}
 			invokeRPC(t, web.URL, "GetTaskPushNotificationConfig", lookup, 0)
 			notify(204)
