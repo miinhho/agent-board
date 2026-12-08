@@ -97,7 +97,7 @@ func (r *gatewayRPC) ListCapabilities(ctx context.Context, _ *gatewayv1.ListCapa
 	}
 	values := make([]*gatewayv1.Capability, 0, len(items))
 	for _, item := range items {
-		if item.Command != nil && !r.commands.permits(actor, *item.Command) {
+		if item.Command != nil && !r.commands.permits(actor, gateway.CommandBinding{CapabilityID: item.ID, CapabilityRevision: item.Revision, Target: *item.Command}) {
 			continue
 		}
 		value := &gatewayv1.Capability{
@@ -117,8 +117,8 @@ func (r *gatewayRPC) ListVirtualServers(ctx context.Context, _ *gatewayv1.ListVi
 	if err != nil {
 		return nil, err
 	}
-	ids, err := r.svc.DiscoverVirtualServers(ctx, actor, func(target gateway.CommandTarget) bool {
-		return r.commands.permits(actor, target)
+	ids, err := r.svc.DiscoverVirtualServers(ctx, actor, func(binding gateway.CommandBinding) bool {
+		return r.commands.permits(actor, binding)
 	})
 	return &gatewayv1.ListVirtualServersResponse{Ids: ids}, gatewayError(err)
 }
@@ -133,7 +133,7 @@ func (r *gatewayRPC) ListTools(ctx context.Context, request *gatewayv1.ListTools
 	}
 	values := make([]*gatewayv1.ToolBinding, 0, len(items))
 	for _, item := range items {
-		if item.Command == nil || r.commands.permits(actor, *item.Command) {
+		if item.Command == nil || r.commands.permits(actor, item.CommandBinding()) {
 			values = append(values, &gatewayv1.ToolBinding{Alias: item.Alias, CapabilityId: item.CapabilityID, Revision: item.Revision})
 		}
 	}

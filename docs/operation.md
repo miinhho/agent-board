@@ -103,7 +103,7 @@ Gateway. Both setups declare the approved ID, revision, tenant allowlist and
 object input and output schemas. See the startup configuration in
 [`approved_commands.go`](../internal/app/approved_commands.go).
 
-Gateway never starts the executable itself. A remote executor implements
+For image and remote commands, Gateway doesn't start a host process. A remote executor implements
 [`ApprovedCommandService`](../api/workspace/v1/workspace.proto) and must
 authenticate the Gateway workload and verify the
 `agent-board-command-delegation` metadata for the exact tenant, user, command,
@@ -123,6 +123,61 @@ records. An accepted deletion, a lifecycle `NotFound`, and expiry of the
 configured TTL are not proof that the runtime stopped. If termination matters,
 check the container or pod through the runtime backend using that reference.
 Command success reports the program's result, not sandbox termination.
+
+### Register a WebAssembly function or CLI
+
+To run a tool without a separate service or Workspace, put its compiled `.wasm`
+file on the Gateway host. Under `gateway.registered_runtimes`, bind the public
+`capability_id` and `capability_revision` to the command `policy`, `timeout`
+and `artifact` ([configuration](../internal/app/registered_runtimes.go)).
+Set `artifact.path` to that file and `artifact.sha256` to its lowercase hex
+digest. Choose one execution contract:
+
+- `wasm-handler-v1`: export `memory`, `alloc(n: i32) -> i32` and a named
+  `handler(ptr: i32, len: i32) -> i64`. Set `artifact.handler` to the named
+  export. Its argument is UTF-8 JSON; return the output address in the high
+  32 bits and its byte length in the low 32 bits.
+- `wasi-cli-v1`: use a WASI Preview 1 executable exporting `_start` and
+  `memory`. Read the input object from stdin and write one JSON object to
+  stdout. This isn't a native CLI runner: no volumes, inherited environment,
+  network sockets, or transparent proxy for ordinary HTTP clients.
+
+Compute `policy.revision` from the approved runtime, handler, artifact digest
+and credential reference (empty if unused):
+
+```sh
+printf '%s\0%s\0%s\0%s' "$runtime" "$handler" "$sha256" "$credential" | sha256sum
+```
+
+Restart Gateway to verify and load the artifact, then register its command ID
+and computed revision with `PutCapability`. Grant the public capability's
+permission and call `InvokeCapability` with its public ID, revision and input.
+The same capability can be published under an alias. Replacing the file after
+startup doesn't replace loaded code. Publish a new revision to change handlers.
+
+For an authenticated GET, provision a read-only automation token with the
+provider, mount its file for the Gateway service account alone, and set
+`artifact.credential` to a key in `gateway.runtime_credentials`. Each
+[grant](../internal/toolruntime/broker.go) names one exact capability revision,
+command revision, list of tenant/user pairs, destination URL and absolute
+`token_file` on a trusted local regular-file mount. The broker re-reads it
+for each invocation; rotate or withdraw the token there. Don't use a developer
+login, a caller's Gateway bearer, or an execution delegation. Use HTTPS except
+for literal loopback.
+
+Both runtimes can import `agent_board.authenticated_get(urlPtr, urlLen, outPtr,
+outCap) -> i32` (all parameters are `i32`). It returns the response size, or
+`-1` and a failed invocation. The broker attaches the token outside the guest,
+makes at most one request to the exact approved URL, and never follows a
+redirect. Only JSON responses are supported. The broker rejects the literal
+token in response bytes or decoded JSON strings (including keys); the runner
+applies the same check to the guest's result. Trust the approved service not to
+encode, split, or otherwise disclose its credential: these checks block literal
+reflection, not deliberate exfiltration. Provision the downstream identity for
+that single operation. Workspace images and external executors do not inherit
+these grants. See the [WAT examples](../internal/toolruntime/testdata) and run
+`go test ./internal/toolruntime ./internal/app -run 'TestPinnedModuleInstanceLifecycle|TestGatewayRuntimeScopedService'`
+to exercise both runtimes against an authenticated local service.
 
 ## Tracing a Run
 

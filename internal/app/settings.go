@@ -15,6 +15,7 @@ import (
 	"github.com/miinhho/agent-board/internal/gateway/a2ahttp"
 	"github.com/miinhho/agent-board/internal/platform/auth"
 	"github.com/miinhho/agent-board/internal/platform/identity"
+	"github.com/miinhho/agent-board/internal/toolruntime"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
@@ -38,14 +39,16 @@ type tlsFiles struct {
 }
 
 type gatewaySettings struct {
-	Operators        []identity.Principal       `json:"operators"`
-	HTTPListen       string                     `json:"http_listen"`
-	MCP              map[string]string          `json:"mcp_paths"`
-	A2A              map[string]string          `json:"a2a_paths"`
-	A2ACards         []gateway.CardRegistration `json:"a2a_cards"`
-	A2APush          *a2ahttp.PushPolicy        `json:"a2a_push"`
-	Commands         []remoteCommandSettings    `json:"commands"`
-	CommandWorkloads map[string]workload        `json:"command_workloads"`
+	Operators          []identity.Principal         `json:"operators"`
+	HTTPListen         string                       `json:"http_listen"`
+	MCP                map[string]string            `json:"mcp_paths"`
+	A2A                map[string]string            `json:"a2a_paths"`
+	A2ACards           []gateway.CardRegistration   `json:"a2a_cards"`
+	A2APush            *a2ahttp.PushPolicy          `json:"a2a_push"`
+	Commands           []remoteCommandSettings      `json:"commands"`
+	CommandWorkloads   map[string]workload          `json:"command_workloads"`
+	RegisteredRuntimes []registeredRuntimeSettings  `json:"registered_runtimes"`
+	RuntimeCredentials map[string]toolruntime.Grant `json:"runtime_credentials"`
 }
 
 type workspaceSettings struct {

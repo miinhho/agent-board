@@ -298,10 +298,10 @@ func (s *SQLiteStore) ListVirtualServers(ctx context.Context, p identity.Princip
 	}, `SELECT DISTINCT b.server_id `+authorizedToolJoin+` ORDER BY b.server_id`, p.TenantID, p.Kind, p.SubjectID)
 }
 
-func (s *SQLiteStore) DiscoverVirtualServers(ctx context.Context, p identity.Principal, eligible func(CommandTarget) bool) ([]string, error) {
+func (s *SQLiteStore) DiscoverVirtualServers(ctx context.Context, p identity.Principal, eligible func(CommandBinding) bool) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx, `
-SELECT DISTINCT b.server_id, c.command_id, c.command_revision `+authorizedToolJoin+`
-ORDER BY b.server_id, c.command_id, c.command_revision`, p.TenantID, p.Kind, p.SubjectID)
+SELECT DISTINCT b.server_id, c.id, c.public_revision, c.command_id, c.command_revision `+authorizedToolJoin+`
+ORDER BY b.server_id`, p.TenantID, p.Kind, p.SubjectID)
 	if err != nil {
 		return nil, err
 	}
@@ -309,14 +309,14 @@ ORDER BY b.server_id, c.command_id, c.command_revision`, p.TenantID, p.Kind, p.S
 	var ids []string
 	for rows.Next() {
 		var id string
-		var command CommandTarget
-		if err := rows.Scan(&id, &command.ID, &command.Revision); err != nil {
+		var binding CommandBinding
+		if err := rows.Scan(&id, &binding.CapabilityID, &binding.CapabilityRevision, &binding.Target.ID, &binding.Target.Revision); err != nil {
 			return nil, err
 		}
 		if len(ids) > 0 && ids[len(ids)-1] == id {
 			continue
 		}
-		if command.ID == "" || eligible(command) {
+		if binding.Target.ID == "" || eligible(binding) {
 			ids = append(ids, id)
 		}
 	}

@@ -103,7 +103,7 @@ type Store interface {
 	ListUpstreams(ctx context.Context, tenant string) ([]Upstream, error)
 	ListCapabilities(ctx context.Context, actor identity.Principal) ([]Capability, error)
 	ListVirtualServers(ctx context.Context, actor identity.Principal) ([]string, error)
-	DiscoverVirtualServers(ctx context.Context, actor identity.Principal, eligible func(CommandTarget) bool) ([]string, error)
+	DiscoverVirtualServers(ctx context.Context, actor identity.Principal, eligible func(CommandBinding) bool) ([]string, error)
 	CheckVirtualServer(ctx context.Context, tenant, serverID string) error
 	ListTools(ctx context.Context, actor identity.Principal, serverID string) ([]ToolRoute, error)
 	ResolveTool(ctx context.Context, actor identity.Principal, serverID, alias string) (ToolRoute, error)
@@ -279,7 +279,7 @@ func (s *Service) ListVirtualServers(ctx context.Context, p identity.Principal) 
 
 // DiscoverVirtualServers also applies the deployment's in-memory command
 // eligibility policy. eligible must not perform I/O while the store is read.
-func (s *Service) DiscoverVirtualServers(ctx context.Context, p identity.Principal, eligible func(CommandTarget) bool) ([]string, error) {
+func (s *Service) DiscoverVirtualServers(ctx context.Context, p identity.Principal, eligible func(CommandBinding) bool) ([]string, error) {
 	if err := ValidatePrincipal(p); err != nil {
 		return nil, err
 	}
