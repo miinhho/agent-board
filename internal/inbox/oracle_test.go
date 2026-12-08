@@ -61,12 +61,12 @@ func TestInboxRapidOracle(t *testing.T) {
 				t.Error(err)
 			}
 		})
-		s, err := Open(filepath.Join(path, "events.sqlite"), oracleLeaseTicks*time.Nanosecond)
+		store, err := OpenSQLite(t.Context(), filepath.Join(path, "events.sqlite"))
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() {
-			if err := s.Close(); err != nil {
+			if err := store.Close(); err != nil {
 				t.Error(err)
 			}
 		})
@@ -75,7 +75,11 @@ func TestInboxRapidOracle(t *testing.T) {
 			lastClaim:   make(map[oracleSlot]int),
 			settled:     make(map[oracleSlot]bool),
 		}
-		s.now = func() time.Time { return oracleEpoch.Add(time.Duration(m.tick) * time.Nanosecond) }
+		store.now = func() time.Time { return oracleEpoch.Add(time.Duration(m.tick) * time.Nanosecond) }
+		s, err := NewService(store, oracleLeaseTicks*time.Nanosecond)
+		if err != nil {
+			t.Fatal(err)
+		}
 		actor := identity.Principal{TenantID: "tenant", SubjectID: "worker", Kind: identity.Workload}
 		m.subscribe(t, s, actor, "primary", "first")
 		m.publish(t, s, actor, oraclePublication{id: "A", topic: "first", payload: ""})

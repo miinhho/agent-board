@@ -52,17 +52,20 @@ CREATE TABLE IF NOT EXISTS inbox_publisher_traces (
 ) STRICT;
 `
 
-type sqliteStore struct {
-	db *sql.DB
+type SQLiteStore struct {
+	db  *sql.DB
+	now func() time.Time
 }
 
 type subscription struct {
 	key   int64
 	topic string
-	owner string
 }
 
-func openSQLite(path string) (*sqliteStore, error) {
+func OpenSQLite(ctx context.Context, path string) (*SQLiteStore, error) {
+	if path == "" || path == ":memory:" {
+		return nil, ErrInvalidArgument
+	}
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return nil, fmt.Errorf("resolve inbox database path: %w", err)
@@ -80,15 +83,16 @@ func openSQLite(path string) (*sqliteStore, error) {
 		return nil, fmt.Errorf("open inbox database: %w", err)
 	}
 	db.SetMaxOpenConns(1)
-	if err := initSQLite(db); err != nil {
+	if err := initSQLite(ctx, db); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("initialize inbox database: %w", err)
 	}
-	return &sqliteStore{db: db}, nil
+	return &SQLiteStore{db: db, now: time.Now}, nil
 }
 
-func initSQLite(db *sql.DB) error {
-	ctx := context.Background()
+func (s *SQLiteStore) Close() error { return s.db.Close() }
+
+func initSQLite(ctx context.Context, db *sql.DB) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -100,7 +104,7 @@ func initSQLite(db *sql.DB) error {
 	return tx.Commit()
 }
 
-func (s *sqliteStore) publish(ctx context.Context, actor identity.Principal, req PublishRequest) error {
+func (s *SQLiteStore) Publish(ctx context.Context, actor identity.Principal, req PublishRequest) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin inbox publication: %w", err)
@@ -147,36 +151,51 @@ SELECT lower(hex(randomblob(16))), id, ? FROM inbox_subscriptions WHERE tenant_i
 	return nil
 }
 
-func (s *sqliteStore) subscribe(ctx context.Context, actor identity.Principal, req SubscribeRequest) (subscription, error) {
-	sub := subscription{topic: req.Topic, owner: actor.SubjectID}
-	err := s.db.QueryRowContext(ctx, `
+func (s *SQLiteStore) Subscribe(ctx context.Context, actor identity.Principal, req SubscribeRequest) error {
+	result, err := s.db.ExecContext(ctx, `
 INSERT INTO inbox_subscriptions (tenant_id, name, topic, workload_id) VALUES (?, ?, ?, ?)
-ON CONFLICT (tenant_id, name) DO NOTHING RETURNING id`,
-		actor.TenantID, req.SubscriptionID, req.Topic, actor.SubjectID).Scan(&sub.key)
-	if errors.Is(err, sql.ErrNoRows) {
-		return s.subscription(ctx, actor.TenantID, req.SubscriptionID)
-	}
+ON CONFLICT (tenant_id, name) DO NOTHING`, actor.TenantID, req.SubscriptionID, req.Topic, actor.SubjectID)
 	if err != nil {
-		return subscription{}, fmt.Errorf("create inbox subscription: %w", err)
+		return fmt.Errorf("create inbox subscription: %w", err)
 	}
-	return sub, nil
+	inserted, err := result.RowsAffected()
+	if err != nil || inserted != 0 {
+		return err
+	}
+	sub, err := s.ownedSubscription(ctx, actor, req.SubscriptionID)
+	if err != nil {
+		return err
+	}
+	if sub.topic != req.Topic {
+		return ErrConflict
+	}
+	return nil
 }
 
-func (s *sqliteStore) subscription(ctx context.Context, tenantID, name string) (subscription, error) {
+// A subscription's owner, topic, and key are immutable after registration.
+func (s *SQLiteStore) ownedSubscription(ctx context.Context, actor identity.Principal, name string) (subscription, error) {
 	var sub subscription
+	var owner string
 	err := s.db.QueryRowContext(ctx, `
-SELECT id, topic, workload_id FROM inbox_subscriptions WHERE tenant_id = ? AND name = ?`, tenantID, name).
-		Scan(&sub.key, &sub.topic, &sub.owner)
+SELECT id, topic, workload_id FROM inbox_subscriptions WHERE tenant_id = ? AND name = ?`, actor.TenantID, name).
+		Scan(&sub.key, &sub.topic, &owner)
 	if errors.Is(err, sql.ErrNoRows) {
 		return subscription{}, ErrNotFound
 	}
 	if err != nil {
 		return subscription{}, fmt.Errorf("find inbox subscription: %w", err)
 	}
+	if owner != actor.SubjectID {
+		return subscription{}, ErrPermissionDenied
+	}
 	return sub, nil
 }
 
-func (s *sqliteStore) claim(ctx context.Context, subscriptionKey int64, name string, clock func() time.Time, duration time.Duration) (Delivery, bool, error) {
+func (s *SQLiteStore) Claim(ctx context.Context, actor identity.Principal, name string, duration time.Duration) (Delivery, bool, error) {
+	sub, err := s.ownedSubscription(ctx, actor, name)
+	if err != nil {
+		return Delivery{}, false, err
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Delivery{}, false, fmt.Errorf("begin inbox claim: %w", err)
@@ -185,7 +204,7 @@ func (s *sqliteStore) claim(ctx context.Context, subscriptionKey int64, name str
 
 	// Sample the clock after obtaining the write lock, not while waiting behind
 	// another writer. Claim and settlement then use the same expiry boundary.
-	now := clock()
+	now := s.now()
 	var d Delivery
 	err = tx.QueryRowContext(ctx, `
 SELECT d.id, m.message_id, m.tenant_id, m.publisher_id, m.publisher_kind, m.payload,
@@ -194,7 +213,7 @@ FROM inbox_deliveries AS d JOIN inbox_messages AS m ON m.sequence = d.message
 LEFT JOIN inbox_publisher_traces AS p ON p.message = m.sequence
 WHERE d.subscription = ? AND d.state = 'pending'
       AND (d.expires_seconds IS NULL OR (d.expires_seconds, d.expires_nanos) <= (?, ?))
-ORDER BY d.message LIMIT 1`, subscriptionKey, now.Unix(), now.Nanosecond()).
+ORDER BY d.message LIMIT 1`, sub.key, now.Unix(), now.Nanosecond()).
 		Scan(&d.DeliveryID, &d.MessageID, &d.Publisher.TenantID, &d.Publisher.SubjectID, &d.Publisher.Kind, &d.Payload, &d.PublisherTraceparent)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Delivery{}, false, nil
@@ -216,14 +235,29 @@ ORDER BY d.message LIMIT 1`, subscriptionKey, now.Unix(), now.Nanosecond()).
 	return d, true, nil
 }
 
-func (s *sqliteStore) settle(ctx context.Context, subscriptionKey int64, lease Lease, state, reason string, clock func() time.Time) error {
+func (s *SQLiteStore) Ack(ctx context.Context, actor identity.Principal, lease Lease) error {
+	return s.settle(ctx, actor, lease, "acked", "")
+}
+
+func (s *SQLiteStore) Reject(ctx context.Context, actor identity.Principal, lease Lease, reason string) error {
+	return s.settle(ctx, actor, lease, "rejected", reason)
+}
+
+func (s *SQLiteStore) settle(ctx context.Context, actor identity.Principal, lease Lease, state, reason string) error {
+	sub, err := s.ownedSubscription(ctx, actor, lease.SubscriptionID)
+	if err != nil {
+		return err
+	}
+	if lease.DeliveryID == "" || lease.Token == "" {
+		return ErrInvalidArgument
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin inbox settlement: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	now := clock()
+	now := s.now()
 	var result string
 	// Revoke a matching expired token before reporting it stale: wall time
 	// can move backwards before a consumer retries settlement.
@@ -234,7 +268,7 @@ SET (state, reason) = (CASE WHEN (expires_seconds, expires_nanos) > (?, ?) THEN 
     token = NULL, expires_seconds = NULL, expires_nanos = NULL
 WHERE subscription = ? AND id = ? AND state = 'pending' AND token = ?
 RETURNING state`, now.Unix(), now.Nanosecond(), state, now.Unix(), now.Nanosecond(), reason,
-		subscriptionKey, lease.DeliveryID, lease.Token).Scan(&result)
+		sub.key, lease.DeliveryID, lease.Token).Scan(&result)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrStaleLease
 	}

@@ -92,7 +92,8 @@ func TestRegistryReopenTenantIsolationAndRevocation(t *testing.T) {
 	if route.Endpoint != "https://beta.example/mcp" {
 		t.Fatalf("same alias crossed tenants: %+v", route)
 	}
-	must(t, service.SetGrant(ctx, operatorA, grant, false))
+	_, admin := openRegistry(t, path)
+	must(t, admin.SetGrant(ctx, operatorA, grant, false))
 	_, err = service.ResolveTool(ctx, alice, virtual.ID, "stable.echo")
 	wantError(t, err, gateway.ErrNotFound)
 	tools, err = service.ListTools(ctx, alice, virtual.ID)
