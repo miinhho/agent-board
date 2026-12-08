@@ -1,0 +1,305 @@
+package workspace_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"reflect"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/miinhho/agent-board/internal/platform/identity"
+	"github.com/miinhho/agent-board/internal/workspace"
+	"github.com/miinhho/agent-board/internal/workspace/opensandbox"
+)
+
+const (
+	providerID   = "provider-sandbox"
+	providerKey  = "test-control-key"
+	metadataKey  = "agent-board-workspace"
+	lifecycleURL = "/v1/sandboxes"
+	endpointURL  = lifecycleURL + "/" + providerID + "/endpoints/44772"
+)
+
+var (
+	owner  = identity.Principal{Kind: identity.User, TenantID: "tenant", SubjectID: "alice"}
+	policy = workspace.Config{DefaultImage: "ubuntu:test", AllowedImages: []string{"debian:test"}, DefaultTTL: time.Minute, MaxTTL: 10 * time.Minute}
+)
+
+func TestOwnerLifecycle(t *testing.T) {
+	ctx := t.Context()
+	expiry := time.Now().UTC().Add(2 * time.Minute)
+	command := workspace.Command{
+		Argv: []string{"/bin/example", "a b", `; $(touch marker) ' "`, "first\nsecond", ""},
+		Env:  map[string]string{"RUN_ID": "run-1", "ATTEMPT_ID": "attempt-1", "CHECKPOINT_JSON": `{"data":"$(literal)"}`},
+	}
+	var lifecycleCalls, commandCalls, deletionCalls atomic.Int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST "+lifecycleURL, func(w http.ResponseWriter, r *http.Request) {
+		lifecycleCalls.Add(1)
+		readCreate(t, r, "debian:test", 120)
+		writeSandbox(t, w, http.StatusCreated, "Pending", expiry)
+	})
+	mux.HandleFunc("GET "+lifecycleURL+"/"+providerID, func(w http.ResponseWriter, r *http.Request) {
+		lifecycleCalls.Add(1)
+		checkControl(t, r)
+		writeSandbox(t, w, http.StatusOK, "Running", expiry)
+	})
+	mux.HandleFunc("GET "+endpointURL, func(w http.ResponseWriter, r *http.Request) {
+		lifecycleCalls.Add(1)
+		checkControl(t, r)
+		if got := r.URL.Query().Get("use_server_proxy"); got != "false" {
+			t.Errorf("endpoint proxy mode = %q, want false", got)
+		}
+		writeJSON(t, w, http.StatusOK, map[string]any{
+			"endpoint": "http://" + r.Host + "/execd",
+			"headers":  map[string]string{"X-Sandbox-Access": "test-sandbox-token"},
+		})
+	})
+	mux.HandleFunc("POST /execd/command", func(w http.ResponseWriter, r *http.Request) {
+		commandCalls.Add(1)
+		if r.Header.Get("OPEN-SANDBOX-API-KEY") != "" || r.Header.Get("X-Sandbox-Access") != "test-sandbox-token" {
+			t.Error("direct execd did not receive only the sandbox-scoped credential")
+		}
+		var wire struct {
+			Shell      string            `json:"command"`
+			Argv       []string          `json:"argv"`
+			Env        map[string]string `json:"envs"`
+			Background bool              `json:"background"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&wire); err != nil {
+			t.Errorf("decode command request: %v", err)
+		}
+		if wire.Shell != "" || wire.Background || !reflect.DeepEqual(wire.Argv, command.Argv) || !reflect.DeepEqual(wire.Env, command.Env) {
+			t.Errorf("expected foreground literal command and environment, got %+v", wire)
+		}
+		writeEvent(t, w, `{"type":"error","error":{"ename":"CommandExecError","evalue":"exit status 17","exit_code":17}}`)
+	})
+	mux.HandleFunc("DELETE "+lifecycleURL+"/"+providerID, func(w http.ResponseWriter, r *http.Request) {
+		deletionCalls.Add(1)
+		checkControl(t, r)
+		w.WriteHeader(http.StatusNoContent)
+	})
+	provider := newProvider(t, mux)
+	dbPath := filepath.Join(t.TempDir(), "owner-workspaces.db")
+	store, service := openWorkspace(t, dbPath, provider)
+
+	_, err := service.Create(ctx, owner, workspace.CreateRequest{OperationID: "image", Image: "untrusted:latest"})
+	requireError(t, err, workspace.ErrInvalidArgument)
+	_, err = service.Create(ctx, owner, workspace.CreateRequest{OperationID: "ttl", TTL: policy.MaxTTL + time.Second})
+	requireError(t, err, workspace.ErrInvalidArgument)
+	req := workspace.CreateRequest{OperationID: "provision", Image: "debian:test", TTL: 2 * time.Minute}
+	created, err := service.Create(ctx, owner, req)
+	if err != nil || created.ID == "" || created.ID == providerID || created.State != "Pending" || !created.ExpiresAt.Equal(expiry) {
+		t.Fatalf("create = %+v, %v", created, err)
+	}
+	if lifecycleCalls.Load() != 1 {
+		t.Fatalf("expected exactly one provider call for allowed create, got %d", lifecycleCalls.Load())
+	}
+	closeWorkspace(t, store)
+	store, service = openWorkspace(t, dbPath, provider)
+
+	for _, wrong := range []struct {
+		actor identity.Principal
+		want  error
+	}{
+		{identity.Principal{Kind: identity.User, TenantID: owner.TenantID, SubjectID: "bob"}, workspace.ErrNotFound},
+		{identity.Principal{Kind: identity.User, TenantID: "other-tenant", SubjectID: owner.SubjectID}, workspace.ErrNotFound},
+		{identity.Principal{Kind: identity.Workload, TenantID: owner.TenantID, SubjectID: owner.SubjectID}, workspace.ErrUnauthorized},
+		{identity.Principal{}, workspace.ErrUnauthorized},
+	} {
+		_, err = service.Get(ctx, wrong.actor, created.ID)
+		requireError(t, err, wrong.want)
+		_, err = service.Run(ctx, wrong.actor, created.ID, command)
+		requireError(t, err, wrong.want)
+		requireError(t, service.Delete(ctx, wrong.actor, created.ID), wrong.want)
+	}
+	for _, invalid := range []workspace.Command{
+		{}, {Argv: []string{""}}, {Argv: []string{"cmd", "a\x00b"}},
+		{Argv: []string{"cmd"}, Env: map[string]string{"UNSAFE=NAME": "value"}},
+		{Argv: []string{"cmd"}, Env: map[string]string{"RUN_ID": "a\x00b"}},
+	} {
+		_, err = service.Run(ctx, owner, created.ID, invalid)
+		requireError(t, err, workspace.ErrInvalidArgument)
+	}
+	if lifecycleCalls.Load() != 1 || commandCalls.Load() != 0 || deletionCalls.Load() != 0 {
+		t.Fatal("unauthorized or invalid request reached OpenSandbox")
+	}
+	got, err := service.Get(ctx, owner, created.ID)
+	if err != nil || got.State != "Running" || got.Image != "debian:test" || !got.ExpiresAt.Equal(expiry) {
+		t.Fatalf("get after reopening database = %+v, %v", got, err)
+	}
+	result, err := service.Run(ctx, owner, created.ID, command)
+	if err != nil || result.ExitCode != 17 || commandCalls.Load() != 1 {
+		t.Fatalf("run = %+v, %v; provider command calls = %d", result, err, commandCalls.Load())
+	}
+	if err := service.Delete(ctx, owner, created.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.Delete(ctx, owner, created.ID); err != nil || deletionCalls.Load() != 1 {
+		t.Fatalf("repeated delete: %v; provider deletions = %d", err, deletionCalls.Load())
+	}
+	closeWorkspace(t, store)
+	_, service = openWorkspace(t, dbPath, provider)
+	_, err = service.Get(ctx, owner, created.ID)
+	requireError(t, err, workspace.ErrNotFound)
+	_, err = service.Run(ctx, owner, created.ID, command)
+	requireError(t, err, workspace.ErrNotFound)
+	requireError(t, service.Delete(ctx, owner, created.ID), nil)
+	if commandCalls.Load() != 1 || deletionCalls.Load() != 1 {
+		t.Fatal("deleted workspace reached the command or deletion endpoint after reopening")
+	}
+	_, err = service.Create(ctx, owner, req)
+	requireError(t, err, workspace.ErrNotFound)
+	if lifecycleCalls.Load() != 3 {
+		t.Fatalf("deleted reference reached provider: lifecycle calls = %d", lifecycleCalls.Load())
+	}
+}
+
+func TestExpiredWorkspaceCannotGetOrRun(t *testing.T) {
+	ctx := t.Context()
+	provider := newProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("expired record reached provider: %s %s", r.Method, r.URL.Path)
+		http.NotFound(w, r)
+	}))
+	path := filepath.Join(t.TempDir(), "expired-workspaces.db")
+	store, _ := openWorkspace(t, path, provider)
+	record := workspace.Record{ID: "expired", Owner: owner, Request: workspace.CreateRequest{OperationID: "create-expired"}, Image: policy.DefaultImage}
+	if reserved, err := store.Reserve(ctx, record); err != nil || !reserved {
+		t.Fatalf("reserve fixture: %v, %v", reserved, err)
+	}
+	if _, err := store.Bind(ctx, record.ID, workspace.Runtime{ID: providerID, ExpiresAt: time.Unix(1_700_000_000, 0)}); err != nil {
+		t.Fatalf("bind fixture: %v", err)
+	}
+	closeWorkspace(t, store)
+	_, service := openWorkspace(t, path, provider)
+	_, err := service.Get(ctx, owner, record.ID)
+	requireError(t, err, workspace.ErrNotFound)
+	_, err = service.Run(ctx, owner, record.ID, workspace.Command{Argv: []string{"command"}})
+	requireError(t, err, workspace.ErrNotFound)
+}
+
+func TestRunDistinguishesProgramExitFromProviderFailures(t *testing.T) {
+	for _, trial := range []struct {
+		name  string
+		event string
+		fail  bool
+	}{
+		{"completed", `{"type":"execution_complete","exit_code":0}`, false},
+		{"missing terminal event", `{"type":"stdout","text":"incomplete output"}`, true},
+		{"failed to start", `{"type":"error","error":{"ename":"CommandStartError","evalue":"17"}}`, true},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			mux := http.NewServeMux()
+			mux.HandleFunc("GET "+endpointURL, func(w http.ResponseWriter, r *http.Request) {
+				writeJSON(t, w, http.StatusOK, map[string]string{"endpoint": "http://" + r.Host + "/execd"})
+			})
+			mux.HandleFunc("POST /execd/command", func(w http.ResponseWriter, r *http.Request) {
+				writeEvent(t, w, trial.event)
+			})
+			result, err := newProvider(t, mux).Run(testContext(t), providerID, workspace.Command{Argv: []string{"app"}})
+			if (err != nil) != trial.fail || result.ExitCode != 0 {
+				t.Fatalf("run = %+v, %v; want a provider error: %v", result, err, trial.fail)
+			}
+		})
+	}
+}
+
+func newProvider(t *testing.T, handler http.Handler) *opensandbox.Provider {
+	t.Helper()
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	provider, err := opensandbox.New(opensandbox.Config{URL: server.URL, APIKey: providerKey})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return provider
+}
+
+func openWorkspace(t *testing.T, path string, provider workspace.Provider) (*workspace.SQLiteStore, *workspace.Service) {
+	t.Helper()
+	store, err := workspace.OpenSQLite(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { closeWorkspace(t, store) })
+	service, err := workspace.NewService(store, provider, policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return store, service
+}
+
+func closeWorkspace(t *testing.T, store *workspace.SQLiteStore) {
+	t.Helper()
+	if err := store.Close(); err != nil {
+		t.Error(err)
+	}
+}
+
+func checkControl(t *testing.T, r *http.Request) {
+	t.Helper()
+	if r.Header.Get("OPEN-SANDBOX-API-KEY") != providerKey {
+		t.Error("SDK request did not authenticate to the OpenSandbox control plane")
+	}
+}
+
+func readCreate(t *testing.T, r *http.Request, image string, ttl int) string {
+	t.Helper()
+	checkControl(t, r)
+	var body struct {
+		Image        struct{ URI string }
+		Timeout      int
+		SecureAccess bool
+		Metadata     map[string]string
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		t.Errorf("decode create request: %v", err)
+	}
+	if body.Image.URI != image || body.Timeout != ttl || !body.SecureAccess || body.Metadata[metadataKey] == "" {
+		t.Errorf("create request: got %+v, want image %s, TTL %d, secured access and reconciliation metadata", body, image, ttl)
+	}
+	return body.Metadata[metadataKey]
+}
+
+func writeSandbox(t *testing.T, w http.ResponseWriter, code int, state string, expiry time.Time) {
+	t.Helper()
+	writeJSON(t, w, code, map[string]any{"id": providerID, "status": map[string]string{"state": state}, "expiresAt": expiry})
+}
+
+func writeJSON(t *testing.T, w http.ResponseWriter, code int, body any) {
+	t.Helper()
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	if err := json.NewEncoder(w).Encode(body); err != nil {
+		t.Error(err)
+	}
+}
+
+func writeEvent(t *testing.T, w http.ResponseWriter, event string) {
+	t.Helper()
+	w.Header().Set("Content-Type", "text/event-stream")
+	if _, err := io.WriteString(w, fmt.Sprintf("data: %s\n\n", event)); err != nil {
+		t.Error(err)
+	}
+}
+
+func requireError(t *testing.T, err, want error) {
+	t.Helper()
+	if !errors.Is(err, want) {
+		t.Fatalf("error = %v, want %v", err, want)
+	}
+}
+
+func testContext(t *testing.T) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	t.Cleanup(cancel)
+	return ctx
+}

@@ -1,0 +1,131 @@
+package workspace
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"net/url"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/miinhho/agent-board/internal/platform/identity"
+	_ "modernc.org/sqlite"
+)
+
+const workspaceSchema = `CREATE TABLE IF NOT EXISTS workspaces (
+	id TEXT PRIMARY KEY NOT NULL,
+	tenant_id TEXT NOT NULL,
+	owner_id TEXT NOT NULL,
+	operation_id TEXT NOT NULL,
+	requested_image TEXT NOT NULL,
+	requested_ttl INTEGER NOT NULL,
+	image TEXT NOT NULL,
+	provider_id TEXT NOT NULL DEFAULT '',
+	expires_at TEXT NOT NULL DEFAULT '',
+	deleted INTEGER NOT NULL DEFAULT 0 CHECK (deleted IN (0, 1)),
+	UNIQUE (tenant_id, owner_id, operation_id)
+)`
+
+const recordColumns = `id, tenant_id, owner_id, operation_id, requested_image,
+	requested_ttl, image, provider_id, expires_at, deleted`
+
+type SQLiteStore struct {
+	db *sql.DB
+}
+
+func OpenSQLite(ctx context.Context, path string) (*SQLiteStore, error) {
+	if path == "" {
+		return nil, fmt.Errorf("%w: a workspace database path is required", ErrInvalidArgument)
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil, fmt.Errorf("resolve workspace database path: %w", err)
+	}
+	p := filepath.ToSlash(abs)
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p // Drive-letter paths need a leading slash in file URIs.
+	}
+	dsn := url.URL{Scheme: "file", Path: p, RawQuery: "_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)"}
+	db, err := sql.Open("sqlite", dsn.String())
+	if err != nil {
+		return nil, fmt.Errorf("open workspace database: %w", err)
+	}
+	db.SetMaxOpenConns(1)
+	if _, err := db.ExecContext(ctx, workspaceSchema); err != nil {
+		return nil, errors.Join(fmt.Errorf("initialize workspace database: %w", err), db.Close())
+	}
+	return &SQLiteStore{db: db}, nil
+}
+
+func (s *SQLiteStore) Close() error { return s.db.Close() }
+
+func (s *SQLiteStore) FindOperation(ctx context.Context, actor identity.Principal, operationID string) (Record, error) {
+	return scanRecord(s.db.QueryRowContext(ctx, `SELECT `+recordColumns+` FROM workspaces
+		WHERE tenant_id = ? AND owner_id = ? AND operation_id = ?`, actor.TenantID, actor.SubjectID, operationID))
+}
+
+func (s *SQLiteStore) FindWorkspace(ctx context.Context, actor identity.Principal, id string) (Record, error) {
+	return scanRecord(s.db.QueryRowContext(ctx, `SELECT `+recordColumns+` FROM workspaces
+		WHERE tenant_id = ? AND owner_id = ? AND id = ?`, actor.TenantID, actor.SubjectID, id))
+}
+
+func scanRecord(row *sql.Row) (Record, error) {
+	var record Record
+	var expires string
+	err := row.Scan(&record.ID, &record.Owner.TenantID, &record.Owner.SubjectID,
+		&record.Request.OperationID, &record.Request.Image, &record.Request.TTL,
+		&record.Image, &record.ProviderID, &expires, &record.Deleted)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Record{}, ErrNotFound
+	}
+	if err != nil {
+		return Record{}, fmt.Errorf("read workspace record: %w", err)
+	}
+	record.Owner.Kind = identity.User
+	if expires != "" {
+		record.ExpiresAt, err = time.Parse(time.RFC3339Nano, expires)
+		if err != nil {
+			return Record{}, fmt.Errorf("read workspace expiration: %w", err)
+		}
+	}
+	return record, nil
+}
+
+func (s *SQLiteStore) Reserve(ctx context.Context, record Record) (bool, error) {
+	result, err := s.db.ExecContext(ctx, `INSERT INTO workspaces
+		(id, tenant_id, owner_id, operation_id, requested_image, requested_ttl, image)
+		VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (tenant_id, owner_id, operation_id) DO NOTHING`,
+		record.ID, record.Owner.TenantID, record.Owner.SubjectID, record.Request.OperationID,
+		record.Request.Image, record.Request.TTL, record.Image)
+	if err != nil {
+		return false, fmt.Errorf("reserve workspace creation: %w", err)
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("count workspace reservations: %w", err)
+	}
+	return n == 1, nil
+}
+
+func (s *SQLiteStore) Bind(ctx context.Context, id string, runtime Runtime) (time.Time, error) {
+	// A lost response can race the original caller. Both can bind the same
+	// sandbox, but neither can change the other caller's expiration or ID.
+	var expires string
+	err := s.db.QueryRowContext(ctx, `UPDATE workspaces
+		SET provider_id = ?, expires_at = CASE WHEN provider_id = '' THEN ? ELSE expires_at END
+		WHERE id = ? AND (provider_id = '' OR provider_id = ?) AND deleted = 0
+		RETURNING expires_at`, runtime.ID, runtime.ExpiresAt.UTC().Format(time.RFC3339Nano), id, runtime.ID).Scan(&expires)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("bind workspace to provider sandbox: %w", err)
+	}
+	return time.Parse(time.RFC3339Nano, expires)
+}
+
+func (s *SQLiteStore) MarkDeleted(ctx context.Context, id string) error {
+	if _, err := s.db.ExecContext(ctx, `UPDATE workspaces SET deleted = 1 WHERE id = ?`, id); err != nil {
+		return fmt.Errorf("record workspace deletion: %w", err)
+	}
+	return nil
+}
