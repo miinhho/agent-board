@@ -7,6 +7,7 @@ require (
 	go.uber.org/fx v1.24.0
 	google.golang.org/grpc v1.85.0
 	modernc.org/sqlite v1.64.0
+	pgregory.net/rapid v1.3.0
 )
 
 require (
