@@ -1,10 +1,7 @@
 package execution
 
 import (
-	"bytes"
 	"context"
-	"crypto/sha256"
-	"database/sql"
 	"errors"
 	"sync"
 	"time"
@@ -15,17 +12,16 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-type signalAcceptance struct {
-	runID     string
-	origin    originSpan
-	wake      wakeTrace
-	publisher string
-	event     bool
+// SignalCommit describes a newly accepted transition. Replays return only RunID.
+type SignalCommit struct {
+	RunID        string
+	Outcome      string
+	TraceContext string
 }
-
-type wakeTrace struct {
-	runTrace
-	parked bool
+type signalAcceptance struct {
+	SignalCommit
+	origins   runOrigins
+	publisher string
 }
 
 func (s *Service) persistSignal(ctx context.Context, task Task, delivery Delivery, signal Signal) (signalAcceptance, error) {
@@ -34,34 +30,33 @@ func (s *Service) persistSignal(ctx context.Context, task Task, delivery Deliver
 		return signalAcceptance{}, ErrInvalidSignal
 	}
 	var accepted signalAcceptance
-	err := s.write(ctx, func(tx *sql.Tx) error {
-		var err error
-		accepted, err = s.recordSignal(ctx, tx, task, delivery.MessageID, signal)
-		return err
-	})
+	result, err := s.store.CommitSignal(ctx, task, delivery.MessageID, signal, s.captureOrigins(ctx, &accepted.origins))
+	accepted.SignalCommit = result
 	accepted.publisher = delivery.PublisherTraceparent
+	if err == nil {
+		s.nudge()
+	}
 	return accepted, err
 }
 
 func (s *Service) observeSignal(accepted signalAcceptance, persistErr error) {
-	defer accepted.origin.finish(persistErr)
-	if persistErr != nil || (!accepted.event && accepted.wake.id == "") ||
+	defer accepted.origins.finish(persistErr)
+	if persistErr != nil || accepted.Outcome == "" ||
 		(s.config.Tracer == nil && s.config.ObserveSignal == nil) {
 		return
 	}
 	ctx := context.Background()
 	parent := tracecontext.Parse(accepted.publisher)
-	outcome := "event"
-	span := accepted.origin.span
-	if !accepted.event {
-		outcome = "wake_buffered"
-		if accepted.wake.parked {
-			outcome = "wake_ready"
-		}
-		ctx = s.runTraceParent(ctx, accepted.wake.parent)
+	outcome := accepted.Outcome
+	var span trace.Span
+	if len(accepted.origins) > 0 {
+		span = accepted.origins[0].span
+	}
+	if outcome != "event" {
+		ctx = s.runTraceParent(ctx, accepted.TraceContext)
 		if trace.SpanContextFromContext(ctx).IsValid() {
 			ctx, span = s.config.Tracer.Start(ctx, "execution.run.resume_signal",
-				trace.WithAttributes(attribute.String("agent_board.run.id", accepted.runID)))
+				trace.WithAttributes(attribute.String("agent_board.run.id", accepted.RunID)))
 			defer span.End()
 		}
 	}
@@ -74,95 +69,17 @@ func (s *Service) observeSignal(accepted signalAcceptance, persistErr error) {
 		span.AddEvent("execution.signal.accepted", trace.WithAttributes(attribute.String("agent_board.signal.outcome", outcome)))
 	}
 	if observe := s.config.ObserveSignal; observe != nil {
-		observe(ctx, accepted.runID, outcome, linked)
+		observe(ctx, accepted.RunID, outcome, linked)
 	}
-}
-
-func (s *Service) recordSignal(ctx context.Context, tx *sql.Tx, task Task, messageID string, signal Signal) (signalAcceptance, error) {
-	hash := sha256.Sum256(signal.Payload)
-	var id, key string
-	var priorHash []byte
-	err := tx.QueryRowContext(ctx, `SELECT run_id, wait_key, payload_hash FROM execution_receipts WHERE task_id = ? AND message_id = ?`, task.ID, messageID).
-		Scan(&id, &key, &priorHash)
-	if err == nil {
-		if key != signal.WaitKey || (signal.RunID != "" && id != signal.RunID) || !bytes.Equal(priorHash, hash[:]) {
-			return signalAcceptance{}, ErrInvalidSignal
-		}
-		return signalAcceptance{runID: id}, nil
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return signalAcceptance{}, err
-	}
-	now := clockTime(s.now())
-	var accepted signalAcceptance
-	if signal.RunID == "" {
-		var run Run
-		run, accepted.origin, err = s.createRun(ctx, tx, task, "event", messageID, signal.Payload, now, now)
-		if err != nil {
-			return accepted, err
-		}
-		accepted.runID = run.ID
-		accepted.event = true
-	} else {
-		accepted.wake, err = s.acceptWake(ctx, tx, task, messageID, signal, now)
-		if err != nil {
-			return accepted, err
-		}
-		accepted.runID = signal.RunID
-	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO execution_receipts (task_id, message_id, run_id, wait_key, payload_hash) VALUES (?, ?, ?, ?, ?)`, task.ID, messageID, accepted.runID, signal.WaitKey, hash[:])
-	return accepted, err
-}
-
-func (s *Service) acceptWake(ctx context.Context, tx *sql.Tx, task Task, messageID string, signal Signal, now time.Time) (wakeTrace, error) {
-	r, err := ownerRun(ctx, tx, task.Owner, signal.RunID)
-	if errors.Is(err, ErrNotFound) {
-		return wakeTrace{}, ErrInvalidSignal
-	}
-	if err != nil {
-		return wakeTrace{}, err
-	}
-	if r.TaskID != task.ID {
-		return wakeTrace{}, ErrInvalidSignal
-	}
-	var preparedBy string
-	var registeredBy, firstMessage sql.NullString
-	err = tx.QueryRowContext(ctx, `SELECT prepared_by, registered_by, message_id FROM execution_waits WHERE run_id = ? AND key = ?`, r.ID, signal.WaitKey).
-		Scan(&preparedBy, &registeredBy, &firstMessage)
-	if errors.Is(err, sql.ErrNoRows) {
-		return wakeTrace{}, ErrInvalidSignal
-	}
-	if err != nil {
-		return wakeTrace{}, err
-	}
-	if registeredBy.Valid {
-		if r.Status != RunWaiting || r.WaitKey != signal.WaitKey || !now.Before(r.Deadline) {
-			return wakeTrace{}, ErrInvalidSignal
-		}
-	} else if !active(r, preparedBy, now) {
-		return wakeTrace{}, ErrInvalidSignal
-	}
-	if firstMessage.Valid {
-		return wakeTrace{}, nil
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE execution_waits SET message_id = ?, payload = ? WHERE run_id = ? AND key = ?`, messageID, signal.Payload, r.ID, signal.WaitKey); err != nil {
-		return wakeTrace{}, err
-	}
-	if registeredBy.Valid {
-		if err := s.wakeRun(ctx, tx, r.ID, signal.Payload, now); err != nil {
-			return wakeTrace{}, err
-		}
-	}
-	return wakeTrace{runTrace: runTrace{id: r.ID, parent: r.traceContext}, parked: registeredBy.Valid}, nil
 }
 
 // Keep Inbox concurrency independent of the runner lease limit.
 const inboxClaimLimit = 4
 
-type inboxBinding struct {
-	taskID       string
-	owner        identity.Principal
-	subscription string
+type InboxBinding struct {
+	TaskID       string
+	Owner        identity.Principal
+	Subscription string
 }
 
 func (s *Service) inboxLoop(ctx context.Context) {
@@ -171,9 +88,9 @@ func (s *Service) inboxLoop(ctx context.Context) {
 	var workers sync.WaitGroup
 	defer workers.Wait()
 	// Every active worker can report completion even after cancellation.
-	finished := make(chan inboxBinding, inboxClaimLimit)
-	active := make(map[inboxBinding]struct{}, inboxClaimLimit)
-	var pending []inboxBinding
+	finished := make(chan InboxBinding, inboxClaimLimit)
+	active := make(map[InboxBinding]struct{}, inboxClaimLimit)
+	var pending []InboxBinding
 	for ctx.Err() == nil {
 		for len(pending) > 0 && len(active) < inboxClaimLimit && ctx.Err() == nil {
 			binding := pending[0]
@@ -194,7 +111,7 @@ func (s *Service) inboxLoop(ctx context.Context) {
 			// Drain the pending snapshot before adding new work so earlier
 			// bindings cannot repeatedly take the slots of later bindings.
 			if len(pending) == 0 {
-				bindings, err := s.inboxBindings(ctx)
+				bindings, err := s.store.InboxBindings(ctx)
 				if err == nil {
 					pending = bindings
 				} else if ctx.Err() == nil {
@@ -208,39 +125,21 @@ func (s *Service) inboxLoop(ctx context.Context) {
 	}
 }
 
-func (s *Service) pollInboxBinding(ctx context.Context, binding inboxBinding) {
-	inbox := s.config.InboxFor(binding.owner)
+func (s *Service) pollInboxBinding(ctx context.Context, binding InboxBinding) {
+	inbox := s.config.InboxFor(binding.Owner)
 	claimCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	err := s.consumeInbox(claimCtx, inbox, binding)
 	cancel()
 	if err != nil && ctx.Err() == nil {
-		s.config.Logger.Error("consume execution signal", "task", binding.taskID, "error", err)
+		s.config.Logger.Error("consume execution signal", "task", binding.TaskID, "error", err)
 	}
 }
 
-func (s *Service) inboxBindings(ctx context.Context) ([]inboxBinding, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, tenant, owner, subscription FROM execution_tasks
-		WHERE subscription <> '' ORDER BY tenant, owner, subscription`)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var bindings []inboxBinding
-	for rows.Next() {
-		binding := inboxBinding{owner: identity.Principal{Kind: identity.User}}
-		if err := rows.Scan(&binding.taskID, &binding.owner.TenantID, &binding.owner.SubjectID, &binding.subscription); err != nil {
-			return nil, err
-		}
-		bindings = append(bindings, binding)
-	}
-	return bindings, rows.Err()
-}
-
-func (s *Service) consumeInbox(ctx context.Context, inbox Inbox, binding inboxBinding) error {
+func (s *Service) consumeInbox(ctx context.Context, inbox Inbox, binding InboxBinding) error {
 	if inbox == nil {
 		return ErrUnauthorized
 	}
-	delivery, found, err := inbox.Claim(ctx, binding.subscription)
+	delivery, found, err := inbox.Claim(ctx, binding.Subscription)
 	if err != nil || !found {
 		return err
 	}
@@ -249,7 +148,7 @@ func (s *Service) consumeInbox(ctx context.Context, inbox Inbox, binding inboxBi
 	if decodeErr != nil {
 		err = ErrInvalidSignal
 	} else {
-		task, loadErr := ownerTask(ctx, s.db, binding.owner, binding.taskID)
+		task, loadErr := s.store.GetTask(ctx, binding.Owner, binding.TaskID)
 		if loadErr != nil {
 			return loadErr
 		}

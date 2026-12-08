@@ -2,7 +2,6 @@ package execution
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"path/filepath"
 	"reflect"
@@ -94,7 +93,7 @@ func (s *Service) acceptSignal(ctx context.Context, task Task, delivery Delivery
 	if err != nil {
 		return "", err
 	}
-	return accepted.runID, nil
+	return accepted.RunID, nil
 }
 
 func makeTask(t *testing.T, s *Service, key string, spec TaskSpec) Task {
@@ -120,25 +119,13 @@ func readRun(t *testing.T, s *Service, id string) Run {
 
 func fixedClock(s *Service) *time.Time {
 	now := clockTime(time.Now())
-	s.now = func() time.Time { return now }
+	s.setTestClock(func() time.Time { return now })
 	return &now
-}
-
-func release(t testFataler, ctx context.Context, s *Service, runID string) {
-	t.Helper()
-	check(t, s.write(ctx, func(tx *sql.Tx) error {
-		var id string
-		if err := tx.QueryRowContext(ctx, `SELECT dispatch_id FROM execution_runs WHERE id = ?`, runID).Scan(&id); err != nil {
-			return err
-		}
-		return s.acceptDispatch(ctx, tx, dispatchArgs{RunID: runID, ID: id})
-	}))
 }
 
 func claimRun(t *testing.T, s *Service, runID string) AttemptInput {
 	t.Helper()
-	release(t, t.Context(), s, runID)
-	in, err := s.claim(t.Context())
+	in, err := s.store.Claim(t.Context(), s.config.MaxConcurrent)
 	check(t, err)
 	if in.Run.ID != runID || in.Attempt.ID == "" {
 		t.Fatalf("claim = %+v; want Run %q", in, runID)
@@ -353,4 +340,8 @@ func TestOwnerAndPublisherScopes(t *testing.T) {
 	if r2 := makeRun(t, s, task, "once", []byte("original")); r2.ID != r.ID || !reflect.DeepEqual(r2.Input, r.Input) {
 		t.Fatalf("manual key replay = %+v; want %q", r2, r.ID)
 	}
+}
+func (s *Service) setTestClock(now func() time.Time) {
+	s.now = now
+	s.store.(*sqliteStore).now = now
 }

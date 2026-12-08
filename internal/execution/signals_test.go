@@ -86,7 +86,7 @@ func TestInboxSlowClaimDoesNotStarveHealthyBinding(t *testing.T) {
 			},
 			ack: func(ctx context.Context, lease Lease) error {
 				var input string
-				err := s.db.QueryRowContext(ctx, `SELECT r.input FROM execution_receipts e JOIN execution_runs r ON r.id = e.run_id
+				err := s.store.(*sqliteStore).db.QueryRowContext(ctx, `SELECT r.input FROM execution_receipts e JOIN execution_runs r ON r.id = e.run_id
 					WHERE e.task_id = ? AND e.message_id = ? AND r.task_id = e.task_id AND r.status = 'queued'`, healthy.ID, lease.DeliveryID).Scan(&input)
 				if err == nil && input != lease.DeliveryID {
 					err = fmt.Errorf("ACK for %q saw committed Run input %q", lease.DeliveryID, input)
@@ -186,8 +186,8 @@ func TestInboxPollerDrainsPendingBindingsBeforeRepeating(t *testing.T) {
 	})
 }
 
-func bindingForTask(task Task) inboxBinding {
-	return inboxBinding{taskID: task.ID, owner: task.Owner, subscription: task.Spec.SignalSubscriptionID}
+func bindingForTask(task Task) InboxBinding {
+	return InboxBinding{TaskID: task.ID, Owner: task.Owner, Subscription: task.Spec.SignalSubscriptionID}
 }
 
 func BenchmarkInboxPollSnapshot(b *testing.B) {
@@ -196,7 +196,7 @@ func BenchmarkInboxPollSnapshot(b *testing.B) {
 			s, _ := inboxPollFixture(b, count)
 			b.ReportAllocs()
 			for b.Loop() {
-				bindings, err := s.inboxBindings(b.Context())
+				bindings, err := s.store.InboxBindings(b.Context())
 				if err != nil || len(bindings) != count {
 					b.Fatalf("snapshot returned %d bindings: %v", len(bindings), err)
 				}
