@@ -64,10 +64,14 @@ after accepting a `StreamResponse`. Remove a registration with
 `DeleteTaskPushNotificationConfig`. Revoking the caller's grant or removing a
 destination from deployment policy stops delivery even for existing registrations.
 
-If registration is interrupted, retry the same request. The Gateway checks
-whether the provider already accepted it before creating another callback.
-Until the provider confirms it, the registration is neither listed nor
-authorized to deliver notifications.
+If registration is interrupted, retry the same request. Without an ID, the
+same Task, destination and notification token identify one registration, even
+if you missed the success response. Use distinct IDs for independent callbacks.
+The Gateway checks whether the provider already accepted an interrupted request.
+While a request is in flight, a concurrent retry can receive a temporary error;
+after a Gateway crash, its claim expires within 30 seconds. Unconfirmed
+registrations are neither listed nor authorized to deliver. If the provider
+rejects the parameters, correct them and reuse the ID.
 
 Before changing an upstream URL, finish the Tasks you still need on the old
 route. The new endpoint is not a migration target for their IDs. Configure

@@ -110,7 +110,10 @@ func (h *messageEndpoint) CreateTaskPushConfig(ctx context.Context, req *a2a.Pus
 	if h.push.approved[destinationKey{p.TenantID, h.capabilityID, t.Endpoint, req.URL}] == "" || (req.ID != "" && gateway.ValidateID(req.ID) != nil) || (req.Token != "" && !safeHeaderToken(req.Token)) || req.Auth != nil && (!strings.EqualFold(req.Auth.Scheme, "Bearer") || req.Auth.Credentials != "") {
 		return nil, a2a.ErrInvalidParams
 	}
-	r, err := t.Reserve(ctx, gateway.PushBinding{ID: req.ID, Destination: req.URL, Token: req.Token})
+	upctx, cancel := context.WithTimeout(ctx, upstreamhttp.Timeout)
+	defer cancel()
+	deadline, _ := upctx.Deadline()
+	r, err := t.Reserve(upctx, gateway.PushBinding{ID: req.ID, Destination: req.URL, Token: req.Token}, deadline)
 	if err != nil {
 		return nil, publicError(err)
 	}
@@ -119,23 +122,34 @@ func (h *messageEndpoint) CreateTaskPushConfig(ctx context.Context, req *a2a.Pus
 	}
 	upstream := &a2a.PushConfig{TaskID: a2a.TaskID(t.UpstreamID), ID: r.RemoteID, URL: h.push.relayURL, Auth: &a2a.PushAuthInfo{Scheme: "Bearer", Credentials: r.Credential}}
 	var result *a2a.PushConfig
+	outcome := gateway.PushUncertain
 	if r.Retry {
 		// The earlier Create may have succeeded before its acknowledgement was lost.
-		result, err = callUnary[a2a.PushConfig](ctx, h.upstream, t.Endpoint, "GetTaskPushNotificationConfig", &a2a.GetTaskPushConfigRequest{TaskID: upstream.TaskID, ID: r.RemoteID})
-		if err != nil && !errors.Is(err, a2a.ErrTaskNotFound) {
-			return nil, publicError(err)
+		result, err = callUnary[a2a.PushConfig](upctx, h.upstream, t.Endpoint, "GetTaskPushNotificationConfig", &a2a.GetTaskPushConfigRequest{TaskID: upstream.TaskID, ID: r.RemoteID})
+		if errors.Is(err, a2a.ErrTaskNotFound) {
+			err = nil
 		}
 	}
-	if result == nil {
-		result, err = callUnary[a2a.PushConfig](ctx, h.upstream, t.Endpoint, "CreateTaskPushNotificationConfig", upstream)
+	if result == nil && err == nil {
+		result, err = callUnary[a2a.PushConfig](upctx, h.upstream, t.Endpoint, "CreateTaskPushNotificationConfig", upstream)
+		if errors.Is(err, a2a.ErrInvalidParams) || errors.Is(err, a2a.ErrTaskNotFound) || errors.Is(err, a2a.ErrPushNotificationNotSupported) || errors.Is(err, a2a.ErrUnsupportedOperation) {
+			outcome = gateway.PushRejected
+		}
 	}
 	if err == nil && (result.ID != r.RemoteID || result.TaskID != upstream.TaskID || result.URL != upstream.URL) {
 		err = a2a.ErrInternalError
 	}
-	if err != nil {
-		return nil, publicError(err)
+	if err == nil {
+		outcome = gateway.PushConfirmed
 	}
-	if err = t.Activate(ctx, r); err != nil {
+	// A disconnected caller can lose the response, but not the provider's
+	// known decision. Keep transport failures recoverable under the same ID.
+	settle, stop := context.WithTimeout(context.WithoutCancel(ctx), upstreamhttp.Timeout)
+	defer stop()
+	if settleErr := t.Settle(settle, r, outcome); settleErr != nil {
+		return nil, publicError(settleErr)
+	}
+	if err != nil {
 		return nil, publicError(err)
 	}
 	return config(req.TaskID, r.PushBinding), nil

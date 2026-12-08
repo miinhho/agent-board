@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"errors"
+	"time"
 
 	"github.com/miinhho/agent-board/internal/platform/identity"
 )
@@ -17,8 +18,8 @@ type PushTask struct {
 }
 
 type PushBindings interface {
-	Reserve(context.Context, PushBinding) (PushReservation, error)
-	Activate(context.Context, PushReservation) error
+	Reserve(context.Context, PushBinding, time.Time) (PushReservation, error)
+	Settle(context.Context, PushReservation, PushOutcome) error
 	Binding(context.Context, string) (PushBinding, error)
 	Bindings(context.Context, string, int) ([]PushBinding, error)
 	Remove(context.Context, PushBinding) error
@@ -50,7 +51,16 @@ type PushReservation struct {
 	PushBinding
 	Credential string
 	Retry      bool
+	attempt    string
 }
+
+type PushOutcome int
+
+const (
+	PushUncertain PushOutcome = iota
+	PushRejected
+	PushConfirmed
+)
 
 func (s *Service) ResolvePushTask(ctx context.Context, p identity.Principal, capability, id string) (PushTask, error) {
 	r, err := s.ResolveA2ATask(ctx, p, capability, id)
@@ -60,7 +70,7 @@ func (s *Service) ResolvePushTask(ctx context.Context, p identity.Principal, cap
 	return PushTask{r, s.store.PushBindingsForTask(id)}, nil
 }
 
-func (t sqlitePushBindings) Reserve(ctx context.Context, b PushBinding) (PushReservation, error) {
+func (t sqlitePushBindings) Reserve(ctx context.Context, b PushBinding, until time.Time) (PushReservation, error) {
 	tx, err := t.db.BeginTx(ctx, nil)
 	if err != nil {
 		return PushReservation{}, err
@@ -68,8 +78,9 @@ func (t sqlitePushBindings) Reserve(ctx context.Context, b PushBinding) (PushRes
 	defer func() { _ = tx.Rollback() }()
 	generated := b.ID == ""
 	if generated {
-		// Recover an interrupted server-assigned registration without guessing its ID.
-		err = tx.QueryRowContext(ctx, `SELECT id FROM gateway_a2a_push_pending WHERE task_id=? AND generated_id=1 AND destination=? AND notification_token=?`, t.id, b.Destination, b.Token).Scan(&b.ID)
+		err = tx.QueryRowContext(ctx, `SELECT id FROM gateway_a2a_push_pending WHERE task_id=? AND generated_id=1 AND destination=? AND notification_token=?
+			UNION ALL SELECT b.id FROM gateway_a2a_push b JOIN gateway_a2a_push_generated g ON g.remote_id=b.remote_id
+			WHERE b.task_id=? AND b.destination=? AND b.notification_token=?`, t.id, b.Destination, b.Token, t.id, b.Destination, b.Token).Scan(&b.ID)
 		if errors.Is(err, sql.ErrNoRows) {
 			b.ID = rand.Text()
 		} else if err != nil {
@@ -84,37 +95,65 @@ func (t sqlitePushBindings) Reserve(ctx context.Context, b PushBinding) (PushRes
 			return PushReservation{}, ErrInvalid
 		}
 		r.Retry = true
-		return r, nil
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
+		if r.Credential == "" {
+			return r, nil
+		}
+	} else if !errors.Is(err, sql.ErrNoRows) {
 		return PushReservation{}, err
+	} else {
+		r.RemoteID, r.Credential = rand.Text(), rand.Text()
+		_, err = tx.ExecContext(ctx, `INSERT INTO gateway_a2a_push_pending(task_id,id,remote_id,credential,destination,notification_token,generated_id) VALUES(?,?,?,?,?,?,?)`, t.id, r.ID, r.RemoteID, r.Credential, r.Destination, r.Token, generated)
+		if err != nil {
+			return PushReservation{}, err
+		}
 	}
-	r.RemoteID, r.Credential = rand.Text(), rand.Text()
-	_, err = tx.ExecContext(ctx, `INSERT INTO gateway_a2a_push_pending(task_id,id,remote_id,credential,destination,notification_token,generated_id) VALUES(?,?,?,?,?,?,?)`, t.id, r.ID, r.RemoteID, r.Credential, r.Destination, r.Token, generated)
+	// A crashed caller loses its claim at its outbound deadline, but its
+	// provider identity survives. Late replies cannot settle a successor.
+	r.attempt = rand.Text()
+	err = tx.QueryRowContext(ctx, `INSERT INTO gateway_a2a_push_attempts(remote_id,owner,expires) VALUES(?,?,?)
+		ON CONFLICT(remote_id) DO UPDATE SET owner=excluded.owner, expires=excluded.expires
+		WHERE expires<=? RETURNING owner`, r.RemoteID, r.attempt, until.UnixMilli(), time.Now().UnixMilli()).Scan(&r.attempt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return PushReservation{}, ErrConflict
+	}
 	if err != nil {
 		return PushReservation{}, err
 	}
 	return r, tx.Commit()
 }
 
-func (t sqlitePushBindings) Activate(ctx context.Context, r PushReservation) error {
+func (t sqlitePushBindings) Settle(ctx context.Context, r PushReservation, outcome PushOutcome) error {
 	tx, err := t.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	hash := sha256.Sum256([]byte(r.Credential))
-	_, err = tx.ExecContext(ctx, `INSERT INTO gateway_a2a_push(task_id,id,remote_id,credential_hash,destination,notification_token)
-	SELECT task_id,id,remote_id,?,destination,notification_token FROM gateway_a2a_push_pending WHERE task_id=? AND remote_id=? AND credential=?`, hash[:], t.id, r.RemoteID, r.Credential)
+	var owner string
+	err = tx.QueryRowContext(ctx, `DELETE FROM gateway_a2a_push_attempts WHERE remote_id=? AND owner=? RETURNING owner`, r.RemoteID, r.attempt).Scan(&owner)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrConflict
+	}
 	if err != nil {
 		return err
 	}
-	var exists bool
-	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM gateway_a2a_push WHERE task_id=? AND remote_id=? AND credential_hash=?)`, t.id, r.RemoteID, hash[:]).Scan(&exists); err != nil {
-		return err
-	}
-	if !exists {
-		return ErrNotFound
+	switch outcome {
+	case PushUncertain:
+		return tx.Commit()
+	case PushConfirmed:
+		hash := sha256.Sum256([]byte(r.Credential))
+		_, err = tx.ExecContext(ctx, `INSERT INTO gateway_a2a_push(task_id,id,remote_id,credential_hash,destination,notification_token)
+			SELECT task_id,id,remote_id,?,destination,notification_token FROM gateway_a2a_push_pending WHERE task_id=? AND remote_id=?`, hash[:], t.id, r.RemoteID)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO gateway_a2a_push_generated(remote_id) SELECT remote_id FROM gateway_a2a_push_pending WHERE remote_id=? AND generated_id=1`, r.RemoteID)
+		if err != nil {
+			return err
+		}
+	case PushRejected:
+		// No provider registration exists; the caller may correct the request.
+	default:
+		return ErrInvalid
 	}
 	if _, err = tx.ExecContext(ctx, `DELETE FROM gateway_a2a_push_pending WHERE task_id=? AND remote_id=?`, t.id, r.RemoteID); err != nil {
 		return err

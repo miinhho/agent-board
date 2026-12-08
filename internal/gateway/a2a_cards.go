@@ -44,6 +44,14 @@ CREATE TABLE IF NOT EXISTS gateway_a2a_push_pending (
     generated_id INTEGER NOT NULL,
     PRIMARY KEY (task_id, id)
 );
+CREATE TABLE IF NOT EXISTS gateway_a2a_push_generated (
+    remote_id TEXT PRIMARY KEY REFERENCES gateway_a2a_push(remote_id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS gateway_a2a_push_attempts (
+    remote_id TEXT PRIMARY KEY REFERENCES gateway_a2a_push_pending(remote_id) ON DELETE CASCADE,
+    owner TEXT NOT NULL,
+    expires INTEGER NOT NULL
+);
 `
 
 // CardRegistration pins both ends of discovery. A card is not authority to
