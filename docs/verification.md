@@ -11,6 +11,31 @@ go test -count=1 -run '^TestExecutionWaitpointAcrossBindings$' ./internal/app
 The app workflow uses a sandbox fixture. Use the live scenarios below for
 claims about a real OpenSandbox deployment.
 
+## Replay a domain history
+
+The Inbox and Execution models run against temporary SQLite files. Run one
+model at a time when investigating a failure. For example:
+
+```sh
+go test ./internal/inbox -run '^TestInboxRapidOracle$' -count=1 -rapid.seed=44
+go test ./internal/execution -run '^TestExecutionModel$' -count=1 -rapid.seed=44
+go test ./internal/execution -run '^TestRecurringScheduleModel$' -count=1 -rapid.seed=44
+```
+
+Substitute the seed printed by the failing test to replay its generated
+history. Rapid then shrinks the failure and prints the draws and the path
+to a `.fail` file. Use the same test command with `-rapid.failfile=PATH`
+instead of `-rapid.seed` to replay those minimized draws; `PATH` is relative
+to the package under test. Use `-rapid.shrinktime=1m` if a long history
+needs more time to shrink.
+
+Keep the file under the package's `testdata/rapid/<TestName>/`, with a
+`<TestName>-*.fail` name. Rapid replays it before generating new histories.
+For example, the [late-poll history](../internal/execution/testdata/rapid/TestRecurringScheduleModel/TestRecurringScheduleModel-late-poll.fail)
+catches a scheduler that gives a missed occurrence a fresh deadline at poll
+time. If a generator change makes a retained file invalid, preserve its
+actions and expected outcome in a named Go regression test.
+
 ## Split-role TLS
 
 On Linux, run:

@@ -88,20 +88,31 @@ func TestInboxRapidOracle(t *testing.T) {
 		subscriber := rapid.SampledFrom([]string{"primary", "backup"})
 		id := rapid.SampledFrom([]string{"A", "B", "C", "D", "E"})
 		payload := rapid.SampledFrom([]string{"", "one", "two"})
-		for range rapid.IntRange(10, 40).Draw(t, "steps") {
-			switch rapid.SampledFrom([]string{"subscribe", "publish", "claim", "advance", "ack", "reject"}).Draw(t, "action") {
-			case "subscribe":
+		t.Repeat(map[string]func(*rapid.T){
+			"subscribe": func(t *rapid.T) {
 				m.subscribe(t, s, actor, subscriber.Draw(t, "subscriber"), topic.Draw(t, "topic"))
-			case "publish":
+			},
+			"publish": func(t *rapid.T) {
 				m.publish(t, s, actor, oraclePublication{id.Draw(t, "id"), topic.Draw(t, "topic"), payload.Draw(t, "payload")})
-			case "claim":
-				m.claim(t, s, actor, subscriber.Draw(t, "subscriber"))
-			case "advance":
-				m.tick += rapid.IntRange(1, 4).Draw(t, "ticks")
-			case "ack":
-				m.settle(t, s, actor, false)
-			case "reject":
-				m.settle(t, s, actor, true)
+			},
+			"claim":   func(t *rapid.T) { m.claim(t, s, actor, subscriber.Draw(t, "subscriber")) },
+			"advance": func(t *rapid.T) { m.tick += rapid.IntRange(1, 4).Draw(t, "ticks") },
+			"rewind":  func(t *rapid.T) { m.tick -= rapid.IntRange(1, 4).Draw(t, "ticks") },
+			"ack":     func(t *rapid.T) { m.settle(t, s, actor, false) },
+			"reject":  func(t *rapid.T) { m.settle(t, s, actor, true) },
+		})
+		// Once every lease has expired, the entire unsettled backlog
+		// must still be claimable in publication order for each subscriber.
+		for _, r := range m.receipts {
+			m.tick = max(m.tick, r.tick+oracleLeaseTicks)
+		}
+		for _, subscriber := range []string{"primary", "backup"} {
+			for {
+				before := len(m.receipts)
+				m.claim(t, s, actor, subscriber)
+				if before == len(m.receipts) {
+					break
+				}
 			}
 		}
 	})
@@ -145,7 +156,7 @@ func (m *inboxOracle) claim(t *rapid.T, s *Service, actor identity.Principal, su
 	d, ok, err := s.Claim(t.Context(), actor, subscriber)
 	if !exists {
 		if !errors.Is(err, ErrNotFound) || ok {
-			t.Fatalf("claim absent subscription %q: got %+v, %v, %v", subscriber, d, ok, err)
+			t.Fatalf("claim absent subscription %q: message=%q, ok=%v, err=%v", subscriber, d.MessageID, ok, err)
 		}
 		return
 	}
@@ -164,11 +175,12 @@ func (m *inboxOracle) claim(t *rapid.T, s *Service, actor identity.Principal, su
 		wantExpiry := oracleEpoch.Add(time.Duration(m.tick+oracleLeaseTicks) * time.Nanosecond)
 		if !ok || d.SubscriptionID != subscriber || d.MessageID != pub.id || d.Publisher != actor ||
 			string(d.Payload) != pub.payload || d.DeliveryID == "" || d.Token == "" || !d.ExpiresAt.Equal(wantExpiry) {
-			t.Fatalf("claim %q at tick %d: got %+v, ok=%v; want publication %+v expiring at %v", subscriber, m.tick, d, ok, pub, wantExpiry)
+			t.Logf("claim %q at tick %d: got %+v, ok=%v; want publication %+v expiring at %v", subscriber, m.tick, d, ok, pub, wantExpiry)
+			t.Fatal("claim did not return the first eligible publication with a fresh lease")
 		}
 		for _, previous := range m.receipts {
 			if d.Token == previous.seen.Token || (d.DeliveryID == previous.seen.DeliveryID) != (slot == previous.slot) {
-				t.Fatalf("claim %q at tick %d reused a token or changed a delivery identity: current=%+v previous=%+v", subscriber, m.tick, d.Lease, previous.seen)
+				t.Fatal("claim reused a token or changed a delivery identity")
 			}
 		}
 		m.lastClaim[slot] = len(m.receipts)
@@ -176,7 +188,7 @@ func (m *inboxOracle) claim(t *rapid.T, s *Service, actor identity.Principal, su
 		return
 	}
 	if ok {
-		t.Fatalf("claim %q at tick %d: unexpected delivery %+v", subscriber, m.tick, d)
+		t.Fatalf("claim %q at tick %d: unexpected message %q", subscriber, m.tick, d.MessageID)
 	}
 }
 
@@ -190,12 +202,26 @@ func (m *inboxOracle) settle(t *rapid.T, s *Service, actor identity.Principal, r
 	}
 	i := rapid.IntRange(0, len(m.receipts)-1).Draw(t, "receipt")
 	r := m.receipts[i]
+	token := i
+	if rapid.Bool().Draw(t, "borrow a receipt token") {
+		token = rapid.IntRange(0, len(m.receipts)-1).Draw(t, "token source")
+		r.seen.Token = m.receipts[token].seen.Token
+	}
 	var want error
-	if m.settled[r.slot] || i != m.lastClaim[r.slot] || !m.leaseActive(i) {
+	current, outstanding := m.lastClaim[r.slot]
+	switch {
+	case m.settled[r.slot] || !outstanding || token != current:
 		want = ErrStaleLease
-	} else {
+	case !m.leaseActive(token):
+		// Once settlement observes expiry, rolling the clock back must
+		// neither resurrect this token nor delay a fresh claim.
+		delete(m.lastClaim, r.slot)
+		want = ErrStaleLease
+	default:
 		m.settled[r.slot] = true
 	}
+	// ExpiresAt is informational. A consumer can report any timestamp.
+	r.seen.ExpiresAt = oracleEpoch.Add(time.Duration(m.tick+rapid.IntRange(-1, 1).Draw(t, "reported expiry offset")) * time.Nanosecond)
 	var got error
 	if reject {
 		got = s.Reject(t.Context(), actor, r.seen, "invalid payload")
