@@ -26,9 +26,13 @@ test("installed tarball compiles and exchanges protobuf messages and gRPC status
       join(consumer, filename), `@grpc/grpc-js@${dependencies["@grpc/grpc-js"]}`,
     ], consumer);
     copyFileSync(join(__dirname, "consumer.mts"), join(consumer, "consumer.mts"));
+    const live = process.argv.includes("--live");
+    if (live) copyFileSync(join(__dirname, "live.mts"), join(consumer, "live.mts"));
     node([join(sdk, "node_modules", "typescript", "bin", "tsc"), "--strict", "--module", "Node16",
-      "--target", "ES2022", "consumer.mts"], consumer);
+      "--target", "ES2022", "consumer.mts", ...(live ? ["live.mts"] : [])], consumer);
     node(["consumer.mjs"], consumer);
+    if (live) execFileSync("python", [join(sdk, "..", "verification", "run.py"), process.execPath,
+      join(consumer, "live.mjs")], { cwd: consumer, stdio: "inherit", timeout: 180_000 });
   } finally {
     rmSync(consumer, { recursive: true, force: true });
   }

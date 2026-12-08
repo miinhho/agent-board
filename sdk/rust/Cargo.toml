@@ -8,9 +8,10 @@ license-file = "../../LICENSE"
 include = ["/src/", "/tests/"]
 
 [dependencies]
+futures-util = { version = "0.3", default-features = false }
 prost = "0.14.6"
 prost-types = "0.14.6"
-tonic = { version = "0.14.9", default-features = false, features = ["channel", "codegen"] }
+tonic = { version = "0.14.9", default-features = false, features = ["channel", "codegen", "tls-ring", "tls-webpki-roots"] }
 tonic-prost = "0.14.9"
 
 [dev-dependencies]
