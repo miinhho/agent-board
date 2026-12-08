@@ -35,7 +35,9 @@ type CommandProvider interface {
 	Invoke(context.Context, identity.Principal, CommandBinding, json.RawMessage) (*InvocationResult, error)
 }
 
-type UpstreamInvoker func(ctx context.Context, endpoint, operation string, input json.RawMessage) (*InvocationResult, error)
+// UpstreamInvoker must call beforeDispatch after any connection handshake
+// and immediately before sending the operation to the bound backend.
+type UpstreamInvoker func(ctx context.Context, route ToolRoute, input json.RawMessage, beforeDispatch func() error) (*InvocationResult, error)
 
 // Invoker applies the same policy to direct calls and published aliases. The
 // trusted entrypoint selects the backend adapters; callers cannot supply one.
@@ -71,6 +73,19 @@ func (i Invoker) invoke(ctx context.Context, p identity.Principal, input json.Ra
 	if len(trimmed) == 0 || trimmed[0] != '{' || !json.Valid(trimmed) || !i.Service.matches(route.InputSchema, input) {
 		return nil, ErrInvalid
 	}
+	beforeDispatch := func() error {
+		current, err := resolve()
+		if err != nil {
+			return err
+		}
+		if current.CapabilityID != route.CapabilityID || current.Revision != route.Revision ||
+			current.Endpoint != route.Endpoint || current.UpstreamTool != route.UpstreamTool ||
+			(current.Command == nil) != (route.Command == nil) ||
+			(route.Command != nil && *current.Command != *route.Command) {
+			return ErrNotFound
+		}
+		return nil
+	}
 	var result *InvocationResult
 	if route.Command != nil {
 		if i.Commands == nil {
@@ -84,14 +99,8 @@ func (i Invoker) invoke(ctx context.Context, p identity.Principal, input json.Ra
 		if definition == nil || len(definition.InputSchema) == 0 {
 			return nil, fmt.Errorf("%w: missing command definition", ErrUpstream)
 		}
-		// Eligibility may involve I/O. Do not dispatch if the grant was
-		// revoked or the alias was removed or rebound during that check.
-		current, err := resolve()
-		if err != nil {
+		if err := beforeDispatch(); err != nil {
 			return nil, err
-		}
-		if current.Command == nil || current.CommandBinding() != binding {
-			return nil, ErrNotFound
 		}
 		result, err = i.Commands.Invoke(ctx, p, binding, input)
 		if err != nil {
@@ -101,7 +110,7 @@ func (i Invoker) invoke(ctx context.Context, p identity.Principal, input json.Ra
 		if i.Upstream == nil {
 			return nil, ErrUpstream
 		}
-		result, err = i.Upstream(ctx, route.Endpoint, route.UpstreamTool, input)
+		result, err = i.Upstream(ctx, route, input, beforeDispatch)
 		if err != nil {
 			return nil, err
 		}

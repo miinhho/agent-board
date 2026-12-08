@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -39,6 +40,9 @@ func TestCapabilityInvocationIndependentOfPublication(t *testing.T) {
 		var query struct{ Key string }
 		if err := json.Unmarshal(req.Params.Arguments, &query); err != nil {
 			return nil, err
+		}
+		if query.Key == "content-only" {
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: query.Key}, &mcp.ImageContent{MIMEType: "image/png", Data: []byte{1, 2, 3}}}}, nil
 		}
 		value := map[string]string{"answer": query.Key}
 		if invalidOutput.Load() {
@@ -141,6 +145,30 @@ func TestCapabilityInvocationIndependentOfPublication(t *testing.T) {
 	if !bytes.Equal(direct.OutputJson, raw) {
 		t.Fatalf("unpublishing changed direct output: %s", direct.OutputJson)
 	}
+	t.Run("content-only output retains native blocks and satisfies the published contract", func(t *testing.T) {
+		c := &gatewayv1.Capability{Id: "blocks", Revision: "r1", Permission: capability.Permission,
+			Protocol: capability.Protocol, UpstreamId: capability.UpstreamId, UpstreamTool: capability.UpstreamTool,
+			InputSchemaJson: capability.InputSchemaJson, OutputSchemaJson: []byte(`{"type":"object","required":["content"],"properties":{"content":{"type":"array","minItems":2}}}`)}
+		_, err := client.PutCapability(rpc, &gatewayv1.PutCapabilityRequest{Capability: c})
+		mustWork(t, err)
+		_, err = client.PutVirtualServer(rpc, &gatewayv1.PutVirtualServerRequest{VirtualServer: &gatewayv1.VirtualServer{Id: "catalog", Tools: []*gatewayv1.ToolBinding{{Alias: "published-blocks", CapabilityId: c.Id, Revision: c.Revision}}}})
+		mustWork(t, err)
+		input := json.RawMessage(`{"key":"content-only"}`)
+		res, err := client.InvokeCapability(rpc, &gatewayv1.InvokeCapabilityRequest{CapabilityId: c.Id, Revision: c.Revision, InputJson: input})
+		mustWork(t, err)
+		var expected map[string]any
+		mustWork(t, json.Unmarshal(res.OutputJson, &expected))
+		reply, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "published-blocks", Arguments: input})
+		mustWork(t, err)
+		if res.Failed || reply.IsError || !reflect.DeepEqual(reply.StructuredContent, expected) || len(reply.Content) != 2 {
+			t.Fatalf("alias result %+v does not match direct result %s", reply, res.OutputJson)
+		}
+		text, ok := reply.Content[0].(*mcp.TextContent)
+		image, isImage := reply.Content[1].(*mcp.ImageContent)
+		if !ok || text.Text != "content-only" || !isImage || image.MIMEType != "image/png" || !bytes.Equal(image.Data, []byte{1, 2, 3}) {
+			t.Fatalf("lost native blocks: %+v", reply.Content)
+		}
+	})
 	publish(true)
 	before = requests.Load()
 	_, err = client.InvokeCapability(rpc, &gatewayv1.InvokeCapabilityRequest{CapabilityId: "lookup", Revision: "public-2", InputJson: []byte(`{"key":42}`)})
