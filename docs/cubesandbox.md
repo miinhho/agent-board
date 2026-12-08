@@ -42,6 +42,8 @@ Workspace enforces its own wall-clock expiry. Cube's `timeout` is an **idle** ti
 
 Stopping an attempt attaches to its private envd process tag, checks the originally observed PID, and signals that tag. A successful signal request, lost stream, missing process, or sandbox delete acknowledgment is not confirmation. Only a terminal event for that process, or a previously recorded process exit, confirms the stop. This is evidence about the command leader, not all processes it may have launched.
 
+In the upstream [envd 2026.16 tag lookup](https://github.com/e2b-dev/infra/blob/2026.16/packages/envd/internal/services/process/service.go), an unrelated process can cause a false “not found.” Workspace retries the tagged operation only if the guest's process list still contains the original tag **and** PID. It never falls back to signaling a PID.
+
 ## Verify a disposable deployment
 
 Set `AGENT_BOARD_TEST_CUBESANDBOX_URL`, `AGENT_BOARD_TEST_CUBESANDBOX_KEY`, `AGENT_BOARD_TEST_CUBESANDBOX_TEMPLATE` and `AGENT_BOARD_TEST_CUBESANDBOX_IMAGE` (the pinned source image). Set `AGENT_BOARD_TEST_CUBESANDBOX_DOMAIN` if it differs from `cube.app`, and `AGENT_BOARD_TEST_CUBESANDBOX_PROXY_URL` if using an explicit proxy origin. The template needs `/bin/sh`, coreutils and Linux procfs.
