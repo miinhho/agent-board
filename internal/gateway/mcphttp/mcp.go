@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sync"
 
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/gateway/internal/ingress"
@@ -17,7 +18,9 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-var upstream = mcp.NewClient(&mcp.Implementation{Name: "agent-board-gateway", Version: "1"}, nil)
+var upstreamClient = sync.OnceValue(func() *mcp.Client {
+	return mcp.NewClient(&mcp.Implementation{Name: "agent-board-gateway", Version: "1"}, nil)
+})
 
 // NewHandler binds a virtual server ID; its tenant and permissions come from
 // the verified principal on each request. It exposes tools only, without
@@ -176,7 +179,7 @@ func CallTool(ctx context.Context, svc *gateway.Service, p identity.Principal, v
 }
 
 func connect(ctx context.Context, endpoint string) (*mcp.ClientSession, error) {
-	session, err := upstream.Connect(ctx, &mcp.StreamableClientTransport{
+	session, err := upstreamClient().Connect(ctx, &mcp.StreamableClientTransport{
 		Endpoint: endpoint, HTTPClient: upstreamhttp.Client, DisableStandaloneSSE: true, MaxRetries: -1,
 	}, nil)
 	if err != nil {

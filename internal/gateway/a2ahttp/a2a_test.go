@@ -45,6 +45,9 @@ func TestSendMessageScopesForwardingAndRevocation(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		if code, ok := map[string]int{"/invalid": -32602, "/unsupported": -32004}[r.URL.Path]; ok {
+			if r.URL.Path == "/invalid" {
+				w.WriteHeader(http.StatusBadRequest)
+			}
 			_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"error":{"code":%d,"message":"private upstream detail"}}`, call.ID, code)
 			return
 		}

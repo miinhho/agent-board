@@ -37,9 +37,6 @@ func sendUnary(ctx context.Context, endpoint string, params *a2a.SendMessageRequ
 		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("unexpected A2A HTTP status %d", resp.StatusCode)
-	}
 
 	var reply struct {
 		JSONRPC string
@@ -72,6 +69,9 @@ func sendUnary(ctx context.Context, endpoint string, params *a2a.SendMessageRequ
 		default:
 			return nil, errors.New("unsuccessful A2A reply")
 		}
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("unexpected A2A HTTP status %d", resp.StatusCode)
 	}
 	r := reply.Result
 	switch {
