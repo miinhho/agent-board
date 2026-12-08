@@ -46,7 +46,7 @@ Use a disposable OpenSandbox deployment and test credentials. Choose the
 scenario and use its executable test as the checklist for environment variables:
 
 - [Workspace lifecycle](../internal/app/opensandbox_live_test.go)
-- [Run cancellation and sandbox process observation](../internal/app/opensandbox_cancel_live_test.go)
+- [Run cancellation: target exits and unrelated command survives](../internal/app/opensandbox_cancel_live_test.go)
 - [Waitpoint recovery after process restart](../internal/app/opensandbox_waitpoint_live_test.go)
 
 Run only the scenarios whose prerequisites are set:
@@ -54,6 +54,15 @@ Run only the scenarios whose prerequisites are set:
 ```sh
 go test -count=1 -v -run '^TestLiveOpenSandboxCancelRunProcess$' ./internal/app
 ```
+
+For a running Attempt, `CancelRun` fences its results before requesting a
+command-specific stop. `canceled` alone does not mean the process exited.
+Check the Run's `command_stop`: `confirmed` means the command exited or was
+prevented from starting; `pending` means termination is unconfirmed. Repeating
+`CancelRun` retries that same Attempt, including after service restart.
+`unconfirmed` means the Attempt launched without command tracking (for
+example, before an upgrade). An empty value means no active Attempt was
+targeted by the stop protocol.
 
 ### Waitpoint image and TLS
 

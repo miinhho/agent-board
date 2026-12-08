@@ -45,6 +45,29 @@ func (d *Delegation) Issue(user identity.Principal, executor, workspace string, 
 	return d.issue(user, executor, workspace, "", issuer, audience, scope, now)
 }
 
+// The scope binds a tracked command to one attempt and one action. A launch
+// credential cannot be reused to interrupt even that same command.
+func attemptScope(attempt string, stop bool) string {
+	if stop {
+		return "workspace:stop-attempt:" + attempt
+	}
+	return "workspace:run-attempt:" + attempt
+}
+
+func (d *Delegation) IssueAttempt(user identity.Principal, executor, workspace, attempt string, stop bool, now time.Time) (string, error) {
+	if attempt == "" {
+		return "", ErrDelegation
+	}
+	return d.issue(user, executor, workspace, "", issuer, audience, attemptScope(attempt, stop), now)
+}
+
+func (d *Delegation) VerifyAttempt(raw string, workload identity.Principal, workspace, attempt string, stop bool, now time.Time) (identity.Principal, error) {
+	if attempt == "" {
+		return identity.Principal{}, ErrDelegation
+	}
+	return d.verify(raw, workload, workspace, "", issuer, audience, attemptScope(attempt, stop), now)
+}
+
 func (d *Delegation) IssueCommand(user identity.Principal, executor, commandID, revision string, now time.Time) (string, error) {
 	if revision == "" {
 		return "", ErrDelegation

@@ -29,12 +29,15 @@ type Store interface {
 	CheckpointAttempt(ctx context.Context, actor identity.Principal, runID, attemptID string, payload []byte) error
 	PrepareWait(ctx context.Context, actor identity.Principal, runID, attemptID, key string) error
 	ParkAttempt(ctx context.Context, actor identity.Principal, runID, attemptID, key string) (RunTrace, error)
-	CancelRun(ctx context.Context, actor identity.Principal, id string) (Run, error)
+	// CancelRun fences the Run and persists its stop target before returning
+	// the pending attempt ID. Replaying it returns that same target.
+	CancelRun(ctx context.Context, actor identity.Principal, id string) (run Run, stopAttemptID string, err error)
+	ConfirmCommandStop(ctx context.Context, actor identity.Principal, runID, attemptID string) error
 	CommitSignal(context.Context, Task, string, Signal, RunOrigin) (SignalCommit, error)
 	InboxBindings(context.Context) ([]InboxBinding, error)
 	ScheduleOccurrences(context.Context, RunOrigin) error
 	Reconcile(context.Context) error
-	Claim(context.Context, int) (ClaimedAttempt, error)
+	Claim(ctx context.Context, capacity int, commandTracked bool) (ClaimedAttempt, error)
 	CompleteAttempt(context.Context, AttemptInput, Outcome, error) (RunTrace, error)
 	ActiveAttempts(context.Context) (map[string]struct{}, error)
 	NextWake(ctx context.Context, capacity int, canClaim bool, backoff WakeBackoff) (time.Time, error)
@@ -260,9 +263,28 @@ func (s *Service) CancelRun(ctx context.Context, actor identity.Principal, id st
 	if !verifiedUser(actor) {
 		return Run{}, ErrUnauthorized
 	}
-	out, err := s.store.CancelRun(ctx, actor, id)
-	if err == nil {
-		s.nudge()
+	run, attemptID, err := s.store.CancelRun(ctx, actor, id)
+	if err != nil {
+		return Run{}, err
 	}
-	return out, err
+	s.nudge()
+	stopper, ok := s.config.Runner.(ProgramStopper)
+	if attemptID == "" || !ok {
+		return run, nil
+	}
+	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	task, err := s.store.GetTask(stopCtx, actor, run.TaskID)
+	if err != nil {
+		return Run{}, err
+	}
+	confirmed, err := stopper.StopAttempt(stopCtx, actor, task.Spec.WorkspaceID, attemptID)
+	if err != nil || !confirmed {
+		return run, nil
+	}
+	if err := s.store.ConfirmCommandStop(stopCtx, actor, id, attemptID); err != nil {
+		return Run{}, err
+	}
+	run.CommandStop = "confirmed"
+	return run, nil
 }

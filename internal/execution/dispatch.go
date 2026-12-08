@@ -91,7 +91,7 @@ func (s *Service) runLoop(ctx context.Context) {
 			}
 		}
 		for inFlight < callLimit && ctx.Err() == nil {
-			input, err := s.store.Claim(ctx, s.config.MaxConcurrent)
+			input, err := s.claim(ctx)
 			if err != nil && ctx.Err() == nil {
 				backoff.Claim = true
 				s.config.Logger.Error("claim execution attempt", "error", err)
@@ -199,4 +199,9 @@ func (s *Service) finishProgram(ctx context.Context, in AttemptInput, outcome Ou
 		s.observeRunTransition("execution.run.park", parked)
 	}
 	return err
+}
+
+func (s *Service) claim(ctx context.Context) (ClaimedAttempt, error) {
+	_, tracked := s.config.Runner.(ProgramStopper)
+	return s.store.Claim(ctx, s.config.MaxConcurrent, tracked)
 }

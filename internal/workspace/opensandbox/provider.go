@@ -108,12 +108,25 @@ func (p *Provider) Delete(ctx context.Context, providerID string) error {
 }
 
 func (p *Provider) Run(ctx context.Context, providerID string, command workspace.Command) (workspace.RunResult, error) {
+	return p.RunAttempt(ctx, providerID, command, nil)
+}
+
+func (p *Provider) RunAttempt(ctx context.Context, providerID string, command workspace.Command, started func(string) error) (workspace.RunResult, error) {
 	sandbox, err := sdk.ConnectSandbox(ctx, p.connection, providerID)
 	if err != nil {
 		return workspace.RunResult{}, classify("connect OpenSandbox sandbox", err)
 	}
-	result, err := sandbox.RunCommandWithOpts(ctx, sdk.RunCommandRequest{Argv: command.Argv, Envs: command.Env},
-		&sdk.ExecutionHandlers{SkipAccumulation: true})
+	handlers := &sdk.ExecutionHandlers{SkipAccumulation: true}
+	request := sdk.RunCommandRequest{Argv: command.Argv, Envs: command.Env}
+	if started != nil {
+		handlers.OnInit = func(init sdk.ExecutionInit) error { return started(init.ID) }
+		// Bound the provider command itself even if the stream is lost before
+		// init. Closing an HTTP request alone does not enforce this deadline.
+		if deadline, ok := ctx.Deadline(); ok {
+			request.Timeout = max(1, time.Until(deadline).Milliseconds())
+		}
+	}
+	result, err := sandbox.RunCommandWithOpts(ctx, request, handlers)
 	if err != nil {
 		return workspace.RunResult{}, fmt.Errorf("run OpenSandbox command: %w", err)
 	}
@@ -128,6 +141,36 @@ func (p *Provider) Run(ctx context.Context, providerID string, command workspace
 		return workspace.RunResult{}, errors.New("OpenSandbox completed without reporting a process exit code")
 	}
 	return workspace.RunResult{ExitCode: *result.Complete.ExitCode}, nil
+}
+
+func (p *Provider) StopCommand(ctx context.Context, providerID, handle string) (bool, error) {
+	client, err := p.commandClient(ctx, providerID, p.connection.HTTPClient.Transport)
+	if err != nil {
+		return false, err
+	}
+	// The interrupt may have raced a natural exit or lost a previous reply.
+	// Acknowledgment alone (including a 404) is not evidence of termination.
+	interruptErr := client.InterruptCommand(ctx, handle)
+	for {
+		state, err := client.GetCommandStatus(ctx, handle)
+		if err != nil {
+			return false, err
+		}
+		if state.ID != handle {
+			return false, errors.New("OpenSandbox returned status for a different command")
+		}
+		if !state.Running {
+			return state.FinishedAt != nil && !state.FinishedAt.IsZero(), nil
+		}
+		if interruptErr != nil {
+			return false, interruptErr
+		}
+		select {
+		case <-ctx.Done():
+			return false, ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
 }
 
 func runtime(info *sdk.SandboxInfo) (workspace.Runtime, error) {

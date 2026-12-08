@@ -25,7 +25,7 @@ func TestUpgradeRiverDeploymentPreservesTraceAndCron(t *testing.T) {
 	s := testOpen(t, path, func(cfg *Config) { cfg.Tracer = tracer.Tracer("upgrade") })
 	now := fixedClock(s)
 	*now = time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
-	in, err := s.store.Claim(ctx, 1)
+	in, err := s.store.Claim(ctx, 1, false)
 	check(t, err)
 	parent := trace.SpanContextFromContext(s.runTraceParent(ctx, in.TraceContext))
 	if string(in.Run.Input) != "existing input" || !parent.IsRemote() ||

@@ -280,7 +280,10 @@ func workspaceModule(settings serviceSettings, delegation, commandDelegation *au
 			if err != nil {
 				return nil, errors.Join(err, store.Close())
 			}
-			resources.own(lifecycle, func(context.Context) error { return store.Close() })
+			resources.own(lifecycle, func(context.Context) error {
+				service.StopObservers()
+				return store.Close()
+			})
 			return service, nil
 		}),
 		fx.Provide(func(service *workspace.Service) (*workspaceCommands, error) {
@@ -457,21 +460,40 @@ func (r programRunner) Run(ctx context.Context, input execution.AttemptInput) (e
 		propagation.TraceContext{}.Inject(ctx, commandTraceEnv(environment))
 	}
 	if r.local != nil {
-		result, err := r.local.Run(ctx, input.Run.Owner, input.Spec.WorkspaceID, workspace.Command{Argv: input.Spec.Argv, Env: environment})
+		result, err := r.local.Run(ctx, input.Run.Owner, input.Spec.WorkspaceID, workspace.Command{AttemptID: input.Attempt.ID, Argv: input.Spec.Argv, Env: environment})
 		return execution.Outcome{ExitCode: result.ExitCode}, err
 	}
-	worker, ok := r.config.workloadFor(input.Run.Owner)
-	if !ok {
-		return execution.Outcome{}, errors.New("no Execution workload configured for Run owner")
-	}
-	token, err := r.delegation.Issue(input.Run.Owner, worker.SubjectID, input.Spec.WorkspaceID, time.Now())
+	ctx, err := r.attemptContext(ctx, input.Run.Owner, input.Spec.WorkspaceID, input.Attempt.ID, false)
 	if err != nil {
 		return execution.Outcome{}, err
 	}
-	ctx = metadata.AppendToOutgoingContext(outgoingCredential(ctx, worker.Token), delegationHeader, token)
-	result, err := r.remote.RunCommand(ctx, &workspacev1.RunCommandRequest{WorkspaceId: input.Spec.WorkspaceID, Argv: input.Spec.Argv, Env: environment})
+	result, err := r.remote.RunCommand(ctx, &workspacev1.RunCommandRequest{WorkspaceId: input.Spec.WorkspaceID, AttemptId: input.Attempt.ID, Argv: input.Spec.Argv, Env: environment})
 	if err != nil {
 		return execution.Outcome{}, err
 	}
 	return execution.Outcome{ExitCode: int(result.GetExitCode())}, nil
+}
+
+func (r programRunner) StopAttempt(ctx context.Context, owner identity.Principal, workspaceID, attemptID string) (bool, error) {
+	if r.local != nil {
+		return r.local.StopAttempt(ctx, owner, workspaceID, attemptID)
+	}
+	ctx, err := r.attemptContext(ctx, owner, workspaceID, attemptID, true)
+	if err != nil {
+		return false, err
+	}
+	result, err := r.remote.StopAttemptCommand(ctx, &workspacev1.StopAttemptCommandRequest{WorkspaceId: workspaceID, AttemptId: attemptID})
+	return result.GetConfirmed(), err
+}
+
+func (r programRunner) attemptContext(ctx context.Context, owner identity.Principal, workspaceID, attemptID string, stop bool) (context.Context, error) {
+	worker, ok := r.config.workloadFor(owner)
+	if !ok {
+		return nil, errors.New("no Execution workload configured for Run owner")
+	}
+	token, err := r.delegation.IssueAttempt(owner, worker.SubjectID, workspaceID, attemptID, stop, time.Now())
+	if err != nil {
+		return nil, err
+	}
+	return metadata.AppendToOutgoingContext(outgoingCredential(ctx, worker.Token), delegationHeader, token), nil
 }

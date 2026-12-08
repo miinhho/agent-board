@@ -58,6 +58,14 @@ func (p *Provider) RunApproved(ctx context.Context, providerID string, argv []st
 // path. The low-level SDK command client lets us distinguish actual stdout from
 // the high-level client's fallback that interprets unknown events as stdout.
 func (p *Provider) approvedExecd(ctx context.Context, providerID string, transport *commandTransport) (*sdk.ExecdClient, error) {
+	client, err := p.commandClient(ctx, providerID, transport)
+	if err != nil {
+		return nil, err
+	}
+	return waitForCommandClient(ctx, client)
+}
+
+func (p *Provider) commandClient(ctx context.Context, providerID string, transport http.RoundTripper) (*sdk.ExecdClient, error) {
 	useProxy := false
 	var endpoint *sdk.Endpoint
 	for {
@@ -94,8 +102,11 @@ func (p *Provider) approvedExecd(ctx context.Context, providerID string, transpo
 	httpClient := *p.connection.HTTPClient
 	httpClient.Transport = transport
 	wakeRetry := false // A fresh private sandbox is never a suspended sandbox.
-	client := sdk.NewExecdClient(strings.TrimRight(address, "/"), "", sdk.WithHTTPClient(&httpClient),
-		sdk.WithHeaders(endpoint.Headers), sdk.WithRetry(sdk.RetryConfig{WakeRetryEnabled: &wakeRetry}))
+	return sdk.NewExecdClient(strings.TrimRight(address, "/"), "", sdk.WithHTTPClient(&httpClient),
+		sdk.WithHeaders(endpoint.Headers), sdk.WithRetry(sdk.RetryConfig{WakeRetryEnabled: &wakeRetry})), nil
+}
+
+func waitForCommandClient(ctx context.Context, client *sdk.ExecdClient) (*sdk.ExecdClient, error) {
 	for {
 		err := client.Ping(ctx)
 		if err == nil {

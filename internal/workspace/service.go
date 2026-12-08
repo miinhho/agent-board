@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -50,6 +51,10 @@ type Store interface {
 	Bind(ctx context.Context, id string, runtime Runtime) (time.Time, error)
 	FindWorkspace(ctx context.Context, actor identity.Principal, id string) (Record, error)
 	MarkDeleted(ctx context.Context, id string) error
+	ReserveCommand(ctx context.Context, workspaceID, attemptID string) (bool, error)
+	BindCommand(ctx context.Context, workspaceID, attemptID, handle string) (stopping bool, err error)
+	StopCommand(ctx context.Context, workspaceID, attemptID string) (handle string, exited bool, err error)
+	CommandExited(ctx context.Context, workspaceID, attemptID string) error
 }
 
 type Record struct {
@@ -87,8 +92,9 @@ type Workspace struct {
 }
 
 type Command struct {
-	Argv []string
-	Env  map[string]string
+	Argv      []string
+	Env       map[string]string
+	AttemptID string
 }
 
 // RunResult is a reported program exit, including nonzero exit status.
@@ -103,6 +109,10 @@ type Service struct {
 	allowedImages map[string]struct{}
 	defaultTTL    time.Duration
 	maxTTL        time.Duration
+	observerGate  sync.Mutex
+	observers     sync.WaitGroup
+	lifetime      context.Context
+	stopObservers context.CancelFunc
 }
 
 func NewService(store Store, provider Provider, cfg Config) (*Service, error) {
@@ -120,7 +130,16 @@ func NewService(store Store, provider Provider, cfg Config) (*Service, error) {
 		}
 		images[image] = struct{}{}
 	}
-	return &Service{store, provider, cfg.DefaultImage, images, cfg.DefaultTTL, cfg.MaxTTL}, nil
+	life, stop := context.WithCancel(context.Background())
+	return &Service{store: store, provider: provider, defaultImage: cfg.DefaultImage, allowedImages: images, defaultTTL: cfg.DefaultTTL, maxTTL: cfg.MaxTTL, lifetime: life, stopObservers: stop}, nil
+}
+
+// StopObservers drains command observations before their backing store closes.
+func (s *Service) StopObservers() {
+	s.observerGate.Lock()
+	s.stopObservers()
+	s.observerGate.Unlock()
+	s.observers.Wait()
 }
 
 func (s *Service) Create(ctx context.Context, actor identity.Principal, req CreateRequest) (Workspace, error) {
@@ -268,6 +287,9 @@ func (s *Service) Run(ctx context.Context, actor identity.Principal, id string, 
 	}
 	ctx, cancel := context.WithDeadline(ctx, record.ExpiresAt)
 	defer cancel()
+	if command.AttemptID != "" {
+		return s.runAttempt(ctx, record, command)
+	}
 	return s.provider.Run(ctx, record.ProviderID, command)
 }
 

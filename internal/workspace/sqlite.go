@@ -26,6 +26,14 @@ const workspaceSchema = `CREATE TABLE IF NOT EXISTS workspaces (
 	expires_at TEXT NOT NULL DEFAULT '',
 	deleted INTEGER NOT NULL DEFAULT 0 CHECK (deleted IN (0, 1)),
 	UNIQUE (tenant_id, owner_id, operation_id)
+);
+CREATE TABLE IF NOT EXISTS workspace_attempt_commands (
+	workspace_id TEXT NOT NULL,
+	attempt_id TEXT NOT NULL,
+	handle TEXT NOT NULL DEFAULT '',
+	stopping INTEGER NOT NULL DEFAULT 0,
+	exited INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (workspace_id, attempt_id)
 )`
 
 const recordColumns = `id, tenant_id, owner_id, operation_id, requested_image,
@@ -137,4 +145,35 @@ func (s *SQLiteStore) MarkDeleted(ctx context.Context, id string) error {
 		return fmt.Errorf("record workspace deletion: %w", err)
 	}
 	return nil
+}
+
+func (s *SQLiteStore) ReserveCommand(ctx context.Context, workspaceID, attemptID string) (bool, error) {
+	result, err := s.db.ExecContext(ctx, `INSERT INTO workspace_attempt_commands (workspace_id, attempt_id) VALUES (?, ?) ON CONFLICT DO NOTHING`, workspaceID, attemptID)
+	if err != nil {
+		return false, err
+	}
+	n, err := result.RowsAffected()
+	return n == 1, err
+}
+
+func (s *SQLiteStore) BindCommand(ctx context.Context, workspaceID, attemptID, handle string) (bool, error) {
+	var stopping bool
+	err := s.db.QueryRowContext(ctx, `UPDATE workspace_attempt_commands SET handle = ?
+		WHERE workspace_id = ? AND attempt_id = ? AND handle = '' RETURNING stopping`, handle, workspaceID, attemptID).Scan(&stopping)
+	return stopping, err
+}
+
+func (s *SQLiteStore) StopCommand(ctx context.Context, workspaceID, attemptID string) (string, bool, error) {
+	// A stop that wins the race against launch is a permanent no-start fence.
+	var handle string
+	var exited bool
+	err := s.db.QueryRowContext(ctx, `INSERT INTO workspace_attempt_commands (workspace_id, attempt_id, stopping, exited)
+		VALUES (?, ?, 1, 1) ON CONFLICT (workspace_id, attempt_id) DO UPDATE SET stopping = 1
+		RETURNING handle, exited`, workspaceID, attemptID).Scan(&handle, &exited)
+	return handle, exited, err
+}
+
+func (s *SQLiteStore) CommandExited(ctx context.Context, workspaceID, attemptID string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE workspace_attempt_commands SET exited = 1 WHERE workspace_id = ? AND attempt_id = ?`, workspaceID, attemptID)
+	return err
 }

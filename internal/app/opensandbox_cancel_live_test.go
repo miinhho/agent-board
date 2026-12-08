@@ -74,15 +74,20 @@ printf '%s %s\n' "$$" "${20}" > "$marker.tmp"
 mv "$marker.tmp" "$marker"
 sleep 180
 :`
-	task, err := execution.CreateTask(ownerCtx, &executionv1.CreateTaskRequest{OperationId: rand.Text(), Spec: &executionv1.TaskSpec{
-		WorkspaceId: workspaceID, Argv: []string{"/bin/sh", "-c", program, "cancel-probe", marker},
-		Schedule:   &executionv1.Schedule{Kind: executionv1.ScheduleKind_SCHEDULE_KIND_MANUAL},
-		RunTimeout: durationpb.New(120 * time.Second), AttemptTimeout: durationpb.New(120 * time.Second),
-	}})
-	mustWork(t, err)
-	started, err := execution.StartRun(ownerCtx, &executionv1.StartRunRequest{TaskId: task.GetTask().GetId(), OperationId: rand.Text()})
-	mustWork(t, err)
-	runID := started.GetRun().GetId()
+	start := func(marker string) string {
+		task, err := execution.CreateTask(ownerCtx, &executionv1.CreateTaskRequest{OperationId: rand.Text(), Spec: &executionv1.TaskSpec{
+			WorkspaceId: workspaceID, Argv: []string{"/bin/sh", "-c", program, "cancel-probe", marker},
+			Schedule:   &executionv1.Schedule{Kind: executionv1.ScheduleKind_SCHEDULE_KIND_MANUAL},
+			RunTimeout: durationpb.New(120 * time.Second), AttemptTimeout: durationpb.New(120 * time.Second),
+		}})
+		mustWork(t, err)
+		started, err := execution.StartRun(ownerCtx, &executionv1.StartRunRequest{TaskId: task.GetTask().GetId(), OperationId: rand.Text()})
+		mustWork(t, err)
+		return started.GetRun().GetId()
+	}
+	runID := start(marker)
+	unrelated := marker + "-other"
+	start(unrelated)
 	getRun := &executionv1.GetRunRequest{RunId: runID}
 	const (
 		markerMissing = 20
@@ -91,9 +96,13 @@ sleep 180
 	)
 	// RunCommand exposes only an exit code; use distinct codes for a verified
 	// process match, a verified exit, and failure to read the evidence.
-	observe := &workspacev1.RunCommandRequest{WorkspaceId: workspaceID, Argv: []string{"/bin/sh", "-c", `
+	probe := func(ctx context.Context, marker string) int32 {
+		result, err := space.RunCommand(ctx, &workspacev1.RunCommandRequest{WorkspaceId: workspaceID, Argv: []string{"/bin/sh", "-c", `
 if [ ! -f "$1" ]; then exit 20; fi
 read -r pid start < "$1" || exit 23
+case "$pid" in ''|*[!0-9]*) exit 23;; esac
+case "$start" in ''|*[!0-9]*) exit 23;; esac
+test -r /proc/self/stat || exit 23
 if ! stat=$(cat "/proc/$pid/stat" 2>/dev/null); then
     if [ -d "/proc/$pid" ]; then exit 23; fi
     exit 22
@@ -101,20 +110,23 @@ fi
 set -- ${stat##*) }
 if [ "$#" -lt 20 ]; then exit 23; fi
 if [ "${20}" != "$start" ] || [ "$1" = Z ] || [ "$1" = X ]; then exit 22; fi
-exit 21`, "cancel-observer", marker}}
-	awaitLiveSandbox(t, ctx, "independent Workspace command to observe the running shell", func() bool {
-		result, err := space.RunCommand(ownerCtx, observe)
+exit 21`, "cancel-observer", marker}})
 		mustWork(t, err)
-		switch result.GetExitCode() {
-		case markerMissing:
-			return false
-		case processAlive:
-			return true
-		default:
-			t.Fatalf("shell was not observed running before cancellation: probe exit %d", result.GetExitCode())
-			return false
-		}
-	})
+		return result.GetExitCode()
+	}
+	for _, m := range []string{marker, unrelated} {
+		awaitLiveSandbox(t, ctx, "independent command to match PID and start time for "+m, func() bool {
+			switch code := probe(ownerCtx, m); code {
+			case markerMissing:
+				return false
+			case processAlive:
+				return true
+			default:
+				t.Fatalf("shell %s not observed running before cancellation: probe exit %d", m, code)
+				return false
+			}
+		})
+	}
 	before, err := execution.GetRun(ownerCtx, getRun)
 	mustWork(t, err)
 	if before.GetRun().GetState() != "running" {
@@ -122,7 +134,7 @@ exit 21`, "cancel-observer", marker}}
 	}
 	t.Logf("Workspace %s Run %s: independent probe matched the live shell PID and start time before cancellation", workspaceID, runID)
 
-	observationCtx, stop := context.WithTimeout(ownerCtx, 5*time.Second)
+	observationCtx, stop := context.WithTimeout(ownerCtx, 8*time.Second)
 	defer stop()
 	requested := time.Now()
 	canceled, err := execution.CancelRun(observationCtx, &executionv1.CancelRunRequest{RunId: runID})
@@ -132,27 +144,23 @@ exit 21`, "cancel-observer", marker}}
 	}
 	current, err := execution.GetRun(observationCtx, getRun)
 	mustWork(t, err)
-	if current.GetRun().GetState() != "canceled" {
-		t.Fatalf("after cancellation Run %s = %s, want canceled", runID, current.GetRun().GetState())
+	if current.GetRun().GetState() != "canceled" || current.GetRun().GetCommandStop() != "confirmed" {
+		t.Fatalf("after cancellation Run %s: state=%s command_stop=%q", runID, current.GetRun().GetState(), current.GetRun().GetCommandStop())
 	}
-	// Allow a short observation window, well below either natural timeout.
-	until := time.Now().Add(time.Second)
-	awaitLiveSandbox(t, observationCtx, "post-cancellation process observation", func() bool {
-		result, err := space.RunCommand(observationCtx, observe)
-		mustWork(t, err)
-		switch result.GetExitCode() {
+	awaitLiveSandbox(t, observationCtx, "target shell to exit", func() bool {
+		switch code := probe(observationCtx, marker); code {
 		case processExited:
 			t.Logf("Run %s canceled: matching shell exited by %s after CancelRun was requested", runID, time.Since(requested))
 			return true
 		case processAlive:
-			if time.Now().Before(until) {
-				return false
-			}
-			t.Logf("Run %s canceled: matching shell still running %s after CancelRun was requested", runID, time.Since(requested))
-			return true
+			return false
 		default:
-			t.Fatalf("could not observe the shell after cancellation: probe exit %d", result.GetExitCode())
+			t.Fatalf("could not observe the shell after cancellation: probe exit %d", code)
 			return false
 		}
 	})
+	if code := probe(observationCtx, unrelated); code != processAlive {
+		t.Fatalf("unrelated shell did not survive cancellation: probe exit %d", code)
+	}
+	t.Log("independent probe still matches the unrelated shell in the same Workspace")
 }

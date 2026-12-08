@@ -49,7 +49,7 @@ func checkConcurrentDispatch(t *testing.T, open func() (Store, error)) {
 	}
 	concurrently(func(i int, s *Service) error {
 		var err error
-		claims[i], err = s.store.Claim(t.Context(), s.config.MaxConcurrent)
+		claims[i], err = s.claim(t.Context())
 		return err
 	})
 	history, err := services[0].ListAttempts(t.Context(), task.Owner, runs[0].ID)

@@ -117,7 +117,7 @@ func TestExecutionModel(t *testing.T) {
 					rt.Fatalf("replay created a second Run: %q != %q", replay.ID, run.ID)
 				}
 			case "claim":
-				input, err := s.store.Claim(ctx, s.config.MaxConcurrent)
+				input, err := s.claim(ctx)
 				check(rt, err)
 				if m.now < m.ready || m.ready >= modelRunLimit {
 					if input.Attempt.ID != "" {

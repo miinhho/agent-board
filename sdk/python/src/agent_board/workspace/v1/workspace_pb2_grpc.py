@@ -54,6 +54,11 @@ class WorkspaceServiceStub:
                 request_serializer=agent__board_dot_workspace_dot_v1_dot_workspace__pb2.RunCommandRequest.SerializeToString,
                 response_deserializer=agent__board_dot_workspace_dot_v1_dot_workspace__pb2.RunCommandResponse.FromString,
                 _registered_method=True)
+        self.StopAttemptCommand = channel.unary_unary(
+                '/workspace.v1.WorkspaceService/StopAttemptCommand',
+                request_serializer=agent__board_dot_workspace_dot_v1_dot_workspace__pb2.StopAttemptCommandRequest.SerializeToString,
+                response_deserializer=agent__board_dot_workspace_dot_v1_dot_workspace__pb2.StopAttemptCommandResponse.FromString,
+                _registered_method=True)
 
 
 class WorkspaceServiceServicer:
@@ -83,6 +88,12 @@ class WorkspaceServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def StopAttemptCommand(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_WorkspaceServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -105,6 +116,11 @@ def add_WorkspaceServiceServicer_to_server(servicer, server):
                     servicer.RunCommand,
                     request_deserializer=agent__board_dot_workspace_dot_v1_dot_workspace__pb2.RunCommandRequest.FromString,
                     response_serializer=agent__board_dot_workspace_dot_v1_dot_workspace__pb2.RunCommandResponse.SerializeToString,
+            ),
+            'StopAttemptCommand': grpc.unary_unary_rpc_method_handler(
+                    servicer.StopAttemptCommand,
+                    request_deserializer=agent__board_dot_workspace_dot_v1_dot_workspace__pb2.StopAttemptCommandRequest.FromString,
+                    response_serializer=agent__board_dot_workspace_dot_v1_dot_workspace__pb2.StopAttemptCommandResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -215,6 +231,33 @@ class WorkspaceService:
             '/workspace.v1.WorkspaceService/RunCommand',
             agent__board_dot_workspace_dot_v1_dot_workspace__pb2.RunCommandRequest.SerializeToString,
             agent__board_dot_workspace_dot_v1_dot_workspace__pb2.RunCommandResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def StopAttemptCommand(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/workspace.v1.WorkspaceService/StopAttemptCommand',
+            agent__board_dot_workspace_dot_v1_dot_workspace__pb2.StopAttemptCommandRequest.SerializeToString,
+            agent__board_dot_workspace_dot_v1_dot_workspace__pb2.StopAttemptCommandResponse.FromString,
             options,
             channel_credentials,
             insecure,

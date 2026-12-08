@@ -19,10 +19,11 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	WorkspaceService_CreateWorkspace_FullMethodName = "/workspace.v1.WorkspaceService/CreateWorkspace"
-	WorkspaceService_GetWorkspace_FullMethodName    = "/workspace.v1.WorkspaceService/GetWorkspace"
-	WorkspaceService_DeleteWorkspace_FullMethodName = "/workspace.v1.WorkspaceService/DeleteWorkspace"
-	WorkspaceService_RunCommand_FullMethodName      = "/workspace.v1.WorkspaceService/RunCommand"
+	WorkspaceService_CreateWorkspace_FullMethodName    = "/workspace.v1.WorkspaceService/CreateWorkspace"
+	WorkspaceService_GetWorkspace_FullMethodName       = "/workspace.v1.WorkspaceService/GetWorkspace"
+	WorkspaceService_DeleteWorkspace_FullMethodName    = "/workspace.v1.WorkspaceService/DeleteWorkspace"
+	WorkspaceService_RunCommand_FullMethodName         = "/workspace.v1.WorkspaceService/RunCommand"
+	WorkspaceService_StopAttemptCommand_FullMethodName = "/workspace.v1.WorkspaceService/StopAttemptCommand"
 )
 
 // WorkspaceServiceClient is the client API for WorkspaceService service.
@@ -33,6 +34,7 @@ type WorkspaceServiceClient interface {
 	GetWorkspace(ctx context.Context, in *GetWorkspaceRequest, opts ...grpc.CallOption) (*GetWorkspaceResponse, error)
 	DeleteWorkspace(ctx context.Context, in *DeleteWorkspaceRequest, opts ...grpc.CallOption) (*DeleteWorkspaceResponse, error)
 	RunCommand(ctx context.Context, in *RunCommandRequest, opts ...grpc.CallOption) (*RunCommandResponse, error)
+	StopAttemptCommand(ctx context.Context, in *StopAttemptCommandRequest, opts ...grpc.CallOption) (*StopAttemptCommandResponse, error)
 }
 
 type workspaceServiceClient struct {
@@ -83,6 +85,16 @@ func (c *workspaceServiceClient) RunCommand(ctx context.Context, in *RunCommandR
 	return out, nil
 }
 
+func (c *workspaceServiceClient) StopAttemptCommand(ctx context.Context, in *StopAttemptCommandRequest, opts ...grpc.CallOption) (*StopAttemptCommandResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(StopAttemptCommandResponse)
+	err := c.cc.Invoke(ctx, WorkspaceService_StopAttemptCommand_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // WorkspaceServiceServer is the server API for WorkspaceService service.
 // All implementations must embed UnimplementedWorkspaceServiceServer
 // for forward compatibility.
@@ -91,6 +103,7 @@ type WorkspaceServiceServer interface {
 	GetWorkspace(context.Context, *GetWorkspaceRequest) (*GetWorkspaceResponse, error)
 	DeleteWorkspace(context.Context, *DeleteWorkspaceRequest) (*DeleteWorkspaceResponse, error)
 	RunCommand(context.Context, *RunCommandRequest) (*RunCommandResponse, error)
+	StopAttemptCommand(context.Context, *StopAttemptCommandRequest) (*StopAttemptCommandResponse, error)
 	mustEmbedUnimplementedWorkspaceServiceServer()
 }
 
@@ -112,6 +125,9 @@ func (UnimplementedWorkspaceServiceServer) DeleteWorkspace(context.Context, *Del
 }
 func (UnimplementedWorkspaceServiceServer) RunCommand(context.Context, *RunCommandRequest) (*RunCommandResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method RunCommand not implemented")
+}
+func (UnimplementedWorkspaceServiceServer) StopAttemptCommand(context.Context, *StopAttemptCommandRequest) (*StopAttemptCommandResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method StopAttemptCommand not implemented")
 }
 func (UnimplementedWorkspaceServiceServer) mustEmbedUnimplementedWorkspaceServiceServer() {}
 func (UnimplementedWorkspaceServiceServer) testEmbeddedByValue()                          {}
@@ -206,6 +222,24 @@ func _WorkspaceService_RunCommand_Handler(srv interface{}, ctx context.Context, 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _WorkspaceService_StopAttemptCommand_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(StopAttemptCommandRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(WorkspaceServiceServer).StopAttemptCommand(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: WorkspaceService_StopAttemptCommand_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(WorkspaceServiceServer).StopAttemptCommand(ctx, req.(*StopAttemptCommandRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // WorkspaceService_ServiceDesc is the grpc.ServiceDesc for WorkspaceService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -228,6 +262,10 @@ var WorkspaceService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "RunCommand",
 			Handler:    _WorkspaceService_RunCommand_Handler,
+		},
+		{
+			MethodName: "StopAttemptCommand",
+			Handler:    _WorkspaceService_StopAttemptCommand_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

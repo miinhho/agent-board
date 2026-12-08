@@ -12,6 +12,7 @@ service WorkspaceService {
   rpc GetWorkspace(GetWorkspaceRequest) returns (GetWorkspaceResponse);
   rpc DeleteWorkspace(DeleteWorkspaceRequest) returns (DeleteWorkspaceResponse);
   rpc RunCommand(RunCommandRequest) returns (RunCommandResponse);
+  rpc StopAttemptCommand(StopAttemptCommandRequest) returns (StopAttemptCommandResponse);
 }
 
 service ApprovedCommandService {
@@ -55,7 +56,16 @@ message RunCommandRequest {
   string workspace_id = 1;
   repeated string argv = 2;
   map<string, string> env = 3;
+  // Reserved for delegated Execution commands.
+  string attempt_id = 4;
 }
 message RunCommandResponse {
   int32 exit_code = 1;
+}
+message StopAttemptCommandRequest {
+  string workspace_id = 1;
+  string attempt_id = 2;
+}
+message StopAttemptCommandResponse {
+  bool confirmed = 1;
 }

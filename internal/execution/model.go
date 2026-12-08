@@ -102,6 +102,7 @@ type Run struct {
 	Deadline        time.Time
 	FinishedAt      time.Time
 	ActiveAttemptID string
+	CommandStop     string
 	AttemptCount    int
 	Failures        int
 	WaitKey         string

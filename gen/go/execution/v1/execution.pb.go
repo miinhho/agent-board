@@ -383,8 +383,10 @@ type Run struct {
 	Deadline        *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=deadline,proto3" json:"deadline,omitempty"`
 	FinishedAt      *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=finished_at,json=finishedAt,proto3" json:"finished_at,omitempty"`
 	ExitCode        *int32                 `protobuf:"varint,11,opt,name=exit_code,json=exitCode,proto3,oneof" json:"exit_code,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Empty if no stop was recorded; otherwise pending, confirmed or unconfirmed.
+	CommandStop   string `protobuf:"bytes,12,opt,name=command_stop,json=commandStop,proto3" json:"command_stop,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Run) Reset() {
@@ -492,6 +494,13 @@ func (x *Run) GetExitCode() int32 {
 		return *x.ExitCode
 	}
 	return 0
+}
+
+func (x *Run) GetCommandStop() string {
+	if x != nil {
+		return x.CommandStop
+	}
+	return ""
 }
 
 type Attempt struct {
@@ -1527,7 +1536,7 @@ const file_execution_v1_execution_proto_rawDesc = "" +
 	"\x04Task\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12*\n" +
 	"\x04spec\x18\x02 \x01(\v2\x16.execution.v1.TaskSpecR\x04spec\x12$\n" +
-	"\x0einitial_run_id\x18\x03 \x01(\tR\finitialRunId\"\x8d\x03\n" +
+	"\x0einitial_run_id\x18\x03 \x01(\tR\finitialRunId\"\xb0\x03\n" +
 	"\x03Run\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x17\n" +
 	"\atask_id\x18\x02 \x01(\tR\x06taskId\x12\x14\n" +
@@ -1543,7 +1552,8 @@ const file_execution_v1_execution_proto_rawDesc = "" +
 	"\vfinished_at\x18\n" +
 	" \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"finishedAt\x12 \n" +
-	"\texit_code\x18\v \x01(\x05H\x00R\bexitCode\x88\x01\x01B\f\n" +
+	"\texit_code\x18\v \x01(\x05H\x00R\bexitCode\x88\x01\x01\x12!\n" +
+	"\fcommand_stop\x18\f \x01(\tR\vcommandStopB\f\n" +
 	"\n" +
 	"_exit_code\"\xd7\x01\n" +
 	"\aAttempt\x12\x0e\n" +

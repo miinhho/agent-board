@@ -73,15 +73,21 @@ func OpenSQLiteStore(ctx context.Context, path string) (Store, error) {
 		if _, err := tx.ExecContext(ctx, schema); err != nil {
 			return err
 		}
-		var hasTraceContext bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pragma_table_info('execution_runs') WHERE name = 'trace_context')`).Scan(&hasTraceContext); err != nil {
-			return err
+		for _, column := range []struct{ table, name, definition string }{
+			{"execution_runs", "trace_context", "TEXT NOT NULL DEFAULT ''"},
+			{"execution_attempts", "command_tracked", "INTEGER NOT NULL DEFAULT 0"},
+		} {
+			var exists bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pragma_table_info(?) WHERE name = ?)`, column.table, column.name).Scan(&exists); err != nil {
+				return err
+			}
+			if !exists {
+				if _, err := tx.ExecContext(ctx, "ALTER TABLE "+column.table+" ADD COLUMN "+column.name+" "+column.definition); err != nil {
+					return err
+				}
+			}
 		}
-		if hasTraceContext {
-			return nil
-		}
-		_, err := tx.ExecContext(ctx, `ALTER TABLE execution_runs ADD COLUMN trace_context TEXT NOT NULL DEFAULT ''`)
-		return err
+		return nil
 	}); err != nil {
 		return nil, errors.Join(fmt.Errorf("migrate execution: %w", err), db.Close())
 	}
@@ -242,8 +248,8 @@ func (s *sqliteStore) GetTask(ctx context.Context, actor identity.Principal, id 
 }
 
 const runView = `SELECT r.id, r.task_id, t.tenant, t.owner, r.status, r.created_at, r.ready_at, r.deadline, r.finished_at,
-  r.active_attempt, r.attempt_count, r.failures, r.wait_key, r.input, r.checkpoint, r.signal, r.exit_code, r.error, r.attempt_ends, r.trace_context
-  FROM execution_runs r JOIN execution_tasks t ON t.id = r.task_id`
+  r.active_attempt, r.attempt_count, r.failures, r.wait_key, r.input, r.checkpoint, r.signal, r.exit_code, r.error, r.attempt_ends, r.trace_context, COALESCE(cs.state, '')
+  FROM execution_runs r JOIN execution_tasks t ON t.id = r.task_id LEFT JOIN execution_command_stops cs ON cs.run_id = r.id`
 
 type storedRun struct {
 	Run
@@ -255,7 +261,7 @@ func scanRun(row scanner) (storedRun, error) {
 	var r storedRun
 	var created, ready, deadline, finished, attemptEnds int64
 	err := row.Scan(&r.ID, &r.TaskID, &r.Owner.TenantID, &r.Owner.SubjectID, &r.Status, &created, &ready, &deadline, &finished,
-		&r.ActiveAttemptID, &r.AttemptCount, &r.Failures, &r.WaitKey, &r.Input, &r.Checkpoint, &r.Signal, &r.ExitCode, &r.Error, &attemptEnds, &r.traceContext)
+		&r.ActiveAttemptID, &r.AttemptCount, &r.Failures, &r.WaitKey, &r.Input, &r.Checkpoint, &r.Signal, &r.ExitCode, &r.Error, &attemptEnds, &r.traceContext, &r.CommandStop)
 	if err != nil {
 		return storedRun{}, asNotFound(err)
 	}

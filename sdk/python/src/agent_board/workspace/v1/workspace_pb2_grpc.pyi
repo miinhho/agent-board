@@ -35,6 +35,7 @@ class WorkspaceServiceStub:
     GetWorkspace: _grpc.UnaryUnaryMultiCallable[_workspace_pb2.GetWorkspaceRequest, _workspace_pb2.GetWorkspaceResponse]
     DeleteWorkspace: _grpc.UnaryUnaryMultiCallable[_workspace_pb2.DeleteWorkspaceRequest, _workspace_pb2.DeleteWorkspaceResponse]
     RunCommand: _grpc.UnaryUnaryMultiCallable[_workspace_pb2.RunCommandRequest, _workspace_pb2.RunCommandResponse]
+    StopAttemptCommand: _grpc.UnaryUnaryMultiCallable[_workspace_pb2.StopAttemptCommandRequest, _workspace_pb2.StopAttemptCommandResponse]
 
 @_typing.type_check_only
 class WorkspaceServiceAsyncStub(WorkspaceServiceStub):
@@ -43,6 +44,7 @@ class WorkspaceServiceAsyncStub(WorkspaceServiceStub):
     GetWorkspace: _aio.UnaryUnaryMultiCallable[_workspace_pb2.GetWorkspaceRequest, _workspace_pb2.GetWorkspaceResponse]  # type: ignore[assignment]
     DeleteWorkspace: _aio.UnaryUnaryMultiCallable[_workspace_pb2.DeleteWorkspaceRequest, _workspace_pb2.DeleteWorkspaceResponse]  # type: ignore[assignment]
     RunCommand: _aio.UnaryUnaryMultiCallable[_workspace_pb2.RunCommandRequest, _workspace_pb2.RunCommandResponse]  # type: ignore[assignment]
+    StopAttemptCommand: _aio.UnaryUnaryMultiCallable[_workspace_pb2.StopAttemptCommandRequest, _workspace_pb2.StopAttemptCommandResponse]  # type: ignore[assignment]
 
 class WorkspaceServiceServicer(metaclass=_abc_1.ABCMeta):
     @_abc_1.abstractmethod
@@ -72,6 +74,13 @@ class WorkspaceServiceServicer(metaclass=_abc_1.ABCMeta):
         request: _workspace_pb2.RunCommandRequest,
         context: _ServicerContext,
     ) -> _typing.Union[_workspace_pb2.RunCommandResponse, _abc.Awaitable[_workspace_pb2.RunCommandResponse]]: ...
+
+    @_abc_1.abstractmethod
+    def StopAttemptCommand(
+        self,
+        request: _workspace_pb2.StopAttemptCommandRequest,
+        context: _ServicerContext,
+    ) -> _typing.Union[_workspace_pb2.StopAttemptCommandResponse, _abc.Awaitable[_workspace_pb2.StopAttemptCommandResponse]]: ...
 
 def add_WorkspaceServiceServicer_to_server(servicer: WorkspaceServiceServicer, server: _typing.Union[_grpc.Server, _aio.Server]) -> None: ...
 

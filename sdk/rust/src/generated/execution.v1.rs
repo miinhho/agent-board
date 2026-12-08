@@ -77,6 +77,9 @@ pub struct Run {
     pub finished_at: ::core::option::Option<::prost_types::Timestamp>,
     #[prost(int32, optional, tag = "11")]
     pub exit_code: ::core::option::Option<i32>,
+    /// Empty if no stop was recorded; otherwise pending, confirmed or unconfirmed.
+    #[prost(string, tag = "12")]
+    pub command_stop: ::prost::alloc::string::String,
 }
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
