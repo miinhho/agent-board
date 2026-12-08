@@ -140,7 +140,7 @@ func loopback(address string) bool {
 }
 
 func configuredGRPC(address string, files tlsFiles, secured *auth.Credentials, telemetryOptions ...grpc.ServerOption) (*grpc.Server, error) {
-	options := append(telemetryOptions, grpc.UnaryInterceptor(secured.Unary()))
+	options := append(telemetryOptions, grpc.UnaryInterceptor(secured.Unary()), grpc.StreamInterceptor(secured.Stream()))
 	if files.Cert != "" || files.Key != "" {
 		creds, err := credentials.NewServerTLSFromFile(files.Cert, files.Key)
 		if err != nil {

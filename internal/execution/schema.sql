@@ -39,6 +39,7 @@ CREATE TABLE IF NOT EXISTS execution_runs (
 CREATE INDEX IF NOT EXISTS execution_runs_ready ON execution_runs (ready_at, id) WHERE status = 'queued';
 CREATE INDEX IF NOT EXISTS execution_runs_attempt_ends ON execution_runs (attempt_ends) WHERE status = 'running';
 CREATE INDEX IF NOT EXISTS execution_runs_deadline ON execution_runs (deadline) WHERE status IN ('queued', 'running', 'waiting');
+CREATE INDEX IF NOT EXISTS execution_runs_history ON execution_runs (task_id);
 
 CREATE TABLE IF NOT EXISTS execution_attempts (
     id TEXT PRIMARY KEY,

@@ -13,6 +13,9 @@ service ExecutionService {
   rpc StartRun(StartRunRequest) returns (StartRunResponse);
   rpc GetRun(GetRunRequest) returns (GetRunResponse);
   rpc ListRuns(ListRunsRequest) returns (ListRunsResponse);
+  // Bounded alternatives to the full unary GetRun and ListRuns replies.
+  rpc ReadRun(ReadRunRequest) returns (stream ReadRunResponse);
+  rpc ListRunIds(ListRunIdsRequest) returns (ListRunIdsResponse);
   rpc ListAttempts(ListAttemptsRequest) returns (ListAttemptsResponse);
   rpc CancelRun(CancelRunRequest) returns (CancelRunResponse);
   rpc SaveCheckpoint(SaveCheckpointRequest) returns (SaveCheckpointResponse);
@@ -109,6 +112,35 @@ message ListRunsRequest {
 }
 message ListRunsResponse {
   repeated Run runs = 1;
+}
+enum RunPart {
+  RUN_PART_UNSPECIFIED = 0;
+  RUN_PART_FULL = 1;
+  RUN_PART_INPUT = 2;
+  RUN_PART_CHECKPOINT = 3;
+  RUN_PART_SIGNAL_PAYLOAD = 4;
+}
+message ReadRunRequest {
+  string run_id = 1;
+  RunPart part = 2;
+}
+message ReadRunResponse {
+  // Concatenate in stream order. FULL is one binary protobuf Run; other
+  // parts are raw bytes. Only successful end-of-stream marks a complete read.
+  bytes data = 1;
+}
+message ListRunIdsRequest {
+  string task_id = 1;
+  // Exclusive cursor from the preceding page of this task.
+  string after_run_id = 2;
+  // Zero selects the default (100); maximum 1000.
+  int32 page_size = 3;
+}
+message ListRunIdsResponse {
+  // In insertion order. Later insertions may appear on subsequent pages.
+  repeated string run_ids = 1;
+  // Empty on the last page.
+  string next_after_run_id = 2;
 }
 message ListAttemptsRequest {
   string run_id = 1;

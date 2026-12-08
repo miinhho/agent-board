@@ -7,8 +7,10 @@ import (
 	executionv1 "github.com/miinhho/agent-board/gen/go/execution/v1"
 	"github.com/miinhho/agent-board/internal/execution"
 	"github.com/miinhho/agent-board/internal/platform/identity"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 )
 
@@ -85,6 +87,65 @@ func (r *executionRPC) ListRuns(ctx context.Context, request *executionv1.ListRu
 	}
 	return &executionv1.ListRunsResponse{Runs: result}, nil
 }
+
+func (r *executionRPC) ListRunIds(ctx context.Context, request *executionv1.ListRunIdsRequest) (*executionv1.ListRunIdsResponse, error) {
+	actor, err := actorFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ids, next, err := r.svc.ListRunIDs(ctx, actor, request.GetTaskId(), request.GetAfterRunId(), int(request.GetPageSize()))
+	if err != nil {
+		return nil, executionError(err)
+	}
+	return &executionv1.ListRunIdsResponse{RunIds: ids, NextAfterRunId: next}, nil
+}
+
+func (r *executionRPC) ReadRun(request *executionv1.ReadRunRequest, stream grpc.ServerStreamingServer[executionv1.ReadRunResponse]) error {
+	ctx := stream.Context()
+	actor, err := actorFrom(ctx)
+	if err != nil {
+		return err
+	}
+	// Read one snapshot and release the store's connection before sending to
+	// a potentially slow client. Checkpoints and signal payloads can change.
+	var data []byte
+	if request.GetPart() == executionv1.RunPart_RUN_PART_FULL {
+		run, err := r.svc.GetRun(ctx, actor, request.GetRunId())
+		if err != nil {
+			return executionError(err)
+		}
+		data, err = proto.Marshal(asProtoRun(run))
+		if err != nil {
+			return executionError(err)
+		}
+	} else {
+		var field execution.RunPayload
+		switch request.GetPart() {
+		case executionv1.RunPart_RUN_PART_INPUT:
+			field = execution.InputPayload
+		case executionv1.RunPart_RUN_PART_CHECKPOINT:
+			field = execution.CheckpointPayload
+		case executionv1.RunPart_RUN_PART_SIGNAL_PAYLOAD:
+			field = execution.SignalPayload
+		default:
+			return executionError(execution.ErrInvalid)
+		}
+		data, err = r.svc.GetRunPayload(ctx, actor, request.GetRunId(), field)
+		if err != nil {
+			return executionError(err)
+		}
+	}
+	const chunkSize = 256 << 10
+	for len(data) > 0 {
+		n := min(len(data), chunkSize)
+		if err := stream.Send(&executionv1.ReadRunResponse{Data: data[:n]}); err != nil {
+			return err
+		}
+		data = data[n:]
+	}
+	return nil
+}
+
 func (r *executionRPC) ListAttempts(ctx context.Context, request *executionv1.ListAttemptsRequest) (*executionv1.ListAttemptsResponse, error) {
 	actor, err := actorFrom(ctx)
 	if err != nil {

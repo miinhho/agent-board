@@ -44,6 +44,27 @@ SCHEDULE_KIND_RECURRING: ScheduleKind.ValueType  # 4
 SCHEDULE_KIND_EVENT: ScheduleKind.ValueType  # 5
 Global___ScheduleKind: _TypeAlias = ScheduleKind  # noqa: Y015
 
+class _RunPart:
+    ValueType = _typing.NewType("ValueType", _builtins.int)
+    V: _TypeAlias = ValueType  # noqa: Y015
+
+class _RunPartEnumTypeWrapper(_enum_type_wrapper._EnumTypeWrapper[_RunPart.ValueType], _builtins.type):
+    DESCRIPTOR: _descriptor.EnumDescriptor
+    RUN_PART_UNSPECIFIED: _RunPart.ValueType  # 0
+    RUN_PART_FULL: _RunPart.ValueType  # 1
+    RUN_PART_INPUT: _RunPart.ValueType  # 2
+    RUN_PART_CHECKPOINT: _RunPart.ValueType  # 3
+    RUN_PART_SIGNAL_PAYLOAD: _RunPart.ValueType  # 4
+
+class RunPart(_RunPart, metaclass=_RunPartEnumTypeWrapper): ...
+
+RUN_PART_UNSPECIFIED: RunPart.ValueType  # 0
+RUN_PART_FULL: RunPart.ValueType  # 1
+RUN_PART_INPUT: RunPart.ValueType  # 2
+RUN_PART_CHECKPOINT: RunPart.ValueType  # 3
+RUN_PART_SIGNAL_PAYLOAD: RunPart.ValueType  # 4
+Global___RunPart: _TypeAlias = RunPart  # noqa: Y015
+
 @_typing.final
 class Schedule(_message.Message):
     DESCRIPTOR: _descriptor.Descriptor
@@ -468,6 +489,103 @@ class ListRunsResponse(_message.Message):
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 
 Global___ListRunsResponse: _TypeAlias = ListRunsResponse  # noqa: Y015
+
+@_typing.final
+class ReadRunRequest(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    RUN_ID_FIELD_NUMBER: _builtins.int
+    PART_FIELD_NUMBER: _builtins.int
+    run_id: _builtins.str
+    part: Global___RunPart.ValueType
+    def __init__(
+        self,
+        *,
+        run_id: _builtins.str = ...,
+        part: Global___RunPart.ValueType = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["part", b"part", "run_id", b"run_id"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___ReadRunRequest: _TypeAlias = ReadRunRequest  # noqa: Y015
+
+@_typing.final
+class ReadRunResponse(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    DATA_FIELD_NUMBER: _builtins.int
+    data: _builtins.bytes
+    """Concatenate in stream order. FULL is one binary protobuf Run; other
+    parts are raw bytes. Only successful end-of-stream marks a complete read.
+    """
+    def __init__(
+        self,
+        *,
+        data: _builtins.bytes = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["data", b"data"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___ReadRunResponse: _TypeAlias = ReadRunResponse  # noqa: Y015
+
+@_typing.final
+class ListRunIdsRequest(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    TASK_ID_FIELD_NUMBER: _builtins.int
+    AFTER_RUN_ID_FIELD_NUMBER: _builtins.int
+    PAGE_SIZE_FIELD_NUMBER: _builtins.int
+    task_id: _builtins.str
+    after_run_id: _builtins.str
+    """Exclusive cursor from the preceding page of this task."""
+    page_size: _builtins.int
+    """Zero selects the default (100); maximum 1000."""
+    def __init__(
+        self,
+        *,
+        task_id: _builtins.str = ...,
+        after_run_id: _builtins.str = ...,
+        page_size: _builtins.int = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["after_run_id", b"after_run_id", "page_size", b"page_size", "task_id", b"task_id"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___ListRunIdsRequest: _TypeAlias = ListRunIdsRequest  # noqa: Y015
+
+@_typing.final
+class ListRunIdsResponse(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    RUN_IDS_FIELD_NUMBER: _builtins.int
+    NEXT_AFTER_RUN_ID_FIELD_NUMBER: _builtins.int
+    next_after_run_id: _builtins.str
+    """Empty on the last page."""
+    @_builtins.property
+    def run_ids(self) -> _containers.RepeatedScalarFieldContainer[_builtins.str]:
+        """In insertion order. Later insertions may appear on subsequent pages."""
+
+    def __init__(
+        self,
+        *,
+        run_ids: _abc.Iterable[_builtins.str] | None = ...,
+        next_after_run_id: _builtins.str = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["next_after_run_id", b"next_after_run_id", "run_ids", b"run_ids"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___ListRunIdsResponse: _TypeAlias = ListRunIdsResponse  # noqa: Y015
 
 @_typing.final
 class ListAttemptsRequest(_message.Message):

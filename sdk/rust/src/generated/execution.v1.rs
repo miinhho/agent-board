@@ -163,6 +163,44 @@ pub struct ListRunsResponse {
 }
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ReadRunRequest {
+    #[prost(string, tag = "1")]
+    pub run_id: ::prost::alloc::string::String,
+    #[prost(enumeration = "RunPart", tag = "2")]
+    pub part: i32,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ReadRunResponse {
+    /// Concatenate in stream order. FULL is one binary protobuf Run; other
+    /// parts are raw bytes. Only successful end-of-stream marks a complete read.
+    #[prost(bytes = "vec", tag = "1")]
+    pub data: ::prost::alloc::vec::Vec<u8>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ListRunIdsRequest {
+    #[prost(string, tag = "1")]
+    pub task_id: ::prost::alloc::string::String,
+    /// Exclusive cursor from the preceding page of this task.
+    #[prost(string, tag = "2")]
+    pub after_run_id: ::prost::alloc::string::String,
+    /// Zero selects the default (100); maximum 1000.
+    #[prost(int32, tag = "3")]
+    pub page_size: i32,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ListRunIdsResponse {
+    /// In insertion order. Later insertions may appear on subsequent pages.
+    #[prost(string, repeated, tag = "1")]
+    pub run_ids: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// Empty on the last page.
+    #[prost(string, tag = "2")]
+    pub next_after_run_id: ::prost::alloc::string::String,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ListAttemptsRequest {
     #[prost(string, tag = "1")]
     pub run_id: ::prost::alloc::string::String,
@@ -259,6 +297,42 @@ impl ScheduleKind {
             "SCHEDULE_KIND_ONCE" => Some(Self::Once),
             "SCHEDULE_KIND_RECURRING" => Some(Self::Recurring),
             "SCHEDULE_KIND_EVENT" => Some(Self::Event),
+            _ => None,
+        }
+    }
+}
+#[allow(clippy::all)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum RunPart {
+    Unspecified = 0,
+    Full = 1,
+    Input = 2,
+    Checkpoint = 3,
+    SignalPayload = 4,
+}
+impl RunPart {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "RUN_PART_UNSPECIFIED",
+            Self::Full => "RUN_PART_FULL",
+            Self::Input => "RUN_PART_INPUT",
+            Self::Checkpoint => "RUN_PART_CHECKPOINT",
+            Self::SignalPayload => "RUN_PART_SIGNAL_PAYLOAD",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "RUN_PART_UNSPECIFIED" => Some(Self::Unspecified),
+            "RUN_PART_FULL" => Some(Self::Full),
+            "RUN_PART_INPUT" => Some(Self::Input),
+            "RUN_PART_CHECKPOINT" => Some(Self::Checkpoint),
+            "RUN_PART_SIGNAL_PAYLOAD" => Some(Self::SignalPayload),
             _ => None,
         }
     }
@@ -469,6 +543,55 @@ pub mod execution_service_client {
             let mut req = request.into_request();
             req.extensions_mut()
                 .insert(GrpcMethod::new("execution.v1.ExecutionService", "ListRuns"));
+            self.inner.unary(req, path, codec).await
+        }
+        /// Bounded alternatives to the full unary GetRun and ListRuns replies.
+        pub async fn read_run(
+            &mut self,
+            request: impl tonic::IntoRequest<super::ReadRunRequest>,
+        ) -> std::result::Result<
+            tonic::Response<tonic::codec::Streaming<super::ReadRunResponse>>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/execution.v1.ExecutionService/ReadRun",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(GrpcMethod::new("execution.v1.ExecutionService", "ReadRun"));
+            self.inner.server_streaming(req, path, codec).await
+        }
+        pub async fn list_run_ids(
+            &mut self,
+            request: impl tonic::IntoRequest<super::ListRunIdsRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::ListRunIdsResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/execution.v1.ExecutionService/ListRunIds",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(GrpcMethod::new("execution.v1.ExecutionService", "ListRunIds"));
             self.inner.unary(req, path, codec).await
         }
         pub async fn list_attempts(

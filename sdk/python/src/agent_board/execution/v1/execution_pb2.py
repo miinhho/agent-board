@@ -26,7 +26,7 @@ from google.protobuf import duration_pb2 as google_dot_protobuf_dot_duration__pb
 from google.protobuf import timestamp_pb2 as google_dot_protobuf_dot_timestamp__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n(agent_board/execution/v1/execution.proto\x12\x0c\x65xecution.v1\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x94\x01\n\x08Schedule\x12(\n\x04kind\x18\x01 \x01(\x0e\x32\x1a.execution.v1.ScheduleKind\x12&\n\x02\x61t\x18\x02 \x01(\x0b\x32\x1a.google.protobuf.Timestamp\x12(\n\x05\x65very\x18\x03 \x01(\x0b\x32\x19.google.protobuf.Duration\x12\x0c\n\x04\x63ron\x18\x04 \x01(\t\"-\n\tPublisher\x12\x12\n\nsubject_id\x18\x01 \x01(\t\x12\x0c\n\x04kind\x18\x02 \x01(\t\"\xd5\x02\n\x08TaskSpec\x12\x14\n\x0cworkspace_id\x18\x01 \x01(\t\x12\x0c\n\x04\x61rgv\x18\x02 \x03(\t\x12(\n\x08schedule\x18\x03 \x01(\x0b\x32\x16.execution.v1.Schedule\x12\x1e\n\x16signal_subscription_id\x18\x04 \x01(\t\x12\x31\n\x10signal_publisher\x18\x05 \x01(\x0b\x32\x17.execution.v1.Publisher\x12.\n\x0brun_timeout\x18\x06 \x01(\x0b\x32\x19.google.protobuf.Duration\x12\x32\n\x0f\x61ttempt_timeout\x18\x07 \x01(\x0b\x32\x19.google.protobuf.Duration\x12.\n\x0bretry_delay\x18\x08 \x01(\x0b\x32\x19.google.protobuf.Duration\x12\x14\n\x0cmax_failures\x18\t \x01(\x05\"P\n\x04Task\x12\n\n\x02id\x18\x01 \x01(\t\x12$\n\x04spec\x18\x02 \x01(\x0b\x32\x16.execution.v1.TaskSpec\x12\x16\n\x0einitial_run_id\x18\x03 \x01(\t\"\xb4\x02\n\x03Run\x12\n\n\x02id\x18\x01 \x01(\t\x12\x0f\n\x07task_id\x18\x02 \x01(\t\x12\r\n\x05state\x18\x03 \x01(\t\x12\r\n\x05input\x18\x04 \x01(\x0c\x12\x12\n\ncheckpoint\x18\x05 \x01(\x0c\x12\x16\n\x0esignal_payload\x18\x06 \x01(\x0c\x12\x10\n\x08wait_key\x18\x07 \x01(\t\x12\x19\n\x11\x61\x63tive_attempt_id\x18\x08 \x01(\t\x12,\n\x08\x64\x65\x61\x64line\x18\t \x01(\x0b\x32\x1a.google.protobuf.Timestamp\x12/\n\x0b\x66inished_at\x18\n \x01(\x0b\x32\x1a.google.protobuf.Timestamp\x12\x16\n\texit_code\x18\x0b \x01(\x05H\x00\x88\x01\x01\x12\x14\n\x0c\x63ommand_stop\x18\x0c \x01(\tB\x0c\n\n_exit_code\"\xab\x01\n\x07\x41ttempt\x12\n\n\x02id\x18\x01 \x01(\t\x12\r\n\x05state\x18\x02 \x01(\t\x12.\n\nstarted_at\x18\x03 \x01(\x0b\x32\x1a.google.protobuf.Timestamp\x12/\n\x0b\x66inished_at\x18\x04 \x01(\x0b\x32\x1a.google.protobuf.Timestamp\x12\x16\n\texit_code\x18\x05 \x01(\x05H\x00\x88\x01\x01\x42\x0c\n\n_exit_code\"O\n\x11\x43reateTaskRequest\x12\x14\n\x0coperation_id\x18\x01 \x01(\t\x12$\n\x04spec\x18\x02 \x01(\x0b\x32\x16.execution.v1.TaskSpec\"6\n\x12\x43reateTaskResponse\x12 \n\x04task\x18\x01 \x01(\x0b\x32\x12.execution.v1.Task\"!\n\x0eGetTaskRequest\x12\x0f\n\x07task_id\x18\x01 \x01(\t\"3\n\x0fGetTaskResponse\x12 \n\x04task\x18\x01 \x01(\x0b\x32\x12.execution.v1.Task\"G\n\x0fStartRunRequest\x12\x0f\n\x07task_id\x18\x01 \x01(\t\x12\x14\n\x0coperation_id\x18\x02 \x01(\t\x12\r\n\x05input\x18\x03 \x01(\x0c\"2\n\x10StartRunResponse\x12\x1e\n\x03run\x18\x01 \x01(\x0b\x32\x11.execution.v1.Run\"\x1f\n\rGetRunRequest\x12\x0e\n\x06run_id\x18\x01 \x01(\t\"0\n\x0eGetRunResponse\x12\x1e\n\x03run\x18\x01 \x01(\x0b\x32\x11.execution.v1.Run\"\"\n\x0fListRunsRequest\x12\x0f\n\x07task_id\x18\x01 \x01(\t\"3\n\x10ListRunsResponse\x12\x1f\n\x04runs\x18\x01 \x03(\x0b\x32\x11.execution.v1.Run\"%\n\x13ListAttemptsRequest\x12\x0e\n\x06run_id\x18\x01 \x01(\t\"?\n\x14ListAttemptsResponse\x12\'\n\x08\x61ttempts\x18\x01 \x03(\x0b\x32\x15.execution.v1.Attempt\"\"\n\x10\x43\x61ncelRunRequest\x12\x0e\n\x06run_id\x18\x01 \x01(\t\"3\n\x11\x43\x61ncelRunResponse\x12\x1e\n\x03run\x18\x01 \x01(\x0b\x32\x11.execution.v1.Run\"O\n\x15SaveCheckpointRequest\x12\x0e\n\x06run_id\x18\x01 \x01(\t\x12\x12\n\nattempt_id\x18\x02 \x01(\t\x12\x12\n\ncheckpoint\x18\x03 \x01(\x0c\"\x18\n\x16SaveCheckpointResponse\"E\n\x12PrepareWaitRequest\x12\x0e\n\x06run_id\x18\x01 \x01(\t\x12\x12\n\nattempt_id\x18\x02 \x01(\t\x12\x0b\n\x03key\x18\x03 \x01(\t\"\x15\n\x13PrepareWaitResponse\"E\n\x12ParkAttemptRequest\x12\x0e\n\x06run_id\x18\x01 \x01(\t\x12\x12\n\nattempt_id\x18\x02 \x01(\t\x12\x0b\n\x03key\x18\x03 \x01(\t\"\x15\n\x13ParkAttemptResponse*\xb2\x01\n\x0cScheduleKind\x12\x1d\n\x19SCHEDULE_KIND_UNSPECIFIED\x10\x00\x12\x18\n\x14SCHEDULE_KIND_MANUAL\x10\x01\x12\x1b\n\x17SCHEDULE_KIND_IMMEDIATE\x10\x02\x12\x16\n\x12SCHEDULE_KIND_ONCE\x10\x03\x12\x1b\n\x17SCHEDULE_KIND_RECURRING\x10\x04\x12\x17\n\x13SCHEDULE_KIND_EVENT\x10\x05\x32\xb0\x06\n\x10\x45xecutionService\x12O\n\nCreateTask\x12\x1f.execution.v1.CreateTaskRequest\x1a .execution.v1.CreateTaskResponse\x12\x46\n\x07GetTask\x12\x1c.execution.v1.GetTaskRequest\x1a\x1d.execution.v1.GetTaskResponse\x12I\n\x08StartRun\x12\x1d.execution.v1.StartRunRequest\x1a\x1e.execution.v1.StartRunResponse\x12\x43\n\x06GetRun\x12\x1b.execution.v1.GetRunRequest\x1a\x1c.execution.v1.GetRunResponse\x12I\n\x08ListRuns\x12\x1d.execution.v1.ListRunsRequest\x1a\x1e.execution.v1.ListRunsResponse\x12U\n\x0cListAttempts\x12!.execution.v1.ListAttemptsRequest\x1a\".execution.v1.ListAttemptsResponse\x12L\n\tCancelRun\x12\x1e.execution.v1.CancelRunRequest\x1a\x1f.execution.v1.CancelRunResponse\x12[\n\x0eSaveCheckpoint\x12#.execution.v1.SaveCheckpointRequest\x1a$.execution.v1.SaveCheckpointResponse\x12R\n\x0bPrepareWait\x12 .execution.v1.PrepareWaitRequest\x1a!.execution.v1.PrepareWaitResponse\x12R\n\x0bParkAttempt\x12 .execution.v1.ParkAttemptRequest\x1a!.execution.v1.ParkAttemptResponseB@Z>github.com/miinhho/agent-board/gen/go/execution/v1;executionv1b\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n(agent_board/execution/v1/execution.proto\x12\x0c\x65xecution.v1\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x94\x01\n\x08Schedule\x12(\n\x04kind\x18\x01 \x01(\x0e\x32\x1a.execution.v1.ScheduleKind\x12&\n\x02\x61t\x18\x02 \x01(\x0b\x32\x1a.google.protobuf.Timestamp\x12(\n\x05\x65very\x18\x03 \x01(\x0b\x32\x19.google.protobuf.Duration\x12\x0c\n\x04\x63ron\x18\x04 \x01(\t\"-\n\tPublisher\x12\x12\n\nsubject_id\x18\x01 \x01(\t\x12\x0c\n\x04kind\x18\x02 \x01(\t\"\xd5\x02\n\x08TaskSpec\x12\x14\n\x0cworkspace_id\x18\x01 \x01(\t\x12\x0c\n\x04\x61rgv\x18\x02 \x03(\t\x12(\n\x08schedule\x18\x03 \x01(\x0b\x32\x16.execution.v1.Schedule\x12\x1e\n\x16signal_subscription_id\x18\x04 \x01(\t\x12\x31\n\x10signal_publisher\x18\x05 \x01(\x0b\x32\x17.execution.v1.Publisher\x12.\n\x0brun_timeout\x18\x06 \x01(\x0b\x32\x19.google.protobuf.Duration\x12\x32\n\x0f\x61ttempt_timeout\x18\x07 \x01(\x0b\x32\x19.google.protobuf.Duration\x12.\n\x0bretry_delay\x18\x08 \x01(\x0b\x32\x19.google.protobuf.Duration\x12\x14\n\x0cmax_failures\x18\t \x01(\x05\"P\n\x04Task\x12\n\n\x02id\x18\x01 \x01(\t\x12$\n\x04spec\x18\x02 \x01(\x0b\x32\x16.execution.v1.TaskSpec\x12\x16\n\x0einitial_run_id\x18\x03 \x01(\t\"\xb4\x02\n\x03Run\x12\n\n\x02id\x18\x01 \x01(\t\x12\x0f\n\x07task_id\x18\x02 \x01(\t\x12\r\n\x05state\x18\x03 \x01(\t\x12\r\n\x05input\x18\x04 \x01(\x0c\x12\x12\n\ncheckpoint\x18\x05 \x01(\x0c\x12\x16\n\x0esignal_payload\x18\x06 \x01(\x0c\x12\x10\n\x08wait_key\x18\x07 \x01(\t\x12\x19\n\x11\x61\x63tive_attempt_id\x18\x08 \x01(\t\x12,\n\x08\x64\x65\x61\x64line\x18\t \x01(\x0b\x32\x1a.google.protobuf.Timestamp\x12/\n\x0b\x66inished_at\x18\n \x01(\x0b\x32\x1a.google.protobuf.Timestamp\x12\x16\n\texit_code\x18\x0b \x01(\x05H\x00\x88\x01\x01\x12\x14\n\x0c\x63ommand_stop\x18\x0c \x01(\tB\x0c\n\n_exit_code\"\xab\x01\n\x07\x41ttempt\x12\n\n\x02id\x18\x01 \x01(\t\x12\r\n\x05state\x18\x02 \x01(\t\x12.\n\nstarted_at\x18\x03 \x01(\x0b\x32\x1a.google.protobuf.Timestamp\x12/\n\x0b\x66inished_at\x18\x04 \x01(\x0b\x32\x1a.google.protobuf.Timestamp\x12\x16\n\texit_code\x18\x05 \x01(\x05H\x00\x88\x01\x01\x42\x0c\n\n_exit_code\"O\n\x11\x43reateTaskRequest\x12\x14\n\x0coperation_id\x18\x01 \x01(\t\x12$\n\x04spec\x18\x02 \x01(\x0b\x32\x16.execution.v1.TaskSpec\"6\n\x12\x43reateTaskResponse\x12 \n\x04task\x18\x01 \x01(\x0b\x32\x12.execution.v1.Task\"!\n\x0eGetTaskRequest\x12\x0f\n\x07task_id\x18\x01 \x01(\t\"3\n\x0fGetTaskResponse\x12 \n\x04task\x18\x01 \x01(\x0b\x32\x12.execution.v1.Task\"G\n\x0fStartRunRequest\x12\x0f\n\x07task_id\x18\x01 \x01(\t\x12\x14\n\x0coperation_id\x18\x02 \x01(\t\x12\r\n\x05input\x18\x03 \x01(\x0c\"2\n\x10StartRunResponse\x12\x1e\n\x03run\x18\x01 \x01(\x0b\x32\x11.execution.v1.Run\"\x1f\n\rGetRunRequest\x12\x0e\n\x06run_id\x18\x01 \x01(\t\"0\n\x0eGetRunResponse\x12\x1e\n\x03run\x18\x01 \x01(\x0b\x32\x11.execution.v1.Run\"\"\n\x0fListRunsRequest\x12\x0f\n\x07task_id\x18\x01 \x01(\t\"3\n\x10ListRunsResponse\x12\x1f\n\x04runs\x18\x01 \x03(\x0b\x32\x11.execution.v1.Run\"E\n\x0eReadRunRequest\x12\x0e\n\x06run_id\x18\x01 \x01(\t\x12#\n\x04part\x18\x02 \x01(\x0e\x32\x15.execution.v1.RunPart\"\x1f\n\x0fReadRunResponse\x12\x0c\n\x04\x64\x61ta\x18\x01 \x01(\x0c\"M\n\x11ListRunIdsRequest\x12\x0f\n\x07task_id\x18\x01 \x01(\t\x12\x14\n\x0c\x61\x66ter_run_id\x18\x02 \x01(\t\x12\x11\n\tpage_size\x18\x03 \x01(\x05\"@\n\x12ListRunIdsResponse\x12\x0f\n\x07run_ids\x18\x01 \x03(\t\x12\x19\n\x11next_after_run_id\x18\x02 \x01(\t\"%\n\x13ListAttemptsRequest\x12\x0e\n\x06run_id\x18\x01 \x01(\t\"?\n\x14ListAttemptsResponse\x12\'\n\x08\x61ttempts\x18\x01 \x03(\x0b\x32\x15.execution.v1.Attempt\"\"\n\x10\x43\x61ncelRunRequest\x12\x0e\n\x06run_id\x18\x01 \x01(\t\"3\n\x11\x43\x61ncelRunResponse\x12\x1e\n\x03run\x18\x01 \x01(\x0b\x32\x11.execution.v1.Run\"O\n\x15SaveCheckpointRequest\x12\x0e\n\x06run_id\x18\x01 \x01(\t\x12\x12\n\nattempt_id\x18\x02 \x01(\t\x12\x12\n\ncheckpoint\x18\x03 \x01(\x0c\"\x18\n\x16SaveCheckpointResponse\"E\n\x12PrepareWaitRequest\x12\x0e\n\x06run_id\x18\x01 \x01(\t\x12\x12\n\nattempt_id\x18\x02 \x01(\t\x12\x0b\n\x03key\x18\x03 \x01(\t\"\x15\n\x13PrepareWaitResponse\"E\n\x12ParkAttemptRequest\x12\x0e\n\x06run_id\x18\x01 \x01(\t\x12\x12\n\nattempt_id\x18\x02 \x01(\t\x12\x0b\n\x03key\x18\x03 \x01(\t\"\x15\n\x13ParkAttemptResponse*\xb2\x01\n\x0cScheduleKind\x12\x1d\n\x19SCHEDULE_KIND_UNSPECIFIED\x10\x00\x12\x18\n\x14SCHEDULE_KIND_MANUAL\x10\x01\x12\x1b\n\x17SCHEDULE_KIND_IMMEDIATE\x10\x02\x12\x16\n\x12SCHEDULE_KIND_ONCE\x10\x03\x12\x1b\n\x17SCHEDULE_KIND_RECURRING\x10\x04\x12\x17\n\x13SCHEDULE_KIND_EVENT\x10\x05*\x80\x01\n\x07RunPart\x12\x18\n\x14RUN_PART_UNSPECIFIED\x10\x00\x12\x11\n\rRUN_PART_FULL\x10\x01\x12\x12\n\x0eRUN_PART_INPUT\x10\x02\x12\x17\n\x13RUN_PART_CHECKPOINT\x10\x03\x12\x1b\n\x17RUN_PART_SIGNAL_PAYLOAD\x10\x04\x32\xcb\x07\n\x10\x45xecutionService\x12O\n\nCreateTask\x12\x1f.execution.v1.CreateTaskRequest\x1a .execution.v1.CreateTaskResponse\x12\x46\n\x07GetTask\x12\x1c.execution.v1.GetTaskRequest\x1a\x1d.execution.v1.GetTaskResponse\x12I\n\x08StartRun\x12\x1d.execution.v1.StartRunRequest\x1a\x1e.execution.v1.StartRunResponse\x12\x43\n\x06GetRun\x12\x1b.execution.v1.GetRunRequest\x1a\x1c.execution.v1.GetRunResponse\x12I\n\x08ListRuns\x12\x1d.execution.v1.ListRunsRequest\x1a\x1e.execution.v1.ListRunsResponse\x12H\n\x07ReadRun\x12\x1c.execution.v1.ReadRunRequest\x1a\x1d.execution.v1.ReadRunResponse0\x01\x12O\n\nListRunIds\x12\x1f.execution.v1.ListRunIdsRequest\x1a .execution.v1.ListRunIdsResponse\x12U\n\x0cListAttempts\x12!.execution.v1.ListAttemptsRequest\x1a\".execution.v1.ListAttemptsResponse\x12L\n\tCancelRun\x12\x1e.execution.v1.CancelRunRequest\x1a\x1f.execution.v1.CancelRunResponse\x12[\n\x0eSaveCheckpoint\x12#.execution.v1.SaveCheckpointRequest\x1a$.execution.v1.SaveCheckpointResponse\x12R\n\x0bPrepareWait\x12 .execution.v1.PrepareWaitRequest\x1a!.execution.v1.PrepareWaitResponse\x12R\n\x0bParkAttempt\x12 .execution.v1.ParkAttemptRequest\x1a!.execution.v1.ParkAttemptResponseB@Z>github.com/miinhho/agent-board/gen/go/execution/v1;executionv1b\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -34,8 +34,10 @@ _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'agent_board.execution.v1.ex
 if not _descriptor._USE_C_DESCRIPTORS:
   _globals['DESCRIPTOR']._loaded_options = None
   _globals['DESCRIPTOR']._serialized_options = b'Z>github.com/miinhho/agent-board/gen/go/execution/v1;executionv1'
-  _globals['_SCHEDULEKIND']._serialized_start=2243
-  _globals['_SCHEDULEKIND']._serialized_end=2421
+  _globals['_SCHEDULEKIND']._serialized_start=2492
+  _globals['_SCHEDULEKIND']._serialized_end=2670
+  _globals['_RUNPART']._serialized_start=2673
+  _globals['_RUNPART']._serialized_end=2801
   _globals['_SCHEDULE']._serialized_start=124
   _globals['_SCHEDULE']._serialized_end=272
   _globals['_PUBLISHER']._serialized_start=274
@@ -68,26 +70,34 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_LISTRUNSREQUEST']._serialized_end=1699
   _globals['_LISTRUNSRESPONSE']._serialized_start=1701
   _globals['_LISTRUNSRESPONSE']._serialized_end=1752
-  _globals['_LISTATTEMPTSREQUEST']._serialized_start=1754
-  _globals['_LISTATTEMPTSREQUEST']._serialized_end=1791
-  _globals['_LISTATTEMPTSRESPONSE']._serialized_start=1793
-  _globals['_LISTATTEMPTSRESPONSE']._serialized_end=1856
-  _globals['_CANCELRUNREQUEST']._serialized_start=1858
-  _globals['_CANCELRUNREQUEST']._serialized_end=1892
-  _globals['_CANCELRUNRESPONSE']._serialized_start=1894
-  _globals['_CANCELRUNRESPONSE']._serialized_end=1945
-  _globals['_SAVECHECKPOINTREQUEST']._serialized_start=1947
-  _globals['_SAVECHECKPOINTREQUEST']._serialized_end=2026
-  _globals['_SAVECHECKPOINTRESPONSE']._serialized_start=2028
-  _globals['_SAVECHECKPOINTRESPONSE']._serialized_end=2052
-  _globals['_PREPAREWAITREQUEST']._serialized_start=2054
-  _globals['_PREPAREWAITREQUEST']._serialized_end=2123
-  _globals['_PREPAREWAITRESPONSE']._serialized_start=2125
-  _globals['_PREPAREWAITRESPONSE']._serialized_end=2146
-  _globals['_PARKATTEMPTREQUEST']._serialized_start=2148
-  _globals['_PARKATTEMPTREQUEST']._serialized_end=2217
-  _globals['_PARKATTEMPTRESPONSE']._serialized_start=2219
-  _globals['_PARKATTEMPTRESPONSE']._serialized_end=2240
-  _globals['_EXECUTIONSERVICE']._serialized_start=2424
-  _globals['_EXECUTIONSERVICE']._serialized_end=3240
+  _globals['_READRUNREQUEST']._serialized_start=1754
+  _globals['_READRUNREQUEST']._serialized_end=1823
+  _globals['_READRUNRESPONSE']._serialized_start=1825
+  _globals['_READRUNRESPONSE']._serialized_end=1856
+  _globals['_LISTRUNIDSREQUEST']._serialized_start=1858
+  _globals['_LISTRUNIDSREQUEST']._serialized_end=1935
+  _globals['_LISTRUNIDSRESPONSE']._serialized_start=1937
+  _globals['_LISTRUNIDSRESPONSE']._serialized_end=2001
+  _globals['_LISTATTEMPTSREQUEST']._serialized_start=2003
+  _globals['_LISTATTEMPTSREQUEST']._serialized_end=2040
+  _globals['_LISTATTEMPTSRESPONSE']._serialized_start=2042
+  _globals['_LISTATTEMPTSRESPONSE']._serialized_end=2105
+  _globals['_CANCELRUNREQUEST']._serialized_start=2107
+  _globals['_CANCELRUNREQUEST']._serialized_end=2141
+  _globals['_CANCELRUNRESPONSE']._serialized_start=2143
+  _globals['_CANCELRUNRESPONSE']._serialized_end=2194
+  _globals['_SAVECHECKPOINTREQUEST']._serialized_start=2196
+  _globals['_SAVECHECKPOINTREQUEST']._serialized_end=2275
+  _globals['_SAVECHECKPOINTRESPONSE']._serialized_start=2277
+  _globals['_SAVECHECKPOINTRESPONSE']._serialized_end=2301
+  _globals['_PREPAREWAITREQUEST']._serialized_start=2303
+  _globals['_PREPAREWAITREQUEST']._serialized_end=2372
+  _globals['_PREPAREWAITRESPONSE']._serialized_start=2374
+  _globals['_PREPAREWAITRESPONSE']._serialized_end=2395
+  _globals['_PARKATTEMPTREQUEST']._serialized_start=2397
+  _globals['_PARKATTEMPTREQUEST']._serialized_end=2466
+  _globals['_PARKATTEMPTRESPONSE']._serialized_start=2468
+  _globals['_PARKATTEMPTRESPONSE']._serialized_end=2489
+  _globals['_EXECUTIONSERVICE']._serialized_start=2804
+  _globals['_EXECUTIONSERVICE']._serialized_end=3775
 # @@protoc_insertion_point(module_scope)

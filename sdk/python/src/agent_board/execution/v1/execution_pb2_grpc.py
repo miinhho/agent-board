@@ -59,6 +59,16 @@ class ExecutionServiceStub:
                 request_serializer=agent__board_dot_execution_dot_v1_dot_execution__pb2.ListRunsRequest.SerializeToString,
                 response_deserializer=agent__board_dot_execution_dot_v1_dot_execution__pb2.ListRunsResponse.FromString,
                 _registered_method=True)
+        self.ReadRun = channel.unary_stream(
+                '/execution.v1.ExecutionService/ReadRun',
+                request_serializer=agent__board_dot_execution_dot_v1_dot_execution__pb2.ReadRunRequest.SerializeToString,
+                response_deserializer=agent__board_dot_execution_dot_v1_dot_execution__pb2.ReadRunResponse.FromString,
+                _registered_method=True)
+        self.ListRunIds = channel.unary_unary(
+                '/execution.v1.ExecutionService/ListRunIds',
+                request_serializer=agent__board_dot_execution_dot_v1_dot_execution__pb2.ListRunIdsRequest.SerializeToString,
+                response_deserializer=agent__board_dot_execution_dot_v1_dot_execution__pb2.ListRunIdsResponse.FromString,
+                _registered_method=True)
         self.ListAttempts = channel.unary_unary(
                 '/execution.v1.ExecutionService/ListAttempts',
                 request_serializer=agent__board_dot_execution_dot_v1_dot_execution__pb2.ListAttemptsRequest.SerializeToString,
@@ -114,6 +124,19 @@ class ExecutionServiceServicer:
         raise NotImplementedError('Method not implemented!')
 
     def ListRuns(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ReadRun(self, request, context):
+        """Bounded alternatives to the full unary GetRun and ListRuns replies.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ListRunIds(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -176,6 +199,16 @@ def add_ExecutionServiceServicer_to_server(servicer, server):
                     servicer.ListRuns,
                     request_deserializer=agent__board_dot_execution_dot_v1_dot_execution__pb2.ListRunsRequest.FromString,
                     response_serializer=agent__board_dot_execution_dot_v1_dot_execution__pb2.ListRunsResponse.SerializeToString,
+            ),
+            'ReadRun': grpc.unary_stream_rpc_method_handler(
+                    servicer.ReadRun,
+                    request_deserializer=agent__board_dot_execution_dot_v1_dot_execution__pb2.ReadRunRequest.FromString,
+                    response_serializer=agent__board_dot_execution_dot_v1_dot_execution__pb2.ReadRunResponse.SerializeToString,
+            ),
+            'ListRunIds': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListRunIds,
+                    request_deserializer=agent__board_dot_execution_dot_v1_dot_execution__pb2.ListRunIdsRequest.FromString,
+                    response_serializer=agent__board_dot_execution_dot_v1_dot_execution__pb2.ListRunIdsResponse.SerializeToString,
             ),
             'ListAttempts': grpc.unary_unary_rpc_method_handler(
                     servicer.ListAttempts,
@@ -338,6 +371,60 @@ class ExecutionService:
             '/execution.v1.ExecutionService/ListRuns',
             agent__board_dot_execution_dot_v1_dot_execution__pb2.ListRunsRequest.SerializeToString,
             agent__board_dot_execution_dot_v1_dot_execution__pb2.ListRunsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ReadRun(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_stream(
+            request,
+            target,
+            '/execution.v1.ExecutionService/ReadRun',
+            agent__board_dot_execution_dot_v1_dot_execution__pb2.ReadRunRequest.SerializeToString,
+            agent__board_dot_execution_dot_v1_dot_execution__pb2.ReadRunResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListRunIds(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/execution.v1.ExecutionService/ListRunIds',
+            agent__board_dot_execution_dot_v1_dot_execution__pb2.ListRunIdsRequest.SerializeToString,
+            agent__board_dot_execution_dot_v1_dot_execution__pb2.ListRunIdsResponse.FromString,
             options,
             channel_credentials,
             insecure,
