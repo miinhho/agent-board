@@ -1,0 +1,253 @@
+// Package gateway owns the tenant-scoped capability registry and routing policy.
+package gateway
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"unicode"
+
+	"github.com/miinhho/agent-board/internal/platform/identity"
+)
+
+var (
+	ErrInvalid         = errors.New("invalid gateway input")
+	ErrUnauthenticated = errors.New("gateway principal required")
+	ErrForbidden       = errors.New("gateway operation forbidden")
+	ErrNotFound        = errors.New("gateway resource not found")
+	ErrConflict        = errors.New("gateway resource conflicts with existing registration")
+	ErrUpstream        = errors.New("gateway upstream failed")
+)
+
+type Protocol string
+
+const (
+	MCP Protocol = "mcp"
+	A2A Protocol = "a2a"
+)
+
+type Upstream struct {
+	ID       string
+	Protocol Protocol
+	Endpoint string
+}
+
+type Capability struct {
+	ID           string
+	UpstreamID   string
+	Protocol     Protocol
+	UpstreamTool string // Required for MCP; empty for A2A.
+	Permission   string
+	Description  string
+}
+
+type Grant struct {
+	Kind       identity.Kind
+	SubjectID  string
+	Permission string
+}
+
+type ToolBinding struct {
+	Alias        string
+	CapabilityID string
+}
+
+type VirtualServer struct {
+	ID    string
+	Tools []ToolBinding
+}
+
+// ToolRoute is for trusted adapters. Endpoint is not public discovery metadata.
+type ToolRoute struct {
+	Alias        string
+	CapabilityID string
+	UpstreamTool string
+	Endpoint     string
+}
+
+// OperatorPolicy identifies trusted registry administrators. Operators can
+// only administer their own tenant, and still need grants to invoke tools.
+type OperatorPolicy func(identity.Principal) bool
+
+// PrincipalResolver extracts an already verified principal from an HTTP
+// request's context. It must never establish identity from request input.
+type PrincipalResolver func(context.Context) (identity.Principal, bool)
+
+type Service struct {
+	store      *SQLiteStore
+	isOperator OperatorPolicy
+}
+
+func NewService(store *SQLiteStore, isOperator OperatorPolicy) *Service {
+	return &Service{store: store, isOperator: isOperator}
+}
+
+// ValidateID checks canonical, case-sensitive registry IDs (not subjects).
+func ValidateID(id string) error {
+	if !registryID.MatchString(id) {
+		return fmt.Errorf("%w: malformed registry ID", ErrInvalid)
+	}
+	return nil
+}
+
+// ValidatePrincipal verifies the shape of a trusted ingress identity. It does
+// not authenticate it or grant any permission.
+func ValidatePrincipal(p identity.Principal) error {
+	if !validKind(p.Kind) || !validIdentityID(p.TenantID) || !validIdentityID(p.SubjectID) {
+		return ErrUnauthenticated
+	}
+	return nil
+}
+
+func validKind(kind identity.Kind) bool {
+	return kind == identity.User || kind == identity.Workload
+}
+
+func validIdentityID(id string) bool {
+	return id != "" && len(id) <= 256 && strings.TrimSpace(id) == id && strings.IndexFunc(id, unicode.IsControl) < 0
+}
+
+func (s *Service) authorizeOperator(p identity.Principal) error {
+	if err := ValidatePrincipal(p); err != nil {
+		return err
+	}
+	if s.isOperator == nil || !s.isOperator(p) {
+		return ErrForbidden
+	}
+	return nil
+}
+
+func (s *Service) PutUpstream(ctx context.Context, p identity.Principal, upstream Upstream) error {
+	if err := s.authorizeOperator(p); err != nil {
+		return err
+	}
+	if err := ValidateID(upstream.ID); err != nil {
+		return err
+	}
+	if upstream.Protocol != MCP && upstream.Protocol != A2A {
+		return fmt.Errorf("%w: unsupported upstream protocol", ErrInvalid)
+	}
+	if err := validateEndpoint(upstream.Endpoint); err != nil {
+		return err
+	}
+	return s.store.putUpstream(ctx, p.TenantID, upstream)
+}
+
+func (s *Service) PutCapability(ctx context.Context, p identity.Principal, capability Capability) error {
+	if err := s.authorizeOperator(p); err != nil {
+		return err
+	}
+	if !registryID.MatchString(capability.ID) || !registryID.MatchString(capability.UpstreamID) || !registryID.MatchString(capability.Permission) {
+		return fmt.Errorf("%w: malformed capability, upstream, or permission ID", ErrInvalid)
+	}
+	switch capability.Protocol {
+	case MCP:
+		if !toolName.MatchString(capability.UpstreamTool) {
+			return fmt.Errorf("%w: malformed MCP tool name", ErrInvalid)
+		}
+	case A2A:
+		if capability.UpstreamTool != "" {
+			return fmt.Errorf("%w: an A2A capability cannot specify an MCP tool", ErrInvalid)
+		}
+	default:
+		return fmt.Errorf("%w: unsupported capability protocol", ErrInvalid)
+	}
+	return s.store.putCapability(ctx, p.TenantID, capability)
+}
+
+func (s *Service) SetGrant(ctx context.Context, p identity.Principal, grant Grant, allowed bool) error {
+	if err := s.authorizeOperator(p); err != nil {
+		return err
+	}
+	if !validKind(grant.Kind) || !validIdentityID(grant.SubjectID) || !registryID.MatchString(grant.Permission) {
+		return fmt.Errorf("%w: malformed grant", ErrInvalid)
+	}
+	return s.store.setGrant(ctx, p.TenantID, grant, allowed)
+}
+
+// PutVirtualServer atomically replaces the complete explicit alias allowlist.
+func (s *Service) PutVirtualServer(ctx context.Context, p identity.Principal, server VirtualServer) error {
+	if err := s.authorizeOperator(p); err != nil {
+		return err
+	}
+	if err := ValidateID(server.ID); err != nil {
+		return err
+	}
+	aliases := make(map[string]struct{}, len(server.Tools))
+	for _, binding := range server.Tools {
+		if !toolName.MatchString(binding.Alias) || !registryID.MatchString(binding.CapabilityID) {
+			return fmt.Errorf("%w: malformed virtual tool alias or capability ID", ErrInvalid)
+		}
+		if _, duplicate := aliases[binding.Alias]; duplicate {
+			return fmt.Errorf("%w: duplicate virtual tool alias %q", ErrInvalid, binding.Alias)
+		}
+		aliases[binding.Alias] = struct{}{}
+	}
+	return s.store.putVirtualServer(ctx, p.TenantID, server)
+}
+
+func (s *Service) ListUpstreams(ctx context.Context, p identity.Principal) ([]Upstream, error) {
+	if err := s.authorizeOperator(p); err != nil {
+		return nil, err
+	}
+	return s.store.listUpstreams(ctx, p.TenantID)
+}
+
+func (s *Service) ListCapabilities(ctx context.Context, p identity.Principal) ([]Capability, error) {
+	if err := ValidatePrincipal(p); err != nil {
+		return nil, err
+	}
+	return s.store.listCapabilities(ctx, p)
+}
+
+// ListVirtualServers discovers only servers with tools visible to the caller.
+func (s *Service) ListVirtualServers(ctx context.Context, p identity.Principal) ([]string, error) {
+	if err := ValidatePrincipal(p); err != nil {
+		return nil, err
+	}
+	return s.store.listVirtualServers(ctx, p)
+}
+
+func (s *Service) CheckVirtualServer(ctx context.Context, p identity.Principal, serverID string) error {
+	if err := ValidatePrincipal(p); err != nil {
+		return err
+	}
+	if err := ValidateID(serverID); err != nil {
+		return err
+	}
+	return s.store.checkVirtualServer(ctx, p.TenantID, serverID)
+}
+
+func (s *Service) ListTools(ctx context.Context, p identity.Principal, serverID string) ([]ToolRoute, error) {
+	if err := s.CheckVirtualServer(ctx, p, serverID); err != nil {
+		return nil, err
+	}
+	return s.store.listTools(ctx, p, serverID)
+}
+
+// ResolveTool makes unauthorized aliases indistinguishable from unknown aliases.
+func (s *Service) ResolveTool(ctx context.Context, p identity.Principal, serverID, alias string) (ToolRoute, error) {
+	if err := ValidatePrincipal(p); err != nil {
+		return ToolRoute{}, err
+	}
+	if err := ValidateID(serverID); err != nil {
+		return ToolRoute{}, err
+	}
+	if !toolName.MatchString(alias) {
+		return ToolRoute{}, fmt.Errorf("%w: malformed virtual tool alias", ErrInvalid)
+	}
+	return s.store.resolveTool(ctx, p, serverID, alias)
+}
+
+// ResolveA2A returns the configured destination after a tenant and grant
+// check. Only trusted protocol adapters should use the returned endpoint.
+func (s *Service) ResolveA2A(ctx context.Context, p identity.Principal, capabilityID string) (string, error) {
+	if err := ValidatePrincipal(p); err != nil {
+		return "", err
+	}
+	if err := ValidateID(capabilityID); err != nil {
+		return "", err
+	}
+	return s.store.resolveA2A(ctx, p, capabilityID)
+}
