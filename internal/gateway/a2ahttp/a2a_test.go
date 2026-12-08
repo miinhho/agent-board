@@ -29,7 +29,7 @@ func TestSendMessageScopesForwardingAndRevocation(t *testing.T) {
 			http.Redirect(w, r, "/provider", http.StatusTemporaryRedirect)
 			return
 		}
-		if r.URL.RequestURI() != "/provider" || r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" || r.Header.Get("X-Tenant") != "" {
+		if (r.URL.RequestURI() != "/provider" && r.URL.RequestURI() != "/task") || r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" || r.Header.Get("X-Tenant") != "" {
 			t.Errorf("unexpected upstream URL or caller authority: %s", r.URL)
 		}
 		var call upstreamCall
@@ -44,7 +44,11 @@ func TestSendMessageScopesForwardingAndRevocation(t *testing.T) {
 			t.Error("too many upstream calls")
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"message":{"messageId":"reply","role":"ROLE_AGENT","parts":[{"text":"received"}]}}}`, call.ID)
+		result := `{"message":{"messageId":"reply","role":"ROLE_AGENT","parts":[{"text":"received"},{"data":{"id":9007199254740999,"magnitude":1e400}}]}}`
+		if r.URL.Path == "/task" {
+			result = `{"task":{"id":"task","contextId":"context","status":{"state":"TASK_STATE_COMPLETED","message":{"parts":[{"data":9007199254741001}]}},"history":[{"parts":[{"data":9007199254741003}]}],"artifacts":[{"artifactId":"artifact","parts":[{"data":{"id":9007199254741005,"magnitude":1e400}}]}]}}`
+		}
+		_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":%s}`, call.ID, result)
 	}))
 	t.Cleanup(provider.Close)
 
@@ -111,13 +115,18 @@ func TestSendMessageScopesForwardingAndRevocation(t *testing.T) {
 		var response struct {
 			Result struct {
 				Message struct {
-					ID string `json:"messageId"`
+					ID    string `json:"messageId"`
+					Parts []struct{ Data json.RawMessage }
 				}
 			}
 		}
 		must(t, json.Unmarshal(w.Body.Bytes(), &response))
 		if response.Result.Message.ID != "reply" {
 			t.Fatalf("missing upstream reply: %s", w.Body)
+		}
+		parts := response.Result.Message.Parts
+		if len(parts) != 2 || string(parts[1].Data) != `{"id":9007199254740999,"magnitude":1e400}` {
+			t.Fatalf("upstream reply data changed: %s", w.Body)
 		}
 		select {
 		case call := <-calls:
@@ -159,6 +168,42 @@ func TestSendMessageScopesForwardingAndRevocation(t *testing.T) {
 	if len(calls) != 0 {
 		t.Fatal("revoked request reached the upstream")
 	}
+
+	must(t, svc.PutUpstream(ctx, operator, gateway.Upstream{ID: "provider", Protocol: gateway.A2A, Endpoint: provider.URL + "/task"}))
+	taskReply := invoke(bob, "SendMessage", params, http.StatusOK, 0)
+	type resultParts struct {
+		Parts []struct{ Data json.RawMessage }
+	}
+	var result struct {
+		Result struct {
+			Task struct {
+				Status    struct{ Message resultParts }
+				History   []resultParts
+				Artifacts []resultParts
+			}
+		}
+	}
+	must(t, json.Unmarshal(taskReply.Body.Bytes(), &result))
+	task := result.Result.Task
+	if len(task.History) != 1 || len(task.Artifacts) != 1 {
+		t.Fatalf("upstream task reply lost history or artifacts: %s", taskReply.Body)
+	}
+	for _, check := range []struct {
+		content resultParts
+		want    string
+	}{
+		{task.Status.Message, `9007199254741001`},
+		{task.History[0], `9007199254741003`},
+		{task.Artifacts[0], `{"id":9007199254741005,"magnitude":1e400}`},
+	} {
+		if len(check.content.Parts) != 1 || string(check.content.Parts[0].Data) != check.want {
+			t.Fatalf("upstream task reply lost number precision, want %s in %s", check.want, taskReply.Body)
+		}
+	}
+	if len(calls) != 1 {
+		t.Fatalf("task reply request count = %d, want 1", len(calls))
+	}
+	<-calls
 
 	must(t, svc.PutUpstream(ctx, operator, gateway.Upstream{ID: "provider", Protocol: gateway.A2A, Endpoint: provider.URL + "/redirect"}))
 	w := invoke(bob, "SendMessage", params, http.StatusOK, -32603)

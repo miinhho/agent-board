@@ -15,7 +15,6 @@ import (
 	"slices"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
-	"github.com/a2aproject/a2a-go/v2/a2aclient"
 	"github.com/a2aproject/a2a-go/v2/a2asrv"
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/gateway/internal/ingress"
@@ -53,13 +52,10 @@ func NewHandler(svc *gateway.Service, capabilityID string, resolve gateway.Princ
 
 type Forwarder struct {
 	service *gateway.Service
-	factory *a2aclient.Factory
 }
 
 func NewForwarder(svc *gateway.Service) *Forwarder {
-	return &Forwarder{service: svc, factory: a2aclient.NewFactory(
-		a2aclient.WithDefaultsDisabled(), a2aclient.WithJSONRPCTransport(upstreamhttp.Client),
-	)}
+	return &Forwarder{service: svc}
 }
 
 func (f *Forwarder) SendMessage(ctx context.Context, p identity.Principal, capabilityID string, req *a2a.SendMessageRequest) (a2a.SendMessageResult, error) {
@@ -85,12 +81,7 @@ func (f *Forwarder) SendMessage(ctx context.Context, p identity.Principal, capab
 
 	ctx, cancel := upstreamhttp.Context(ctx)
 	defer cancel()
-	client, err := f.factory.CreateFromEndpoints(ctx, []*a2a.AgentInterface{a2a.NewAgentInterface(endpoint, a2a.TransportProtocolJSONRPC)})
-	if err != nil {
-		return nil, fmt.Errorf("%w: connect to A2A upstream: %w", gateway.ErrUpstream, err)
-	}
-	defer func() { _ = client.Destroy() }()
-	result, err := client.SendMessage(ctx, &out)
+	result, err := sendUnary(ctx, endpoint, &out)
 	if err != nil {
 		return nil, fmt.Errorf("%w: send to A2A upstream: %w", gateway.ErrUpstream, err)
 	}
