@@ -44,27 +44,9 @@ type Delivery struct {
 	Payload   []byte
 }
 
-// WorkspaceRunner runs a program in an existing workspace on behalf of the
-// Run's authorized user. The local binding uses verified delegation from ctx;
-// the remote binding forwards credentials Workspace can independently verify
-// for the same subject, tenant, and scope. A workload identity alone does not
-// grant access to a user-owned workspace. A cancelled call does not prove the
-// program stopped.
-type WorkspaceRunner interface {
-	Run(ctx context.Context, command WorkspaceCommand) (WorkspaceResult, error)
-}
-
-// WorkspaceCommand identifies the attempt and specifies an executable with
-// arguments, not an implicit shell command.
-type WorkspaceCommand struct {
-	WorkspaceID string
-	RunID       string
-	AttemptID   string
-	Argv        []string
-}
-
-// WorkspaceResult reports a program exit, including a nonzero exit code.
-// Transport or provider failures are errors, not program exits.
-type WorkspaceResult struct {
-	ExitCode int
+// ProgramRunner runs the attempt as its owner. Remote Workspace calls must
+// carry narrowly scoped delegation that Workspace can verify independently.
+// Return promptly on cancellation; the external program may outlive the call.
+type ProgramRunner interface {
+	Run(context.Context, AttemptInput) (Outcome, error)
 }
