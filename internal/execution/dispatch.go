@@ -58,6 +58,15 @@ func (s *Service) nudge() {
 func (s *Service) runLoop(ctx context.Context) {
 	tick := time.NewTicker(s.config.PollInterval)
 	defer tick.Stop()
+	// A peer may commit after our last read and exit without nudging this
+	// process. Refresh the wake time without taking write locks while idle.
+	const peerDiscoveryInterval = 100 * time.Millisecond
+	var discovery <-chan time.Time
+	if s.config.PollInterval > peerDiscoveryInterval {
+		probe := time.NewTicker(peerDiscoveryInterval)
+		defer probe.Stop()
+		discovery = probe.C
+	}
 	var readyTimer *time.Timer
 	var workers sync.WaitGroup
 	defer workers.Wait()
@@ -106,28 +115,35 @@ func (s *Service) runLoop(ctx context.Context) {
 				}
 			})
 		}
+		var scheduled time.Time
 		var ready <-chan time.Time
-		next, err := s.store.NextWake(ctx, s.config.MaxConcurrent, inFlight < callLimit, backoff)
-		if err != nil && ctx.Err() == nil {
-			s.config.Logger.Error("find next execution wake time", "error", err)
-		}
-		if !next.IsZero() {
-			delay := next.Sub(s.now())
-			if readyTimer == nil {
-				readyTimer = time.NewTimer(delay)
-			} else {
-				readyTimer.Reset(delay)
+		for {
+			next, err := s.store.NextWake(ctx, s.config.MaxConcurrent, inFlight < callLimit, backoff)
+			if err != nil && ctx.Err() == nil {
+				s.config.Logger.Error("find next execution wake time", "error", err)
 			}
-			ready = readyTimer.C
-		}
-		select {
-		case id := <-finished:
-			inFlight--
-			delete(cancels, id)
-		case <-s.wake:
-		case <-ready:
-		case <-tick.C:
-		case <-ctx.Done():
+			if !next.IsZero() && (scheduled.IsZero() || next.Before(scheduled)) {
+				scheduled = next
+				delay := next.Sub(s.now())
+				if readyTimer == nil {
+					readyTimer = time.NewTimer(delay)
+				} else {
+					readyTimer.Reset(delay)
+				}
+				ready = readyTimer.C
+			}
+			select {
+			case id := <-finished:
+				inFlight--
+				delete(cancels, id)
+			case <-s.wake:
+			case <-ready:
+			case <-tick.C:
+			case <-ctx.Done():
+			case <-discovery:
+				continue
+			}
+			break
 		}
 		if ready != nil {
 			readyTimer.Stop()
