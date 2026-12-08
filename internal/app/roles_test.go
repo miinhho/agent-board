@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -114,7 +115,25 @@ func TestInboxRoleAuthenticatesPublisherAndConsumer(t *testing.T) {
 		_, err = client.Ack(consumer, &inboxv1.AckRequest{Lease: response.GetDelivery().GetLease()})
 		mustWork(t, err)
 	}
+}
 
+func TestInboxTracedPublicationAtClaimLimit(t *testing.T) {
+	user := identity.Principal{TenantID: "tenant", SubjectID: "publisher", Kind: identity.User}
+	worker := identity.Principal{TenantID: user.TenantID, SubjectID: "consumer", Kind: identity.Workload}
+	publisherToken, consumerToken := strings.Repeat("p", 32), strings.Repeat("c", 32)
+	server := startRole(t, Inbox, serviceSettings{
+		DataDir: t.TempDir(),
+		Inbox:   &inboxSettings{LeaseDuration: "1m"},
+		Credentials: []auth.Credential{
+			{Token: publisherToken, Principal: user}, {Token: consumerToken, Principal: worker},
+		},
+	})
+	client := inboxv1.NewInboxServiceClient(testConnection(t, server))
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	const parent = "00-0123456789abcdef0123456789abcdef-1122334455667788-01"
+	publisher := metadata.AppendToOutgoingContext(outgoingCredential(ctx, publisherToken), tracecontext.Header, parent)
+	consumer := metadata.AppendToOutgoingContext(outgoingCredential(ctx, consumerToken), wantInboxTraceparent, "1")
 	longID := strings.Repeat("s", 1024)
 	if _, err := client.Subscribe(consumer, &inboxv1.SubscribeRequest{Topic: "events", SubscriptionId: longID + "s"}); status.Code(err) != codes.InvalidArgument {
 		t.Fatalf("oversized subscription ID: %v", err)
@@ -122,19 +141,35 @@ func TestInboxRoleAuthenticatesPublisherAndConsumer(t *testing.T) {
 	if _, err := client.Subscribe(consumer, &inboxv1.SubscribeRequest{Topic: "events", SubscriptionId: longID}); err != nil {
 		t.Fatal(err)
 	}
-	large := &inboxv1.PublishRequest{Topic: "events", MessageId: "large", Payload: make([]byte, (4<<20)-64)}
+	// The default 4 MiB claim budget reserves 1024 bytes for the subscription
+	// and 128 for the lease and framing, in addition to the attested identity.
+	const messageID = "large"
+	maxPayload := (4 << 20) - len(longID) - 128 - len(messageID) - len(user.TenantID) - len(user.SubjectID) - len(user.Kind)
+	large := &inboxv1.PublishRequest{Topic: "events", MessageId: messageID, Payload: bytes.Repeat([]byte{0xa5}, maxPayload+1)}
 	if _, err := client.Publish(publisher, large); status.Code(err) != codes.ResourceExhausted {
 		t.Fatalf("publication that cannot be claimed: %v", err)
 	}
-	large.Payload = large.Payload[:(4<<20)-4096]
+	large.Payload = large.Payload[:maxPayload]
 	if _, err := client.Publish(publisher, large); err != nil {
 		t.Fatal(err)
 	}
-	response, err = client.Claim(consumer, &inboxv1.ClaimRequest{SubscriptionId: longID})
-	if err != nil || response.GetDelivery().GetMessageId() != "large" ||
-		len(response.GetDelivery().GetPayload()) != len(large.Payload) {
-		t.Fatalf("large accepted publication was not claimable: %v", err)
+	var trailer metadata.MD
+	response, err := client.Claim(consumer, &inboxv1.ClaimRequest{SubscriptionId: longID}, grpc.Trailer(&trailer))
+	mustWork(t, err)
+	d := response.GetDelivery()
+	if d.GetMessageId() != messageID || !bytes.Equal(d.GetPayload(), large.Payload) ||
+		d.GetPublisherTenantId() != user.TenantID || d.GetPublisherSubjectId() != user.SubjectID || d.GetPublisherKind() != string(user.Kind) {
+		t.Fatalf("claim returned message %q (%d bytes) from %q/%q/%q", d.GetMessageId(), len(d.GetPayload()), d.GetPublisherTenantId(), d.GetPublisherSubjectId(), d.GetPublisherKind())
 	}
+	if parents := trailer.Get(inboxPublisherTraceparent); len(parents) != 1 || parents[0] != parent {
+		t.Fatalf("publisher trace trailer = %q, want %q", parents, parent)
+	}
+	lease := d.GetLease()
+	if lease.GetSubscriptionId() != longID || lease.GetExpiresAt() == nil || !lease.GetExpiresAt().IsValid() {
+		t.Fatal("claim omitted the full subscription ID or lease expiry")
+	}
+	_, err = client.Ack(consumer, &inboxv1.AckRequest{Lease: lease})
+	mustWork(t, err)
 }
 
 func writeTestSettings(t *testing.T, settings serviceSettings) string {

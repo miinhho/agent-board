@@ -197,7 +197,8 @@ func normalizeSpec(actor identity.Principal, spec TaskSpec) (TaskSpec, error) {
 	}
 	switch spec.Schedule.Kind {
 	case ScheduleOnce, ScheduleRecurring:
-		if spec.Schedule.At.IsZero() || spec.Schedule.At.UnixMicro() == 0 || spec.Schedule.At.Year() < 1 || spec.Schedule.At.Year() > 9999 {
+		at := spec.Schedule.At
+		if at.IsZero() || at.UnixMicro() == 0 || at.Year() < 1 || at.Year() > 9999 {
 			return TaskSpec{}, ErrInvalid
 		}
 		if spec.Schedule.Kind == ScheduleRecurring && spec.Schedule.Every < time.Microsecond {
@@ -247,6 +248,21 @@ func ownerTask(ctx context.Context, db queryer, actor identity.Principal, id str
 	return scanTask(db.QueryRowContext(ctx, `SELECT `+taskColumns+` FROM execution_tasks WHERE id = ? AND tenant = ? AND owner = ?`, id, actor.TenantID, actor.SubjectID))
 }
 
+func replayTask(ctx context.Context, db queryer, key string, raw []byte, task Task) (Task, error) {
+	var prior []byte
+	var created int64
+	err := db.QueryRowContext(ctx, `SELECT id, spec, created_at, initial_run_id FROM execution_tasks WHERE tenant = ? AND owner = ? AND request_key = ?`,
+		task.Owner.TenantID, task.Owner.SubjectID, key).Scan(&task.ID, &prior, &created, &task.InitialRunID)
+	if err != nil {
+		return Task{}, asNotFound(err)
+	}
+	if !bytes.Equal(prior, raw) {
+		return Task{}, ErrConflict
+	}
+	task.CreatedAt = instant(created)
+	return task, nil
+}
+
 func (s *Service) CreateTask(ctx context.Context, actor identity.Principal, key string, spec TaskSpec) (Task, error) {
 	if !verifiedUser(actor) {
 		return Task{}, ErrUnauthorized
@@ -266,11 +282,19 @@ func (s *Service) CreateTask(ctx context.Context, actor identity.Principal, key 
 	if err != nil {
 		return Task{}, err
 	}
-	var task Task
+	task := Task{Owner: actor, Spec: spec}
+	if spec.Schedule.Every%time.Microsecond != 0 || spec.Schedule.At.Add(spec.RunTimeout).Year() > 9999 {
+		// Older versions admitted these schedules. Only replay a matching reservation.
+		task, err := replayTask(ctx, s.db, key, raw, task)
+		if errors.Is(err, ErrNotFound) {
+			return Task{}, ErrInvalid
+		}
+		return task, err
+	}
 	var origin originSpan
 	err = s.write(ctx, func(tx *sql.Tx) error {
 		now := clockTime(s.now())
-		task = Task{ID: rand.Text(), Owner: actor, Spec: spec, CreatedAt: now}
+		task.ID, task.CreatedAt = rand.Text(), now
 		var next int64
 		if spec.Schedule.Kind == ScheduleRecurring {
 			next = micros(spec.Schedule.At)
@@ -288,13 +312,10 @@ func (s *Service) CreateTask(ctx context.Context, actor identity.Principal, key 
 			return err
 		}
 		if inserted == 0 {
-			var prior []byte
-			var created int64
-			err := tx.QueryRowContext(ctx, `SELECT id, spec, created_at, initial_run_id FROM execution_tasks WHERE tenant = ? AND owner = ? AND request_key = ?`, actor.TenantID, actor.SubjectID, key).Scan(&task.ID, &prior, &created, &task.InitialRunID)
-			if errors.Is(err, sql.ErrNoRows) || (err == nil && !bytes.Equal(prior, raw)) {
+			task, err = replayTask(ctx, tx, key, raw, task)
+			if errors.Is(err, ErrNotFound) {
 				return ErrConflict
 			}
-			task.CreatedAt = instant(created)
 			return err
 		}
 		if calendar != nil && next == 0 {

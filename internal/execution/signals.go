@@ -65,15 +65,16 @@ func (s *Service) observeSignal(accepted signalAcceptance, persistErr error) {
 			defer span.End()
 		}
 	}
+	linked := span != nil && span.IsRecording() && parent.IsValid()
 	if span != nil {
 		ctx = trace.ContextWithSpan(ctx, span)
-		if parent.IsValid() {
+		if linked {
 			span.AddLink(trace.Link{SpanContext: parent})
 		}
 		span.AddEvent("execution.signal.accepted", trace.WithAttributes(attribute.String("agent_board.signal.outcome", outcome)))
 	}
 	if observe := s.config.ObserveSignal; observe != nil {
-		observe(ctx, accepted.runID, outcome, span != nil && parent.IsValid())
+		observe(ctx, accepted.runID, outcome, linked)
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"strconv"
 	"time"
@@ -24,7 +25,7 @@ var (
 	ErrCommandDeadline       = errors.New("approved command deadline exceeded")
 	ErrInvalidCommandOutput  = errors.New("invalid approved command output")
 	ErrCommandUnavailable    = errors.New("approved command sandbox unavailable")
-	ErrCommandCleanup        = errors.New("approved command sandbox cleanup could not be confirmed")
+	ErrCommandCleanup        = errors.New("approved command sandbox deletion request unconfirmed")
 )
 
 const (
@@ -152,7 +153,7 @@ func (s *Service) RunApprovedCommand(ctx context.Context, caller identity.Princi
 	runtime, createErr := s.provider.Create(ctx, reference, definition.Image, ttl)
 	if !errors.Is(createErr, ErrCreateRejected) {
 		defer func() {
-			if cleanupErr := s.cleanupApprovedCommand(ctx, reference, runtime.ID); cleanupErr != nil {
+			if cleanupErr := s.requestApprovedSandboxDeletion(ctx, reference, runtime.ID); cleanupErr != nil {
 				result = nil
 				err = errors.Join(err, cleanupErr)
 			}
@@ -189,9 +190,15 @@ func (s *Service) RunApprovedCommand(ctx context.Context, caller identity.Princi
 	return stdout, nil
 }
 
-func (s *Service) cleanupApprovedCommand(ctx context.Context, reference, providerID string) error {
+func (s *Service) requestApprovedSandboxDeletion(ctx context.Context, reference, providerID string) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), approvedCleanupTime)
 	defer cancel()
+	outcome := "unconfirmed"
+	defer func() {
+		// Lifecycle acknowledgements describe the request, not the runtime.
+		slog.InfoContext(ctx, "approved command sandbox cleanup", "reference", reference,
+			"deletion_request", outcome, "runtime_exit", "unconfirmed")
+	}()
 	if providerID == "" {
 		// An ambiguous create can complete after this lookup; its finite TTL
 		// remains the backstop even when the provider cannot find it yet.
@@ -201,7 +208,12 @@ func (s *Service) cleanupApprovedCommand(ctx context.Context, reference, provide
 		}
 		providerID = runtime.ID
 	}
-	if err := s.provider.Delete(ctx, providerID); err != nil && !errors.Is(err, ErrNotFound) {
+	switch err := s.provider.Delete(ctx, providerID); {
+	case err == nil:
+		outcome = "accepted"
+	case errors.Is(err, ErrNotFound):
+		outcome = "not_found"
+	default:
 		return ErrCommandCleanup
 	}
 	return nil
