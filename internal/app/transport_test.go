@@ -122,10 +122,12 @@ func TestUnavailableListenerClosesResourcesWithoutStartingWork(t *testing.T) {
 
 func TestShutdownStopsWorkersBeforeDrainingGateway(t *testing.T) {
 	stopped := make(chan struct{})
+	drained := make(chan struct{})
 	gateway := fx.Module("gateway", fx.Provide(func() *gatewayHTTP {
 		return &gatewayHTTP{fx.Hook{OnStop: func(ctx context.Context) error {
 			select {
 			case <-stopped:
+				close(drained)
 				return nil
 			default:
 				return errors.New("Gateway drain began before Execution stopped")
@@ -150,5 +152,10 @@ func TestShutdownStopsWorkersBeforeDrainingGateway(t *testing.T) {
 	}
 	if err := application.Stop(ctx); err != nil {
 		t.Fatal(err)
+	}
+	select {
+	case <-drained:
+	default:
+		t.Fatal("shutdown did not drain the gateway")
 	}
 }

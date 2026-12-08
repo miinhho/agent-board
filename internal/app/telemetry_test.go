@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -14,7 +15,7 @@ import (
 )
 
 func TestTelemetryExportsSpanOnShutdown(t *testing.T) {
-	requests := make(chan *tracepb.ExportTraceServiceRequest, 1)
+	var exported atomic.Bool
 	sink := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 		message := new(tracepb.ExportTraceServiceRequest)
@@ -22,9 +23,14 @@ func TestTelemetryExportsSpanOnShutdown(t *testing.T) {
 			http.Error(w, "unexpected OTLP request", http.StatusBadRequest)
 			return
 		}
-		select {
-		case requests <- message:
-		default:
+		for _, resource := range message.GetResourceSpans() {
+			for _, scope := range resource.GetScopeSpans() {
+				for _, span := range scope.GetSpans() {
+					if span.GetName() == "finished work" {
+						exported.Store(true)
+					}
+				}
+			}
 		}
 		w.Header().Set("Content-Type", "application/x-protobuf")
 		w.WriteHeader(http.StatusOK)
@@ -58,19 +64,7 @@ func TestTelemetryExportsSpanOnShutdown(t *testing.T) {
 	if err := application.Stop(ctx); err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case request := <-requests:
-		for _, resource := range request.GetResourceSpans() {
-			for _, scope := range resource.GetScopeSpans() {
-				for _, span := range scope.GetSpans() {
-					if span.GetName() == "finished work" {
-						return
-					}
-				}
-			}
-		}
-		t.Fatal("export did not contain the completed span")
-	case <-time.After(time.Second):
+	if !exported.Load() {
 		t.Fatal("shutdown did not export the completed span")
 	}
 }
