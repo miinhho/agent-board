@@ -3,13 +3,13 @@ CREATE TABLE IF NOT EXISTS execution_capacity (
 );
 
 CREATE TABLE IF NOT EXISTS execution_tasks (
-    id VARCHAR(64) COLLATE "C" PRIMARY KEY,
+    id BYTEA PRIMARY KEY,
     tenant BYTEA NOT NULL,
     owner BYTEA NOT NULL,
     request_key BYTEA NOT NULL,
     spec BYTEA NOT NULL,
     created_at BIGINT NOT NULL,
-    initial_run_id VARCHAR(64) COLLATE "C" NOT NULL DEFAULT '',
+    initial_run_id BYTEA NOT NULL DEFAULT '',
     subscription BYTEA NOT NULL,
     next_at BIGINT NOT NULL DEFAULT 0,
     tenant_hash BYTEA GENERATED ALWAYS AS (sha256(tenant)) STORED,
@@ -21,9 +21,9 @@ CREATE TABLE IF NOT EXISTS execution_tasks (
 CREATE INDEX IF NOT EXISTS execution_tasks_due ON execution_tasks (next_at, id);
 
 CREATE TABLE IF NOT EXISTS execution_runs (
-    id VARCHAR(64) COLLATE "C" PRIMARY KEY,
+    id BYTEA PRIMARY KEY,
     rowid BIGINT GENERATED ALWAYS AS IDENTITY,
-    task_id VARCHAR(64) COLLATE "C" NOT NULL,
+    task_id BYTEA NOT NULL,
     "trigger" VARCHAR(32) COLLATE "C" NOT NULL,
     trigger_key BYTEA NOT NULL,
     status VARCHAR(32) COLLATE "C" NOT NULL,
@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS execution_runs (
     ready_at BIGINT NOT NULL,
     deadline BIGINT NOT NULL,
     finished_at BIGINT NOT NULL DEFAULT 0,
-    active_attempt VARCHAR(64) COLLATE "C" NOT NULL DEFAULT '',
+    active_attempt BYTEA NOT NULL DEFAULT '',
     attempt_ends BIGINT NOT NULL DEFAULT 0,
     attempt_count INTEGER NOT NULL DEFAULT 0,
     failures INTEGER NOT NULL DEFAULT 0,
@@ -51,8 +51,8 @@ CREATE INDEX IF NOT EXISTS execution_runs_deadline ON execution_runs (status, de
 CREATE INDEX IF NOT EXISTS execution_runs_history ON execution_runs (task_id, rowid);
 
 CREATE TABLE IF NOT EXISTS execution_attempts (
-    id VARCHAR(64) COLLATE "C" PRIMARY KEY,
-    run_id VARCHAR(64) COLLATE "C" NOT NULL,
+    id BYTEA PRIMARY KEY,
+    run_id BYTEA NOT NULL,
     number INTEGER NOT NULL,
     status VARCHAR(32) COLLATE "C" NOT NULL,
     started_at BIGINT NOT NULL,
@@ -66,10 +66,10 @@ CREATE TABLE IF NOT EXISTS execution_attempts (
 );
 
 CREATE TABLE IF NOT EXISTS execution_waits (
-    run_id VARCHAR(64) COLLATE "C" NOT NULL,
+    run_id BYTEA NOT NULL,
     "key" BYTEA NOT NULL,
-    prepared_by VARCHAR(64) COLLATE "C" NOT NULL,
-    registered_by VARCHAR(64) COLLATE "C",
+    prepared_by BYTEA NOT NULL,
+    registered_by BYTEA,
     message_id BYTEA,
     payload BYTEA,
     FOREIGN KEY (run_id) REFERENCES execution_runs (id),
@@ -79,9 +79,9 @@ CREATE TABLE IF NOT EXISTS execution_waits (
 );
 
 CREATE TABLE IF NOT EXISTS execution_receipts (
-    task_id VARCHAR(64) COLLATE "C" NOT NULL,
+    task_id BYTEA NOT NULL,
     message_id BYTEA NOT NULL,
-    run_id VARCHAR(64) COLLATE "C" NOT NULL,
+    run_id BYTEA NOT NULL,
     wait_key BYTEA NOT NULL,
     payload_hash BYTEA NOT NULL,
     FOREIGN KEY (task_id) REFERENCES execution_tasks (id),
@@ -90,8 +90,8 @@ CREATE TABLE IF NOT EXISTS execution_receipts (
 );
 
 CREATE TABLE IF NOT EXISTS execution_command_stops (
-    run_id VARCHAR(64) COLLATE "C" PRIMARY KEY,
-    attempt_id VARCHAR(64) COLLATE "C" NOT NULL,
+    run_id BYTEA PRIMARY KEY,
+    attempt_id BYTEA NOT NULL,
     state VARCHAR(32) COLLATE "C" NOT NULL CHECK (state IN ('pending', 'confirmed', 'unconfirmed')),
     FOREIGN KEY (run_id) REFERENCES execution_runs (id),
     FOREIGN KEY (attempt_id) REFERENCES execution_attempts (id)

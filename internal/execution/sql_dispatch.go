@@ -95,11 +95,11 @@ func (s *sqlStore) Claim(ctx context.Context, capacity int, commandTracked bool)
 		}
 		a := Attempt{ID: rand.Text(), RunID: r.ID, Number: r.AttemptCount + 1, Status: AttemptRunning, StartedAt: now, Deadline: end}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO execution_attempts (id, run_id, number, status, started_at, deadline, command_tracked) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			a.ID, r.ID, a.Number, a.Status, micros(now), micros(end), commandTracked); err != nil {
+			tx.value(a.ID), tx.value(r.ID), a.Number, a.Status, micros(now), micros(end), commandTracked); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE execution_runs SET status = 'running', active_attempt = ?, attempt_ends = ?, attempt_count = ?, exit_code = NULL, error = '' WHERE id = ?`,
-			a.ID, micros(end), a.Number, r.ID); err != nil {
+			tx.value(a.ID), micros(end), a.Number, tx.value(r.ID)); err != nil {
 			return err
 		}
 		r.Status, r.ActiveAttemptID, r.AttemptCount, r.ExitCode, r.Error = RunRunning, a.ID, a.Number, nil, ""
@@ -182,7 +182,7 @@ func (s *sqlStore) ScheduleOccurrences(ctx context.Context, origin RunOrigin) er
 			return err
 		}
 		for _, occurrence := range occurrences {
-			task, err := scanTask(tx.QueryRowContext(ctx, `SELECT `+taskColumns+` FROM execution_tasks WHERE id = ?`, occurrence.id))
+			task, err := scanTask(tx.QueryRowContext(ctx, `SELECT `+taskColumns+` FROM execution_tasks WHERE id = ?`, tx.value(occurrence.id)))
 			if err != nil {
 				return err
 			}
@@ -194,7 +194,7 @@ func (s *sqlStore) ScheduleOccurrences(ctx context.Context, origin RunOrigin) er
 			if err != nil {
 				return err
 			}
-			if _, err := tx.ExecContext(ctx, `UPDATE execution_tasks SET next_at = ? WHERE id = ?`, micros(next), task.ID); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE execution_tasks SET next_at = ? WHERE id = ?`, micros(next), tx.value(task.ID)); err != nil {
 				return err
 			}
 		}

@@ -153,7 +153,7 @@ func asNotFound(err error) error {
 }
 
 func ownerTask(ctx context.Context, db queries, actor identity.Principal, id string) (Task, error) {
-	return scanTask(db.QueryRowContext(ctx, `SELECT `+taskColumns+` FROM execution_tasks WHERE id = ? AND tenant = ? AND owner = ?`, id, db.value(actor.TenantID), db.value(actor.SubjectID)))
+	return scanTask(db.QueryRowContext(ctx, `SELECT `+taskColumns+` FROM execution_tasks WHERE id = ? AND tenant = ? AND owner = ?`, db.value(id), db.value(actor.TenantID), db.value(actor.SubjectID)))
 }
 
 func replayTask(ctx context.Context, db queries, key string, raw []byte, task Task) (Task, error) {
@@ -204,7 +204,7 @@ func (s *sqlStore) CreateTask(ctx context.Context, actor identity.Principal, key
 			}
 		}
 		inserted, err := tx.insertUnique(ctx, `INSERT INTO execution_tasks (id, tenant, owner, request_key, spec, created_at, subscription, next_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			task.ID, tx.value(actor.TenantID), tx.value(actor.SubjectID), tx.key(key), raw, micros(now), tx.value(spec.SignalSubscriptionID), next)
+			tx.value(task.ID), tx.value(actor.TenantID), tx.value(actor.SubjectID), tx.key(key), raw, micros(now), tx.value(spec.SignalSubscriptionID), next)
 		if err != nil {
 			return err
 		}
@@ -231,7 +231,7 @@ func (s *sqlStore) CreateTask(ctx context.Context, actor identity.Principal, key
 			return err
 		}
 		task.InitialRunID = run.ID
-		_, err = tx.ExecContext(ctx, `UPDATE execution_tasks SET initial_run_id = ? WHERE id = ?`, run.ID, task.ID)
+		_, err = tx.ExecContext(ctx, `UPDATE execution_tasks SET initial_run_id = ? WHERE id = ?`, tx.value(run.ID), tx.value(task.ID))
 		return err
 	})
 	if err != nil {
@@ -273,7 +273,7 @@ func lockedRun(ctx context.Context, tx queries, actor identity.Principal, id str
 	if tx.driver != "" {
 		var locked string
 		if err := tx.QueryRowContext(ctx, `SELECT r.id FROM execution_runs r JOIN execution_tasks t ON t.id = r.task_id
-			WHERE r.id = ? AND t.tenant = ? AND t.owner = ? FOR UPDATE OF r`, id, tx.value(actor.TenantID), tx.value(actor.SubjectID)).Scan(&locked); err != nil {
+			WHERE r.id = ? AND t.tenant = ? AND t.owner = ? FOR UPDATE OF r`, tx.value(id), tx.value(actor.TenantID), tx.value(actor.SubjectID)).Scan(&locked); err != nil {
 			return storedRun{}, asNotFound(err)
 		}
 	}
@@ -285,11 +285,11 @@ func (q queries) lockTask(ctx context.Context, id string) error {
 		return nil
 	}
 	var locked string
-	return asNotFound(q.QueryRowContext(ctx, `SELECT id FROM execution_tasks WHERE id = ? FOR UPDATE`, id).Scan(&locked))
+	return asNotFound(q.QueryRowContext(ctx, `SELECT id FROM execution_tasks WHERE id = ? FOR UPDATE`, q.value(id)).Scan(&locked))
 }
 
 func ownerRun(ctx context.Context, db queries, actor identity.Principal, id string) (storedRun, error) {
-	return scanRun(db.QueryRowContext(ctx, runView+` WHERE r.id = ? AND t.tenant = ? AND t.owner = ?`, id, db.value(actor.TenantID), db.value(actor.SubjectID)))
+	return scanRun(db.QueryRowContext(ctx, runView+` WHERE r.id = ? AND t.tenant = ? AND t.owner = ?`, db.value(id), db.value(actor.TenantID), db.value(actor.SubjectID)))
 }
 
 func (s *sqlStore) GetRun(ctx context.Context, actor identity.Principal, id string) (Run, error) {
@@ -306,13 +306,13 @@ func (s *sqlStore) GetRunPayload(ctx context.Context, actor identity.Principal, 
 	var data []byte
 	err := s.QueryRowContext(ctx, `SELECT r."`+string(field)+`"
 		FROM execution_runs r JOIN execution_tasks t ON t.id = r.task_id
-		WHERE r.id = ? AND t.tenant = ? AND t.owner = ?`, id, s.value(actor.TenantID), s.value(actor.SubjectID)).Scan(&data)
+		WHERE r.id = ? AND t.tenant = ? AND t.owner = ?`, s.value(id), s.value(actor.TenantID), s.value(actor.SubjectID)).Scan(&data)
 	return data, asNotFound(err)
 }
 
 func (s *sqlStore) checkTaskOwner(ctx context.Context, actor identity.Principal, id string) error {
 	var found int
-	return asNotFound(s.QueryRowContext(ctx, `SELECT 1 FROM execution_tasks WHERE id = ? AND tenant = ? AND owner = ?`, id, s.value(actor.TenantID), s.value(actor.SubjectID)).Scan(&found))
+	return asNotFound(s.QueryRowContext(ctx, `SELECT 1 FROM execution_tasks WHERE id = ? AND tenant = ? AND owner = ?`, s.value(id), s.value(actor.TenantID), s.value(actor.SubjectID)).Scan(&found))
 }
 
 func (s *sqlStore) ListRunIDs(ctx context.Context, actor identity.Principal, taskID, after string, pageSize int) ([]string, string, error) {
@@ -321,7 +321,7 @@ func (s *sqlStore) ListRunIDs(ctx context.Context, actor identity.Principal, tas
 	}
 	var position int64
 	if after != "" {
-		err := s.QueryRowContext(ctx, `SELECT rowid FROM execution_runs WHERE task_id = ? AND id = ?`, taskID, after).Scan(&position)
+		err := s.QueryRowContext(ctx, `SELECT rowid FROM execution_runs WHERE task_id = ? AND id = ?`, s.value(taskID), s.value(after)).Scan(&position)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, "", ErrInvalid
 		}
@@ -329,7 +329,7 @@ func (s *sqlStore) ListRunIDs(ctx context.Context, actor identity.Principal, tas
 			return nil, "", err
 		}
 	}
-	rows, err := s.QueryContext(ctx, `SELECT id FROM execution_runs WHERE task_id = ? AND rowid > ? ORDER BY rowid LIMIT ?`, taskID, position, pageSize+1)
+	rows, err := s.QueryContext(ctx, `SELECT id FROM execution_runs WHERE task_id = ? AND rowid > ? ORDER BY rowid LIMIT ?`, s.value(taskID), position, pageSize+1)
 	if err != nil {
 		return nil, "", err
 	}
@@ -352,7 +352,7 @@ func (s *sqlStore) ListRuns(ctx context.Context, actor identity.Principal, taskI
 	if err := s.checkTaskOwner(ctx, actor, taskID); err != nil {
 		return nil, err
 	}
-	rows, err := s.QueryContext(ctx, runView+` WHERE r.task_id = ? ORDER BY r.created_at, r.id`, taskID)
+	rows, err := s.QueryContext(ctx, runView+` WHERE r.task_id = ? ORDER BY r.created_at, r.id`, s.value(taskID))
 	if err != nil {
 		return nil, err
 	}
@@ -379,7 +379,7 @@ func (s *sqlStore) StartRun(ctx context.Context, actor identity.Principal, taskI
 		if err != nil {
 			return err
 		}
-		prior, err := scanRun(tx.QueryRowContext(ctx, runView+` WHERE r.task_id = ? AND r."trigger" = 'manual' AND r.trigger_key = ?`, taskID, tx.key(key)))
+		prior, err := scanRun(tx.QueryRowContext(ctx, runView+` WHERE r.task_id = ? AND r."trigger" = 'manual' AND r.trigger_key = ?`, tx.value(taskID), tx.key(key)))
 		if err == nil {
 			if !bytes.Equal(prior.Input, input) {
 				return ErrConflict
@@ -411,7 +411,7 @@ func (s *sqlStore) createRun(ctx context.Context, tx queries, task Task, trigger
 		traceContext = origin(run.ID, trigger)
 	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO execution_runs (id, task_id, "trigger", trigger_key, status, created_at, ready_at, deadline, input, finished_at, error, trace_context) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		run.ID, run.TaskID, trigger, tx.key(key), run.Status, micros(now), micros(due), micros(run.Deadline), input, micros(run.FinishedAt), run.Error, traceContext)
+		tx.value(run.ID), tx.value(run.TaskID), trigger, tx.key(key), run.Status, micros(now), micros(due), micros(run.Deadline), input, micros(run.FinishedAt), run.Error, traceContext)
 	if err != nil {
 		return Run{}, err
 	}
@@ -428,11 +428,11 @@ func scanAttempt(row scanner) (Attempt, error) {
 
 func (s *sqlStore) ListAttempts(ctx context.Context, actor identity.Principal, runID string) ([]Attempt, error) {
 	var found int
-	err := s.QueryRowContext(ctx, `SELECT 1 FROM execution_runs r JOIN execution_tasks t ON t.id = r.task_id WHERE r.id = ? AND t.tenant = ? AND t.owner = ?`, runID, s.value(actor.TenantID), s.value(actor.SubjectID)).Scan(&found)
+	err := s.QueryRowContext(ctx, `SELECT 1 FROM execution_runs r JOIN execution_tasks t ON t.id = r.task_id WHERE r.id = ? AND t.tenant = ? AND t.owner = ?`, s.value(runID), s.value(actor.TenantID), s.value(actor.SubjectID)).Scan(&found)
 	if err != nil {
 		return nil, asNotFound(err)
 	}
-	rows, err := s.QueryContext(ctx, `SELECT id, run_id, number, status, started_at, deadline, finished_at, exit_code, error FROM execution_attempts WHERE run_id = ? ORDER BY number`, runID)
+	rows, err := s.QueryContext(ctx, `SELECT id, run_id, number, status, started_at, deadline, finished_at, exit_code, error FROM execution_attempts WHERE run_id = ? ORDER BY number`, s.value(runID))
 	if err != nil {
 		return nil, err
 	}

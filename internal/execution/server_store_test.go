@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -79,10 +80,15 @@ func serverOrigin(string, string) string { return parent }
 func serverReplay(t *testing.T, f *serverFixture) {
 	ctx, stores := t.Context(), &f.stores
 	owner := testOwner
+	prefix := strings.Repeat("opaque", 1000)
+	owner.TenantID = prefix + "tenant\x00"
+	requestKey := prefix + "\xff\x00 key "
 	owner.SubjectID = "operator\x00é\\x00 "
 	request := signalSpec()
+	request.SignalPublisher.TenantID = owner.TenantID
+	request.SignalSubscriptionID = prefix + "\x00sub "
 	request.Schedule.Kind = ScheduleEvent
-	tasks := compete(t, func(i int) (Task, error) { return stores[i].CreateTask(ctx, owner, "request", request, nil) })
+	tasks := compete(t, func(i int) (Task, error) { return stores[i].CreateTask(ctx, owner, requestKey, request, nil) })
 	task := tasks[0]
 	if task.ID == "" || task.ID != tasks[1].ID {
 		t.Fatalf("duplicate task reservation: %v", tasks)
@@ -100,11 +106,20 @@ func serverReplay(t *testing.T, f *serverFixture) {
 	wantError(t, err, ErrConflict)
 	changed := request
 	changed.WorkspaceID = "different"
-	_, err = stores[0].CreateTask(ctx, owner, "request", changed, nil)
+	_, err = stores[0].CreateTask(ctx, owner, requestKey, changed, nil)
 	wantError(t, err, ErrConflict)
+	// A byte difference beyond the engine's index prefix, or a trailing space,
+	// identifies a different reservation. Neither key is a collation key.
+	neighbor := request
+	neighbor.SignalSubscriptionID = strings.TrimSuffix(neighbor.SignalSubscriptionID, " ")
+	distinct, err := stores[0].CreateTask(ctx, owner, strings.TrimSuffix(requestKey, " "), neighbor, nil)
+	check(t, err)
+	if distinct.ID == task.ID {
+		t.Fatal("distinct reservation replayed the first task")
+	}
 	raw := []byte(binaryPayload)
 	origin := serverOrigin
-	taskReplay, err := stores[1].ReplayTask(ctx, owner, "request", request)
+	taskReplay, err := stores[1].ReplayTask(ctx, owner, requestKey, request)
 	check(t, err)
 	if taskReplay.ID != task.ID {
 		t.Fatalf("task replay: %+v", taskReplay)
@@ -117,7 +132,7 @@ func serverReplay(t *testing.T, f *serverFixture) {
 	db := stores[0].(*sqlStore).db
 	_, err = db.ExecContext(ctx, `ALTER TABLE execution_receipts ADD CONSTRAINT test_receipt_fault CHECK (octet_length(payload_hash) <> 32)`)
 	check(t, err)
-	if _, err := stores[1].CommitSignal(ctx, task, "event", eventSignal, origin); err == nil {
+	if _, err := stores[1].CommitSignal(ctx, task, requestKey, eventSignal, origin); err == nil {
 		t.Fatal("faulted receipt committed")
 	}
 	rolledBack, err := stores[0].ListRuns(ctx, owner, task.ID)
@@ -128,7 +143,7 @@ func serverReplay(t *testing.T, f *serverFixture) {
 	_, err = db.ExecContext(ctx, `ALTER TABLE execution_receipts DROP CONSTRAINT test_receipt_fault`)
 	check(t, err)
 	events := compete(t, func(i int) (SignalCommit, error) {
-		return stores[i].CommitSignal(ctx, task, "event", eventSignal, origin)
+		return stores[i].CommitSignal(ctx, task, requestKey, eventSignal, origin)
 	})
 	if events[0].RunID == "" || events[0].RunID != events[1].RunID || (events[0].Outcome == "event") == (events[1].Outcome == "event") {
 		t.Fatalf("event delivery not committed exactly once: %+v", events)
@@ -136,12 +151,12 @@ func serverReplay(t *testing.T, f *serverFixture) {
 	eventID := events[0].RunID
 	// Close all pools before redelivering: the receiver may have committed and died before ACK.
 	f.reopen(t)
-	replay, err := stores[1].CommitSignal(ctx, task, "event", eventSignal, func(string, string) string { t.Fatal("origin on replay"); return "" })
+	replay, err := stores[1].CommitSignal(ctx, task, requestKey, eventSignal, func(string, string) string { t.Fatal("origin on replay"); return "" })
 	check(t, err)
 	if replay != (SignalCommit{RunID: eventID}) {
 		t.Fatalf("event replay: %+v", replay)
 	}
-	_, err = stores[1].CommitSignal(ctx, task, "event", Signal{}, nil)
+	_, err = stores[1].CommitSignal(ctx, task, requestKey, Signal{}, nil)
 	wantError(t, err, ErrInvalidSignal)
 	got, err := stores[1].GetRunPayload(ctx, owner, eventID, InputPayload)
 	check(t, err)
@@ -151,11 +166,11 @@ func serverReplay(t *testing.T, f *serverFixture) {
 	_, err = stores[1].GetRunPayload(ctx, other, eventID, InputPayload)
 	wantError(t, err, ErrNotFound)
 	f.clock = f.clock.Add(time.Microsecond)
-	manual := compete(t, func(i int) (Run, error) { return stores[i].StartRun(ctx, owner, task.ID, "manual", raw, origin) })
+	manual := compete(t, func(i int) (Run, error) { return stores[i].StartRun(ctx, owner, task.ID, requestKey, raw, origin) })
 	if manual[0].ID == "" || manual[0].ID != manual[1].ID {
 		t.Fatalf("duplicate manual runs: %+v", manual)
 	}
-	_, err = stores[0].StartRun(ctx, owner, task.ID, "manual", nil, nil)
+	_, err = stores[0].StartRun(ctx, owner, task.ID, requestKey, nil, nil)
 	wantError(t, err, ErrConflict)
 	ids, cursor, err := stores[1].ListRunIDs(ctx, owner, task.ID, "", 1)
 	check(t, err)
@@ -167,8 +182,19 @@ func serverReplay(t *testing.T, f *serverFixture) {
 	if !slices.Equal(ids, []string{manual[0].ID}) || cursor != "" {
 		t.Fatalf("second history page: %v %s", ids, cursor)
 	}
-	_, _, err = stores[0].ListRunIDs(ctx, owner, task.ID, "bad-cursor", 1)
+	_, _, err = stores[0].ListRunIDs(ctx, owner, task.ID, "invalid\x00\xff", 1)
 	wantError(t, err, ErrInvalid)
+	for _, unknown := range []string{"bad\x00id", "bad\xffid", prefix, "\\x00"} {
+		_, err := stores[0].GetTask(ctx, owner, unknown)
+		wantError(t, err, ErrNotFound)
+		_, err = stores[0].GetRun(ctx, owner, unknown)
+		wantError(t, err, ErrNotFound)
+		_, err = stores[0].ListAttempts(ctx, owner, unknown)
+		wantError(t, err, ErrNotFound)
+		_, err = stores[0].StartRun(ctx, owner, unknown, "key", nil, nil)
+		wantError(t, err, ErrNotFound)
+		wantError(t, stores[0].ConfirmCommandStop(ctx, owner, eventID, unknown), ErrNotFound)
+	}
 }
 
 func serverLeaseRecovery(t *testing.T, f *serverFixture) {
@@ -391,7 +417,7 @@ func serverBusyRun(t *testing.T, f *serverFixture) {
 	check(t, err)
 	defer func() { _ = tx.Rollback() }()
 	var id string
-	check(t, tx.QueryRowContext(ctx, s.bind(`SELECT id FROM execution_runs WHERE id=? FOR UPDATE`), task.InitialRunID).Scan(&id))
+	check(t, tx.QueryRowContext(ctx, s.bind(`SELECT id FROM execution_runs WHERE id=? FOR UPDATE`), s.value(task.InitialRunID)).Scan(&id))
 	claimCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	claim, err := stores[1].Claim(claimCtx, 1, false)

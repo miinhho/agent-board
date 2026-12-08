@@ -32,7 +32,7 @@ func (s *sqlStore) recordSignal(ctx context.Context, tx queries, task Task, mess
 	hash := sha256.Sum256(signal.Payload)
 	var id, key string
 	var priorHash []byte
-	err := tx.QueryRowContext(ctx, `SELECT run_id, wait_key, payload_hash FROM execution_receipts WHERE task_id = ? AND message_id = ?`, task.ID, tx.key(messageID)).
+	err := tx.QueryRowContext(ctx, `SELECT run_id, wait_key, payload_hash FROM execution_receipts WHERE task_id = ? AND message_id = ?`, tx.value(task.ID), tx.key(messageID)).
 		Scan(&id, &key, &priorHash)
 	if err == nil {
 		if key != signal.WaitKey || (signal.RunID != "" && id != signal.RunID) || !bytes.Equal(priorHash, hash[:]) {
@@ -67,7 +67,7 @@ func (s *sqlStore) recordSignal(ctx context.Context, tx queries, task Task, mess
 			}
 		}
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO execution_receipts (task_id, message_id, run_id, wait_key, payload_hash) VALUES (?, ?, ?, ?, ?)`, task.ID, tx.key(messageID), accepted.RunID, tx.value(signal.WaitKey), hash[:])
+	_, err = tx.ExecContext(ctx, `INSERT INTO execution_receipts (task_id, message_id, run_id, wait_key, payload_hash) VALUES (?, ?, ?, ?, ?)`, tx.value(task.ID), tx.key(messageID), tx.value(accepted.RunID), tx.value(signal.WaitKey), hash[:])
 	return accepted, err
 }
 
@@ -84,7 +84,7 @@ func (s *sqlStore) acceptWake(ctx context.Context, tx queries, task Task, messag
 	}
 	var preparedBy string
 	var registeredBy, firstMessage sql.NullString
-	err = tx.QueryRowContext(ctx, `SELECT prepared_by, registered_by, message_id FROM execution_waits WHERE run_id = ? AND "key" = ?`, r.ID, tx.key(signal.WaitKey)).
+	err = tx.QueryRowContext(ctx, `SELECT prepared_by, registered_by, message_id FROM execution_waits WHERE run_id = ? AND "key" = ?`, tx.value(r.ID), tx.key(signal.WaitKey)).
 		Scan(&preparedBy, &registeredBy, &firstMessage)
 	if errors.Is(err, sql.ErrNoRows) {
 		return wakeTrace{}, ErrInvalidSignal
@@ -102,7 +102,7 @@ func (s *sqlStore) acceptWake(ctx context.Context, tx queries, task Task, messag
 	if firstMessage.Valid {
 		return wakeTrace{}, nil
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE execution_waits SET message_id = ?, payload = ? WHERE run_id = ? AND "key" = ?`, tx.key(messageID), signal.Payload, r.ID, tx.key(signal.WaitKey)); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE execution_waits SET message_id = ?, payload = ? WHERE run_id = ? AND "key" = ?`, tx.key(messageID), signal.Payload, tx.value(r.ID), tx.key(signal.WaitKey)); err != nil {
 		return wakeTrace{}, err
 	}
 	if registeredBy.Valid {

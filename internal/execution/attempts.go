@@ -22,7 +22,7 @@ func (s *sqlStore) CheckpointAttempt(ctx context.Context, actor identity.Princip
 		if !active(r, attemptID, clockTime(s.now())) {
 			return ErrStaleAttempt
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE execution_runs SET checkpoint = ? WHERE id = ?`, payload, runID)
+		_, err = tx.ExecContext(ctx, `UPDATE execution_runs SET checkpoint = ? WHERE id = ?`, payload, tx.value(runID))
 		return err
 	})
 }
@@ -39,17 +39,17 @@ func (s *sqlStore) PrepareWait(ctx context.Context, actor identity.Principal, ru
 			return ErrStaleAttempt
 		}
 		var subscription string
-		if err := tx.QueryRowContext(ctx, `SELECT subscription FROM execution_tasks WHERE id = ?`, r.TaskID).Scan(&subscription); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT subscription FROM execution_tasks WHERE id = ?`, tx.value(r.TaskID)).Scan(&subscription); err != nil {
 			return err
 		}
 		if subscription == "" {
 			return ErrInvalid
 		}
-		if _, err := tx.insertUnique(ctx, `INSERT INTO execution_waits (run_id, "key", prepared_by) VALUES (?, ?, ?)`, runID, tx.key(key), attemptID); err != nil {
+		if _, err := tx.insertUnique(ctx, `INSERT INTO execution_waits (run_id, "key", prepared_by) VALUES (?, ?, ?)`, tx.value(runID), tx.key(key), tx.value(attemptID)); err != nil {
 			return err
 		}
 		var prior string
-		if err := tx.QueryRowContext(ctx, `SELECT prepared_by FROM execution_waits WHERE run_id = ? AND "key" = ?`, runID, tx.key(key)).Scan(&prior); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT prepared_by FROM execution_waits WHERE run_id = ? AND "key" = ?`, tx.value(runID), tx.key(key)).Scan(&prior); err != nil {
 			return err
 		}
 		if prior != attemptID {
@@ -76,7 +76,7 @@ func (s *sqlStore) park(ctx context.Context, tx queries, r storedRun, attemptID,
 	var preparedBy string
 	var registeredBy, messageID sql.NullString
 	var payload []byte
-	err := tx.QueryRowContext(ctx, `SELECT prepared_by, registered_by, message_id, payload FROM execution_waits WHERE run_id = ? AND "key" = ?`, r.ID, tx.key(key)).
+	err := tx.QueryRowContext(ctx, `SELECT prepared_by, registered_by, message_id, payload FROM execution_waits WHERE run_id = ? AND "key" = ?`, tx.value(r.ID), tx.key(key)).
 		Scan(&preparedBy, &registeredBy, &messageID, &payload)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return RunTrace{}, err
@@ -93,13 +93,13 @@ func (s *sqlStore) park(ctx context.Context, tx queries, r storedRun, attemptID,
 	if preparedBy != attemptID {
 		return RunTrace{}, ErrConflict
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE execution_waits SET registered_by = ? WHERE run_id = ? AND "key" = ?`, attemptID, r.ID, tx.key(key)); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE execution_waits SET registered_by = ? WHERE run_id = ? AND "key" = ?`, tx.value(attemptID), tx.value(r.ID), tx.key(key)); err != nil {
 		return RunTrace{}, err
 	}
 	if err := finishAttempt(ctx, tx, attemptID, AttemptWaiting, now, nil, ""); err != nil {
 		return RunTrace{}, err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE execution_runs SET status = 'waiting', active_attempt = '', attempt_ends = 0, wait_key = ?, checkpoint = COALESCE(?, checkpoint), "signal" = NULL WHERE id = ?`, tx.value(key), checkpoint, r.ID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE execution_runs SET status = 'waiting', active_attempt = '', attempt_ends = 0, wait_key = ?, checkpoint = COALESCE(?, checkpoint), "signal" = NULL WHERE id = ?`, tx.value(key), checkpoint, tx.value(r.ID)); err != nil {
 		return RunTrace{}, err
 	}
 	if messageID.Valid {
@@ -111,7 +111,7 @@ func (s *sqlStore) park(ctx context.Context, tx queries, r storedRun, attemptID,
 }
 
 func (s *sqlStore) wakeRun(ctx context.Context, tx queries, id string, payload []byte, now time.Time) error {
-	_, err := tx.ExecContext(ctx, `UPDATE execution_runs SET status = 'queued', "signal" = ?, ready_at = ? WHERE id = ?`, payload, micros(now), id)
+	_, err := tx.ExecContext(ctx, `UPDATE execution_runs SET status = 'queued', "signal" = ?, ready_at = ? WHERE id = ?`, payload, micros(now), tx.value(id))
 	return err
 }
 
@@ -128,7 +128,7 @@ func (s *sqlStore) CancelRun(ctx context.Context, actor identity.Principal, id s
 		default:
 			out = r.Run
 			if out.CommandStop == "pending" {
-				return tx.QueryRowContext(ctx, `SELECT attempt_id FROM execution_command_stops WHERE run_id = ?`, id).Scan(&target)
+				return tx.QueryRowContext(ctx, `SELECT attempt_id FROM execution_command_stops WHERE run_id = ?`, tx.value(id)).Scan(&target)
 			}
 			return nil
 		}
@@ -143,7 +143,7 @@ func (s *sqlStore) CancelRun(ctx context.Context, actor identity.Principal, id s
 				// interpret its absent Workspace record as proof of non-launch.
 				if _, err := tx.ExecContext(ctx, `INSERT INTO execution_command_stops (run_id, attempt_id, state)
 					SELECT run_id, id, CASE WHEN command_tracked THEN 'pending' ELSE 'unconfirmed' END
-					FROM execution_attempts WHERE id = ?`, r.ActiveAttemptID); err != nil {
+					FROM execution_attempts WHERE id = ?`, tx.value(r.ActiveAttemptID)); err != nil {
 					return err
 				}
 				target = r.ActiveAttemptID
@@ -172,7 +172,7 @@ func (s *sqlStore) ConfirmCommandStop(ctx context.Context, actor identity.Princi
 	const target = ` WHERE run_id = ? AND attempt_id = ?
 		AND EXISTS (SELECT 1 FROM execution_runs r JOIN execution_tasks t ON t.id = r.task_id
 		WHERE r.id = execution_command_stops.run_id AND t.tenant = ? AND t.owner = ?)`
-	args := []any{runID, attemptID, s.value(actor.TenantID), s.value(actor.SubjectID)}
+	args := []any{s.value(runID), s.value(attemptID), s.value(actor.TenantID), s.value(actor.SubjectID)}
 	res, err := s.ExecContext(ctx, `UPDATE execution_command_stops SET state = 'confirmed'`+target+` AND state = 'pending'`, args...)
 	if err != nil {
 		return err
@@ -190,13 +190,13 @@ func finishAttempt(ctx context.Context, tx queries, id string, status AttemptSta
 	if id == "" {
 		return nil
 	}
-	_, err := tx.ExecContext(ctx, `UPDATE execution_attempts SET status = ?, finished_at = ?, exit_code = ?, error = ? WHERE id = ?`, status, micros(now), exit, reason, id)
+	_, err := tx.ExecContext(ctx, `UPDATE execution_attempts SET status = ?, finished_at = ?, exit_code = ?, error = ? WHERE id = ?`, status, micros(now), exit, reason, tx.value(id))
 	return err
 }
 
 func finishRun(ctx context.Context, tx queries, id string, status RunStatus, now time.Time, exit *int, reason string) error {
 	_, err := tx.ExecContext(ctx, `UPDATE execution_runs SET status = ?, finished_at = ?, exit_code = ?, error = ?, active_attempt = '', attempt_ends = 0 WHERE id = ?`,
-		status, micros(now), exit, reason, id)
+		status, micros(now), exit, reason, tx.value(id))
 	return err
 }
 
@@ -209,7 +209,7 @@ func expireRun(ctx context.Context, tx queries, r storedRun, now time.Time) erro
 }
 
 func recordFailure(ctx context.Context, tx queries, runID string) error {
-	_, err := tx.ExecContext(ctx, `UPDATE execution_runs SET failures = failures + 1 WHERE id = ?`, runID)
+	_, err := tx.ExecContext(ctx, `UPDATE execution_runs SET failures = failures + 1 WHERE id = ?`, tx.value(runID))
 	return err
 }
 
@@ -225,7 +225,7 @@ func (s *sqlStore) failure(ctx context.Context, tx queries, r storedRun, spec Ta
 	if r.Deadline.Before(due) {
 		due = r.Deadline
 	}
-	_, err := tx.ExecContext(ctx, `UPDATE execution_runs SET status = 'queued', ready_at = ?, exit_code = ?, error = ?, active_attempt = '', attempt_ends = 0 WHERE id = ?`, micros(due), exit, reason, r.ID)
+	_, err := tx.ExecContext(ctx, `UPDATE execution_runs SET status = 'queued', ready_at = ?, exit_code = ?, error = ?, active_attempt = '', attempt_ends = 0 WHERE id = ?`, micros(due), exit, reason, tx.value(r.ID))
 	return err
 }
 
@@ -258,7 +258,7 @@ func (s *sqlStore) CompleteAttempt(ctx context.Context, input AttemptInput, resu
 			return finishRun(ctx, tx, r.ID, RunFailed, now, nil, reason)
 		}
 		if runErr == nil && result.Checkpoint != nil {
-			if _, err := tx.ExecContext(ctx, `UPDATE execution_runs SET checkpoint = ? WHERE id = ?`, result.Checkpoint, r.ID); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE execution_runs SET checkpoint = ? WHERE id = ?`, result.Checkpoint, tx.value(r.ID)); err != nil {
 				return err
 			}
 		}
