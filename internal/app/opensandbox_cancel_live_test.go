@@ -24,12 +24,17 @@ func TestLiveOpenSandboxCancelRunProcess(t *testing.T) {
 		t.Fatal("live cancellation test requires AGENT_BOARD_TEST_OPENSANDBOX_URL and AGENT_BOARD_TEST_OPENSANDBOX_KEY")
 	}
 
+	verifyLiveSandboxCancellation(t, &workspaceSettings{URL: endpoint, APIKey: key, DefaultImage: image, DefaultTTL: "4m"}, "Running")
+}
+
+func verifyLiveSandboxCancellation(t *testing.T, cfg *workspaceSettings, runningState string) {
+	t.Helper()
 	owner := identity.Principal{TenantID: "live-cancel", SubjectID: "owner", Kind: identity.User}
 	worker := identity.Principal{TenantID: owner.TenantID, SubjectID: "worker", Kind: identity.Workload}
 	ownerToken, workerToken := rand.Text()+rand.Text(), rand.Text()+rand.Text()
 	settings := serviceSettings{
 		DataDir: t.TempDir(), Inbox: &inboxSettings{},
-		Workspace:           &workspaceSettings{URL: endpoint, APIKey: key, DefaultImage: image, DefaultTTL: "4m"},
+		Workspace:           cfg,
 		WorkspaceDelegation: rand.Text() + rand.Text(),
 		Credentials:         []auth.Credential{{Token: ownerToken, Principal: owner}, {Token: workerToken, Principal: worker}},
 		Execution: &executionSettings{Workloads: map[string]map[string]workload{
@@ -60,7 +65,7 @@ func TestLiveOpenSandboxCancelRunProcess(t *testing.T) {
 	awaitLiveSandbox(t, ctx, "cancellation probe Workspace to be running", func() bool {
 		current, err := space.GetWorkspace(ownerCtx, &workspacev1.GetWorkspaceRequest{WorkspaceId: workspaceID})
 		mustWork(t, err)
-		return current.GetWorkspace().GetState() == "Running"
+		return current.GetWorkspace().GetState() == runningState
 	})
 
 	marker := "/tmp/agent-board-cancel-" + rand.Text()

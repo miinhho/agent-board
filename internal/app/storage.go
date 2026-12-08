@@ -65,6 +65,7 @@ func (s serviceSettings) openGatewayStore(ctx context.Context) (gatewayStore, er
 type workspaceStore interface {
 	workspace.Store
 	io.Closer
+	SetProvider(context.Context, string) error
 }
 
 func (s serviceSettings) openWorkspaceStore(ctx context.Context) (workspaceStore, error) {
