@@ -49,10 +49,17 @@ class Schedule:
 
     @staticmethod
     def _from_wire(value: wire.Schedule) -> Schedule:
+        kind = ScheduleKind(value.kind)
+        every = None
+        # The server emits an explicit zero even for schedules without intervals.
+        if value.HasField("every") and (
+            kind == ScheduleKind.RECURRING or value.every.seconds or value.every.nanos
+        ):
+            every = value.every.ToTimedelta()
         return Schedule(
-            ScheduleKind(value.kind),
+            kind,
             value.at.ToDatetime(timezone.utc) if value.HasField("at") else None,
-            value.every.ToTimedelta() if value.HasField("every") else None,
+            every,
             value.cron,
         )
 
