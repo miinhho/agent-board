@@ -4,31 +4,13 @@ Choose a check based on what you need to verify:
 
 | If you need to know… | Start here |
 | --- | --- |
-| Why a CI check failed | [Reproduce a CI failure](#reproduce-a-ci-failure) |
 | Which sequence of operations broke a domain rule | [Replay a Rapid history](#replay-a-domain-history) |
 | Whether TLS, the SQLite writer guard, an installed SDK, or telemetry works | [Verify a specific integration](#verify-a-specific-integration) |
 | Whether a lost acknowledgment can cause a duplicate resume after restart | [Database recovery](#database-recovery) |
 | Whether a sandbox process actually exits, or a Run resumes after a CLI restart | [Live OpenSandbox tests](#live-opensandbox-tests) |
 
-## Reproduce a CI failure
-
-Open the failed [Core](../.github/workflows/ci.yml),
-[SDK](../.github/workflows/sdk.yml), or [E2E](../.github/workflows/opensandbox.yml)
-job. Use its workflow definition for the commands and tool versions. For a Go
-regression, start with the affected package and named test:
-
-```sh
-go test -count=1 -run '^TestExecutionWaitpointAcrossBindings$' ./internal/app
-```
-
-Core checks that its report contains passing results for the required database
-cases and Rapid models. A passing parent test with skipped MySQL or PostgreSQL
-subtests is not evidence of recovery. To run with both servers locally, use
-[Database recovery](#database-recovery).
-
-The linked workflows define which [documentation-only PRs](../.github/workflows/ci.yml)
-skip CI. Run the relevant check manually when changing instructions that
-depend on runtime behavior.
+When [CI skips a documentation-only PR](../.github/workflows/ci.yml), run the
+relevant check manually if the instructions depend on runtime behavior.
 
 ## Replay a domain history
 
@@ -116,6 +98,9 @@ receipt commits. After the test drops the first ACK and reopens the services,
 expect the same delivery under a fresh lease and exactly one resume Attempt
 for the original Run. The test uses a Workspace fixture, not a real sandbox
 program.
+
+In CI, check the results of the MySQL and PostgreSQL subtests directly. A
+passing parent test is not evidence of recovery if those subtests were skipped.
 
 ## Live OpenSandbox tests
 
