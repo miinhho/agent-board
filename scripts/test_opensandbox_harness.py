@@ -439,7 +439,8 @@ class HarnessTest(unittest.TestCase):
         state, process = self.launch("term", "signal")
         wait_for(state / "test-ready", process)
         process.terminate()
-        self.check_result(state, process, 143)
+        output = self.check_result(state, process, 143)
+        self.assertIn("OpenSandbox deployment stopped: run=", output)
         self.assertTrue((state / "test-stopped").exists())
 
     def test_skipped_physical_check_is_not_success(self):

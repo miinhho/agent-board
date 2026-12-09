@@ -44,6 +44,7 @@ cleanup_failed() {
   local status=$1
   shift
   printf 'OpenSandbox cleanup: %s (exit %s)\n' "$*" "$status" >&2
+  cleanup_error=1
   if (( result == 0 )); then result=$status; fi
 }
 
@@ -66,7 +67,7 @@ stop_child() {
 }
 
 cleanup() {
-  local result=$?
+  local result=$? cleanup_error=0
   trap '' HUP INT TERM
   if [[ -n "$active" ]]; then stop_child "$active"; fi
   local pid
@@ -75,7 +76,10 @@ cleanup() {
   local -a children
   mapfile -t children < <(jobs -pr)
   for pid in "${children[@]}"; do stop_child "$pid"; done
-  printf 'OpenSandbox deployment stopped: run=%s\n' "$run"
+  # TERM may arrive while run_interruptibly has stdout redirected to Go's JSON report.
+  if (( cleanup_error == 0 )); then
+    printf 'OpenSandbox deployment stopped: run=%s\n' "$run" >&2
+  fi
   exit "$result"
 }
 trap cleanup EXIT
