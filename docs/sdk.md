@@ -12,26 +12,156 @@ Allow plaintext only for trusted local tests. Keep tokens out of source and
 logs. To install the Python SDK from this checkout and run a first example,
 follow the [Inbox quickstart](quickstart.md).
 
-## Receive and settle a message
+## Publish, receive, and acknowledge a message
 
-```python
-from agent_board import AgentBoard, RoleOptions
+Leave the [quickstart's Inbox server](quickstart.md) running and use the same
+`AGENT_BOARD_TOKEN`. Each example prints `build complete`. Plaintext is
+enabled only for this loopback demo.
 
-with AgentBoard(
-    default_address,
-    user_token,
-    inbox=RoleOptions(target=inbox_address, token=workload_token),
-) as board:
-    delivery = board.inbox.claim("build-notifications")
-    if delivery is not None:
-        process(delivery.payload)
-        delivery.ack()
+Each example subscribes before publishing. A claim may return no delivery.
+When it returns one, acknowledge it after processing: settlement applies to
+the delivery's lease, not the message ID. Closing the SDK does not settle it.
+
+### Go
+
+From the repository root, save this as `inbox_demo.go` and run
+`go run inbox_demo.go`.
+
+```go
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"time"
+
+	agentboard "github.com/miinhho/agent-board/sdk/go"
+)
+
+func main() {
+	if err := deliver(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func deliver() error {
+	board, err := agentboard.New(agentboard.Config{Endpoint: agentboard.Endpoint{
+		Target: "127.0.0.1:8080",
+		Token:  os.Getenv("AGENT_BOARD_TOKEN"),
+		TLS:    agentboard.TLS{Insecure: true},
+	}})
+	if err != nil {
+		return err
+	}
+	defer board.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	inbox := board.Inbox
+	if err := inbox.Subscribe(ctx, "go-jobs", "go-reader"); err != nil {
+		return err
+	}
+	if err := inbox.Publish(ctx, "go-jobs", rand.Text(), []byte("build complete")); err != nil {
+		return err
+	}
+	delivery, err := inbox.Claim(ctx, "go-reader")
+	if err != nil {
+		return err
+	}
+	if delivery == nil {
+		return errors.New("no message was delivered")
+	}
+	fmt.Println(string(delivery.Payload))
+	return delivery.Ack(ctx)
+}
 ```
 
-The subscription must already exist. Start with the [Inbox quickstart](quickstart.md)
-to create one and send your first message. Settle the received delivery, not
-the message ID: `ack()` and `reject()` apply only to that delivery's lease.
-Closing the SDK or leaving the handler on failure never acknowledges a message.
+### Python
+
+Install the SDK from the checkout as shown in the [quickstart](quickstart.md).
+Save this as `inbox_demo.py` and run `python inbox_demo.py`.
+
+```python
+from os import environ
+from uuid import uuid4
+
+from agent_board import AgentBoard
+
+with AgentBoard("127.0.0.1:8080", environ["AGENT_BOARD_TOKEN"], insecure=True) as board:
+    inbox = board.inbox
+    inbox.subscribe("python-jobs", "python-reader")
+    inbox.publish("python-jobs", uuid4().hex, b"build complete")
+    delivery = inbox.claim("python-reader")
+    if delivery is None:
+        raise RuntimeError("No message was delivered")
+    print(delivery.payload.decode("utf-8"))
+    delivery.ack()
+```
+
+### TypeScript
+
+In `sdk/typescript`, run `npm ci` and `npm run build`. Save this in the same
+directory as `inbox_demo.mts` and run `node inbox_demo.mts` with Node.js 22.18
+or later.
+
+```typescript
+import { randomUUID } from "node:crypto";
+import { AgentBoard } from "@agent-board/sdk";
+
+const token = process.env.AGENT_BOARD_TOKEN;
+if (!token) throw new Error("Set AGENT_BOARD_TOKEN");
+
+const board = new AgentBoard({ address: "127.0.0.1:8080", token, tls: false });
+try {
+  const inbox = board.inbox;
+  await inbox.subscribe("ts-jobs", "ts-reader");
+  await inbox.publish("ts-jobs", randomUUID(), Buffer.from("build complete"));
+  const delivery = await inbox.claim("ts-reader");
+  if (!delivery) throw new Error("No message was delivered");
+  console.log(delivery.payload.toString("utf8"));
+  await delivery.ack();
+} finally {
+  board.close();
+}
+```
+
+### Rust
+
+In a Cargo binary project, add `agent-board-sdk` as a path dependency
+pointing to `sdk/rust` in the checkout. Add `tokio` with `macros` and `rt`,
+and `uuid` with `v4`. Save this as `src/main.rs` and run `cargo run`.
+
+```rust
+use std::{env, error::Error, io};
+
+use agent_board_sdk::{AgentBoard, ConnectionOptions, TlsOptions};
+use uuid::Uuid;
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<(), Box<dyn Error>> {
+    let token = env::var("AGENT_BOARD_TOKEN")?;
+    let mut options = ConnectionOptions::new("http://127.0.0.1:8080", token);
+    options.tls = TlsOptions::Plaintext;
+    let board = AgentBoard::new(options)?;
+    let inbox = board.inbox();
+    inbox.subscribe("rust-jobs", "rust-reader").await?;
+    let id = Uuid::new_v4().to_string();
+    inbox
+        .publish("rust-jobs", &id, b"build complete".to_vec())
+        .await?;
+    let delivery = inbox
+        .claim("rust-reader")
+        .await?
+        .ok_or_else(|| io::Error::other("no message was delivered"))?;
+    println!("{}", String::from_utf8_lossy(&delivery.payload));
+    delivery.ack().await?;
+    Ok(())
+}
+```
 
 ## Discover and call a tool
 
@@ -78,11 +208,4 @@ For a program that saves a checkpoint or parks, use the Execution worker facet
 with its exact Run and Attempt IDs and the Run owner's user credential. A
 backend workload credential is not a substitute for the owner.
 
-## Examples by language
-
-The [Go](../sdk/verification/go_consumer.go),
-[Python](../sdk/python/verification/verify_live.py),
-[TypeScript](../sdk/typescript/test/live.mts), and
-[Rust](../sdk/rust/verification/src/main.rs) examples show how to configure each
-SDK, settle a delivery, and start and observe a Run. Use the
-[generated clients](../api/) when you need to call the gRPC protocol directly.
+For direct gRPC calls, see the [protocol definitions](../api/).
