@@ -1,17 +1,44 @@
 # Working on Agent Board
 
-## Ownership
+## Before editing
 
-- Keep one Go module. The integrator owns `internal/app`, shared contracts, tool configuration, root dependency reconciliation, and cross-component tests.
-- Start Gateway, Workspace, Inbox, and Execution topic branches from the same foundation commit. Each owner changes their own package, protocol definitions, generated bindings, migrations, and tests. Coordinate shared contract changes before editing across the boundary.
-- Keep Uber Fx in `internal/app`. Pass dependencies through ordinary constructors. A role must not initialize adapters owned by a disabled component.
+Read the guide for every area you will change, including when you start from
+the repository root. Read both guides before changing a contract across
+areas. Local guides add to these repository-wide rules.
 
-## Shared contracts
+- Composition and cross-component tests: [`internal/app`](internal/app/AGENTS.md)
+- Domain roles: [Execution](internal/execution/AGENTS.md),
+  [Gateway](internal/gateway/AGENTS.md), [Inbox](internal/inbox/AGENTS.md),
+  [Workspace](internal/workspace/AGENTS.md)
+- Shared infrastructure and registered runtimes:
+  [Platform](internal/platform/AGENTS.md), [Tool runtime](internal/toolruntime/AGENTS.md)
+- Public client libraries: [SDKs](sdk/AGENTS.md)
 
-- A transport verifies the caller before creating an identity principal. A workload credential does not imply permission to act as a user. Keep end-user delegation verifiable at the receiving service, and enforce resource access in the component in both local and remote modes.
-- Return errors that callers can classify, rather than strings to parse. Add component-owned sentinel or typed errors when a caller needs to distinguish them. Map them to protocol status at the edge; do not import protocol status types into domain code.
-- Execution owns the Inbox and program-runner interfaces it consumes. Inbox attests the publisher and owns the lease; Execution authorizes the signal and commits it before ACK. Cancelling a Workspace call is not proof of process termination.
-- Keep DB driver, SQL transaction, and River types inside storage and queue implementations. Preserve atomic domain state plus dispatch; do not spread transactions across component boundaries. River job state is not Run state. Add a second DB implementation only when its behavior is required and verified.
+## Ownership and shared contracts
+
+- Keep one Go module. The integrator owns composition, shared contracts, tool
+  configuration, root dependencies, and cross-component tests. Component
+  owners own their code, schemas, generated bindings, migrations, and tests.
+  Coordinate changes across affected components before editing. Base parallel
+  component changes for the same integration on a common commit.
+- For changes under [`api/`](api/) or [`gen/go/`](gen/go/), consult the owning
+  component and every affected consumer, including the SDK guide for public
+  changes. Edit the schema first; regenerate bindings with the repository
+  tooling rather than patching generated files. Follow the compatibility and
+  generation checks in [Core CI](.github/workflows/ci.yml). Core checks the
+  Go bindings; use the [SDK guide](sdk/AGENTS.md#verify-changes) to regenerate
+  affected SDK bindings and verify their installed consumers.
+- Authenticate callers before creating an identity principal. Keep end-user
+  delegation verifiable at the receiving service. A workload credential
+  alone cannot act as a user. Enforce namespace and resource access in both
+  local and remote modes.
+- Return sentinel or typed errors for outcomes callers need to distinguish.
+  Map those errors to protocol status at the transport edge; do not import
+  protocol status types into domain code.
+- Keep DB driver, SQL transaction, and River types inside storage and queue
+  implementations. Preserve atomic domain state and dispatch without sharing
+  transactions across components. Add a DB implementation only when its
+  behavior is required and verified.
 
 ## Documentation
 
@@ -22,6 +49,10 @@
 ## Verification and review
 
 - Put behavioral guarantees in tests. Use comments for rationale and constraints the code cannot express, not to narrate execution.
-- Format with `gofmt`. Run `go mod tidy -diff`, `go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run`, and the tests of the changed components and their callers. Linux CI also runs with the Go race detector.
-- For Inbox and Execution, use independent Rapid models and retain minimized failing histories. Verify persistence claims with an actual database and a restart; mocks do not prove recovery.
+- For Go changes, format with `gofmt`, run `go mod tidy -diff`, use the lint
+  command pinned in [Core CI](.github/workflows/ci.yml), and test the changed
+  behavior in components and their callers. Linux CI runs Go race tests.
+- Verify persistence claims with an actual database and a restart; mocks do
+  not establish recovery. Use [Verification](docs/verification.md) to select
+  the check that matches the claim.
 - Review Standards and Spec independently. Report the behavior proved, the commands run, and any unverified environment. Do not merge with a failing applicable check.
