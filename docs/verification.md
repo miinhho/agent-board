@@ -1,56 +1,38 @@
 # Verification
 
-Reproduce a failure using the [core](../.github/workflows/ci.yml),
-[SDK](../.github/workflows/sdk.yml), or [end-to-end](../.github/workflows/opensandbox.yml)
-workflow for the affected check and tool versions. For a Go regression,
-select the affected packages and tests. For example:
+Choose a check based on what you need to verify:
 
-```sh
-go test -count=1 -run '^TestExecutionWaitpointAcrossBindings$' ./internal/app
-```
+| If you need to know… | Start here |
+| --- | --- |
+| Which sequence of operations broke a domain rule | [Replay a Rapid history](#replay-a-domain-history) |
+| Whether TLS, the SQLite writer guard, an installed SDK, or telemetry works | [Verify a specific integration](#verify-a-specific-integration) |
+| Whether a lost acknowledgment can cause a duplicate resume after restart | [Database recovery](#database-recovery) |
+| Whether a sandbox process actually exits, or a Run resumes after a CLI restart | [Live OpenSandbox tests](#live-opensandbox-tests) |
 
-The app workflow uses a sandbox fixture. Use the live scenarios below for
-claims about a real OpenSandbox deployment.
-
-`core` runs the Go race suite with both server databases available and checks
-the JSON report for passing recovery, lease, ownership, and model cases. A
-missing DSN or skipped parent test is not proof. The Go SDK race tests run in
-the Go SDK job. To run the backend cases locally, see [database storage](db-storage.md).
-When a Rapid model diagnoses a replay file in a failed run, download that run's
-`rapid-histories` artifact. It contains only files named by those failures,
-preserving their paths relative to the repository; unrelated failures do not
-produce a replay artifact.
-
-Every pull request and push to `main` runs six checks: `core`, one packaged
-consumer per SDK, and `e2e`. If a required check fails, fix that job before
-merging. The end-to-end workflow can also be run manually; it provisions a
-disposable K3s cluster for real OpenSandbox cancellation and restart.
+When [CI skips a documentation-only PR](../.github/workflows/ci.yml), run the
+relevant check manually if the instructions depend on runtime behavior.
 
 ## Replay a domain history
 
-Use Rapid for properties that depend on the order of operations, not just the
-value of one input. Inbox histories compare deliveries with a publication-log
-model; Execution histories compare Run and Attempt state with an independent
-model. Generate valid preconditions and deliberate rejected operations from
-the model, not from the implementation's state. A fake or controlled clock
-makes failures reproducible; these histories cannot prove process termination
-or recovery across a real network.
+Use this procedure when a Rapid test fails for a sequence of operations. Inbox
+models check deliveries against a publication log; Execution models check Run
+and Attempt state. These histories do not establish real process termination
+or recovery over a network.
 
-Run one model at a time when investigating a failure. For example:
+Download the failed run's `rapid-histories` artifact if it was produced.
+It preserves the paths of the minimized `.fail` files relative to the
+repository. Restore the file for the failing test and run that test with
+`-rapid.failfile=PATH`, where `PATH` is relative to the test's package.
+
+If you only have the seed from the log, rerun the named test with
+`-rapid.seed`, substituting that value:
 
 ```sh
 go test ./internal/inbox -run '^TestInboxRapidOracle$' -count=1 -rapid.seed=44
-go test ./internal/inbox -run '^TestInboxRapidScopedOracle$' -count=1 -rapid.seed=44
-go test ./internal/execution -run '^TestExecutionModel$' -count=1 -rapid.seed=44
-go test ./internal/execution -run '^TestRecurringScheduleModel$' -count=1 -rapid.seed=44
 ```
 
-Substitute the seed printed by the failing test to replay its generated
-history. Rapid then shrinks the failure and prints the draws and the path
-to a `.fail` file. Use the same test command with `-rapid.failfile=PATH`
-instead of `-rapid.seed` to replay those minimized draws; `PATH` is relative
-to the package under test. Use `-rapid.shrinktime=1m` if a long history
-needs more time to shrink.
+Rapid shrinks the failure and prints the path to the `.fail` file. Use
+`-rapid.shrinktime=1m` if the default shrink budget is too short.
 
 Keep the file under the package's `testdata/rapid/<TestName>/`, with a
 `<TestName>-*.fail` name. Rapid replays it before generating new histories.
@@ -59,7 +41,9 @@ catches a scheduler that gives a missed occurrence a fresh deadline at poll
 time. If a generator change makes a retained file invalid, preserve its
 actions and expected outcome in a named Go regression test.
 
-## Split-role TLS
+## Verify a specific integration
+
+### Split-role TLS
 
 On Linux, run:
 
@@ -67,10 +51,10 @@ On Linux, run:
 go test -count=1 -v -run '^TestSplitExecutionTLS$' ./internal/app
 ```
 
-The test uses temporary process-local CA roots. No trust store changes or
-live OpenSandbox provider are needed.
+This checks Execution calls across separate services using temporary CA roots.
+It does not change the system trust store or use a real OpenSandbox provider.
 
-## Linux SQLite shard guard
+### Linux SQLite shard guard
 
 From the repository root, run:
 
@@ -84,14 +68,14 @@ and verifies a second writer cannot open a live shard. The config-only
 checks leave records and locks alone and do not bind listeners or connect
 to the configured endpoints.
 
-## SDK consumers
+### SDK consumers
 
 Use the [SDK workflow](../.github/workflows/sdk.yml) to reproduce a packaged
 consumer check for one language. The Workspace fixture observes cancellation
 of the command stream; only the [live OpenSandbox tests](#live-opensandbox-tests)
 check whether the process stopped.
 
-## OTLP correlation
+### OTLP correlation
 
 Run `go test -count=1 -run '^TestGatewayInboxOTLP$' ./internal/app` to verify
 decoded traces, events, logs and metric exemplars. To verify a stock Collector
@@ -109,11 +93,14 @@ bash scripts/test-databases.sh
 ```
 
 The runner starts disposable MySQL and PostgreSQL instances on loopback and
-removes them afterward. The waitpoint check holds the receipt write to observe
-that Execution cannot ACK before commit. It then drops the first ACK, reopens
-the services, and checks the same delivery under a fresh lease, the original
-Run, and exactly one resume Attempt. This uses a Workspace provider fixture;
-it does not execute a real sandbox program.
+removes them afterward. In the waitpoint test, expect no ACK before the
+receipt commits. After the test drops the first ACK and reopens the services,
+expect the same delivery under a fresh lease and exactly one resume Attempt
+for the original Run. The test uses a Workspace fixture, not a real sandbox
+program.
+
+In CI, check the results of the MySQL and PostgreSQL subtests directly. A
+passing parent test is not evidence of recovery if those subtests were skipped.
 
 ## Live OpenSandbox tests
 
@@ -135,5 +122,6 @@ The runner provisions one disposable cluster and runs both scenarios:
   restarted, and an Inbox signal resumes the same Run exactly once.
 
 The runner builds the binary and guest image, sets up test TLS and credentials,
-and removes its temporary resources. The database suite above, not the
-OpenSandbox run, forces lease redelivery after a deliberately dropped ACK.
+and removes its temporary resources. Use [Database recovery](#database-recovery)
+to verify redelivery after a deliberately dropped ACK; the live run does not
+exercise that failure.
