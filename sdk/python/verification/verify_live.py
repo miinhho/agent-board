@@ -241,7 +241,7 @@ def main() -> None:
             root_certificates=roots,
             timeout=5,
             execution=RoleOptions(
-                target=os.environ["AGENT_BOARD_SDK_EXECUTION_ENDPOINT"]
+                target=os.environ.get("AGENT_BOARD_SDK_EXECUTION_ENDPOINT")
             ),
         ) as agent,
         AgentBoard(
