@@ -22,10 +22,8 @@ separately at their own addresses. See [Operations](docs/operation.md) for
 configuration, TLS, and workload credentials, and
 [Architecture](docs/architecture.md) for recovery and component boundaries.
 
-Workspace uses OpenSandbox by default; [CubeSandbox](docs/cubesandbox.md) is an
-alternative with a required compatible guest template. Agent Board does not
-provision either cluster. Roles use SQLite by default; see
-[database setup and cutover](docs/db-storage.md) for MySQL and PostgreSQL.
+Workspace uses OpenSandbox, which you deploy separately. Roles use SQLite by
+default; see [database setup and cutover](docs/db-storage.md) for MySQL and PostgreSQL.
 
 ## Clients
 

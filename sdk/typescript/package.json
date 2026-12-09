@@ -40,11 +40,14 @@
   "scripts": {
     "generate": "buf generate ../../api --template buf.gen.yaml",
     "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc",
-    "format": "biome format --write src/client.ts src/index.ts",
-    "lint": "biome lint src/client.ts src/index.ts && tsc --noEmit",
+    "format": "biome format --write .",
+    "format:check": "biome format .",
+    "lint": "biome lint .",
+    "typecheck": "tsc --project tsconfig.test.json",
     "prepack": "npm run build",
-    "test": "node --test test/packed.test.cjs",
-    "test:live": "node test/packed.test.cjs --live"
+    "test": "vitest run",
+    "test:pack": "node --test test/packed.cjs",
+    "test:live": "node test/packed.cjs --live"
   },
   "dependencies": {
     "@bufbuild/protobuf": "2.17.0",
@@ -55,6 +58,7 @@
     "@biomejs/biome": "2.3.10",
     "@bufbuild/buf": "1.76.0",
     "ts-proto": "2.24.2",
-    "typescript": "5.9.3"
+    "typescript": "5.9.3",
+    "vitest": "5.1.2"
   }
 }

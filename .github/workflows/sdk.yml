@@ -71,13 +71,20 @@ jobs:
           node-version: '22.23.5'
           cache: npm
           cache-dependency-path: sdk/typescript/package-lock.json
-      - name: Install tarball and verify wire and server behavior
+      - name: Check TypeScript SDK source and behavior
         if: matrix.language == 'typescript'
         working-directory: sdk/typescript
         run: |
           npm ci
-          npm exec -- biome format src/client.ts src/index.ts
+          npm run format:check
           npm run lint
+          npm run typecheck
+          npm test
+
+      - name: Install TypeScript tarball and verify wire and server behavior
+        if: matrix.language == 'typescript'
+        working-directory: sdk/typescript
+        run: |
           npm run test:live
 
       - name: Package crate and verify wire and server behavior
