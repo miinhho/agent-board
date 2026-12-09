@@ -204,3 +204,39 @@ test("temporary cleanup ignores the user's aborted signal and preserves both err
 		],
 	});
 });
+
+test("Run IDs request the next cursor only when the current page is consumed", async () => {
+	const peer = new Server();
+	const cursors: string[] = [];
+	peer.addService(execution.ExecutionServiceService, {
+		listRunIds({ request }, reply) {
+			cursors.push(request.afterRunId);
+			switch (request.afterRunId) {
+				case "":
+					reply(null, {
+						runIds: ["first", "second"],
+						nextAfterRunId: "second",
+					});
+					break;
+				case "second":
+					reply(null, { runIds: ["third"], nextAfterRunId: "third" });
+					break;
+				default:
+					reply({ code: status.INTERNAL, details: "unexpected prefetch" });
+			}
+		},
+	} satisfies Pick<execution.ExecutionServiceServer, "listRunIds">);
+	const {
+		execution: { runs },
+	} = await connectPeer(peer);
+	const ids = runs.ids("task", { pageSize: 2 });
+	expect(cursors).toEqual([]);
+	const received: string[] = [];
+	for await (const id of ids) {
+		received.push(id);
+		if (id === "second") expect(cursors).toEqual([""]);
+		if (id === "third") break;
+	}
+	expect(received).toEqual(["first", "second", "third"]);
+	expect(cursors).toEqual(["", "second"]);
+});
