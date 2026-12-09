@@ -23,6 +23,7 @@ var ErrDenied = errors.New("registered runtime authorization denied")
 
 // Binding is the verified Gateway capability and backend revision, not request JSON.
 type Binding struct {
+	Namespace          string `json:"namespace"`
 	CapabilityID       string `json:"capability_id"`
 	CapabilityRevision string `json:"capability_revision"`
 	CommandID          string `json:"command_id"`
@@ -30,8 +31,7 @@ type Binding struct {
 }
 
 type Subject struct {
-	Tenant string `json:"tenant"`
-	User   string `json:"user"`
+	User string `json:"user"`
 }
 
 // Grant authorizes one operation with an automation identity provisioned at TokenFile.
@@ -49,7 +49,7 @@ func (g *Grant) validate(binding Binding) error {
 		return ErrDenied
 	}
 	for _, subject := range g.Subjects {
-		if subject.Tenant == "" || subject.User == "" {
+		if subject.User == "" {
 			return ErrDenied
 		}
 	}
@@ -66,7 +66,7 @@ func (g *Grant) validate(binding Binding) error {
 
 func (g *Grant) permits(actor identity.Actor) bool {
 	for _, s := range g.Subjects {
-		if s.Tenant == actor.Namespace && s.User == actor.SubjectID {
+		if s.User == actor.SubjectID {
 			return true
 		}
 	}

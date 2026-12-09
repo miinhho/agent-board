@@ -31,12 +31,15 @@ COMMON = {
         "TestServerStore/{}/locked_signal_deadline",
         "TestServerStore/{}/wait_order",
         "TestServerLeaseClock/{}",
+        "TestNamespaceWakeIsolation/{}",
+        "TestExecutionRefusesLegacyServerSchema/{}",
         "TestServerLeaseClockRechecksLockedRows/{}",
     ],
     "gateway": ["TestServerRegistry/{}", "TestServerTaskAndPushRecovery/{}"],
     "gateway/a2ahttp": ["TestOpaqueLookupKeys/{}"],
     "inbox": ["TestInboxServer/{}/routing", "TestInboxServer/{}/competing", "TestInboxServer/{}/reopen", "TestInboxServer/{}/rollback"],
     "platform/dbtest": ["TestIsolatedDatabase/{}"],
+    "platform/schemainit": ["TestServerRefusalPreservesLegacySchema/{}"],
     "workspace": [
         "TestOwnerLifecycle/{}",
         "TestRejectedCreateCanRetryAcrossRestart/{}",
@@ -48,6 +51,7 @@ COMMON = {
         "TestServerStoreConcurrentOpenAndProviderSelection/{}",
         "TestServerStoreUnmarkedReservationBelongsToOpenSandbox/{}",
         "TestWorkspaceOpaqueBindings/{}",
+        "TestWorkspaceNamespaceIsolation/{}",
     ],
 }
 MODELS = {
@@ -55,6 +59,7 @@ MODELS = {
     ("inbox", "TestInboxRapidScopedOracle"),
     ("execution", "TestExecutionModel"),
     ("execution", "TestRecurringScheduleModel"),
+    ("execution", "TestNamespaceReservationModel"),
 }
 
 
@@ -62,12 +67,15 @@ def required(engine):
     cases = {(package, test.format(engine)) for package, tests in COMMON.items() for test in tests}
     if engine == "mysql":
         cases.add(("inbox", "TestInboxServerMySQLRepeatedHour"))
+        cases.add(("platform/schemainit", "TestMySQLResumesAfterFirstCoreDDL"))
+        cases.add(("platform/schemainit", "TestMySQLCancellationReleasesSessionLock"))
     else:
         cases.update({
             ("app", "TestLockedPostgresDatabaseFailsRoleStartupAndAllowsRetry/gateway"),
             ("app", "TestLockedPostgresDatabaseFailsRoleStartupAndAllowsRetry/workspace"),
             ("platform/dbtest", "TestPostgresRejectsUnsupportedDatabaseEncodingBeforeMigration"),
             ("platform/dbtest", "TestPostgresUsesUTF8OnEveryConnection"),
+            ("platform/schemainit", "TestPostgresInitialDDLIsAtomic"),
         })
     return cases
 

@@ -23,7 +23,7 @@ var ErrDelegation = errors.New("invalid Workspace execution delegation")
 
 type delegationClaims struct {
 	jwt.RegisteredClaims
-	Tenant      string `json:"tenant"`
+	Namespace   string `json:"namespace"`
 	Executor    string `json:"executor"`
 	WorkspaceID string `json:"workspace"`
 	Scope       string `json:"scope"`
@@ -76,7 +76,7 @@ func (d *Delegation) IssueCommand(user identity.Actor, executor, commandID, revi
 }
 
 func (d *Delegation) issue(user identity.Actor, executor, workspace, revision, tokenIssuer, tokenAudience, tokenScope string, now time.Time) (string, error) {
-	if user.Kind != identity.User || user.SubjectID == "" || user.Namespace == "" || executor == "" || workspace == "" {
+	if user.Kind != identity.User || !user.Principal.Valid() || !identity.ValidNamespace(user.Namespace) || executor == "" || workspace == "" {
 		return "", ErrDelegation
 	}
 	claims := delegationClaims{
@@ -84,7 +84,7 @@ func (d *Delegation) issue(user identity.Actor, executor, workspace, revision, t
 			Issuer: tokenIssuer, Subject: user.SubjectID, Audience: jwt.ClaimStrings{tokenAudience},
 			IssuedAt: jwt.NewNumericDate(now), ExpiresAt: jwt.NewNumericDate(now.Add(lifetime)),
 		},
-		Tenant: user.Namespace, Executor: executor, WorkspaceID: workspace, Scope: tokenScope, Revision: revision,
+		Namespace: user.Namespace, Executor: executor, WorkspaceID: workspace, Scope: tokenScope, Revision: revision,
 	}
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(d.key)
 }
@@ -101,7 +101,7 @@ func (d *Delegation) VerifyCommand(raw string, workload identity.Actor, commandI
 }
 
 func (d *Delegation) verify(raw string, workload identity.Actor, workspace, revision, tokenIssuer, tokenAudience, tokenScope string, now time.Time) (identity.Actor, error) {
-	if workload.Kind != identity.Workload || workload.SubjectID == "" || workspace == "" {
+	if workload.Kind != identity.Workload || !workload.Principal.Valid() || !identity.ValidNamespace(workload.Namespace) || workspace == "" {
 		return identity.Actor{}, ErrDelegation
 	}
 	claims := new(delegationClaims)
@@ -109,7 +109,7 @@ func (d *Delegation) verify(raw string, workload identity.Actor, workspace, revi
 		jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}), jwt.WithIssuer(tokenIssuer), jwt.WithAudience(tokenAudience),
 		jwt.WithExpirationRequired(), jwt.WithTimeFunc(func() time.Time { return now }))
 	// Tolerate clock skew only for issuance; JWT leeway would also extend expiry.
-	if err != nil || claims.Subject == "" || claims.Tenant == "" || claims.Tenant != workload.Namespace ||
+	if err != nil || claims.Subject == "" || claims.Namespace != workload.Namespace ||
 		claims.Executor != workload.SubjectID || claims.WorkspaceID != workspace || claims.Scope != tokenScope || claims.Revision != revision ||
 		claims.IssuedAt == nil || claims.IssuedAt.After(now.Add(issuedAtSkew)) {
 		return identity.Actor{}, ErrDelegation
@@ -117,5 +117,5 @@ func (d *Delegation) verify(raw string, workload identity.Actor, workspace, revi
 	if validity := claims.ExpiresAt.Sub(claims.IssuedAt.Time); validity <= 0 || validity > lifetime {
 		return identity.Actor{}, ErrDelegation
 	}
-	return identity.Actor{Namespace: claims.Tenant, Principal: identity.Principal{SubjectID: claims.Subject, Kind: identity.User}}, nil
+	return identity.Actor{Namespace: claims.Namespace, Principal: identity.Principal{SubjectID: claims.Subject, Kind: identity.User}}, nil
 }

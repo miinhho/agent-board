@@ -71,8 +71,8 @@ func (r *inboxRPC) Claim(ctx context.Context, request *inboxv1.ClaimRequest) (*i
 	}
 	return &inboxv1.ClaimResponse{Delivery: &inboxv1.Delivery{
 		Lease: protoLease(execution.Lease(item.Lease)), MessageId: item.MessageID,
-		PublisherTenantId: item.Publisher.Namespace, PublisherSubjectId: item.Publisher.SubjectID,
-		PublisherKind: string(item.Publisher.Kind), Payload: item.Payload,
+		PublisherSubjectId: item.Publisher.SubjectID,
+		PublisherKind:      string(item.Publisher.Kind), Payload: item.Payload,
 	}}, nil
 }
 
@@ -100,23 +100,18 @@ func (r *inboxRPC) Reject(ctx context.Context, request *inboxv1.RejectRequest) (
 	return &inboxv1.RejectResponse{}, inboxError(r.svc.Reject(ctx, actor, inbox.Lease(lease), request.GetReason()))
 }
 
-const (
-	expectedInboxTenant   = "x-agent-board-expected-tenant-bin"
-	expectedInboxWorkload = "x-agent-board-expected-workload-bin"
-)
+const expectedInboxWorkload = "x-agent-board-expected-workload-bin"
 
 func inboxLeaseActor(ctx context.Context) (identity.Actor, error) {
 	actor, err := actorFrom(ctx)
 	if err != nil {
 		return identity.Actor{}, err
 	}
-	tenant := metadata.ValueFromIncomingContext(ctx, expectedInboxTenant)
 	workload := metadata.ValueFromIncomingContext(ctx, expectedInboxWorkload)
-	if len(tenant) == 0 && len(workload) == 0 {
+	if len(workload) == 0 {
 		return actor, nil
 	}
-	if actor.Kind != identity.Workload || len(tenant) != 1 || len(workload) != 1 ||
-		tenant[0] != actor.Namespace || workload[0] != actor.SubjectID {
+	if actor.Kind != identity.Workload || len(workload) != 1 || workload[0] != actor.SubjectID {
 		return identity.Actor{}, status.Error(codes.PermissionDenied, "Inbox workload credential mismatch")
 	}
 	return actor, nil
@@ -130,7 +125,7 @@ func inboxError(err error) error {
 }
 
 func protoLease(value execution.Lease) *inboxv1.Lease {
-	return &inboxv1.Lease{SubscriptionId: value.SubscriptionID, DeliveryId: value.DeliveryID, Token: value.Token, ExpiresAt: optionalTime(value.ExpiresAt)}
+	return &inboxv1.Lease{Namespace: value.Namespace, SubscriptionId: value.SubscriptionID, DeliveryId: value.DeliveryID, Token: value.Token, ExpiresAt: optionalTime(value.ExpiresAt)}
 }
 
 func fromProtoLease(value *inboxv1.Lease) (execution.Lease, error) {
@@ -138,7 +133,7 @@ func fromProtoLease(value *inboxv1.Lease) (execution.Lease, error) {
 		return execution.Lease{}, status.Error(codes.InvalidArgument, "lease required")
 	}
 	expires, err := incomingTime(value.GetExpiresAt())
-	return execution.Lease{SubscriptionID: value.GetSubscriptionId(), DeliveryID: value.GetDeliveryId(), Token: value.GetToken(), ExpiresAt: expires}, err
+	return execution.Lease{Namespace: value.GetNamespace(), SubscriptionID: value.GetSubscriptionId(), DeliveryID: value.GetDeliveryId(), Token: value.GetToken(), ExpiresAt: expires}, err
 }
 
 type localInbox struct {
@@ -176,7 +171,7 @@ type remoteInbox struct {
 func (b remoteInbox) Claim(ctx context.Context, subscription string) (execution.Delivery, bool, error) {
 	var trailer metadata.MD
 	ctx = metadata.AppendToOutgoingContext(b.outgoing(ctx), wantInboxTraceparent, "1")
-	response, err := b.client.Claim(ctx, &inboxv1.ClaimRequest{SubscriptionId: subscription}, grpc.Trailer(&trailer))
+	response, err := b.client.Claim(ctx, &inboxv1.ClaimRequest{Namespace: b.expected.Namespace, SubscriptionId: subscription}, grpc.Trailer(&trailer))
 	if err != nil || response.GetDelivery() == nil {
 		return execution.Delivery{}, false, err
 	}
@@ -188,7 +183,7 @@ func (b remoteInbox) Claim(ctx context.Context, subscription string) (execution.
 	return execution.Delivery{
 		Lease: lease, MessageID: delivery.GetMessageId(), Payload: delivery.GetPayload(),
 		PublisherTraceparent: singleTraceparent(trailer.Get(inboxPublisherTraceparent)),
-		Publisher:            identity.Actor{Namespace: delivery.GetPublisherTenantId(), Principal: identity.Principal{SubjectID: delivery.GetPublisherSubjectId(), Kind: identity.Kind(delivery.GetPublisherKind())}},
+		Publisher:            identity.Principal{SubjectID: delivery.GetPublisherSubjectId(), Kind: identity.Kind(delivery.GetPublisherKind())},
 	}, true, nil
 }
 
@@ -199,18 +194,17 @@ func singleTraceparent(values []string) string {
 	return ""
 }
 func (b remoteInbox) Ack(ctx context.Context, lease execution.Lease) error {
-	_, err := b.client.Ack(b.outgoing(ctx), &inboxv1.AckRequest{Lease: protoLease(lease)})
+	_, err := b.client.Ack(b.outgoing(ctx), &inboxv1.AckRequest{Namespace: b.expected.Namespace, Lease: protoLease(lease)})
 	return mapRemoteLease(err)
 }
 func (b remoteInbox) Reject(ctx context.Context, lease execution.Lease, reason string) error {
-	_, err := b.client.Reject(b.outgoing(ctx), &inboxv1.RejectRequest{Lease: protoLease(lease), Reason: reason})
+	_, err := b.client.Reject(b.outgoing(ctx), &inboxv1.RejectRequest{Namespace: b.expected.Namespace, Lease: protoLease(lease), Reason: reason})
 	return mapRemoteLease(err)
 }
 
 func (b remoteInbox) outgoing(ctx context.Context) context.Context {
 	ctx = outgoingCredential(ctx, b.token)
 	headers, _ := metadata.FromOutgoingContext(ctx)
-	headers.Set(expectedInboxTenant, b.expected.Namespace)
 	headers.Set(expectedInboxWorkload, b.expected.SubjectID)
 	return metadata.NewOutgoingContext(ctx, headers)
 }

@@ -12,8 +12,6 @@ import (
 	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/a2aproject/a2a-go/v2/a2asrv"
 	gatewayv1 "github.com/miinhho/agent-board/gen/go/gateway/v1"
-	"github.com/miinhho/agent-board/internal/gateway"
-	"github.com/miinhho/agent-board/internal/platform/auth"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"go.uber.org/fx"
 )
@@ -46,13 +44,16 @@ func TestGatewayDiscoveredAgentBlockingFollowUp(t *testing.T) {
 	mux.Handle("/agent", a2asrv.NewJSONRPCHandler(followUpAgent{}))
 	op := identity.Actor{Namespace: "approval", Principal: identity.Principal{SubjectID: "operator", Kind: identity.User}}
 	token := strings.Repeat("s", 32)
-	cfg := serviceSettings{DataDir: t.TempDir(), Credentials: []auth.Credential{{Token: token, Principal: op}}, Gateway: &gatewaySettings{HTTPListen: "127.0.0.1:0", Operators: []identity.Actor{op}, A2A: map[string]string{"/approvals": "approval"}, A2ACards: []gateway.CardRegistration{{Operator: op, UpstreamID: "provider", CardURL: provider.URL + "/.well-known/agent-card.json", ApprovedEndpoints: []string{endpoint}}}}}
+	cfg := fixtureAdmission(serviceSettings{DataDir: t.TempDir(), Gateway: &gatewaySettings{
+		HTTPListen: "127.0.0.1:0", A2A: map[string]a2aRoute{"/approvals": {Namespace: op.Namespace, CapabilityID: "approval"}},
+		A2ACards: []a2aCardSettings{{Namespace: op.Namespace, Operator: testPrincipal(op.Principal), UpstreamID: "provider", CardURL: provider.URL + "/.well-known/agent-card.json", ApprovedEndpoints: []string{endpoint}}},
+	}}, []fixtureCredential{{Token: token, Principal: op}}, op)
 	var web *gatewayHTTP
 	client := gatewayv1.NewGatewayServiceClient(testConnection(t, startRole(t, Gateway, cfg, fx.Populate(&web))))
 	ctx := outgoingCredential(t.Context(), token)
-	_, err := client.PutCapability(ctx, &gatewayv1.PutCapabilityRequest{Capability: &gatewayv1.Capability{Id: "approval", Protocol: gatewayv1.Protocol_PROTOCOL_A2A, UpstreamId: "provider", Permission: "review"}})
+	_, err := client.PutCapability(ctx, &gatewayv1.PutCapabilityRequest{Namespace: op.Namespace, Capability: &gatewayv1.Capability{Id: "approval", Protocol: gatewayv1.Protocol_PROTOCOL_A2A, UpstreamId: "provider", Permission: "review"}})
 	mustWork(t, err)
-	_, err = client.SetGrant(ctx, &gatewayv1.SetGrantRequest{Grant: &gatewayv1.Grant{PrincipalKind: "user", SubjectId: op.SubjectID, Permission: "review"}, Allowed: true})
+	_, err = client.SetGrant(ctx, &gatewayv1.SetGrantRequest{Namespace: op.Namespace, Grant: &gatewayv1.Grant{PrincipalKind: "user", SubjectId: op.SubjectID, Permission: "review"}, Allowed: true})
 	mustWork(t, err)
 	send := func(id a2a.TaskID, message string) *a2a.Task {
 		t.Helper()

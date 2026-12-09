@@ -48,22 +48,32 @@ type Program struct {
 	maxInput, maxOutput int
 }
 
-func Register(ctx context.Context, binding Binding, a Artifact, grants map[string]Grant, timeout time.Duration, maxInput, maxOutput int) (*Program, error) {
-	if binding.CommandRevision != a.Revision() || !validName(binding.CommandID) || !validName(binding.CapabilityID) || !validName(binding.CapabilityRevision) || !validName(a.Handler) || (a.Credential != "" && !validName(a.Credential)) {
-		return nil, errors.New("invalid registered runtime binding or revision")
+func ValidateRegistration(binding Binding, a Artifact, grants map[string]Grant, timeout time.Duration, maxInput, maxOutput int) error {
+	if !identity.ValidNamespace(binding.Namespace) || binding.CommandRevision != a.Revision() || !validName(binding.CommandID) || !validName(binding.CapabilityID) || !validName(binding.CapabilityRevision) || !validName(a.Handler) || (a.Credential != "" && !validName(a.Credential)) {
+		return errors.New("invalid registered runtime binding or revision")
 	}
 	if a.Runtime != HandlerRuntime && a.Runtime != CLIRuntime || a.Runtime == CLIRuntime && a.Handler != "_start" {
-		return nil, errors.New("unsupported registered runtime or handler")
+		return errors.New("unsupported registered runtime or handler")
 	}
 	if timeout <= 0 || timeout > 5*time.Minute || maxInput <= 0 || maxInput > 64<<10 || maxOutput <= 0 || maxOutput > 256<<10 {
-		return nil, errors.New("invalid registered runtime limits")
+		return errors.New("invalid registered runtime limits")
 	}
-	p := &Program{binding: binding, runtime: a.Runtime, handler: a.Handler, timeout: timeout, maxInput: maxInput, maxOutput: maxOutput}
 	if a.Credential != "" {
 		g, exists := grants[a.Credential]
 		if !exists || g.validate(binding) != nil {
-			return nil, ErrDenied
+			return ErrDenied
 		}
+	}
+	return nil
+}
+
+func Register(ctx context.Context, binding Binding, a Artifact, grants map[string]Grant, timeout time.Duration, maxInput, maxOutput int) (*Program, error) {
+	if err := ValidateRegistration(binding, a, grants, timeout, maxInput, maxOutput); err != nil {
+		return nil, err
+	}
+	p := &Program{binding: binding, runtime: a.Runtime, handler: a.Handler, timeout: timeout, maxInput: maxInput, maxOutput: maxOutput}
+	if a.Credential != "" {
+		g := grants[a.Credential]
 		g.readSlot = make(chan struct{}, 1)
 		p.grant = &g
 	}
@@ -128,7 +138,7 @@ func signature(f api.FunctionDefinition, params, results []byte) bool {
 }
 func (p *Program) Close(ctx context.Context) error { return p.engine.Close(ctx) }
 func (p *Program) Permits(b Binding, actor identity.Actor) bool {
-	return b == p.binding && actor.Kind == identity.User && actor.SubjectID != "" && actor.Namespace != "" && (p.grant == nil || p.grant.permits(actor))
+	return b == p.binding && actor.Kind == identity.User && actor.SubjectID != "" && actor.Namespace == b.Namespace && (p.grant == nil || p.grant.permits(actor))
 }
 
 type boundedOutput struct {

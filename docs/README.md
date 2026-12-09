@@ -2,8 +2,10 @@
 
 - [Inbox quickstart](quickstart.md): start only Inbox and deliver a message.
 - [SDKs](sdk.md): connect and use Go, Python, TypeScript, or Rust.
-- [Operations](operation.md): configure TLS and verify or replace a deployment.
-- [Database storage](db-storage.md): choose a backend and plan a cutover.
+- [Operations](operation.md): check configuration, admit namespace members,
+  configure TLS, and replace a deployment.
+- [Database storage](db-storage.md): choose a backend and plan a cutover from
+  an existing database.
 - [Verification](verification.md): run focused checks, isolated TLS tests, and
   live OpenSandbox scenarios.
 - [Contributing](../CONTRIBUTING.md): set up a checkout and run source checks.

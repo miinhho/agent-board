@@ -1,41 +1,74 @@
 package gateway
 
 import (
+	"bytes"
 	"database/sql"
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/miinhho/agent-board/internal/platform/identity"
+	"github.com/miinhho/agent-board/internal/platform/schemainit"
 )
 
-func TestRevisionMigrationAndReopen(t *testing.T) {
+func TestLegacyGatewaySchemaRefusedWithoutWrites(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "registry.db")
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = db.ExecContext(ctx, legacySchema+`
-INSERT INTO gateway_upstreams VALUES ('t','peer','mcp','https://example.test');
-INSERT INTO gateway_capabilities VALUES ('t','echo','peer','mcp','up.echo','use','');
-INSERT INTO gateway_command_capabilities VALUES ('t','format','formatter','build-5','use','');
-INSERT INTO gateway_grants VALUES ('t','user','caller','use');
-INSERT INTO gateway_virtual_servers VALUES ('t','tools');
-INSERT INTO gateway_tool_bindings VALUES ('t','tools','say','echo');
-INSERT INTO gateway_command_bindings VALUES ('t','tools','fmt','format');`)
+	_, err = db.ExecContext(ctx, `
+CREATE TABLE gateway_upstreams (
+    tenant TEXT NOT NULL, id TEXT NOT NULL, protocol TEXT NOT NULL, endpoint TEXT NOT NULL,
+    PRIMARY KEY (tenant, id)
+);
+INSERT INTO gateway_upstreams VALUES ('t','peer','mcp','https://example.test');`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err = db.Close(); err != nil {
 		t.Fatal(err)
 	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := OpenSQLite(ctx, path)
+	if store != nil {
+		_ = store.Close()
+	}
+	if !errors.Is(err, schemainit.ErrIncompatible) {
+		t.Fatalf("opening legacy store: %v", err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatal("opening the legacy database modified its contents")
+	}
+	entries, err := os.ReadDir(filepath.Dir(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != filepath.Base(path) {
+		t.Fatalf("unexpected files after refusing legacy database: %v", entries)
+	}
+}
+
+func TestNamespaceRevisionsReopen(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "registry.db")
 	store, err := OpenSQLite(ctx, path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	actor := identity.Actor{Namespace: "t", Principal: identity.Principal{SubjectID: "caller", Kind: identity.User}}
-	op := func(p identity.Actor) bool { return p == actor }
+	other := actor
+	other.Namespace = "other"
+	op := func(p identity.Actor) bool { return p == actor || p == other }
 	svc := NewService(store, op)
 	target := CommandTarget{ID: "formatter", Revision: "build-6"}
 	v := Capability{ID: "format", Revision: "public-1", InputSchema: `{"type":"object"}`, OutputSchema: `{"type":"object","required":["value"]}`, Permission: "use", Command: &target}
@@ -45,6 +78,14 @@ INSERT INTO gateway_command_bindings VALUES ('t','tools','fmt','format');`)
 			t.Fatal(err)
 		}
 	}
+	t.Cleanup(func() { must(store.Close()) })
+	grant := Grant{Kind: actor.Kind, SubjectID: actor.SubjectID, Permission: "use"}
+	must(svc.SetGrant(ctx, actor, grant, true))
+	unversioned := Capability{ID: "format", Permission: "use", Command: &CommandTarget{ID: "formatter", Revision: "build-5"}}
+	must(svc.PutCapability(ctx, actor, unversioned))
+	must(svc.PutUpstream(ctx, actor, Upstream{ID: "peer", Protocol: MCP, Endpoint: "https://example.test"}))
+	must(svc.PutCapability(ctx, actor, Capability{ID: "echo", UpstreamID: "peer", Protocol: MCP, UpstreamTool: "up.echo", Permission: "use"}))
+	must(svc.PutVirtualServer(ctx, actor, VirtualServer{ID: "tools", Tools: []ToolBinding{{Alias: "say", CapabilityID: "echo"}, {Alias: "fmt", CapabilityID: "format"}}}))
 	must(svc.PutCapability(ctx, actor, v))
 	must(svc.PutCapability(ctx, actor, v))
 	modified := v
@@ -60,10 +101,18 @@ INSERT INTO gateway_command_bindings VALUES ('t','tools','fmt','format');`)
 	modified.Revision = "public-2"
 	must(svc.PutCapability(ctx, actor, modified))
 	must(svc.PutVirtualServer(ctx, actor, VirtualServer{ID: "published", Tools: []ToolBinding{{Alias: "fmt", CapabilityID: v.ID, Revision: v.Revision}}}))
+	otherTarget := CommandTarget{ID: target.ID, Revision: "other-build"}
+	otherRevision := v
+	otherRevision.Command = &otherTarget
+	must(svc.PutCapability(ctx, other, otherRevision))
+	must(svc.PutVirtualServer(ctx, other, VirtualServer{ID: "published", Tools: []ToolBinding{{Alias: "fmt", CapabilityID: v.ID, Revision: v.Revision}}}))
+	if _, err := svc.ResolveTool(ctx, other, "published", "fmt"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("grant applied across namespaces: %v", err)
+	}
+	must(svc.SetGrant(ctx, other, grant, true))
 	must(store.Close())
 	store, err = OpenSQLite(ctx, path)
 	must(err)
-	t.Cleanup(func() { must(store.Close()) })
 	svc = NewService(store, op)
 	for _, expect := range []Capability{v, modified} {
 		route, err := store.ResolveRevision(ctx, actor, expect.ID, expect.Revision)
@@ -80,10 +129,15 @@ INSERT INTO gateway_command_bindings VALUES ('t','tools','fmt','format');`)
 	if route.Revision != v.Revision || route.Command == nil || *route.Command != target {
 		t.Fatalf("reopened alias moved: %+v", route)
 	}
-	legacy, err := svc.ResolveTool(ctx, actor, "tools", "fmt")
+	route, err = svc.ResolveTool(ctx, other, "published", "fmt")
 	must(err)
-	if legacy.Revision != "" || legacy.Command == nil || legacy.Command.Revision != "build-5" {
-		t.Fatalf("legacy alias moved: %+v", legacy)
+	if route.Revision != v.Revision || route.Command == nil || *route.Command != otherTarget {
+		t.Fatalf("reopened alias crossed namespaces: %+v", route)
+	}
+	unversionedRoute, err := svc.ResolveTool(ctx, actor, "tools", "fmt")
+	must(err)
+	if unversionedRoute.Revision != "" || unversionedRoute.Command == nil || *unversionedRoute.Command != *unversioned.Command {
+		t.Fatalf("unversioned alias moved: %+v", unversionedRoute)
 	}
 	oldPeer, err := svc.ResolveTool(ctx, actor, "tools", "say")
 	must(err)

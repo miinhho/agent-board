@@ -22,6 +22,24 @@ type Config struct {
 	AllowLoopbackHTTP bool
 }
 
+// Validate checks the base URL and transport policy without constructing a client.
+func (cfg Config) Validate() error {
+	_, err := cfg.parseBaseURL()
+	return err
+}
+
+func (cfg Config) parseBaseURL() (*url.URL, error) {
+	base, err := url.Parse(cfg.URL)
+	if err != nil || (base.Scheme != "http" && base.Scheme != "https") || base.Hostname() == "" ||
+		base.RawQuery != "" || base.ForceQuery || base.Fragment != "" || base.User != nil {
+		return nil, errors.New("invalid OpenSandbox base URL: expected an HTTP(S) URL without credentials, query or fragment")
+	}
+	if err := checkTransportURL(base, cfg.AllowLoopbackHTTP); err != nil {
+		return nil, fmt.Errorf("invalid OpenSandbox base URL: %w", err)
+	}
+	return base, nil
+}
+
 type Provider struct {
 	connection sdk.ConnectionConfig
 	lifecycle  *sdk.LifecycleClient
@@ -30,13 +48,9 @@ type Provider struct {
 var _ workspace.Provider = (*Provider)(nil)
 
 func New(cfg Config) (*Provider, error) {
-	base, err := url.Parse(cfg.URL)
-	if err != nil || (base.Scheme != "http" && base.Scheme != "https") || base.Hostname() == "" ||
-		base.RawQuery != "" || base.ForceQuery || base.Fragment != "" || base.User != nil {
-		return nil, fmt.Errorf("invalid OpenSandbox base URL: expected an HTTP(S) URL without credentials, query or fragment")
-	}
-	if err := checkTransportURL(base, cfg.AllowLoopbackHTTP); err != nil {
-		return nil, fmt.Errorf("invalid OpenSandbox base URL: %w", err)
+	base, err := cfg.parseBaseURL()
+	if err != nil {
+		return nil, err
 	}
 	transport := sdk.DefaultTransport()
 	stream := transport.Clone()

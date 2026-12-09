@@ -216,14 +216,13 @@ func TestWorkspaceNamespaceIsolation(t *testing.T) {
 			t.Fatalf("shared key collapsed independent creates: west=%+v east=%+v", westSpace, eastSpace)
 		}
 
-		const attemptID, handle = "attempt", "west-command"
-		won, err := store.ReserveCommand(ctx, westSpace.ID, attemptID)
-		if err != nil || !won {
-			t.Fatalf("reserve command: won=%v err=%v", won, err)
-		}
-		stopping, err := store.BindCommand(ctx, westSpace.ID, attemptID, handle)
-		if err != nil || stopping {
-			t.Fatalf("bind command: stopping=%v err=%v", stopping, err)
+		const attemptID, handle = "attempt", "command-handle"
+		workspaceIDs := [...]string{westSpace.ID, eastSpace.ID}
+		for _, id := range workspaceIDs {
+			won, err := store.ReserveCommand(ctx, id, attemptID)
+			if err != nil || !won {
+				t.Fatalf("reserve command in %s: won=%v err=%v", id, won, err)
+			}
 		}
 		closeWorkspace(t, store)
 		store, service = db.service(t, provider)
@@ -246,9 +245,13 @@ func TestWorkspaceNamespaceIsolation(t *testing.T) {
 		if calls.Load() != before {
 			t.Fatal("foreign workspace ID or conflicting create reached the provider")
 		}
-		stopping, err = store.BindCommand(ctx, westSpace.ID, attemptID, handle)
-		if err != nil || stopping {
-			t.Fatalf("foreign stop changed the owner's command: stopping=%v err=%v", stopping, err)
+		// Handle binding is one-shot and reports whether a stop was recorded
+		// while the launch was waiting for its provider handle.
+		for _, id := range workspaceIDs {
+			stopping, err := store.BindCommand(ctx, id, attemptID, handle)
+			if err != nil || stopping {
+				t.Fatalf("foreign stop changed the owner's command in %s: stopping=%v err=%v", id, stopping, err)
+			}
 		}
 
 		westReplay, err := service.Create(ctx, owner, westReq)

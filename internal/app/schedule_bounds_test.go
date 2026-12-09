@@ -6,7 +6,6 @@ import (
 	"time"
 
 	executionv1 "github.com/miinhho/agent-board/gen/go/execution/v1"
-	"github.com/miinhho/agent-board/internal/platform/auth"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -17,15 +16,16 @@ import (
 func TestScheduleAdmissionBounds(t *testing.T) {
 	owner := identity.Actor{Namespace: "schedule", Principal: identity.Principal{SubjectID: "owner", Kind: identity.User}}
 	token := strings.Repeat("t", 32)
-	server := startRole(t, All, serviceSettings{
+	cfg := fixtureAdmission(serviceSettings{
 		DataDir: t.TempDir(), Gateway: &gatewaySettings{}, Inbox: &inboxSettings{}, Execution: &executionSettings{},
-		Workspace:   &workspaceSettings{URL: "http://127.0.0.1:1", AllowLoopbackHTTP: true, DefaultImage: "test:image"},
-		Credentials: []auth.Credential{{Token: token, Principal: owner}},
-	})
+		Workspace: &workspaceSettings{URL: "http://127.0.0.1:1", AllowLoopbackHTTP: true, DefaultImage: "test:image"},
+	}, []fixtureCredential{{Token: token, Principal: owner}})
+	fixtureExecutionWorkload(&cfg, owner, workload{SubjectID: "worker"})
+	server := startRole(t, All, cfg)
 	ctx := outgoingCredential(t.Context(), token)
 	client := executionv1.NewExecutionServiceClient(testConnection(t, server))
 	create := func(key string, schedule *executionv1.Schedule, timeout time.Duration) (*executionv1.CreateTaskResponse, error) {
-		return client.CreateTask(ctx, &executionv1.CreateTaskRequest{OperationId: key, Spec: &executionv1.TaskSpec{
+		return client.CreateTask(ctx, &executionv1.CreateTaskRequest{Namespace: owner.Namespace, OperationId: key, Spec: &executionv1.TaskSpec{
 			WorkspaceId: "workspace", Argv: []string{"program"}, Schedule: schedule, RunTimeout: durationpb.New(timeout),
 		}})
 	}
@@ -39,7 +39,7 @@ func TestScheduleAdmissionBounds(t *testing.T) {
 		schedule.Every = durationpb.New(time.Microsecond)
 		created, err := create("interval", schedule, time.Minute)
 		mustWork(t, err)
-		stored, err := client.GetTask(ctx, &executionv1.GetTaskRequest{TaskId: created.GetTask().GetId()})
+		stored, err := client.GetTask(ctx, &executionv1.GetTaskRequest{Namespace: owner.Namespace, TaskId: created.GetTask().GetId()})
 		mustWork(t, err)
 		if got := stored.GetTask().GetSpec().GetSchedule().GetEvery().AsDuration(); got != time.Microsecond {
 			t.Fatalf("stored interval = %v, want 1µs", got)
@@ -54,7 +54,7 @@ func TestScheduleAdmissionBounds(t *testing.T) {
 		}
 		created, err := create("once", schedule, time.Microsecond)
 		mustWork(t, err)
-		stored, err := client.GetRun(ctx, &executionv1.GetRunRequest{RunId: created.GetTask().GetInitialRunId()})
+		stored, err := client.GetRun(ctx, &executionv1.GetRunRequest{Namespace: owner.Namespace, RunId: created.GetTask().GetInitialRunId()})
 		mustWork(t, err)
 		deadline := stored.GetRun().GetDeadline()
 		if err := deadline.CheckValid(); err != nil || !deadline.AsTime().Equal(last) {

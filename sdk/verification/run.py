@@ -269,6 +269,7 @@ def main(command):
                 config.write_text(json.dumps({
                     **base, "data_dir": str(directory / "data"),
                     "workspace_delegation_secret": delegation,
+                    "gateway": {},
                     "workspace": {
                         "url": f"http://127.0.0.1:{sandbox.server_port}", "default_image": IMAGE,
                         "allow_loopback_http": True,

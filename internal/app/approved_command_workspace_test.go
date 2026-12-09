@@ -35,6 +35,11 @@ func checkWorkspaceApprovedCommand(t *testing.T, tlsDir string) {
 	var outsideOutputSchema atomic.Bool
 	policy.InputSchema = json.RawMessage(`{"type":"object","properties":{"n":{"type":"integer","maximum":9007199254740993}},"required":["n"]}`)
 	policy.OutputSchema = json.RawMessage(`{"type":"object","properties":{"result":{"type":"integer","maximum":9007199254740995}},"required":["result"]}`)
+	otherOwner, otherWorker := owner, worker
+	if tlsDir != "" {
+		otherOwner.Namespace, otherWorker.Namespace = "other", "other"
+		policy.Namespaces = append(policy.Namespaces, otherOwner.Namespace)
+	}
 	const input = `{"n":9007199254740993}`
 	const output = `{"result":9007199254740995}`
 	const image = "registry.test/command@sha256:0000000000000000000000000000000000000000000000000000000000000000"
@@ -78,22 +83,23 @@ func checkWorkspaceApprovedCommand(t *testing.T, tlsDir string) {
 	})
 	provider := httptest.NewServer(mux)
 	t.Cleanup(provider.Close)
-	cfg := serviceSettings{
+	cfg := fixtureAdmission(serviceSettings{
 		DataDir: t.TempDir(), CommandDelegation: secret, WorkspaceDelegation: rawSecret,
-		Credentials: []auth.Credential{{Token: userToken, Principal: owner}, {Token: workerToken, Principal: worker}},
-		Gateway:     &gatewaySettings{Operators: []identity.Actor{owner}},
+		Gateway: &gatewaySettings{CommandWorkloads: map[string]workload{owner.Namespace: {SubjectID: worker.SubjectID, Token: workerToken}}},
 		Workspace: &workspaceSettings{URL: provider.URL, AllowLoopbackHTTP: true, DefaultImage: "unused", Commands: []workspaceCommandSettings{{
 			Policy: policy, Image: image, Argv: []string{"/usr/bin/approved"},
 		}}},
-	}
+	}, []fixtureCredential{{Token: userToken, Principal: owner}, {Token: workerToken, Principal: worker}}, owner)
 	role := Role("gateway,workspace")
 	addr := ""
 	if tlsDir != "" {
+		fixtureMember(&cfg, otherOwner)
+		fixtureMember(&cfg, otherWorker)
+		cfg.Gateway.CommandWorkloads[otherOwner.Namespace] = workload{SubjectID: worker.SubjectID, Token: workerToken}
 		peer := cfg
 		peer.TLS = tlsFiles{Cert: filepath.Join(tlsDir, "trusted-leaf.pem"), Key: filepath.Join(tlsDir, "trusted-key.pem")}
 		addr = "tls://" + startRole(t, Workspace, peer).listener.Addr().String()
 		cfg.Gateway.Commands = []remoteCommandSettings{{Address: addr, Policy: policy}}
-		cfg.Gateway.CommandWorkloads = map[string]workload{owner.Namespace: {SubjectID: worker.SubjectID, Token: workerToken}}
 		role = Gateway
 	}
 	conn := testConnection(t, startRole(t, role, cfg))
@@ -106,7 +112,7 @@ func checkWorkspaceApprovedCommand(t *testing.T, tlsDir string) {
 	}
 	command := workspacev1.NewApprovedCommandServiceClient(wsConn)
 	workerCtx := outgoingCredential(t.Context(), workerToken)
-	cmdReq := &workspacev1.InvokeApprovedCommandRequest{CommandId: policy.ID, Revision: policy.Revision, ArgumentsJson: []byte(input)}
+	cmdReq := &workspacev1.InvokeApprovedCommandRequest{Namespace: owner.Namespace, CommandId: policy.ID, Revision: policy.Revision, ArgumentsJson: []byte(input)}
 	if _, err := command.InvokeApprovedCommand(workerCtx, cmdReq); status.Code(err) != codes.PermissionDenied || creates.Load() != 0 {
 		t.Fatalf("workload bypassed delegation: %v, created = %d", err, creates.Load())
 	}
@@ -118,10 +124,20 @@ func checkWorkspaceApprovedCommand(t *testing.T, tlsDir string) {
 	if _, err := command.InvokeApprovedCommand(unscoped, cmdReq); status.Code(err) != codes.PermissionDenied || creates.Load() != 0 {
 		t.Fatalf("mismatched revision allocated sandbox: %v, created = %d", err, creates.Load())
 	}
+	if addr != "" {
+		// The signed owner and the authenticated workload are members of both
+		// namespaces, and this exact target is approved in both.
+		wrongNamespace, err := delegation.IssueCommand(otherOwner, otherWorker.SubjectID, policy.ID, policy.Revision, time.Now())
+		mustWork(t, err)
+		signed := metadata.AppendToOutgoingContext(workerCtx, commandDelegationHeader, wrongNamespace)
+		if _, err := command.InvokeApprovedCommand(signed, cmdReq); status.Code(err) != codes.PermissionDenied || creates.Load() != 0 {
+			t.Fatalf("mismatched signed namespace allocated sandbox: %v, created = %d", err, creates.Load())
+		}
+	}
 	client := gatewayv1.NewGatewayServiceClient(conn)
 	ctx := outgoingCredential(t.Context(), userToken)
-	grant := registerApprovedCommandFixture(t, ctx, client, policy)
-	req := &gatewayv1.CallToolRequest{VirtualServerId: "tools", Alias: "increment", ArgumentsJson: []byte(`{"n":9007199254740993.1}`)}
+	grant := registerApprovedCommandFixture(t, ctx, client, owner.Namespace, policy)
+	req := &gatewayv1.CallToolRequest{Namespace: owner.Namespace, VirtualServerId: "tools", Alias: "increment", ArgumentsJson: []byte(`{"n":9007199254740993.1}`)}
 	if _, err := client.CallTool(ctx, req); status.Code(err) != codes.InvalidArgument || creates.Load() != 0 {
 		t.Fatalf("rounded fractional value bypassed typed input: %v, created = %d", err, creates.Load())
 	}
@@ -148,7 +164,7 @@ func checkWorkspaceApprovedCommand(t *testing.T, tlsDir string) {
 	if !result.IsError || result.StructuredContent != nil || creates.Load() != 2 || deletes.Load() != 2 {
 		t.Fatalf("out-of-schema result was exposed or deletion was not requested: %s", response.GetResultJson())
 	}
-	_, err = client.SetGrant(ctx, &gatewayv1.SetGrantRequest{Grant: grant})
+	_, err = client.SetGrant(ctx, &gatewayv1.SetGrantRequest{Namespace: owner.Namespace, Grant: grant})
 	mustWork(t, err)
 	if _, err := client.CallTool(ctx, req); status.Code(err) != codes.NotFound || creates.Load() != 2 {
 		t.Fatalf("revoked tool allocated sandbox: %v, created = %d", err, creates.Load())

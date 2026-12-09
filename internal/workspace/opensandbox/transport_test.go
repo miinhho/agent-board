@@ -21,8 +21,12 @@ func TestPlaintextLifecycleRequiresLiteralLoopbackOptIn(t *testing.T) {
 	for _, host := range []string{"127.0.0.1", "[::1]", "localhost", "sandbox.internal", "10.0.0.2", "[fd00::1]", "sandbox.example"} {
 		for _, optIn := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/opt-in=%t", host, optIn), func(t *testing.T) {
-				_, err := New(Config{URL: "http://" + host + ":8080", AllowLoopbackHTTP: optIn})
+				cfg := Config{URL: "http://" + host + ":8080", AllowLoopbackHTTP: optIn}
 				allowed := optIn && (host == "127.0.0.1" || host == "[::1]")
+				if err := cfg.Validate(); allowed && err != nil || !allowed && !errors.Is(err, errHTTPSRequired) {
+					t.Fatalf("Validate returned %v; allowed = %v", err, allowed)
+				}
+				_, err := New(cfg)
 				if allowed && err != nil || !allowed && !errors.Is(err, errHTTPSRequired) {
 					t.Fatalf("New returned %v; allowed = %v", err, allowed)
 				}

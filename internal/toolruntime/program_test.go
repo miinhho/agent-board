@@ -29,7 +29,7 @@ func TestPinnedModuleInstanceLifecycle(t *testing.T) {
 	artifact := Artifact{Path: path, SHA256: fmt.Sprintf("%x", sha256.Sum256(binary)), Runtime: HandlerRuntime, Handler: "echo"}
 	actor := identity.Actor{Namespace: "tenant", Principal: identity.Principal{SubjectID: "reader", Kind: identity.User}}
 	register := func(a Artifact, deadline time.Duration) (*Program, Binding, error) {
-		b := Binding{CapabilityID: "echo", CapabilityRevision: "v1", CommandID: "demo", CommandRevision: a.Revision()}
+		b := Binding{Namespace: actor.Namespace, CapabilityID: "echo", CapabilityRevision: "v1", CommandID: "demo", CommandRevision: a.Revision()}
 		p, err := Register(t.Context(), b, a, nil, deadline, 4096, 4096)
 		if p != nil {
 			t.Cleanup(func() {

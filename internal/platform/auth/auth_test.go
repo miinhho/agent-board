@@ -11,7 +11,7 @@ import (
 
 func TestBearerCredentialIsNotDelegatedAuthority(t *testing.T) {
 	secret := strings.Repeat("a", 32)
-	actor := identity.Actor{Namespace: "red", Principal: identity.Principal{SubjectID: "worker", Kind: identity.Workload}}
+	actor := identity.Principal{SubjectID: "worker", Kind: identity.Workload}
 	credentials, err := NewCredentials([]Credential{{Token: secret, Principal: actor}})
 	if err != nil {
 		t.Fatal(err)
@@ -20,14 +20,14 @@ func TestBearerCredentialIsNotDelegatedAuthority(t *testing.T) {
 		t.Fatalf("authenticate = (%+v, %v), want %+v", got, err, actor)
 	}
 	for _, header := range []string{"", "Bearer " + strings.Repeat("b", 32), "Basic " + secret, "Bearer " + secret + " "} {
-		if got, err := credentials.Authenticate(header); err == nil || got != (identity.Actor{}) {
+		if got, err := credentials.Authenticate(header); err == nil || got != (identity.Principal{}) {
 			t.Fatal("invalid credential authenticated")
 		}
 	}
 }
 
 func TestBearerCredentialTokenBoundaries(t *testing.T) {
-	actor := identity.Actor{Namespace: "red", Principal: identity.Principal{SubjectID: "worker", Kind: identity.Workload}}
+	actor := identity.Principal{SubjectID: "worker", Kind: identity.Workload}
 	prefix := strings.Repeat("a", 31)
 	cases := []struct {
 		name  string
@@ -139,7 +139,7 @@ func TestWorkspaceDelegationRejectsInvalidLifetimes(t *testing.T) {
 					Issuer: issuer, Subject: "alice", Audience: jwt.ClaimStrings{audience},
 					IssuedAt: jwt.NewNumericDate(issuedAt), ExpiresAt: jwt.NewNumericDate(issuedAt.Add(validity)),
 				},
-				Tenant: workload.Namespace, Executor: workload.SubjectID, WorkspaceID: "ws-1", Scope: scope,
+				Namespace: workload.Namespace, Executor: workload.SubjectID, WorkspaceID: "ws-1", Scope: scope,
 			}
 			token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(delegation.key)
 			if err != nil {

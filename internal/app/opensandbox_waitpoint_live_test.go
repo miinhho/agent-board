@@ -14,7 +14,6 @@ import (
 	executionv1 "github.com/miinhho/agent-board/gen/go/execution/v1"
 	inboxv1 "github.com/miinhho/agent-board/gen/go/inbox/v1"
 	workspacev1 "github.com/miinhho/agent-board/gen/go/workspace/v1"
-	"github.com/miinhho/agent-board/internal/platform/auth"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -49,15 +48,15 @@ func TestLiveOpenSandboxWaitpointAcrossRestart(t *testing.T) {
 			owner := identity.Actor{Namespace: "live-waitpoint", Principal: identity.Principal{SubjectID: "program", Kind: identity.User}}
 			worker := identity.Actor{Namespace: owner.Namespace, Principal: identity.Principal{SubjectID: "worker", Kind: identity.Workload}}
 			workerToken := rand.Text() + rand.Text()
-			settings := serviceSettings{
+			settings := fixtureAdmission(serviceSettings{
 				DataDir: t.TempDir(), Gateway: &gatewaySettings{}, Inbox: &inboxSettings{},
 				Workspace:           &workspaceSettings{URL: endpoint, APIKey: providerKey, AllowLoopbackHTTP: liveOpenSandboxLoopbackHTTP(), DefaultImage: image, DefaultTTL: "3m"},
 				WorkspaceDelegation: rand.Text() + rand.Text(),
-				Credentials:         []auth.Credential{{Token: ownerToken, Principal: owner}, {Token: workerToken, Principal: worker}},
-				Execution: &executionSettings{Workloads: map[string]map[string]workload{
-					owner.Namespace: {owner.SubjectID: {SubjectID: worker.SubjectID, Token: workerToken}},
-				}},
-			}
+				Execution:           &executionSettings{},
+			}, []fixtureCredential{{Token: ownerToken, Principal: owner}, {Token: workerToken, Principal: worker}})
+			const otherNamespace = "live-waitpoint-other"
+			fixtureMember(&settings, identity.Actor{Namespace: otherNamespace, Principal: owner.Principal})
+			fixtureExecutionWorkload(&settings, owner, workload{SubjectID: worker.SubjectID, Token: workerToken})
 			var inboxConn, spaceConn *grpc.ClientConn
 			role := All
 			if split {
@@ -105,10 +104,10 @@ func TestLiveOpenSandboxWaitpointAcrossRestart(t *testing.T) {
 
 			const subscription, auditSubscription = "sandbox-wait", "sandbox-wait-audit"
 			for _, id := range []string{subscription, auditSubscription} {
-				_, err := inbox.Subscribe(workerCtx, &inboxv1.SubscribeRequest{Topic: subscription, SubscriptionId: id})
+				_, err := inbox.Subscribe(workerCtx, &inboxv1.SubscribeRequest{Namespace: owner.Namespace, Topic: subscription, SubscriptionId: id})
 				mustWork(t, err)
 			}
-			created, err := space.CreateWorkspace(ownerCtx, &workspacev1.CreateWorkspaceRequest{OperationId: rand.Text()})
+			created, err := space.CreateWorkspace(ownerCtx, &workspacev1.CreateWorkspaceRequest{Namespace: owner.Namespace, OperationId: rand.Text()})
 			mustWork(t, err)
 			workspaceID := created.GetWorkspace().GetId()
 			if workspaceID == "" {
@@ -117,18 +116,19 @@ func TestLiveOpenSandboxWaitpointAcrossRestart(t *testing.T) {
 			t.Cleanup(func() {
 				cleanup, stop := context.WithTimeout(context.Background(), 5*time.Second)
 				defer stop()
-				_, err := space.DeleteWorkspace(outgoingCredential(cleanup, ownerToken), &workspacev1.DeleteWorkspaceRequest{WorkspaceId: workspaceID})
+				_, err := space.DeleteWorkspace(outgoingCredential(cleanup, ownerToken), &workspacev1.DeleteWorkspaceRequest{Namespace: owner.Namespace, WorkspaceId: workspaceID})
 				if err != nil {
 					t.Error(err)
 				}
 			})
 			awaitLiveSandbox(t, ctx, "program Workspace to be running", func() bool {
-				current, err := space.GetWorkspace(ownerCtx, &workspacev1.GetWorkspaceRequest{WorkspaceId: workspaceID})
+				current, err := space.GetWorkspace(ownerCtx, &workspacev1.GetWorkspaceRequest{Namespace: owner.Namespace, WorkspaceId: workspaceID})
 				mustWork(t, err)
 				return current.GetWorkspace().GetState() == "Running"
 			})
 			// Keep the short-lived program token out of the image and TaskSpec.
 			installed, err := space.RunCommand(ownerCtx, &workspacev1.RunCommandRequest{
+				Namespace:   owner.Namespace,
 				WorkspaceId: workspaceID,
 				Argv:        []string{"/bin/sh", "-ec", `umask 077; printf %s "$PROBE_TOKEN" > /tmp/agent-board-waitpoint-token`},
 				Env:         map[string]string{"PROBE_TOKEN": ownerToken},
@@ -137,19 +137,19 @@ func TestLiveOpenSandboxWaitpointAcrossRestart(t *testing.T) {
 			if installed.GetExitCode() != 0 {
 				t.Fatalf("installing the guest program credential exited %d", installed.GetExitCode())
 			}
-			task, err := execution.CreateTask(ownerCtx, &executionv1.CreateTaskRequest{OperationId: rand.Text(), Spec: &executionv1.TaskSpec{
-				WorkspaceId: workspaceID, Argv: []string{"/bin/sh", "/opt/agent-board/waitpoint.sh"},
+			task, err := execution.CreateTask(ownerCtx, &executionv1.CreateTaskRequest{Namespace: owner.Namespace, OperationId: rand.Text(), Spec: &executionv1.TaskSpec{
+				WorkspaceId: workspaceID, Argv: []string{"/bin/sh", "/opt/agent-board/waitpoint.sh", otherNamespace},
 				Schedule:             &executionv1.Schedule{Kind: executionv1.ScheduleKind_SCHEDULE_KIND_MANUAL},
 				SignalSubscriptionId: subscription, SignalPublisher: &executionv1.Publisher{SubjectId: owner.SubjectID, Kind: string(owner.Kind)},
 			}})
 			mustWork(t, err)
-			started, err := execution.StartRun(ownerCtx, &executionv1.StartRunRequest{TaskId: task.GetTask().GetId(), OperationId: rand.Text()})
+			started, err := execution.StartRun(ownerCtx, &executionv1.StartRunRequest{Namespace: owner.Namespace, TaskId: task.GetTask().GetId(), OperationId: rand.Text()})
 			mustWork(t, err)
-			run := &executionv1.GetRunRequest{RunId: started.GetRun().GetId()}
+			run := &executionv1.GetRunRequest{Namespace: owner.Namespace, RunId: started.GetRun().GetId()}
 			if run.GetRunId() == "" {
 				t.Fatal("StartRun did not return an ID")
 			}
-			attempts := &executionv1.ListAttemptsRequest{RunId: run.GetRunId()}
+			attempts := &executionv1.ListAttemptsRequest{Namespace: owner.Namespace, RunId: run.GetRunId()}
 			const checkpoint, waitKey = "sandbox checkpoint", "sample-wake"
 			var parked *executionv1.Run
 			awaitLiveSandbox(t, ctx, "program to checkpoint and park", func() bool {
@@ -190,21 +190,21 @@ func TestLiveOpenSandboxWaitpointAcrossRestart(t *testing.T) {
 			}
 
 			payload := fmt.Sprintf(`{"approved":true,"run_id":%q}`, run.GetRunId())
-			signal := &inboxv1.PublishRequest{Topic: subscription, MessageId: rand.Text(),
+			signal := &inboxv1.PublishRequest{Namespace: owner.Namespace, Topic: subscription, MessageId: rand.Text(),
 				Payload: fmt.Appendf(nil, `{"run_id":%q,"wait_key":%q,"payload":%s}`, run.GetRunId(), waitKey, payload)}
 			_, err = inbox.Publish(ownerCtx, signal)
 			mustWork(t, err)
 			// Execution cannot consume from this separate subscription. Its
 			// empty queue after ACK is an observable publish-replay result.
-			claim := &inboxv1.ClaimRequest{SubscriptionId: auditSubscription}
+			claim := &inboxv1.ClaimRequest{Namespace: owner.Namespace, SubscriptionId: auditSubscription}
 			audit, err := inbox.Claim(workerCtx, claim)
 			mustWork(t, err)
 			delivery := audit.GetDelivery()
 			if delivery.GetMessageId() != signal.GetMessageId() || string(delivery.GetPayload()) != string(signal.GetPayload()) ||
-				delivery.GetLease().GetSubscriptionId() != auditSubscription {
+				delivery.GetLease().GetNamespace() != owner.Namespace || delivery.GetLease().GetSubscriptionId() != auditSubscription {
 				t.Fatalf("audit subscription did not receive its original signal: %v", delivery)
 			}
-			_, err = inbox.Ack(workerCtx, &inboxv1.AckRequest{Lease: delivery.GetLease()})
+			_, err = inbox.Ack(workerCtx, &inboxv1.AckRequest{Namespace: owner.Namespace, Lease: delivery.GetLease()})
 			mustWork(t, err)
 			var succeeded *executionv1.Run
 			awaitLiveSandbox(t, ctx, "restarted program to read checkpoint and signal", func() bool {
@@ -233,6 +233,7 @@ func TestLiveOpenSandboxWaitpointAcrossRestart(t *testing.T) {
 				t.Fatalf("resumed attempt did not complete with the original checkpoint and exact signal: %v; %v", resume, succeeded)
 			}
 			proof, err := space.RunCommand(ownerCtx, &workspacev1.RunCommandRequest{
+				Namespace:   owner.Namespace,
 				WorkspaceId: workspaceID,
 				Argv: []string{"/bin/sh", "-ec", `test "$(cat /tmp/agent-board-waitpoint-resumed)" = "$1 $2"`,
 					"resume-observer", run.GetRunId(), resume.GetId()},
@@ -249,7 +250,7 @@ func TestLiveOpenSandboxWaitpointAcrossRestart(t *testing.T) {
 			_, err = inbox.Publish(ownerCtx, signal)
 			mustWork(t, err)
 			awaitSignalAck(t, ctx, settings.database("inbox"), owner.Namespace, subscription, signal.GetMessageId())
-			conflict := &inboxv1.PublishRequest{Topic: subscription, MessageId: signal.GetMessageId(), Payload: []byte(`{"changed":true}`)}
+			conflict := &inboxv1.PublishRequest{Namespace: owner.Namespace, Topic: subscription, MessageId: signal.GetMessageId(), Payload: []byte(`{"changed":true}`)}
 			if _, err := inbox.Publish(ownerCtx, conflict); status.Code(err) != codes.AlreadyExists {
 				t.Fatalf("reusing a Message ID with a changed payload returned %v, want AlreadyExists", err)
 			}

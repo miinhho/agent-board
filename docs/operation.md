@@ -3,18 +3,48 @@
 ## Start and verify a deployment
 
 Give each process a configuration file readable only by its service account.
-Start only the roles you intend to serve. For example, to run Inbox as a
-standalone service:
+Start only the roles you intend to serve, and provide a configuration section
+for each selected role. Check the file with the same role and address flags
+you will use at startup. For standalone Inbox:
 
 ```sh
+agent-board -check-config -role inbox -listen 127.0.0.1:8080 -config /config/inbox.json
 agent-board -role inbox -listen 127.0.0.1:8080 -config /config/inbox.json
 ```
 
-Choose [storage](db-storage.md) before admitting traffic. Use the
-[configuration definitions](../internal/app/settings.go) for role settings
-and peer addresses. Before opening a route to clients, run an authenticated
-request through that route with a test tenant. A healthy listener does not
-prove it can authenticate to its peers or use their resources.
+The check validates the configuration without opening databases, binding
+listeners, or dialing peers or providers. It can read configuration files
+and local inputs such as TLS certificates and keys. A successful check does
+not verify credentials on a peer, storage compatibility, or connectivity.
+After startup, make an authenticated request through each route in a test
+namespace before admitting traffic.
+
+Relative file paths, including the SQLite data directory, resolve from the
+directory of the config file's symlink target, not the process working
+directory. A config symlink can select a new revision on the next invocation;
+rotating it does not reconfigure a running process. Use the
+[configuration definitions](../internal/app/settings.go) for the full schema and
+the [Inbox quickstart](quickstart.md) for a complete example.
+
+## Admit principals to namespaces
+
+A credential identifies a user or workload, not a namespace. Admit the
+principal separately to each namespace it can access. There is no default
+namespace: each gRPC resource request names its namespace, and each public
+Gateway MCP or A2A route fixes its namespace in configuration. A token that
+works in one namespace does not confer access to another.
+
+Grant operator rights only to users who administer resources in that
+namespace. Configure Gateway card registration with an operator from the card's
+namespace. Command tool policies and registered runtime bindings are also
+namespace-scoped; configure an admitted command workload for each namespace
+that invokes Workspace commands through Gateway.
+
+For Execution, map each Run owner to a distinct admitted worker within the
+namespace, even when roles share a process. Where Execution calls a separate
+Inbox or Workspace service, configure the worker's bearer credential and
+admit that same principal to the namespace on the receiving peer. Leave
+peer addresses unset for co-located roles.
 
 ## Secure split roles
 
@@ -22,8 +52,8 @@ prove it can authenticate to its peers or use their resources.
    and private key on each receiving service, and install the issuing CA in
    the dialing processes' trust stores.
 2. Configure peer addresses on the callers and provision workload credentials
-   on the peers that receive those calls. Configure Workspace delegation
-   separately from TLS and workload authentication.
+   and namespace membership on the peers that receive those calls. Configure
+   Workspace delegation separately from TLS and workload authentication.
 3. Start the receiving services, then start the callers. Check an authenticated
    operation that crosses each configured boundary before routing traffic.
    Use the [split-role TLS check](verification.md#split-role-tls) to reproduce
@@ -42,25 +72,36 @@ request does not establish process exit.
 
 ## Replace a SQLite shard process
 
-Assign each tenant to one endpoint per role and keep that assignment
-consistent across publishers, subscribers, workers, and callbacks. Do not
-round-robin requests for the same tenant across independent SQLite stores.
+Route each namespace consistently to one endpoint per role. Keep that
+assignment across publishers, subscribers, workers, and callbacks. Do not
+round-robin requests for the same namespace across independent SQLite stores.
 
 Use a local filesystem per role and shard; keep SQLite and its WAL together.
 On Linux, mount a read-only service config and put a unique identity in
-`.agent-board-shard` on the expected volume. Start the component via
-[`scripts/start-shard.sh`](../scripts/start-shard.sh) (`jq` and `flock` required).
-Pass `new` only for initial provisioning. Use `resume` for normal starts and
-replacements: it rejects a wrong volume marker, missing database, or a held
-writer lock. Every writer must use the guard; never delete or replace its
-lock file. An example restart invocation:
+`.agent-board-shard` next to the expected database. Start one SQLite role with
+the binary's shard guard:
 
 ```sh
-sh scripts/start-shard.sh resume inbox /config/inbox.json tenant-a-inbox 0.0.0.0:8080
+agent-board -role inbox -config /config/inbox.json -listen 127.0.0.1:8080 \
+  -shard-mode resume -shard-id inbox-shard-a
 ```
+
+[`scripts/start-shard.sh`](../scripts/start-shard.sh) is a shell wrapper for
+those flags. It delegates config resolution and writer locking to the binary.
+Use `new` only to provision a shard without a database. Use `resume` for an
+existing shard: it requires the expected marker and a nonempty, regular
+database file. Both modes take a nonblocking writer lock for the lifetime of
+the process and recheck the shard before opening the database. Every writer
+must use the guard; never delete or replace its lock file.
+
+Add `-check-config` to inspect the selected shard's marker and database file
+state without taking the lock or opening the database. It can succeed while
+another writer is running, so it does not reserve the shard or prove schema
+compatibility. See [database storage](db-storage.md#databases-from-before-namespace-support)
+if startup refuses an existing schema.
 
 Before restarting, withdraw the old writer and confirm that it has stopped.
 Check node and volume identity before admitting traffic. Do not force-detach
 or move the state while the old writer can still reach it. The file lock is
-local fencing, not a cross-host failover mechanism. Same-tenant active/active
-and automatic failover are not supported by this SQLite layout.
+local fencing, not a cross-host failover mechanism. Active/active access to
+the same namespace and automatic failover are not supported by this layout.

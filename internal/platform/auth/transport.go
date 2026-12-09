@@ -15,10 +15,10 @@ import (
 
 type principalKey struct{}
 
-// Principal returns the actor verified by the ingress middleware, never by an RPC payload.
-func Principal(ctx context.Context) (identity.Actor, bool) {
-	actor, ok := ctx.Value(principalKey{}).(identity.Actor)
-	return actor, ok
+// Principal returns the authenticated identity, independently of resource namespace.
+func Principal(ctx context.Context) (identity.Principal, bool) {
+	principal, ok := ctx.Value(principalKey{}).(identity.Principal)
+	return principal, ok
 }
 
 func (c *Credentials) HTTP(next http.Handler) http.Handler {

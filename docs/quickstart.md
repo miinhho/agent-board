@@ -15,24 +15,35 @@ mkdir .agent-board-inbox-demo
 ```
 
 Save this as `.agent-board-inbox-demo/config.json`. Replace `<demo-token>`
-with a random token for this demo. Don't commit the file.
+with a random bearer token of at least 32 characters, for example the output
+of `openssl rand -hex 32`. Don't commit the file.
 
 ```json
 {
-  "data_dir": ".agent-board-inbox-demo",
+  "data_dir": ".",
   "credentials": [
     {
       "token": "<demo-token>",
-      "principal": {"TenantID": "demo", "SubjectID": "reader", "Kind": "workload"}
+      "principal": {"kind": "workload", "subject_id": "reader"}
     }
   ],
+  "namespaces": {
+    "demo": {
+      "members": [{"kind": "workload", "subject_id": "reader"}]
+    }
+  },
   "inbox": {}
 }
 ```
 
-Start Inbox from the repository root with Go (see [`go.mod`](../go.mod)):
+From the repository root, check the config and start Inbox with Go (see
+[`go.mod`](../go.mod)). The relative data directory is resolved from the
+config file, so the database is created next to it.
 
 ```sh
+go run ./cmd/agent-board -check-config -role inbox -listen 127.0.0.1:8080 \
+  -config .agent-board-inbox-demo/config.json
+
 go run ./cmd/agent-board -role inbox -listen 127.0.0.1:8080 \
   -config .agent-board-inbox-demo/config.json
 ```
@@ -58,7 +69,13 @@ from uuid import uuid4
 
 from agent_board import AgentBoard
 
-with AgentBoard("127.0.0.1:8080", environ["AGENT_BOARD_TOKEN"], insecure=True, timeout=5) as board:
+with AgentBoard(
+    "127.0.0.1:8080",
+    environ["AGENT_BOARD_TOKEN"],
+    namespace=environ["AGENT_BOARD_NAMESPACE"],
+    insecure=True,
+    timeout=5,
+) as board:
     inbox = board.inbox
     inbox.subscribe("jobs", "reader")
     inbox.publish("jobs", uuid4().hex, b"build complete")
@@ -77,6 +94,7 @@ the script:
 read -rsp 'Inbox demo token: ' AGENT_BOARD_TOKEN
 printf '\n'
 export AGENT_BOARD_TOKEN
+export AGENT_BOARD_NAMESPACE=demo
 python .agent-board-inbox-demo/inbox_demo.py
 ```
 

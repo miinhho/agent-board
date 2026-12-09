@@ -17,6 +17,7 @@ type workspaceRPC struct {
 	workspacev1.UnimplementedWorkspaceServiceServer
 	svc        *workspace.Service
 	delegation *auth.Delegation
+	policy     identity.Namespaces
 }
 
 func (r *workspaceRPC) CreateWorkspace(ctx context.Context, request *workspacev1.CreateWorkspaceRequest) (*workspacev1.CreateWorkspaceResponse, error) {
@@ -95,6 +96,9 @@ func (r *workspaceRPC) commandActor(ctx context.Context, workspaceID, attemptID 
 	}
 	if err != nil {
 		return identity.Actor{}, status.Error(codes.PermissionDenied, auth.ErrDelegation.Error())
+	}
+	if err := admitDelegated(r.policy, actor); err != nil {
+		return identity.Actor{}, err
 	}
 	return actor, nil
 }

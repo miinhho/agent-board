@@ -70,6 +70,20 @@ go test -count=1 -v -run '^TestSplitExecutionTLS$' ./internal/app
 The test uses temporary process-local CA roots. No trust store changes or
 live OpenSandbox provider are needed.
 
+## Linux SQLite shard guard
+
+From the repository root, run:
+
+```sh
+go test -count=1 -v -run '^TestSQLiteShardGuard$' ./scripts
+```
+
+The test builds `agent-board` and exercises both the wrapper and the binary.
+It checks config symlink rotation, starts from different working directories,
+and verifies a second writer cannot open a live shard. The config-only
+checks leave records and locks alone and do not bind listeners or connect
+to the configured endpoints.
+
 ## SDK consumers
 
 Use the [SDK workflow](../.github/workflows/sdk.yml) to reproduce a packaged

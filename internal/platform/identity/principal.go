@@ -12,7 +12,7 @@ func (p Principal) Valid() bool {
 
 // Actor pairs a principal with the namespace authorized for this operation.
 type Actor struct {
-	Namespace string `json:"TenantID"`
+	Namespace string
 	Principal
 }
 
