@@ -1,4 +1,4 @@
-// Package inbox stores tenant-scoped messages and delivers them to durable subscriptions.
+// Package inbox stores namespace-scoped messages and delivers them to durable subscriptions.
 package inbox
 
 import (
@@ -32,6 +32,7 @@ type SubscribeRequest struct {
 
 // ExpiresAt is informational; settlement uses the expiry from storage.
 type Lease struct {
+	Namespace      string
 	SubscriptionID string
 	DeliveryID     string
 	Token          string
@@ -41,7 +42,7 @@ type Lease struct {
 type Delivery struct {
 	Lease
 	MessageID            string
-	Publisher            identity.Actor
+	Publisher            identity.Principal
 	Payload              []byte
 	PublisherTraceparent string
 }
@@ -49,9 +50,10 @@ type Delivery struct {
 // Store publishes a message and its deliveries atomically. Repeating a
 // publication or subscription with the same identity and contents is a no-op.
 // A publication retains its first publisher trace, including an absent one.
-// Subscriptions are tenant-scoped and bound to their first workload and topic.
-// Only their owner can claim or settle; settlement checks the stored lease,
-// not the caller's expiry. A claim may replace an expired lease, never a live one.
+// Subscriptions are namespace-scoped and bound to their first workload and topic.
+// Only their owner in that namespace can claim or settle. Settlement requires
+// the originating namespace and uses the stored expiry, not the caller's.
+// A claim may replace an expired lease, never a live one.
 type Store interface {
 	Publish(ctx context.Context, actor identity.Actor, req PublishRequest) error
 	Subscribe(ctx context.Context, actor identity.Actor, req SubscribeRequest) error
@@ -132,6 +134,5 @@ func validWorkload(actor identity.Actor) bool {
 }
 
 func validActor(actor identity.Actor) bool {
-	return actor.Namespace != "" && actor.SubjectID != "" &&
-		(actor.Kind == identity.User || actor.Kind == identity.Workload)
+	return actor.Namespace != "" && actor.Principal.Valid()
 }

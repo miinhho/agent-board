@@ -1,22 +1,22 @@
-CREATE TABLE IF NOT EXISTS inbox_tenants (
+CREATE TABLE IF NOT EXISTS inbox_namespaces (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    tenant_key BYTEA NOT NULL UNIQUE,
-    tenant_id BYTEA NOT NULL
+    namespace_key BYTEA NOT NULL UNIQUE,
+    namespace_id BYTEA NOT NULL
 );
 CREATE TABLE IF NOT EXISTS inbox_subscriptions (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    tenant BIGINT NOT NULL REFERENCES inbox_tenants(id),
+    namespace BIGINT NOT NULL REFERENCES inbox_namespaces(id),
     name_key BYTEA NOT NULL,
     name BYTEA NOT NULL,
     topic_key BYTEA NOT NULL,
     topic BYTEA NOT NULL,
     workload_id BYTEA NOT NULL,
-    UNIQUE (tenant, name_key)
+    UNIQUE (namespace, name_key)
 );
-CREATE INDEX IF NOT EXISTS inbox_subscription_topic ON inbox_subscriptions (tenant, topic_key);
+CREATE INDEX IF NOT EXISTS inbox_subscription_topic ON inbox_subscriptions (namespace, topic_key);
 CREATE TABLE IF NOT EXISTS inbox_messages (
     seq BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    tenant BIGINT NOT NULL REFERENCES inbox_tenants(id),
+    namespace BIGINT NOT NULL REFERENCES inbox_namespaces(id),
     message_key BYTEA NOT NULL,
     message_id BYTEA NOT NULL,
     topic BYTEA NOT NULL,
@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS inbox_messages (
     publisher_kind TEXT NOT NULL,
     payload BYTEA NOT NULL,
     traceparent TEXT NOT NULL,
-    UNIQUE (tenant, message_key)
+    UNIQUE (namespace, message_key)
 );
 CREATE TABLE IF NOT EXISTS inbox_deliveries (
     id BYTEA PRIMARY KEY DEFAULT convert_to(replace(gen_random_uuid()::text, '-', ''), 'UTF8'),

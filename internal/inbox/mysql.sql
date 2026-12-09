@@ -1,23 +1,23 @@
-CREATE TABLE IF NOT EXISTS inbox_tenants (
+CREATE TABLE IF NOT EXISTS inbox_namespaces (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
-    tenant_key BINARY(32) NOT NULL UNIQUE,
-    tenant_id LONGBLOB NOT NULL
+    namespace_key BINARY(32) NOT NULL UNIQUE,
+    namespace_id LONGBLOB NOT NULL
 ) ENGINE=InnoDB;
 CREATE TABLE IF NOT EXISTS inbox_subscriptions (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
-    tenant BIGINT NOT NULL,
+    namespace BIGINT NOT NULL,
     name_key BINARY(32) NOT NULL,
     name LONGBLOB NOT NULL,
     topic_key BINARY(32) NOT NULL,
     topic LONGBLOB NOT NULL,
     workload_id LONGBLOB NOT NULL,
-    FOREIGN KEY (tenant) REFERENCES inbox_tenants(id),
-    UNIQUE (tenant, name_key),
-    INDEX inbox_subscription_topic (tenant, topic_key)
+    FOREIGN KEY (namespace) REFERENCES inbox_namespaces(id),
+    UNIQUE (namespace, name_key),
+    INDEX inbox_subscription_topic (namespace, topic_key)
 ) ENGINE=InnoDB;
 CREATE TABLE IF NOT EXISTS inbox_messages (
     seq BIGINT AUTO_INCREMENT PRIMARY KEY,
-    tenant BIGINT NOT NULL,
+    namespace BIGINT NOT NULL,
     message_key BINARY(32) NOT NULL,
     message_id LONGBLOB NOT NULL,
     topic LONGBLOB NOT NULL,
@@ -25,8 +25,8 @@ CREATE TABLE IF NOT EXISTS inbox_messages (
     publisher_kind VARCHAR(16) NOT NULL,
     payload LONGBLOB NOT NULL,
     traceparent TEXT NOT NULL,
-    FOREIGN KEY (tenant) REFERENCES inbox_tenants(id),
-    UNIQUE (tenant, message_key)
+    FOREIGN KEY (namespace) REFERENCES inbox_namespaces(id),
+    UNIQUE (namespace, message_key)
 ) ENGINE=InnoDB;
 CREATE TABLE IF NOT EXISTS inbox_deliveries (
     id VARBINARY(32) PRIMARY KEY DEFAULT (LOWER(HEX(RANDOM_BYTES(16)))),

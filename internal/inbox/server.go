@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/miinhho/agent-board/internal/platform/identity"
+	"github.com/miinhho/agent-board/internal/platform/schemainit"
 	"github.com/miinhho/agent-board/internal/platform/serverdb"
 )
 
@@ -43,7 +44,7 @@ func OpenServerStore(ctx context.Context, driver, dsn string) (*ServerStore, err
 	if driver == "postgres" {
 		s.dialect = postgres
 	}
-	if err := s.migrate(ctx); err != nil {
+	if err := s.initSchema(ctx, driver); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("initialize inbox database: %w", err)
 	}
@@ -52,36 +53,21 @@ func OpenServerStore(ctx context.Context, driver, dsn string) (*ServerStore, err
 
 func (s *ServerStore) Close() error { return s.db.Close() }
 
-func (s *ServerStore) migrate(ctx context.Context) error {
+func (s *ServerStore) initSchema(ctx context.Context, driver string) error {
 	schema := mysqlSchema
-	exec := s.db.ExecContext
-	var tx *sql.Tx
 	if s.dialect == postgres {
-		var err error
-		tx, err = s.db.BeginTx(ctx, nil)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = tx.Rollback() }()
-		// CREATE TABLE IF NOT EXISTS alone races on PostgreSQL's type catalog.
-		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(1933787456, 1)`); err != nil {
-			return err
-		}
-		exec, schema = tx.ExecContext, postgresSchema
+		schema = postgresSchema
 	}
-	// MySQL DDL commits implicitly. Each statement installs a whole table
-	// including its indexes, so an interrupted migration can resume on open.
-	for statement := range strings.SplitSeq(schema, ";") {
-		if statement = strings.TrimSpace(statement); statement != "" {
-			if _, err := exec(ctx, statement); err != nil {
-				return err
+	return schemainit.InitServer(ctx, s.db, driver, "inbox", `SELECT pg_advisory_xact_lock(1933787456, 1)`, func(conn schemainit.Conn) error {
+		for statement := range strings.SplitSeq(schema, ";") {
+			if statement = strings.TrimSpace(statement); statement != "" {
+				if _, err := conn.ExecContext(ctx, statement); err != nil {
+					return err
+				}
 			}
 		}
-	}
-	if tx != nil {
-		return tx.Commit()
-	}
-	return nil
+		return nil
+	})
 }
 
 // Bind constant SQL once, keeping dialect details out of the transaction logic.
@@ -102,22 +88,22 @@ func statement(q string) [2]string {
 }
 
 var (
-	ensureTenantSQL = [2]string{
-		`INSERT INTO inbox_tenants (tenant_key, tenant_id) VALUES (?, ?) ON DUPLICATE KEY UPDATE id = id`,
-		`INSERT INTO inbox_tenants (tenant_key, tenant_id) VALUES ($1, $2) ON CONFLICT (tenant_key) DO NOTHING`,
+	ensureNamespaceSQL = [2]string{
+		`INSERT INTO inbox_namespaces (namespace_key, namespace_id) VALUES (?, ?) ON DUPLICATE KEY UPDATE id = id`,
+		`INSERT INTO inbox_namespaces (namespace_key, namespace_id) VALUES ($1, $2) ON CONFLICT (namespace_key) DO NOTHING`,
 	}
-	lockTenantSQL   = statement(`SELECT id FROM inbox_tenants WHERE tenant_key = ? AND tenant_id = ? FOR UPDATE`)
-	matchMessageSQL = statement(`SELECT message_id = ? AND topic = ? AND publisher_id = ? AND publisher_kind = ? AND payload = ?
-FROM inbox_messages WHERE tenant = ? AND message_key = ?`)
-	insertMessageSQL = statement(`INSERT INTO inbox_messages (tenant, message_key, message_id, topic, publisher_id, publisher_kind, payload, traceparent)
-SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM inbox_messages WHERE tenant = ? AND message_key = ?)`)
+	lockNamespaceSQL = statement(`SELECT id FROM inbox_namespaces WHERE namespace_key = ? AND namespace_id = ? FOR UPDATE`)
+	matchMessageSQL  = statement(`SELECT message_id = ? AND topic = ? AND publisher_id = ? AND publisher_kind = ? AND payload = ?
+FROM inbox_messages WHERE namespace = ? AND message_key = ?`)
+	insertMessageSQL = statement(`INSERT INTO inbox_messages (namespace, message_key, message_id, topic, publisher_id, publisher_kind, payload, traceparent)
+SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM inbox_messages WHERE namespace = ? AND message_key = ?)`)
 	fanoutSQL = statement(`INSERT INTO inbox_deliveries (subscription_id, message_seq)
-SELECT s.id, m.seq FROM inbox_subscriptions s JOIN inbox_messages m ON m.tenant = s.tenant
-WHERE m.tenant = ? AND m.message_key = ? AND s.topic_key = ? AND s.topic = ?`)
-	findSubSQL   = statement(`SELECT name, workload_id, topic FROM inbox_subscriptions WHERE tenant = ? AND name_key = ?`)
-	insertSubSQL = statement(`INSERT INTO inbox_subscriptions (tenant, name_key, name, topic_key, topic, workload_id) VALUES (?, ?, ?, ?, ?, ?)`)
+SELECT s.id, m.seq FROM inbox_subscriptions s JOIN inbox_messages m ON m.namespace = s.namespace
+WHERE m.namespace = ? AND m.message_key = ? AND s.topic_key = ? AND s.topic = ?`)
+	findSubSQL   = statement(`SELECT name, workload_id, topic FROM inbox_subscriptions WHERE namespace = ? AND name_key = ?`)
+	insertSubSQL = statement(`INSERT INTO inbox_subscriptions (namespace, name_key, name, topic_key, topic, workload_id) VALUES (?, ?, ?, ?, ?, ?)`)
 	lockSubSQL   = statement(`SELECT id, workload_id FROM inbox_subscriptions WHERE
- tenant = (SELECT id FROM inbox_tenants WHERE tenant_key = ? AND tenant_id = ?) AND name_key = ? AND name = ? FOR UPDATE`)
+ namespace = (SELECT id FROM inbox_namespaces WHERE namespace_key = ? AND namespace_id = ?) AND name_key = ? AND name = ? FOR UPDATE`)
 	clockSQL = [2]string{
 		`SELECT TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00', UTC_TIMESTAMP(6))`,
 		`SELECT (extract(epoch FROM clock_timestamp()) * 1000000)::bigint`,
@@ -144,16 +130,16 @@ func (s *ServerStore) begin(ctx context.Context) (*sql.Tx, error) {
 	return s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 }
 
-// Serialize publication order and subscription registration within a tenant.
+// Serialize publication order and subscription registration within a namespace.
 // A replay therefore neither misses an original recipient nor reaches a late one.
-func (s *ServerStore) lockTenant(ctx context.Context, tx *sql.Tx, tenant string) (int64, error) {
-	key, value := lookupKey(tenant), []byte(tenant)
+func (s *ServerStore) lockNamespace(ctx context.Context, tx *sql.Tx, namespace string) (int64, error) {
+	key, value := lookupKey(namespace), []byte(namespace)
 	var id int64
-	lock := func() error { return tx.QueryRowContext(ctx, lockTenantSQL[s.dialect], key, value).Scan(&id) }
+	lock := func() error { return tx.QueryRowContext(ctx, lockNamespaceSQL[s.dialect], key, value).Scan(&id) }
 	if err := lock(); !errors.Is(err, sql.ErrNoRows) {
 		return id, err
 	}
-	if _, err := tx.ExecContext(ctx, ensureTenantSQL[s.dialect], key, value); err != nil {
+	if _, err := tx.ExecContext(ctx, ensureNamespaceSQL[s.dialect], key, value); err != nil {
 		return 0, err
 	}
 	err := lock()
@@ -166,9 +152,9 @@ func (s *ServerStore) Publish(ctx context.Context, actor identity.Actor, req Pub
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	tenant, err := s.lockTenant(ctx, tx, actor.Namespace)
+	namespace, err := s.lockNamespace(ctx, tx, actor.Namespace)
 	if err != nil {
-		return fmt.Errorf("lock inbox publication tenant: %w", err)
+		return fmt.Errorf("lock inbox publication namespace: %w", err)
 	}
 	key := lookupKey(req.MessageID)
 	msgID, topic, publisher := []byte(req.MessageID), []byte(req.Topic), []byte(actor.SubjectID)
@@ -176,7 +162,7 @@ func (s *ServerStore) Publish(ctx context.Context, actor identity.Actor, req Pub
 	if payload == nil {
 		payload = []byte{}
 	}
-	result, err := tx.ExecContext(ctx, insertMessageSQL[s.dialect], tenant, key, msgID, topic, publisher, actor.Kind, payload, req.PublisherTraceparent, tenant, key)
+	result, err := tx.ExecContext(ctx, insertMessageSQL[s.dialect], namespace, key, msgID, topic, publisher, actor.Kind, payload, req.PublisherTraceparent, namespace, key)
 	if err != nil {
 		return fmt.Errorf("store inbox publication: %w", err)
 	}
@@ -186,7 +172,7 @@ func (s *ServerStore) Publish(ctx context.Context, actor identity.Actor, req Pub
 	}
 	if inserted == 0 {
 		var matches bool
-		err := tx.QueryRowContext(ctx, matchMessageSQL[s.dialect], msgID, topic, publisher, actor.Kind, payload, tenant, key).Scan(&matches)
+		err := tx.QueryRowContext(ctx, matchMessageSQL[s.dialect], msgID, topic, publisher, actor.Kind, payload, namespace, key).Scan(&matches)
 		if err != nil {
 			return err
 		}
@@ -195,7 +181,7 @@ func (s *ServerStore) Publish(ctx context.Context, actor identity.Actor, req Pub
 		}
 		return nil
 	}
-	if _, err := tx.ExecContext(ctx, fanoutSQL[s.dialect], tenant, key, lookupKey(req.Topic), topic); err != nil {
+	if _, err := tx.ExecContext(ctx, fanoutSQL[s.dialect], namespace, key, lookupKey(req.Topic), topic); err != nil {
 		return fmt.Errorf("fan out inbox publication: %w", err)
 	}
 	return tx.Commit()
@@ -207,13 +193,13 @@ func (s *ServerStore) Subscribe(ctx context.Context, actor identity.Actor, req S
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	tenant, err := s.lockTenant(ctx, tx, actor.Namespace)
+	namespace, err := s.lockNamespace(ctx, tx, actor.Namespace)
 	if err != nil {
-		return fmt.Errorf("lock inbox subscription tenant: %w", err)
+		return fmt.Errorf("lock inbox subscription namespace: %w", err)
 	}
 	key := lookupKey(req.SubscriptionID)
 	var name, owner, topic string
-	err = tx.QueryRowContext(ctx, findSubSQL[s.dialect], tenant, key).Scan(&name, &owner, &topic)
+	err = tx.QueryRowContext(ctx, findSubSQL[s.dialect], namespace, key).Scan(&name, &owner, &topic)
 	switch {
 	case err == nil:
 		if owner != actor.SubjectID {
@@ -226,7 +212,7 @@ func (s *ServerStore) Subscribe(ctx context.Context, actor identity.Actor, req S
 	case !errors.Is(err, sql.ErrNoRows):
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, insertSubSQL[s.dialect], tenant, key, []byte(req.SubscriptionID), lookupKey(req.Topic), []byte(req.Topic), []byte(actor.SubjectID)); err != nil {
+	if _, err := tx.ExecContext(ctx, insertSubSQL[s.dialect], namespace, key, []byte(req.SubscriptionID), lookupKey(req.Topic), []byte(req.Topic), []byte(actor.SubjectID)); err != nil {
 		return fmt.Errorf("store inbox subscription: %w", err)
 	}
 	return tx.Commit()
@@ -279,7 +265,7 @@ func (s *ServerStore) Claim(ctx context.Context, actor identity.Actor, name stri
 	if err != nil {
 		return Delivery{}, false, fmt.Errorf("find eligible inbox delivery: %w", err)
 	}
-	d.Publisher.Namespace = actor.Namespace
+	d.Namespace = actor.Namespace
 	d.SubscriptionID = name
 	d.Token = rand.Text()
 	d.ExpiresAt = now.Add(duration)
@@ -301,6 +287,9 @@ func (s *ServerStore) Reject(ctx context.Context, actor identity.Actor, lease Le
 }
 
 func (s *ServerStore) settle(ctx context.Context, actor identity.Actor, lease Lease, state, reason string) error {
+	if lease.Namespace != actor.Namespace {
+		return ErrPermissionDenied
+	}
 	tx, err := s.begin(ctx)
 	if err != nil {
 		return err

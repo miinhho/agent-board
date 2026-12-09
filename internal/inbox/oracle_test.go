@@ -32,16 +32,17 @@ type oraclePublication struct {
 	id        string
 	topic     string
 	payload   string
-	publisher identity.Actor
+	namespace string
+	publisher identity.Principal
 }
 
 type oracleSubscriber struct {
-	scope string
-	name  string
+	namespace string
+	name      string
 }
 
 type oracleSubscription struct {
-	owner identity.Actor
+	owner identity.Principal
 	topic string
 	start int
 }
@@ -58,9 +59,10 @@ type oracleReceipt struct {
 }
 
 type oracleSettlement struct {
-	receipt      int
-	token        int
-	expiryOffset int
+	receipt           int
+	token             int
+	expiryOffset      int
+	namespaceOverride string
 }
 
 const noOracleReceipt = -1
@@ -105,11 +107,12 @@ func newInboxOracle(t *rapid.T, root string) (*inboxOracle, *Service) {
 func TestInboxRapidOracle(t *testing.T) {
 	root := t.TempDir()
 	rapid.Check(t, func(t *rapid.T) {
-		// Keep this generator's draws compatible with the exact-expiry failfile.
+		// Keep these draws stable so the retained exact-expiry history still
+		// replays. The scoped oracle varies namespaces and principals below.
 		m, s := newInboxOracle(t, root)
-		actor := identity.Actor{Namespace: "tenant", Principal: identity.Principal{SubjectID: "worker", Kind: identity.Workload}}
+		actor := identity.Actor{Namespace: "scope", Principal: identity.Principal{SubjectID: "worker", Kind: identity.Workload}}
 		m.subscribe(t, s, actor, "primary", "first")
-		m.publish(t, s, oraclePublication{id: "A", topic: "first", publisher: actor})
+		m.publish(t, s, actor, "A", "first", "")
 
 		topic := rapid.SampledFrom([]string{"first", "second"})
 		subscriber := rapid.SampledFrom([]string{"primary", "backup"})
@@ -125,9 +128,7 @@ func TestInboxRapidOracle(t *testing.T) {
 				m.subscribe(t, s, actor, subscriber.Draw(t, "subscriber"), topic.Draw(t, "topic"))
 			},
 			"publish": func(t *rapid.T) {
-				m.publish(t, s, oraclePublication{
-					id: id.Draw(t, "id"), topic: topic.Draw(t, "topic"), payload: payload.Draw(t, "payload"), publisher: actor,
-				})
+				m.publish(t, s, actor, id.Draw(t, "id"), topic.Draw(t, "topic"), payload.Draw(t, "payload"))
 			},
 			"claim":   func(t *rapid.T) { m.claim(t, s, actor, subscriber.Draw(t, "subscriber")) },
 			"advance": func(t *rapid.T) { m.tick += rapid.IntRange(1, 4).Draw(t, "ticks") },
@@ -146,52 +147,51 @@ func TestInboxRapidScopedOracle(t *testing.T) {
 	root := t.TempDir()
 	rapid.Check(t, func(t *rapid.T) {
 		m, s := newInboxOracle(t, root)
-		scopes := []string{"a", "b"}
+		namespaces := []string{"a", "b"}
 		subjects := []string{"x", "y"}
 		topics := []string{"p", "q"}
-		scope := rapid.IntRange(0, 1).Draw(t, "first scope")
+		namespace := rapid.IntRange(0, 1).Draw(t, "first namespace")
 		subject := rapid.IntRange(0, 1).Draw(t, "first subject")
 		topic := rapid.IntRange(0, 1).Draw(t, "first topic")
-		owner := identity.Actor{Namespace: scopes[scope], Principal: identity.Principal{SubjectID: subjects[subject], Kind: identity.Workload}}
-		neighbor := identity.Actor{Namespace: scopes[1-scope], Principal: identity.Principal{SubjectID: subjects[subject], Kind: identity.Workload}}
-		rival := identity.Actor{Namespace: scopes[scope], Principal: identity.Principal{SubjectID: subjects[1-subject], Kind: identity.Workload}}
+		owner := identity.Actor{Namespace: namespaces[namespace], Principal: identity.Principal{SubjectID: subjects[subject], Kind: identity.Workload}}
+		neighbor := identity.Actor{Namespace: namespaces[1-namespace], Principal: owner.Principal}
+		rival := identity.Actor{Namespace: owner.Namespace, Principal: identity.Principal{SubjectID: subjects[1-subject], Kind: identity.Workload}}
 		author, otherAuthor := owner, rival
 		author.Kind, otherAuthor.Kind = identity.User, identity.User
 		payloads := rapid.SampledFrom([]string{"", "one", "two"})
 		payload := payloads.Draw(t, "first payload")
-		publish := func(t *rapid.T, actor identity.Actor, id, topic, payload string) {
-			m.publish(t, s, oraclePublication{id: id, topic: topic, payload: payload, publisher: actor})
-		}
 		settle := func(actor identity.Actor, receipt, token int, reject bool) {
 			m.settle(t, s, actor, oracleSettlement{receipt: receipt, token: token, expiryOffset: 0}, reject)
 		}
 
-		// Force collisions across scopes, subjects, and principal kinds before
-		// random interleaving. Two coexisting leases make borrowing testable.
+		// Force collisions across namespaces, subjects, and principal kinds
+		// before random interleaving. Two coexisting leases make borrowing testable.
 		m.subscribe(t, s, owner, "s", topics[topic])
 		m.subscribe(t, s, neighbor, "s", topics[topic])
 		m.subscribe(t, s, rival, "t", topics[topic])
 		m.subscribe(t, s, rival, "s", topics[1-topic])
 		m.subscribe(t, s, owner, "s", topics[1-topic])
-		publish(t, author, "b", topics[1-topic], payload)
-		publish(t, author, "z", topics[topic], payload)
+		m.publish(t, s, author, "b", topics[1-topic], payload)
+		m.publish(t, s, author, "z", topics[topic], payload)
 		m.subscribe(t, s, owner, "u", topics[topic])
-		publish(t, author, "z", topics[topic], payload)
-		publish(t, owner, "z", topics[topic], payload)
-		publish(t, otherAuthor, "z", topics[topic], payload)
+		m.publish(t, s, author, "z", topics[topic], payload)
+		m.publish(t, s, owner, "z", topics[topic], payload)
+		m.publish(t, s, otherAuthor, "z", topics[topic], payload)
 		m.claim(t, s, author, "s")
 		m.claim(t, s, rival, "s")
 		m.claim(t, s, owner, "u")
 		m.claim(t, s, neighbor, "s")
-		publish(t, neighbor, "z", topics[topic], "neighbor")
+		neighborAuthor := identity.Actor{Namespace: neighbor.Namespace, Principal: author.Principal}
+		m.publish(t, s, neighborAuthor, "z", topics[topic], "neighbor")
 		foreign := m.claim(t, s, neighbor, "s")
 
 		// Publication order differs from message ID order. While the first
 		// lease is live, the second publication is the oldest eligible one.
-		publish(t, rival, "a", topics[topic], payload)
+		m.publish(t, s, rival, "a", topics[topic], payload)
 		first := m.claim(t, s, owner, "s")
 		second := m.claim(t, s, owner, "s")
 		settle(neighbor, first, first, false)
+		m.settle(t, s, neighbor, oracleSettlement{receipt: first, token: first, namespaceOverride: neighbor.Namespace}, true)
 		settle(owner, first, second, true)
 		m.tick += oracleLeaseTicks - 1
 		m.claim(t, s, owner, "s")
@@ -206,21 +206,17 @@ func TestInboxRapidScopedOracle(t *testing.T) {
 		m.claim(t, s, neighbor, "s")
 		settle(owner, fresh, fresh, false)
 
-		scopeGen := rapid.SampledFrom(scopes)
+		namespaceGen := rapid.SampledFrom(namespaces)
 		subjectGen := rapid.SampledFrom(subjects)
 		kindGen := rapid.SampledFrom([]identity.Kind{identity.User, identity.Workload})
-		actor := func(t *rapid.T, scope string) identity.Actor {
-			return identity.Actor{Namespace: scope, Principal: identity.Principal{SubjectID: subjectGen.Draw(t, "subject"), Kind: kindGen.Draw(t, "kind")}}
+		principal := func(t *rapid.T) identity.Principal {
+			return identity.Principal{SubjectID: subjectGen.Draw(t, "subject"), Kind: kindGen.Draw(t, "kind")}
 		}
-		consumer := func(t *rapid.T, key oracleSubscriber, crossScope bool) identity.Actor {
+		consumer := func(t *rapid.T, key oracleSubscriber, namespace string) identity.Actor {
 			if sub, exists := m.subscribers[key]; exists && rapid.Bool().Draw(t, "use owner") {
-				return sub.owner
+				return identity.Actor{Namespace: namespace, Principal: sub.owner}
 			}
-			scope := key.scope
-			if crossScope {
-				scope = scopeGen.Draw(t, "scope")
-			}
-			return actor(t, scope)
+			return identity.Actor{Namespace: namespace, Principal: principal(t)}
 		}
 		names := rapid.SampledFrom([]string{"s", "t", "u"})
 		topicGen := rapid.SampledFrom(topics)
@@ -228,18 +224,23 @@ func TestInboxRapidScopedOracle(t *testing.T) {
 		settleDraw := func(t *rapid.T, reject bool) {
 			input := m.drawSettlement(t)
 			key := m.receipts[input.receipt].slot.subscriber
-			m.settle(t, s, consumer(t, key, true), input, reject)
+			if rapid.Bool().Draw(t, "override lease namespace") {
+				input.namespaceOverride = namespaceGen.Draw(t, "lease namespace")
+			}
+			m.settle(t, s, consumer(t, key, namespaceGen.Draw(t, "namespace")), input, reject)
 		}
 		t.Repeat(map[string]func(*rapid.T){
 			"subscribe": func(t *rapid.T) {
-				m.subscribe(t, s, actor(t, scopeGen.Draw(t, "scope")), names.Draw(t, "name"), topicGen.Draw(t, "topic"))
+				actor := identity.Actor{Namespace: namespaceGen.Draw(t, "namespace"), Principal: principal(t)}
+				m.subscribe(t, s, actor, names.Draw(t, "name"), topicGen.Draw(t, "topic"))
 			},
 			"publish": func(t *rapid.T) {
-				publish(t, actor(t, scopeGen.Draw(t, "scope")), ids.Draw(t, "id"), topicGen.Draw(t, "topic"), payloads.Draw(t, "payload"))
+				actor := identity.Actor{Namespace: namespaceGen.Draw(t, "namespace"), Principal: principal(t)}
+				m.publish(t, s, actor, ids.Draw(t, "id"), topicGen.Draw(t, "topic"), payloads.Draw(t, "payload"))
 			},
 			"claim": func(t *rapid.T) {
-				key := oracleSubscriber{scopeGen.Draw(t, "scope"), names.Draw(t, "name")}
-				m.claim(t, s, consumer(t, key, false), key.name)
+				key := oracleSubscriber{namespaceGen.Draw(t, "namespace"), names.Draw(t, "name")}
+				m.claim(t, s, consumer(t, key, key.namespace), key.name)
 			},
 			"clock": func(t *rapid.T) {
 				i := rapid.IntRange(0, len(m.receipts)-1).Draw(t, "receipt")
@@ -259,7 +260,8 @@ func (m *inboxOracle) drain(t *rapid.T, s *Service) {
 		m.tick = max(m.tick, r.tick+oracleLeaseTicks)
 	}
 	for _, key := range m.registrationOrder {
-		for m.claim(t, s, m.subscribers[key].owner, key.name) != noOracleReceipt {
+		actor := identity.Actor{Namespace: key.namespace, Principal: m.subscribers[key].owner}
+		for m.claim(t, s, actor, key.name) != noOracleReceipt {
 		}
 	}
 }
@@ -271,7 +273,7 @@ func (m *inboxOracle) subscription(actor identity.Actor, key oracleSubscriber) (
 		return oracleSubscription{}, ErrPermissionDenied
 	case !exists:
 		return oracleSubscription{}, ErrNotFound
-	case actor != sub.owner:
+	case actor.Principal != sub.owner:
 		return oracleSubscription{}, ErrPermissionDenied
 	default:
 		return sub, nil
@@ -283,7 +285,7 @@ func (m *inboxOracle) subscribe(t *rapid.T, s *Service, actor identity.Actor, su
 	existing, want := m.subscription(actor, key)
 	switch {
 	case want == ErrNotFound:
-		m.subscribers[key] = oracleSubscription{owner: actor, topic: topic, start: len(m.publications)}
+		m.subscribers[key] = oracleSubscription{owner: actor.Principal, topic: topic, start: len(m.publications)}
 		m.registrationOrder = append(m.registrationOrder, key)
 		want = nil
 	case want == nil && existing.topic != topic:
@@ -295,11 +297,12 @@ func (m *inboxOracle) subscribe(t *rapid.T, s *Service, actor identity.Actor, su
 	}
 }
 
-func (m *inboxOracle) publish(t *rapid.T, s *Service, pub oraclePublication) {
+func (m *inboxOracle) publish(t *rapid.T, s *Service, actor identity.Actor, id, topic, payload string) {
+	pub := oraclePublication{id: id, topic: topic, payload: payload, namespace: actor.Namespace, publisher: actor.Principal}
 	var want error
 	found := false
 	for _, entry := range m.publications {
-		if entry.publisher.Namespace != pub.publisher.Namespace || entry.id != pub.id {
+		if entry.namespace != pub.namespace || entry.id != pub.id {
 			continue
 		}
 		found = true
@@ -311,7 +314,7 @@ func (m *inboxOracle) publish(t *rapid.T, s *Service, pub oraclePublication) {
 	if !found {
 		m.publications = append(m.publications, pub)
 	}
-	if err := s.Publish(t.Context(), pub.publisher, PublishRequest{Topic: pub.topic, MessageID: pub.id, Payload: []byte(pub.payload)}); !errors.Is(err, want) {
+	if err := s.Publish(t.Context(), actor, PublishRequest{Topic: topic, MessageID: id, Payload: []byte(payload)}); !errors.Is(err, want) {
 		t.Logf("publish %+v: got %v, want %v", pub, err, want)
 		t.Fatal("publish returned the wrong error")
 	}
@@ -335,14 +338,14 @@ func (m *inboxOracle) claim(t *rapid.T, s *Service, actor identity.Actor, subscr
 
 	for offset, pub := range m.publications[sub.start:] {
 		slot := oracleSlot{key, sub.start + offset}
-		if pub.publisher.Namespace != key.scope || pub.topic != sub.topic || m.settled[slot] {
+		if pub.namespace != key.namespace || pub.topic != sub.topic || m.settled[slot] {
 			continue
 		}
 		if last, alreadyClaimed := m.lastClaim[slot]; alreadyClaimed && m.leaseActive(last) {
 			continue
 		}
 		wantExpiry := oracleEpoch.Add(time.Duration(m.tick+oracleLeaseTicks) * time.Nanosecond)
-		if !ok || d.SubscriptionID != subscriber || d.MessageID != pub.id || d.Publisher != pub.publisher ||
+		if !ok || d.Namespace != pub.namespace || d.SubscriptionID != subscriber || d.MessageID != pub.id || d.Publisher != pub.publisher ||
 			string(d.Payload) != pub.payload || d.DeliveryID == "" || d.Token == "" || !d.ExpiresAt.Equal(wantExpiry) {
 			t.Logf("claim %+v at tick %d: got %+v, ok=%v; want publication %+v expiring at %v", key, m.tick, d, ok, pub, wantExpiry)
 			t.Fatal("claim did not return the first eligible publication with a fresh lease")
@@ -379,7 +382,17 @@ func (m *inboxOracle) drawSettlement(t *rapid.T) oracleSettlement {
 func (m *inboxOracle) settle(t *rapid.T, s *Service, actor identity.Actor, input oracleSettlement, reject bool) {
 	r := m.receipts[input.receipt]
 	key := oracleSubscriber{actor.Namespace, r.slot.subscriber.name}
-	_, want := m.subscription(actor, key)
+	leaseNamespace := r.slot.subscriber.namespace
+	if input.namespaceOverride != "" {
+		leaseNamespace = input.namespaceOverride
+		r.seen.Namespace = input.namespaceOverride
+	}
+	var want error
+	if leaseNamespace != actor.Namespace {
+		want = ErrPermissionDenied
+	} else {
+		_, want = m.subscription(actor, key)
+	}
 	if want == nil {
 		current, outstanding := m.lastClaim[r.slot]
 		switch {

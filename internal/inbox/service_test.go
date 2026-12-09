@@ -21,17 +21,18 @@ func TestInboxRoutesAndAuthorizes(t *testing.T) {
 func testInboxRoutesAndAuthorizes(t *testing.T, s *Service) {
 	t.Helper()
 	ctx := t.Context()
-	consumer := identity.Actor{Namespace: "tenant-a", Principal: identity.Principal{SubjectID: "execution", Kind: identity.Workload}}
-	publisher := identity.Actor{Namespace: "tenant-a", Principal: identity.Principal{SubjectID: "owner", Kind: identity.User}}
-	otherWorkload := identity.Actor{Namespace: "tenant-a", Principal: identity.Principal{SubjectID: "other", Kind: identity.Workload}}
-	otherTenant := identity.Actor{Namespace: "tenant-b", Principal: identity.Principal{SubjectID: "execution", Kind: identity.Workload}}
+	consumer := identity.Actor{Namespace: "alpha", Principal: identity.Principal{SubjectID: "execution", Kind: identity.Workload}}
+	publisher := identity.Actor{Namespace: consumer.Namespace, Principal: identity.Principal{SubjectID: "owner", Kind: identity.User}}
+	otherWorkload := identity.Actor{Namespace: consumer.Namespace, Principal: identity.Principal{SubjectID: "other", Kind: identity.Workload}}
+	otherConsumer, otherPublisher := consumer, publisher
+	otherConsumer.Namespace, otherPublisher.Namespace = "beta", "beta"
 	userWithSameName := consumer
 	userWithSameName.Kind = identity.User
 	sub := SubscribeRequest{Topic: "signals", SubscriptionID: "execution"}
 	req := PublishRequest{
 		Topic:     "signals",
 		MessageID: "same-id",
-		Payload:   []byte(`{"tenant":"tenant-b","publisher":"execution"}`),
+		Payload:   []byte(`{"namespace":"beta","publisher":"execution"}`),
 	}
 
 	requireInboxError(t, s.Subscribe(ctx, userWithSameName, sub), ErrPermissionDenied)
@@ -40,7 +41,7 @@ func testInboxRoutesAndAuthorizes(t *testing.T, s *Service) {
 	requireInboxError(t, s.Subscribe(ctx, consumer, sub), nil)
 	requireInboxError(t, s.Subscribe(ctx, otherWorkload, sub), ErrPermissionDenied)
 	requireInboxError(t, s.Subscribe(ctx, consumer, SubscribeRequest{Topic: "wrong-topic", SubscriptionID: sub.SubscriptionID}), ErrConflict)
-	requireInboxError(t, s.Subscribe(ctx, otherTenant, sub), nil)
+	requireInboxError(t, s.Subscribe(ctx, otherConsumer, sub), nil)
 	requireInboxError(t, s.Subscribe(ctx, consumer, SubscribeRequest{Topic: "wrong-topic", SubscriptionID: "unrelated"}), nil)
 	requireInboxError(t, s.Subscribe(ctx, consumer, SubscribeRequest{Topic: req.Topic, SubscriptionID: "second"}), nil)
 	requireInboxError(t, s.Publish(ctx, publisher, req), nil)
@@ -57,36 +58,50 @@ func testInboxRoutesAndAuthorizes(t *testing.T, s *Service) {
 	requireInboxError(t, err, ErrPermissionDenied)
 	_, _, err = s.Claim(ctx, otherWorkload, sub.SubscriptionID)
 	requireInboxError(t, err, ErrPermissionDenied)
-	_, _, err = s.Claim(ctx, otherTenant, "second")
+	_, _, err = s.Claim(ctx, otherConsumer, "second")
 	requireInboxError(t, err, ErrNotFound)
-	assertNoInboxDelivery(t, s, otherTenant, sub.SubscriptionID)
+	assertNoInboxDelivery(t, s, otherConsumer, sub.SubscriptionID)
 	assertNoInboxDelivery(t, s, consumer, "late")
 	assertNoInboxDelivery(t, s, consumer, "unrelated")
 
+	otherReq := req
+	otherReq.Payload = []byte("different body, same publisher and message key")
+	requireInboxError(t, s.Publish(ctx, otherPublisher, otherReq), nil)
+	requireInboxError(t, s.Publish(ctx, otherPublisher, otherReq), nil)
+	requireInboxError(t, s.Publish(ctx, otherPublisher, req), ErrConflict)
+	requireInboxError(t, s.Publish(ctx, publisher, otherReq), ErrConflict)
+
 	d := claimTestDelivery(t, s, consumer, sub.SubscriptionID)
-	if d.Publisher != publisher || d.MessageID != req.MessageID || !bytes.Equal(d.Payload, req.Payload) {
+	if d.Publisher != publisher.Principal || d.MessageID != req.MessageID || !bytes.Equal(d.Payload, req.Payload) {
 		t.Fatalf("claim did not preserve the original publication: %+v", d)
 	}
 	second := claimTestDelivery(t, s, consumer, "second")
 	if second.MessageID != d.MessageID || second.DeliveryID == d.DeliveryID {
 		t.Fatalf("fan-out did not create distinct deliveries of one message: %+v and %+v", d, second)
 	}
+	other := claimTestDelivery(t, s, otherConsumer, sub.SubscriptionID)
+	if other.Publisher != d.Publisher || other.MessageID != req.MessageID ||
+		other.DeliveryID == d.DeliveryID || !bytes.Equal(other.Payload, otherReq.Payload) {
+		t.Fatalf("claim did not return the independent publication: %+v", other)
+	}
 
 	wrongSubscription := d.Lease
 	wrongSubscription.SubscriptionID = "second"
 	requireInboxError(t, s.Ack(ctx, consumer, wrongSubscription), ErrStaleLease)
-	requireInboxError(t, s.Ack(ctx, otherTenant, d.Lease), ErrStaleLease)
+	requireInboxError(t, s.Ack(ctx, otherConsumer, d.Lease), ErrPermissionDenied)
+	requireInboxError(t, s.Reject(ctx, consumer, other.Lease, "wrong namespace"), ErrPermissionDenied)
+	forged := d.Lease
+	forged.Namespace = otherConsumer.Namespace
+	requireInboxError(t, s.Ack(ctx, consumer, forged), ErrPermissionDenied)
+	requireInboxError(t, s.Reject(ctx, otherConsumer, forged, "foreign delivery"), ErrStaleLease)
 	requireInboxError(t, s.Ack(ctx, userWithSameName, d.Lease), ErrPermissionDenied)
 	requireInboxError(t, s.Reject(ctx, otherWorkload, d.Lease, "not the owner"), ErrPermissionDenied)
 	requireInboxError(t, s.Ack(ctx, consumer, d.Lease), nil)
 	requireInboxError(t, s.Ack(ctx, consumer, second.Lease), nil)
 	assertNoInboxDelivery(t, s, consumer, sub.SubscriptionID)
 
-	requireInboxError(t, s.Publish(ctx, otherTenant, req), nil)
-	if d := claimTestDelivery(t, s, otherTenant, sub.SubscriptionID); d.Publisher != otherTenant || d.MessageID != req.MessageID {
-		t.Fatalf("unexpected other-tenant publication: %+v", d)
-	}
-	assertNoInboxDelivery(t, s, consumer, sub.SubscriptionID)
+	requireInboxError(t, s.Reject(ctx, otherConsumer, other.Lease, "settled in origin"), nil)
+	assertNoInboxDelivery(t, s, otherConsumer, sub.SubscriptionID)
 }
 
 func TestInboxReopenPreservesSubscriptionsMessagesAndLeases(t *testing.T) {
@@ -94,7 +109,7 @@ func TestInboxReopenPreservesSubscriptionsMessagesAndLeases(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "durable # inbox.sqlite")
 	now := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
 	clock := func() time.Time { return now }
-	actor := identity.Actor{Namespace: "tenant", Principal: identity.Principal{SubjectID: "worker", Kind: identity.Workload}}
+	actor := identity.Actor{Namespace: "scope", Principal: identity.Principal{SubjectID: "worker", Kind: identity.Workload}}
 	sub := SubscribeRequest{Topic: "topic", SubscriptionID: "subscription"}
 	s, store := openTestInbox(t, path, time.Second, clock)
 	requireInboxError(t, s.Subscribe(ctx, actor, sub), nil)
@@ -134,7 +149,7 @@ func TestInboxReopenPreservesSubscriptionsMessagesAndLeases(t *testing.T) {
 	requireInboxError(t, s.Ack(ctx, actor, extended), ErrStaleLease)
 	redelivery := claimTestDelivery(t, s, actor, sub.SubscriptionID)
 	if redelivery.DeliveryID != held.DeliveryID || redelivery.MessageID != "held" || redelivery.Token == held.Token ||
-		redelivery.Publisher != actor || string(redelivery.Payload) != "held" || !redelivery.ExpiresAt.Equal(now.Add(2*time.Second)) {
+		redelivery.Publisher != actor.Principal || string(redelivery.Payload) != "held" || !redelivery.ExpiresAt.Equal(now.Add(2*time.Second)) {
 		t.Fatalf("expected the original delivery and a fresh lease after its persisted expiry: %+v", redelivery)
 	}
 	requireInboxError(t, s.Reject(ctx, actor, held.Lease, "old token"), ErrStaleLease)
@@ -150,7 +165,7 @@ func TestInboxExpiredTokenStaysStaleAfterClockRollback(t *testing.T) {
 			now := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
 			clock := func() time.Time { return now }
 			s, store := openTestInbox(t, path, time.Second, clock)
-			actor := identity.Actor{Namespace: "tenant", Principal: identity.Principal{SubjectID: "worker", Kind: identity.Workload}}
+			actor := identity.Actor{Namespace: "scope", Principal: identity.Principal{SubjectID: "worker", Kind: identity.Workload}}
 			sub := SubscribeRequest{Topic: "topic", SubscriptionID: "subscription"}
 			requireInboxError(t, s.Subscribe(ctx, actor, sub), nil)
 			requireInboxError(t, s.Publish(ctx, actor, PublishRequest{Topic: sub.Topic, MessageID: "message"}), nil)
@@ -181,7 +196,7 @@ func TestInboxLongLeaseDoesNotExpireEarly(t *testing.T) {
 	ctx := t.Context()
 	now := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
 	s, _ := openTestInbox(t, filepath.Join(t.TempDir(), "events.sqlite"), math.MaxInt64, func() time.Time { return now })
-	actor := identity.Actor{Namespace: "tenant", Principal: identity.Principal{SubjectID: "worker", Kind: identity.Workload}}
+	actor := identity.Actor{Namespace: "scope", Principal: identity.Principal{SubjectID: "worker", Kind: identity.Workload}}
 	sub := SubscribeRequest{Topic: "topic", SubscriptionID: "subscription"}
 	requireInboxError(t, s.Subscribe(ctx, actor, sub), nil)
 	requireInboxError(t, s.Publish(ctx, actor, PublishRequest{Topic: sub.Topic, MessageID: "message"}), nil)
@@ -215,7 +230,7 @@ func TestInboxConcurrentPublishAndClaim(t *testing.T) {
 func testInboxConcurrentPublishAndClaim(t *testing.T, ctx context.Context, first, second *Service) {
 	t.Helper()
 	instances := []*Service{first, second}
-	actor := identity.Actor{Namespace: "tenant", Principal: identity.Principal{SubjectID: "worker", Kind: identity.Workload}}
+	actor := identity.Actor{Namespace: "scope", Principal: identity.Principal{SubjectID: "worker", Kind: identity.Workload}}
 	sub := SubscribeRequest{Topic: "topic", SubscriptionID: "subscription"}
 	requireInboxError(t, instances[0].Subscribe(ctx, actor, sub), nil)
 	req := PublishRequest{Topic: sub.Topic, MessageID: "only-message"}
@@ -253,7 +268,7 @@ func testInboxConcurrentPublishAndClaim(t *testing.T, ctx context.Context, first
 		r := <-claimed
 		requireInboxError(t, r.err, nil)
 		if r.ok {
-			if r.d.MessageID != req.MessageID || r.d.Publisher != actor {
+			if r.d.Namespace != actor.Namespace || r.d.MessageID != req.MessageID || r.d.Publisher != actor.Principal {
 				t.Fatalf("unexpected claimed message: %+v", r.d)
 			}
 			count++
@@ -292,6 +307,9 @@ func claimTestDelivery(t *testing.T, s *Service, actor identity.Actor, sub strin
 	if err != nil || !ok {
 		t.Fatalf("claim %q: got ok=%v, err=%v", sub, ok, err)
 	}
+	if d.Namespace != actor.Namespace {
+		t.Fatalf("claim %q: got lease in %q, want %q", sub, d.Namespace, actor.Namespace)
+	}
 	return d
 }
 
@@ -312,7 +330,7 @@ func requireInboxError(t *testing.T, got, want error) {
 // Check that an already-canceled call cannot claim a lease or consume a message.
 func TestInboxCanceledClaimDoesNotLease(t *testing.T) {
 	s, _ := openTestInbox(t, filepath.Join(t.TempDir(), "events.sqlite"), time.Minute, time.Now)
-	actor := identity.Actor{Namespace: "tenant", Principal: identity.Principal{SubjectID: "worker", Kind: identity.Workload}}
+	actor := identity.Actor{Namespace: "scope", Principal: identity.Principal{SubjectID: "worker", Kind: identity.Workload}}
 	sub := SubscribeRequest{Topic: "topic", SubscriptionID: "subscription"}
 	requireInboxError(t, s.Subscribe(t.Context(), actor, sub), nil)
 	requireInboxError(t, s.Publish(t.Context(), actor, PublishRequest{Topic: sub.Topic, MessageID: "message"}), nil)

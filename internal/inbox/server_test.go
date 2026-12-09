@@ -72,7 +72,7 @@ func testCompetingInboxServers(t *testing.T, driver string) {
 		return
 	}
 	first, second := inboxServerService(t, stores[0], time.Minute), inboxServerService(t, stores[1], time.Minute)
-	testFirstInboxTenantRace(t, first, second)
+	testFirstInboxNamespaceRace(t, first, second)
 	testInboxConcurrentPublishAndClaim(t, ctx, first, second)
 
 	actor := identity.Actor{Namespace: "settlement", Principal: identity.Principal{SubjectID: "owner", Kind: identity.Workload}}
@@ -102,10 +102,10 @@ func testCompetingInboxServers(t *testing.T, driver string) {
 	assertNoInboxDelivery(t, second, actor, sub.SubscriptionID)
 }
 
-func testFirstInboxTenantRace(t *testing.T, first, second *Service) {
+func testFirstInboxNamespaceRace(t *testing.T, first, second *Service) {
 	t.Helper()
 	ctx := t.Context()
-	actor := identity.Actor{Namespace: "new-tenant", Principal: identity.Principal{SubjectID: "worker", Kind: identity.Workload}}
+	actor := identity.Actor{Namespace: "new-scope", Principal: identity.Principal{SubjectID: "worker", Kind: identity.Workload}}
 	pubs := [2]PublishRequest{
 		{Topic: "signals", MessageID: "first", Payload: []byte("one")},
 		{Topic: "signals", MessageID: "first", Payload: []byte("two")},
@@ -191,7 +191,7 @@ func testReopenInboxServer(t *testing.T, driver string) {
 	store := openInboxServer(t, driver, dsn)
 	s := inboxServerService(t, store, math.MaxInt64)
 	long := strings.Repeat("識", 2000) + "\x00"
-	actor := identity.Actor{Namespace: long + "tenant", Principal: identity.Principal{SubjectID: long + "owner", Kind: identity.Workload}}
+	actor := identity.Actor{Namespace: long + "scope", Principal: identity.Principal{SubjectID: long + "owner", Kind: identity.Workload}}
 	publisher := identity.Actor{Namespace: actor.Namespace, Principal: identity.Principal{SubjectID: long + "user", Kind: identity.User}}
 	sub := SubscribeRequest{Topic: long + "topic ", SubscriptionID: long + "sink"}
 	requireInboxError(t, s.Subscribe(ctx, actor, sub), nil)
@@ -221,8 +221,8 @@ func testReopenInboxServer(t *testing.T, driver string) {
 	claim := func(wantID, wantTrace string) Delivery {
 		t.Helper()
 		d := claimTestDelivery(t, s, actor, sub.SubscriptionID)
-		if d.MessageID != wantID || d.Publisher != publisher || !bytes.Equal(d.Payload, payload) || d.PublisherTraceparent != wantTrace {
-			t.Fatalf("wrong publication returned for %q: id=%q publisher matches=%v trace=%q payload=%x", wantID, d.MessageID, d.Publisher == publisher, d.PublisherTraceparent, d.Payload)
+		if d.MessageID != wantID || d.Publisher != publisher.Principal || !bytes.Equal(d.Payload, payload) || d.PublisherTraceparent != wantTrace {
+			t.Fatalf("wrong publication returned for %q: id=%q publisher matches=%v trace=%q payload=%x", wantID, d.MessageID, d.Publisher == publisher.Principal, d.PublisherTraceparent, d.Payload)
 		}
 		return d
 	}

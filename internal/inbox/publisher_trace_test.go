@@ -15,24 +15,18 @@ const (
 	secondPublisherTraceparent = "00-33333333333333333333333333333333-4444444444444444-00"
 )
 
-func TestInboxPublisherTraceUpgradeAndReplay(t *testing.T) {
+func TestInboxPublisherTracePersistsFirstPublication(t *testing.T) {
 	ctx := t.Context()
-	path := filepath.Join(t.TempDir(), "upgrade.sqlite")
-	publisher := identity.Actor{Namespace: "tenant", Principal: identity.Principal{SubjectID: "publisher", Kind: identity.User}}
+	path := filepath.Join(t.TempDir(), "trace.sqlite")
+	publisher := identity.Actor{Namespace: "scope", Principal: identity.Principal{SubjectID: "publisher", Kind: identity.User}}
 	consumer := identity.Actor{Namespace: publisher.Namespace, Principal: identity.Principal{SubjectID: "worker", Kind: identity.Workload}}
 	sub := SubscribeRequest{Topic: "signals", SubscriptionID: "execution"}
 	s, store := openTestInbox(t, path, time.Minute, time.Now)
 	requireInboxError(t, s.Subscribe(ctx, consumer, sub), nil)
-	legacy := PublishRequest{Topic: sub.Topic, MessageID: "legacy", Payload: []byte("published before upgrade")}
-	requireInboxError(t, s.Publish(ctx, publisher, legacy), nil)
-	// Leave only the old schema and its existing message, subscription, and delivery.
-	_, err := store.db.ExecContext(ctx, `DROP TABLE inbox_publisher_traces`)
-	requireInboxError(t, err, nil)
-	requireInboxError(t, store.Close(), nil)
-
-	s, store = openTestInbox(t, path, time.Minute, time.Now)
-	legacy.PublisherTraceparent = firstPublisherTraceparent
-	requireInboxError(t, s.Publish(ctx, publisher, legacy), nil)
+	untraced := PublishRequest{Topic: sub.Topic, MessageID: "untraced", Payload: []byte("published without a trace")}
+	requireInboxError(t, s.Publish(ctx, publisher, untraced), nil)
+	untraced.PublisherTraceparent = firstPublisherTraceparent
+	requireInboxError(t, s.Publish(ctx, publisher, untraced), nil)
 	invalid := PublishRequest{Topic: sub.Topic, MessageID: "invalid", PublisherTraceparent: "00-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA-4444444444444444-01"}
 	requireInboxError(t, s.Publish(ctx, publisher, invalid), nil)
 	invalid.PublisherTraceparent = secondPublisherTraceparent
@@ -49,12 +43,12 @@ func TestInboxPublisherTraceUpgradeAndReplay(t *testing.T) {
 
 	s, _ = openTestInbox(t, path, time.Minute, time.Now)
 	for _, want := range []PublishRequest{
-		{MessageID: legacy.MessageID, Payload: legacy.Payload},
+		{MessageID: untraced.MessageID, Payload: untraced.Payload},
 		{MessageID: invalid.MessageID},
 		{MessageID: traced.MessageID, Payload: traced.Payload, PublisherTraceparent: firstPublisherTraceparent},
 	} {
 		d := claimTestDelivery(t, s, consumer, sub.SubscriptionID)
-		if d.MessageID != want.MessageID || d.Publisher != publisher || d.PublisherTraceparent != want.PublisherTraceparent || !bytes.Equal(d.Payload, want.Payload) {
+		if d.MessageID != want.MessageID || d.Publisher != publisher.Principal || d.PublisherTraceparent != want.PublisherTraceparent || !bytes.Equal(d.Payload, want.Payload) {
 			t.Fatalf("claim %q: got message %q, publisher %+v, traceparent %q, payload bytes %d (want %d)",
 				want.MessageID, d.MessageID, d.Publisher, d.PublisherTraceparent, len(d.Payload), len(want.Payload))
 		}
@@ -66,7 +60,7 @@ func TestInboxPublisherTraceUpgradeAndReplay(t *testing.T) {
 func TestInboxPublisherTraceRollsBackAfterWrite(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "rollback.sqlite")
-	publisher := identity.Actor{Namespace: "tenant", Principal: identity.Principal{SubjectID: "publisher", Kind: identity.User}}
+	publisher := identity.Actor{Namespace: "scope", Principal: identity.Principal{SubjectID: "publisher", Kind: identity.User}}
 	consumers := []identity.Actor{
 		{Namespace: publisher.Namespace, Principal: identity.Principal{SubjectID: "first", Kind: identity.Workload}},
 		{Namespace: publisher.Namespace, Principal: identity.Principal{SubjectID: "second", Kind: identity.Workload}},
@@ -104,7 +98,7 @@ SELECT (SELECT COUNT(*) FROM inbox_messages), (SELECT COUNT(*) FROM inbox_delive
 	requireInboxError(t, s.Publish(ctx, publisher, req), nil)
 	for _, consumer := range consumers {
 		d := claimTestDelivery(t, s, consumer, consumer.SubjectID)
-		if d.MessageID != req.MessageID || d.Publisher != publisher || d.PublisherTraceparent != req.PublisherTraceparent || !bytes.Equal(d.Payload, req.Payload) {
+		if d.MessageID != req.MessageID || d.Publisher != publisher.Principal || d.PublisherTraceparent != req.PublisherTraceparent || !bytes.Equal(d.Payload, req.Payload) {
 			t.Fatalf("claim %q did not return the successful retry: %+v", consumer.SubjectID, d)
 		}
 		requireInboxError(t, s.Ack(ctx, consumer, d.Lease), nil)
