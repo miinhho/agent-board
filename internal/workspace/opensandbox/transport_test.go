@@ -159,6 +159,34 @@ func TestTrustedHTTPSCommandEndpoint(t *testing.T) {
 	}
 }
 
+func TestCommandEndpointRejectsAnUntrustedCertificate(t *testing.T) {
+	var hits atomic.Int32
+	execd := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		hits.Add(1)
+	}))
+	defer execd.Close()
+	control := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"endpoint": execd.URL, "headers": map[string]string{"X-Execd-Token": "fixture-token"},
+		})
+	}))
+	defer control.Close()
+
+	p := testProvider(t, Config{URL: control.URL, AllowLoopbackHTTP: true})
+	argv := []string{"fixture-command"}
+	_, runErr := p.Run(t.Context(), "guest", workspace.Command{Argv: argv})
+	_, approvedErr := p.RunApproved(t.Context(), "guest", argv, 100)
+	for _, err := range []error{runErr, approvedErr} {
+		var unknownCA x509.UnknownAuthorityError
+		if !errors.As(err, &unknownCA) {
+			t.Errorf("expected untrusted execd certificate error, got %v", err)
+		}
+	}
+	if got := hits.Load(); got != 0 {
+		t.Fatalf("untrusted execd received %d authenticated requests", got)
+	}
+}
+
 func testProvider(t *testing.T, cfg Config) *Provider {
 	t.Helper()
 	p, err := New(cfg)
