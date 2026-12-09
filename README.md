@@ -19,8 +19,7 @@ local service, SQLite, and the Python SDK. No sandbox is needed.
 
 Enable only the roles the deployment needs. Roles can run in one process or
 separately at their own addresses. See [Operations](docs/operation.md) for
-configuration, TLS, and workload credentials, and
-[Architecture](docs/architecture.md) for recovery and component boundaries.
+configuration, TLS, and workload credentials.
 
 Workspace uses OpenSandbox, which you deploy separately. Roles use SQLite by
 default; see [database setup and cutover](docs/db-storage.md) for MySQL and PostgreSQL.
@@ -32,5 +31,4 @@ tools, deliver messages, run commands in a Workspace, or start and observe
 durable Runs. Configure the SDK once and use only the services you need. The
 generated gRPC clients remain available for the full [protocol](api/).
 
-For contributor setup, see the [documentation index](docs/README.md) and
-[repository guidelines](AGENTS.md).
+See [Contributing](CONTRIBUTING.md) to work on Agent Board itself.

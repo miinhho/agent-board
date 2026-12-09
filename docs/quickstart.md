@@ -7,50 +7,77 @@ see [Operations](operation.md) for TLS and workload credentials.
 
 ## Start Inbox
 
-Open two terminals at the repository root. You'll need a POSIX shell, Go (see
-[`go.mod`](../go.mod)), Python, and [uv](https://docs.astral.sh/uv/). In the first
-terminal, create a private demo directory and start Inbox:
+From the repository root, create a local demo directory:
 
 ```sh
 umask 077
-python - <<'PY'
-import json
-import secrets
-from pathlib import Path
+mkdir .agent-board-inbox-demo
+```
 
-demo = Path.home() / ".agent-board-inbox-demo"
-demo.mkdir(mode=0o700)
-principal = {"TenantID": "demo", "SubjectID": "reader", "Kind": "workload"}
-credential = {"token": secrets.token_hex(32), "principal": principal}
-config = {"data_dir": str(demo), "credentials": [credential], "inbox": {}}
-(demo / "config.json").write_text(json.dumps(config), encoding="utf-8")
-PY
-go run ./cmd/agent-board -role inbox -listen 127.0.0.1:8080 -config "$HOME/.agent-board-inbox-demo/config.json"
+Save this as `.agent-board-inbox-demo/config.json`. Replace `<demo-token>`
+with a random token for this demo. Don't commit the file.
+
+```json
+{
+  "data_dir": ".agent-board-inbox-demo",
+  "credentials": [
+    {
+      "token": "<demo-token>",
+      "principal": {"TenantID": "demo", "SubjectID": "reader", "Kind": "workload"}
+    }
+  ],
+  "inbox": {}
+}
+```
+
+Start Inbox from the repository root with Go (see [`go.mod`](../go.mod)):
+
+```sh
+go run ./cmd/agent-board -role inbox -listen 127.0.0.1:8080 \
+  -config .agent-board-inbox-demo/config.json
 ```
 
 ## Deliver a message
 
-Once the first terminal reports `gRPC listening`, run this in the second
-terminal. The local workload is both publisher and subscriber.
+Once the first terminal reports `gRPC listening`, install the SDK from this
+checkout into a virtual environment in the second terminal. In Git Bash on
+Windows, use `venv/Scripts/activate` instead of `venv/bin/activate`:
 
 ```sh
-uv run --isolated --no-project --with ./sdk/python python - <<'PY'
-import json
-from pathlib import Path
+python -m venv .agent-board-inbox-demo/venv
+. .agent-board-inbox-demo/venv/bin/activate
+python -m pip install ./sdk/python
+```
+
+Save the following Python example as `.agent-board-inbox-demo/inbox_demo.py`.
+The local workload is both publisher and subscriber.
+
+```python
+from os import environ
 from uuid import uuid4
+
 from agent_board import AgentBoard
 
-config = json.loads((Path.home() / ".agent-board-inbox-demo/config.json").read_text(encoding="utf-8"))
-token = config["credentials"][0]["token"]
-with AgentBoard("127.0.0.1:8080", token, insecure=True, timeout=5) as board:
+with AgentBoard("127.0.0.1:8080", environ["AGENT_BOARD_TOKEN"], insecure=True, timeout=5) as board:
     inbox = board.inbox
     inbox.subscribe("jobs", "reader")
     inbox.publish("jobs", uuid4().hex, b"build complete")
     delivery = inbox.claim("reader")
+    if delivery is None:
+        raise RuntimeError("No message was delivered")
     print(delivery.payload.decode())
     delivery.ack()
     print("queue empty:", inbox.claim("reader") is None)
-PY
+```
+
+In Bash, enter the token from `config.json` at the hidden prompt, then run
+the script:
+
+```sh
+read -rsp 'Inbox demo token: ' AGENT_BOARD_TOKEN
+printf '\n'
+export AGENT_BOARD_TOKEN
+python .agent-board-inbox-demo/inbox_demo.py
 ```
 
 Expect `build complete`, then `queue empty: True`. Stop Inbox with Ctrl+C. To
@@ -58,4 +85,4 @@ reuse the database, start Inbox again with the same `go run` command; don't
 recreate the config. To discard the demo, remove the demo directory and its
 credential after stopping the server.
 
-See the [SDK guide](sdk.md) for Go, Python, TypeScript, and Rust examples.
+See the [SDK guide](sdk.md) for other Agent Board workflows.
