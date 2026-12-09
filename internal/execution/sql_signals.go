@@ -46,7 +46,10 @@ func (s *sqlStore) recordSignal(ctx context.Context, tx queries, task Task, mess
 	var accepted SignalCommit
 	if signal.RunID == "" {
 		var run Run
-		now := clockTime(s.now())
+		now, err := s.currentTime(ctx, tx)
+		if err != nil {
+			return SignalCommit{}, err
+		}
 		run, err = s.createRun(ctx, tx, task, "event", messageID, signal.Payload, now, now, origin)
 		if err != nil {
 			return accepted, err
@@ -93,7 +96,10 @@ func (s *sqlStore) acceptWake(ctx context.Context, tx queries, task Task, messag
 		return wakeTrace{}, err
 	}
 	// Waiting for the Run lock may have crossed an attempt or Run deadline.
-	now := clockTime(s.now())
+	now, err := s.currentTime(ctx, tx)
+	if err != nil {
+		return wakeTrace{}, err
+	}
 	if registeredBy.Valid {
 		if r.Status != RunWaiting || r.WaitKey != signal.WaitKey || !now.Before(r.Deadline) {
 			return wakeTrace{}, ErrInvalidSignal

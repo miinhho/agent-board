@@ -44,9 +44,11 @@ func testOwnerLifecycle(t *testing.T, db storeFixture) {
 		Env:  map[string]string{"RUN_ID": "run-1", "ATTEMPT_ID": "attempt-1", "CHECKPOINT_JSON": `{"data":"$(literal)"}`},
 	}
 	var lifecycleCalls, commandCalls, deletionCalls atomic.Int32
+	var provisionCalls atomic.Int32
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST "+lifecycleURL, func(w http.ResponseWriter, r *http.Request) {
 		lifecycleCalls.Add(1)
+		provisionCalls.Add(1)
 		readCreate(t, r, "debian:test", 120)
 		writeSandbox(t, w, http.StatusCreated, "Pending", expiry)
 	})
@@ -97,7 +99,7 @@ func testOwnerLifecycle(t *testing.T, db storeFixture) {
 	requireError(t, err, workspace.ErrInvalidArgument)
 	_, err = service.Create(ctx, owner, workspace.CreateRequest{OperationID: "ttl", TTL: policy.MaxTTL + time.Second})
 	requireError(t, err, workspace.ErrInvalidArgument)
-	req := workspace.CreateRequest{OperationID: "provision", Image: "debian:test", TTL: 2 * time.Minute}
+	req := workspace.CreateRequest{OperationID: "provision-café-名-🧪", Image: "debian:test", TTL: 2 * time.Minute}
 	created, err := service.Create(ctx, owner, req)
 	if err != nil || created.ID == "" || created.ID == providerID || created.State != "Pending" || !created.ExpiresAt.Equal(expiry) {
 		t.Fatalf("create = %+v, %v", created, err)
@@ -138,6 +140,11 @@ func testOwnerLifecycle(t *testing.T, db storeFixture) {
 	if err != nil || got.State != "Running" || got.Image != "debian:test" || !got.ExpiresAt.Equal(expiry) {
 		t.Fatalf("get after reopening database = %+v, %v", got, err)
 	}
+	replayed, err := service.Create(ctx, owner, req)
+	if err != nil || replayed != got || replayed.ID != created.ID || provisionCalls.Load() != 1 {
+		t.Fatalf("create replay after reopening database = %+v, %v; provider creates = %d", replayed, err, provisionCalls.Load())
+	}
+	t.Logf("Workspace Create and same-ID replay for %q: same workspace, %d provider create", req.OperationID, provisionCalls.Load())
 	result, err := service.Run(ctx, owner, created.ID, command)
 	if err != nil || result.ExitCode != 17 || commandCalls.Load() != 1 {
 		t.Fatalf("run = %+v, %v; provider command calls = %d", result, err, commandCalls.Load())
@@ -148,6 +155,7 @@ func testOwnerLifecycle(t *testing.T, db storeFixture) {
 	if err := service.Delete(ctx, owner, created.ID); err != nil || deletionCalls.Load() != 1 {
 		t.Fatalf("repeated delete: %v; provider deletions = %d", err, deletionCalls.Load())
 	}
+	lifecycleBeforeReopen := lifecycleCalls.Load()
 	closeWorkspace(t, store)
 	_, service = db.service(t, provider)
 	_, err = service.Get(ctx, owner, created.ID)
@@ -160,7 +168,7 @@ func testOwnerLifecycle(t *testing.T, db storeFixture) {
 	}
 	_, err = service.Create(ctx, owner, req)
 	requireError(t, err, workspace.ErrNotFound)
-	if lifecycleCalls.Load() != 3 {
+	if lifecycleCalls.Load() != lifecycleBeforeReopen {
 		t.Fatalf("deleted reference reached provider: lifecycle calls = %d", lifecycleCalls.Load())
 	}
 }

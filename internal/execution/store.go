@@ -24,7 +24,7 @@ var schema string
 type sqlStore struct {
 	queries
 	db  *sql.DB
-	now func() time.Time
+	now func() time.Time // SQLite clock, or an explicit override in store tests.
 }
 
 // Open opens the configured SQLite file without starting consumers.
@@ -129,6 +129,23 @@ func instant(n int64) time.Time {
 
 func clockTime(t time.Time) time.Time { return t.UTC().Truncate(time.Microsecond) }
 
+// Sample on the primary, in the caller's transaction when applicable. In
+// particular, PostgreSQL's CURRENT_TIMESTAMP would predate any lock wait.
+func (s *sqlStore) currentTime(ctx context.Context, q queries) (time.Time, error) {
+	if s.now != nil {
+		return clockTime(s.now()), nil
+	}
+	stmt := `SELECT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000000)::bigint`
+	if q.driver == "mysql" {
+		stmt = `SELECT TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00', UTC_TIMESTAMP(6))`
+	}
+	var at int64
+	if err := q.QueryRowContext(ctx, stmt).Scan(&at); err != nil {
+		return time.Time{}, err
+	}
+	return instant(at), nil
+}
+
 type scanner interface{ Scan(...any) error }
 
 const taskColumns = `id, tenant, owner, spec, created_at, initial_run_id`
@@ -203,7 +220,10 @@ func (s *sqlStore) CreateTask(ctx context.Context, actor identity.Principal, key
 	}
 	task := Task{Owner: actor, Spec: spec}
 	err = s.write(ctx, func(tx queries) error {
-		now := clockTime(s.now())
+		now, err := s.currentTime(ctx, tx)
+		if err != nil {
+			return err
+		}
 		task.ID, task.CreatedAt = rand.Text(), now
 		var next int64
 		if spec.Schedule.Kind == ScheduleRecurring {
@@ -388,7 +408,10 @@ func (s *sqlStore) StartRun(ctx context.Context, actor identity.Principal, taskI
 		if !errors.Is(err, ErrNotFound) {
 			return err
 		}
-		now := clockTime(s.now())
+		now, err := s.currentTime(ctx, tx)
+		if err != nil {
+			return err
+		}
 		run, err = s.createRun(ctx, tx, task, "manual", key, input, now, now, origin)
 		return err
 	})
