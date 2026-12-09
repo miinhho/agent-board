@@ -29,8 +29,8 @@ func TestA2ATaskWriteRequiresCurrentGrantAndEndpoint(t *testing.T) {
 				}
 			}
 			t.Cleanup(func() { must(store.Close()) })
-			alice := identity.Actor{Namespace: "tenant", Principal: identity.Principal{Kind: identity.User, SubjectID: "alice"}}
-			bob := identity.Actor{Namespace: "tenant", Principal: identity.Principal{Kind: identity.User, SubjectID: "bob"}}
+			alice := identity.Actor{Namespace: "namespace", Principal: identity.Principal{Kind: identity.User, SubjectID: "alice"}}
+			bob := identity.Actor{Namespace: "namespace", Principal: identity.Principal{Kind: identity.User, SubjectID: "bob"}}
 			upstream := Upstream{ID: "provider", Protocol: A2A, Endpoint: "https://agent.example/rpc"}
 			capability := Capability{ID: "agent", Protocol: A2A, UpstreamID: upstream.ID, Permission: "agent.send"}
 			grant := Grant{Kind: alice.Kind, SubjectID: alice.SubjectID, Permission: capability.Permission}

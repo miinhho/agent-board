@@ -14,6 +14,7 @@ import (
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/gateway/internal/ingress"
 	"github.com/miinhho/agent-board/internal/gateway/internal/upstreamhttp"
+	"github.com/miinhho/agent-board/internal/platform/identity"
 )
 
 type PushPolicy struct {
@@ -21,22 +22,26 @@ type PushPolicy struct {
 	Destinations []PushDestination `json:"destinations"`
 }
 type PushDestination struct {
-	Tenant     string `json:"tenant"`
+	Namespace  string `json:"namespace"`
 	Capability string `json:"capability"`
 	Upstream   string `json:"upstream"`
 	URL        string `json:"url"`
 	Bearer     string `json:"bearer"`
 }
-type destinationKey struct{ tenant, capability, upstream, url string }
+type destinationKey struct{ namespace, capability, upstream, url string }
 type PushRelay struct {
 	service  *gateway.Service
 	client   *http.Client
 	relayURL string
 	path     string
 	approved map[destinationKey]string
+	admit    func(identity.Actor) bool
 }
 
-func NewPushRelay(s *gateway.Service, policy PushPolicy, transport http.RoundTripper) (*PushRelay, error) {
+func NewPushRelay(s *gateway.Service, policy PushPolicy, transport http.RoundTripper, admit func(identity.Actor) bool) (*PushRelay, error) {
+	if admit == nil {
+		return nil, fmt.Errorf("%w: push requires namespace admission", gateway.ErrInvalid)
+	}
 	if err := gateway.ValidateA2AHTTPS(policy.RelayURL); err != nil {
 		return nil, err
 	}
@@ -44,12 +49,12 @@ func NewPushRelay(s *gateway.Service, policy PushPolicy, transport http.RoundTri
 	if u.Path == "" || len(policy.Destinations) == 0 {
 		return nil, fmt.Errorf("%w: push requires a callback path and approved destinations", gateway.ErrInvalid)
 	}
-	r := &PushRelay{s, upstreamhttp.NewClient(transport), policy.RelayURL, u.Path, map[destinationKey]string{}}
+	r := &PushRelay{s, upstreamhttp.NewClient(transport), policy.RelayURL, u.Path, map[destinationKey]string{}, admit}
 	for _, d := range policy.Destinations {
-		if d.Tenant == "" || gateway.ValidateID(d.Capability) != nil || gateway.ValidateA2AHTTPS(d.Upstream) != nil || gateway.ValidateA2AHTTPS(d.URL) != nil || d.URL == policy.RelayURL || !safeHeaderToken(d.Bearer) {
+		if !identity.ValidNamespace(d.Namespace) || gateway.ValidateID(d.Capability) != nil || gateway.ValidateA2AHTTPS(d.Upstream) != nil || gateway.ValidateA2AHTTPS(d.URL) != nil || d.URL == policy.RelayURL || !safeHeaderToken(d.Bearer) {
 			return nil, fmt.Errorf("%w: invalid push destination policy", gateway.ErrInvalid)
 		}
-		k := destinationKey{d.Tenant, d.Capability, d.Upstream, d.URL}
+		k := destinationKey{d.Namespace, d.Capability, d.Upstream, d.URL}
 		if _, ok := r.approved[k]; ok {
 			return nil, fmt.Errorf("%w: duplicate push destination", gateway.ErrInvalid)
 		}
@@ -74,8 +79,8 @@ func (r *PushRelay) Handler(id string, resolve gateway.PrincipalResolver) (http.
 	return newHandler(r.service, id, resolve, r.client.Transport, r)
 }
 
-func (h *messageEndpoint) pushTask(ctx context.Context, tenant string, id a2a.TaskID) (gateway.PushTask, error) {
-	if tenant != "" || id == "" {
+func (h *messageEndpoint) pushTask(ctx context.Context, namespace string, id a2a.TaskID) (gateway.PushTask, error) {
+	if namespace != "" || id == "" {
 		return gateway.PushTask{}, a2a.ErrInvalidParams
 	}
 	t, err := h.service.ResolvePushTask(ctx, ingress.Principal(ctx), h.capabilityID, string(id))
@@ -237,7 +242,7 @@ func (r *PushRelay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
-	authorize := func() (gateway.PushDelivery, bool) {
+	authorize := func() (gateway.PushDelivery, string) {
 		d, err := r.service.ResolvePushDelivery(req.Context(), auth)
 		if err != nil {
 			if errors.Is(err, gateway.ErrNotFound) {
@@ -245,16 +250,20 @@ func (r *PushRelay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			} else {
 				w.WriteHeader(http.StatusServiceUnavailable)
 			}
+			return gateway.PushDelivery{}, ""
 		}
-		return d, err == nil
+		if !r.admit(d.Owner) {
+			w.WriteHeader(http.StatusUnauthorized)
+			return gateway.PushDelivery{}, ""
+		}
+		bearer := r.approved[destinationKey{d.Owner.Namespace, d.Capability, d.Endpoint, d.Destination}]
+		if bearer == "" {
+			w.WriteHeader(http.StatusForbidden)
+		}
+		return d, bearer
 	}
-	d, ok := authorize()
-	if !ok {
-		return
-	}
-	bearer := r.approved[destinationKey{d.Owner.Namespace, d.Capability, d.Endpoint, d.Destination}]
+	d, bearer := authorize()
 	if bearer == "" {
-		w.WriteHeader(http.StatusForbidden)
 		return
 	}
 	raw, err := boundedBody(req.Body)
@@ -293,7 +302,7 @@ func (r *PushRelay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	}
 	// Reading the body may outlive the registration or its owner's grant.
 	// A credential names one immutable binding; never use an earlier decision.
-	if _, ok := authorize(); !ok {
+	if _, bearer := authorize(); bearer == "" {
 		return
 	}
 	resp, err := r.client.Do(out)

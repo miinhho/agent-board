@@ -1,4 +1,4 @@
-// Package gateway owns the tenant-scoped capability registry and routing policy.
+// Package gateway owns the namespace-scoped capability registry and routing policy.
 package gateway
 
 import (
@@ -84,27 +84,27 @@ type ToolRoute struct {
 }
 
 // OperatorPolicy identifies trusted registry administrators. Operators can
-// only administer their own tenant, and still need grants to invoke tools.
+// only administer their own namespace, and still need grants to invoke tools.
 type OperatorPolicy func(identity.Actor) bool
 
-// PrincipalResolver extracts an already verified principal from an HTTP
-// request's context. It must never establish identity from request input.
+// PrincipalResolver returns a verified actor admitted to the namespace bound
+// to the route. It must never establish identity or scope from request input.
 type PrincipalResolver func(context.Context) (identity.Actor, bool)
 
-// Store owns the tenant registry. Replacing a virtual server is atomic.
+// Store owns the namespace registry. Replacing a virtual server is atomic.
 // Discovery and route resolution with a principal must use its current grants;
 // a route hidden from that principal is indistinguishable from a missing route.
 type Store interface {
 	A2ATransportStore
-	PutUpstream(ctx context.Context, tenant string, upstream Upstream) error
-	PutCapability(ctx context.Context, tenant string, capability Capability) error
-	SetGrant(ctx context.Context, tenant string, grant Grant, allowed bool) error
-	PutVirtualServer(ctx context.Context, tenant string, server VirtualServer) error
-	ListUpstreams(ctx context.Context, tenant string) ([]Upstream, error)
+	PutUpstream(ctx context.Context, namespace string, upstream Upstream) error
+	PutCapability(ctx context.Context, namespace string, capability Capability) error
+	SetGrant(ctx context.Context, namespace string, grant Grant, allowed bool) error
+	PutVirtualServer(ctx context.Context, namespace string, server VirtualServer) error
+	ListUpstreams(ctx context.Context, namespace string) ([]Upstream, error)
 	ListCapabilities(ctx context.Context, actor identity.Actor) ([]Capability, error)
 	ListVirtualServers(ctx context.Context, actor identity.Actor) ([]string, error)
 	DiscoverVirtualServers(ctx context.Context, actor identity.Actor, eligible func(CommandBinding) bool) ([]string, error)
-	CheckVirtualServer(ctx context.Context, tenant, serverID string) error
+	CheckVirtualServer(ctx context.Context, namespace, serverID string) error
 	ListTools(ctx context.Context, actor identity.Actor, serverID string) ([]ToolRoute, error)
 	ResolveTool(ctx context.Context, actor identity.Actor, serverID, alias string) (ToolRoute, error)
 	ResolveRevision(ctx context.Context, actor identity.Actor, capabilityID, revision string) (ToolRoute, error)
@@ -136,8 +136,11 @@ func ValidateID(id string) error {
 // ValidatePrincipal verifies the shape of a trusted ingress identity. It does
 // not authenticate it or grant any permission.
 func ValidatePrincipal(p identity.Actor) error {
-	if !validKind(p.Kind) || !validIdentityID(p.Namespace) || !validIdentityID(p.SubjectID) {
+	if !validKind(p.Kind) || !validIdentityID(p.SubjectID) {
 		return ErrUnauthenticated
+	}
+	if !identity.ValidNamespace(p.Namespace) {
+		return ErrInvalid
 	}
 	return nil
 }
@@ -317,7 +320,7 @@ func (s *Service) ResolveTool(ctx context.Context, p identity.Actor, serverID, a
 	return s.store.ResolveTool(ctx, p, serverID, alias)
 }
 
-// ResolveA2A returns the configured destination after a tenant and grant
+// ResolveA2A returns the configured destination after a namespace and grant
 // check. Only trusted protocol adapters should use the returned endpoint.
 func (s *Service) ResolveA2A(ctx context.Context, p identity.Actor, capabilityID string) (string, error) {
 	if err := ValidatePrincipal(p); err != nil {

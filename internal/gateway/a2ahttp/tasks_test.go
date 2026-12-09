@@ -151,12 +151,12 @@ func TestTaskLifecycleAcrossGatewayReopen(t *testing.T) {
 
 	ctx := t.Context()
 	db := filepath.Join(t.TempDir(), "gateway.sqlite")
-	alice := identity.Actor{Namespace: "tenant", Principal: identity.Principal{Kind: identity.User, SubjectID: "alice"}}
-	bob := identity.Actor{Namespace: "tenant", Principal: identity.Principal{Kind: identity.User, SubjectID: "bob"}}
-	worker := identity.Actor{Namespace: "tenant", Principal: identity.Principal{Kind: identity.Workload, SubjectID: "alice"}}
+	alice := identity.Actor{Namespace: "namespace", Principal: identity.Principal{Kind: identity.User, SubjectID: "alice"}}
+	bob := identity.Actor{Namespace: "namespace", Principal: identity.Principal{Kind: identity.User, SubjectID: "bob"}}
+	worker := identity.Actor{Namespace: "namespace", Principal: identity.Principal{Kind: identity.Workload, SubjectID: "alice"}}
 	other := identity.Actor{Namespace: "another", Principal: identity.Principal{Kind: identity.User, SubjectID: "alice"}}
-	operator := func(tenant string) identity.Actor {
-		return identity.Actor{Namespace: tenant, Principal: identity.Principal{Kind: identity.Workload, SubjectID: "operator"}}
+	operator := func(namespace string) identity.Actor {
+		return identity.Actor{Namespace: namespace, Principal: identity.Principal{Kind: identity.Workload, SubjectID: "operator"}}
 	}
 	var svc *gateway.Service
 	open := func() *gateway.SQLiteStore {
@@ -168,10 +168,10 @@ func TestTaskLifecycleAcrossGatewayReopen(t *testing.T) {
 	}
 	store := open()
 	t.Cleanup(func() { must(t, store.Close()) })
-	register := func(tenant, providerID, capability, endpoint string) {
+	register := func(namespace, providerID, capability, endpoint string) {
 		t.Helper()
-		must(t, svc.PutUpstream(ctx, operator(tenant), gateway.Upstream{ID: providerID, Protocol: gateway.A2A, Endpoint: endpoint}))
-		must(t, svc.PutCapability(ctx, operator(tenant), gateway.Capability{ID: capability, UpstreamID: providerID, Protocol: gateway.A2A, Permission: "agent.send"}))
+		must(t, svc.PutUpstream(ctx, operator(namespace), gateway.Upstream{ID: providerID, Protocol: gateway.A2A, Endpoint: endpoint}))
+		must(t, svc.PutCapability(ctx, operator(namespace), gateway.Capability{ID: capability, UpstreamID: providerID, Protocol: gateway.A2A, Permission: "agent.send"}))
 	}
 	register(alice.Namespace, "provider", "agent", provider.URL)
 	register(alice.Namespace, "alias-provider", "alias", provider.URL+"/")

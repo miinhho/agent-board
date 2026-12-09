@@ -24,10 +24,10 @@ import (
 	"github.com/miinhho/agent-board/internal/platform/identity"
 )
 
-var alice = identity.Actor{Namespace: "tenant", Principal: identity.Principal{Kind: identity.User, SubjectID: "alice"}}
+var alice = identity.Actor{Namespace: "namespace", Principal: identity.Principal{Kind: identity.User, SubjectID: "alice"}}
 
-func admin(tenant string) identity.Actor {
-	return identity.Actor{Namespace: tenant, Principal: identity.Principal{Kind: identity.Workload, SubjectID: "operator"}}
+func admin(namespace string) identity.Actor {
+	return identity.Actor{Namespace: namespace, Principal: identity.Principal{Kind: identity.Workload, SubjectID: "operator"}}
 }
 func registry(t *testing.T) *gateway.Service {
 	t.Helper()
@@ -192,8 +192,11 @@ func TestDiscoveredAgentStreamSubscriptionAndPush(t *testing.T) {
 		w.WriteHeader(204)
 	}))
 	t.Cleanup(dest.Close)
-	policy := a2ahttp.PushPolicy{RelayURL: srv.URL + "/relay", Destinations: []a2ahttp.PushDestination{{Tenant: alice.Namespace, Capability: "agent", Upstream: endpoint, URL: dest.URL, Bearer: "fixture-destination"}}}
-	relay, err := a2ahttp.NewPushRelay(svc, policy, nil)
+	policy := a2ahttp.PushPolicy{RelayURL: srv.URL + "/relay", Destinations: []a2ahttp.PushDestination{{Namespace: alice.Namespace, Capability: "agent", Upstream: endpoint, URL: dest.URL, Bearer: "fixture-destination"}}}
+	var revoked atomic.Bool
+	relay, err := a2ahttp.NewPushRelay(svc, policy, nil, func(owner identity.Actor) bool {
+		return owner == alice && !revoked.Load()
+	})
 	must(t, err)
 	mux.Handle(relay.Path(), relay)
 	for _, actor := range []identity.Actor{alice, other} {
@@ -201,7 +204,7 @@ func TestDiscoveredAgentStreamSubscriptionAndPush(t *testing.T) {
 		must(t, err)
 		mux.Handle("/"+actor.Namespace, h)
 	}
-	local := srv.URL + "/tenant"
+	local := srv.URL + "/namespace"
 	denied := srv.URL + "/other"
 	resp, err := rpc(ctx, local, "SendStreamingMessage", sendParams)
 	must(t, err)
@@ -278,6 +281,9 @@ func TestDiscoveredAgentStreamSubscriptionAndPush(t *testing.T) {
 	}
 	notify("incorrect", p.task.ID, 401)
 	notify(remote.Auth.Credentials, "other-task", 400)
+	revoked.Store(true)
+	notify(remote.Auth.Credentials, p.task.ID, 401)
+	revoked.Store(false)
 	notify(remote.Auth.Credentials, p.task.ID, 204)
 	if <-delivery != task.ID {
 		t.Fatal("callback did not map task ID")
@@ -306,6 +312,8 @@ func TestDiscoveredAgentStreamSubscriptionAndPush(t *testing.T) {
 			t.Fatalf("callback after authority changed: unread=%d status=%d", reader.Len(), w.Code)
 		}
 	}
+	whileReading(func() { revoked.Store(true) })
+	revoked.Store(false)
 	whileReading(func() { must(t, svc.SetGrant(ctx, admin(alice.Namespace), grant, false)) })
 	must(t, svc.SetGrant(ctx, admin(alice.Namespace), grant, true))
 	must(t, svc.SetGrant(ctx, admin(alice.Namespace), grant, false))

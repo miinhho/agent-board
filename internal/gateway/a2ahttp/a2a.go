@@ -55,7 +55,7 @@ func newHandler(svc *gateway.Service, capabilityID string, resolve gateway.Princ
 
 func projectMessage(req *a2a.SendMessageRequest) (*a2a.SendMessageRequest, error) {
 	if req == nil || req.Message == nil || req.Tenant != "" {
-		return nil, fmt.Errorf("%w: expected a message without a tenant selector", gateway.ErrInvalid)
+		return nil, fmt.Errorf("%w: expected a message without a namespace selector", gateway.ErrInvalid)
 	}
 	message := req.Message
 	if err := gateway.ValidateID(message.ID); err != nil {
@@ -280,8 +280,8 @@ func (s taskScope) projectMessage(m *a2a.Message) error {
 	return nil
 }
 
-func (h *messageEndpoint) taskScope(ctx context.Context, tenant string, id a2a.TaskID) (taskScope, error) {
-	if tenant != "" || id == "" {
+func (h *messageEndpoint) taskScope(ctx context.Context, namespace string, id a2a.TaskID) (taskScope, error) {
+	if namespace != "" || id == "" {
 		return taskScope{}, a2a.ErrInvalidParams
 	}
 	route, err := h.service.ResolveA2ATask(ctx, ingress.Principal(ctx), h.capabilityID, string(id))

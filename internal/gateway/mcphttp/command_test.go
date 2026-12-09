@@ -17,7 +17,7 @@ import (
 func TestCommandRoutesPersistAndCheckLiveEligibility(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "gateway.sqlite")
-	operator := identity.Actor{Namespace: "tenant", Principal: identity.Principal{SubjectID: "operator", Kind: identity.Workload}}
+	operator := identity.Actor{Namespace: "namespace", Principal: identity.Principal{SubjectID: "operator", Kind: identity.Workload}}
 	actor := identity.Actor{Namespace: operator.Namespace, Principal: identity.Principal{SubjectID: "caller", Kind: identity.User}}
 	other := actor
 	other.Namespace = "other"
@@ -81,7 +81,7 @@ func TestCommandRoutesPersistAndCheckLiveEligibility(t *testing.T) {
 	}
 	_, err = mcphttp.CallTool(ctx, svc, other, virtual.ID, alias, nil, provider)
 	if !errors.Is(err, gateway.ErrNotFound) || provider.described.Load() != 0 || provider.invoked.Load() != 0 {
-		t.Fatalf("cross-tenant command lookup: %v, described=%d invoked=%d", err, provider.described.Load(), provider.invoked.Load())
+		t.Fatalf("cross-namespace command lookup: %v, described=%d invoked=%d", err, provider.described.Load(), provider.invoked.Load())
 	}
 	result, err := mcphttp.CallTool(ctx, svc, actor, virtual.ID, alias, json.RawMessage(`{"text":"hello"}`), provider)
 	must(t, err)

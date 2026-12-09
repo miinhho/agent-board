@@ -33,7 +33,7 @@ func NewAdapter(transport http.RoundTripper) Adapter {
 	return Adapter{upstream: upstreamhttp.NewClient(transport)}
 }
 
-// NewHandler binds a virtual server ID; its tenant and permissions come from
+// NewHandler binds a virtual server ID; its namespace and permissions come from
 // the verified principal on each request. It exposes tools only, without
 // persistent MCP sessions or a user-supplied destination.
 func NewHandler(svc *gateway.Service, virtualServerID string, resolve gateway.PrincipalResolver, providers ...gateway.CommandProvider) (http.Handler, error) {

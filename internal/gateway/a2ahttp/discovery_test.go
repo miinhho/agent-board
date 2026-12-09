@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 
@@ -11,10 +12,15 @@ import (
 	"github.com/a2aproject/a2a-go/v2/a2asrv"
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/gateway/a2ahttp"
+	"github.com/miinhho/agent-board/internal/platform/identity"
 )
 
 func TestDiscoveryRequiresOperatorApprovedCompatibleCard(t *testing.T) {
-	s := registry(t)
+	store, err := gateway.OpenSQLite(t.Context(), filepath.Join(t.TempDir(), "gateway.db"))
+	must(t, err)
+	t.Cleanup(func() { must(t, store.Close()) })
+	operator := admin(alice.Namespace)
+	s := gateway.NewService(store, func(p identity.Actor) bool { return p == operator })
 	mux := http.NewServeMux()
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
@@ -48,7 +54,12 @@ func TestDiscoveryRequiresOperatorApprovedCompatibleCard(t *testing.T) {
 	if err := s.RegisterA2ACard(t.Context(), spec, nil); !errors.Is(err, gateway.ErrForbidden) {
 		t.Fatalf("nonoperator: %v", err)
 	}
-	spec.Operator = admin(alice.Namespace)
+	spec.Operator = operator
+	spec.Operator.Namespace = "other"
+	if err := s.RegisterA2ACard(t.Context(), spec, nil); !errors.Is(err, gateway.ErrForbidden) {
+		t.Fatalf("operator in another namespace: %v", err)
+	}
+	spec.Operator = operator
 	for _, path := range []string{"/unapproved", "/old", "/bad-patch", "/binding", "/auth", "/redirect"} {
 		spec.CardURL = server.URL + path
 		if err := s.RegisterA2ACard(t.Context(), spec, nil); err == nil {

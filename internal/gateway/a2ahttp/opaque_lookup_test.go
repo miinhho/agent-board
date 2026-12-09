@@ -43,11 +43,11 @@ func TestOpaqueLookupKeys(t *testing.T) {
 			}
 			relay, err := a2ahttp.NewPushRelay(s, a2ahttp.PushPolicy{
 				RelayURL:     "https://relay.example/push",
-				Destinations: []a2ahttp.PushDestination{{Tenant: alice.Namespace, Capability: "agent", Upstream: endpoint, URL: destination, Bearer: "test-bearer"}},
+				Destinations: []a2ahttp.PushDestination{{Namespace: alice.Namespace, Capability: "agent", Upstream: endpoint, URL: destination, Bearer: "test-bearer"}},
 			}, roundTripFunc(func(*http.Request) (*http.Response, error) {
 				t.Error("configuration reads and unknown handles must not reach the provider")
 				return nil, errors.New("unexpected provider request")
-			}))
+			}), func(owner identity.Actor) bool { return owner == alice })
 			must(t, err)
 			h, err := relay.Handler("agent", principal(alice))
 			must(t, err)

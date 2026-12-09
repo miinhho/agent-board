@@ -61,8 +61,8 @@ func TestStreamableHTTPProjectsAndCallsOnlyAuthorizedAliases(t *testing.T) {
 	}))
 	t.Cleanup(provider.Close)
 
-	operator := identity.Actor{Namespace: "tenant", Principal: identity.Principal{SubjectID: "operator", Kind: identity.Workload}}
-	alice := identity.Actor{Namespace: "tenant", Principal: identity.Principal{SubjectID: "alice", Kind: identity.User}}
+	operator := identity.Actor{Namespace: "namespace", Principal: identity.Principal{SubjectID: "operator", Kind: identity.Workload}}
+	alice := identity.Actor{Namespace: "namespace", Principal: identity.Principal{SubjectID: "alice", Kind: identity.User}}
 	store, err := gateway.OpenSQLite(ctx, filepath.Join(t.TempDir(), "gateway.sqlite"))
 	must(t, err)
 	t.Cleanup(func() { must(t, store.Close()) })
@@ -186,7 +186,7 @@ func TestReauthorizeUpstreamAfterHandshake(t *testing.T) {
 	for _, operation := range []string{"revoke-direct", "revoke-alias", "rebind-alias"} {
 		t.Run(operation, func(t *testing.T) {
 			ctx := t.Context()
-			actor := identity.Actor{Namespace: "tenant", Principal: identity.Principal{SubjectID: "alice", Kind: identity.User}}
+			actor := identity.Actor{Namespace: "namespace", Principal: identity.Principal{SubjectID: "alice", Kind: identity.User}}
 			store, err := gateway.OpenSQLite(ctx, filepath.Join(t.TempDir(), "registry.sqlite"))
 			must(t, err)
 			t.Cleanup(func() { must(t, store.Close()) })

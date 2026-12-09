@@ -81,14 +81,16 @@ func TestSendMessageScopesForwardingAndRevocation(t *testing.T) {
 	t.Cleanup(provider.Close)
 
 	ctx := t.Context()
-	operator := identity.Actor{Namespace: "tenant", Principal: identity.Principal{SubjectID: "operator", Kind: identity.Workload}}
-	alice := identity.Actor{Namespace: "tenant", Principal: identity.Principal{SubjectID: "alice", Kind: identity.User}}
-	bob := identity.Actor{Namespace: "tenant", Principal: identity.Principal{SubjectID: "bob", Kind: identity.User}}
-	otherTenant := identity.Actor{Namespace: "other", Principal: identity.Principal{SubjectID: "alice", Kind: identity.User}}
+	operator := identity.Actor{Namespace: "namespace", Principal: identity.Principal{SubjectID: "operator", Kind: identity.Workload}}
+	alice := identity.Actor{Namespace: "namespace", Principal: identity.Principal{SubjectID: "alice", Kind: identity.User}}
+	bob := identity.Actor{Namespace: "namespace", Principal: identity.Principal{SubjectID: "bob", Kind: identity.User}}
+	otherNamespace := identity.Actor{Namespace: "other", Principal: identity.Principal{SubjectID: "alice", Kind: identity.User}}
 	store, err := gateway.OpenSQLite(ctx, filepath.Join(t.TempDir(), "gateway.sqlite"))
 	must(t, err)
 	t.Cleanup(func() { must(t, store.Close()) })
-	svc := gateway.NewService(store, func(p identity.Actor) bool { return p == operator })
+	otherOperator := operator
+	otherOperator.Namespace = otherNamespace.Namespace
+	svc := gateway.NewService(store, func(p identity.Actor) bool { return p == operator || p == otherOperator })
 	must(t, svc.PutUpstream(ctx, operator, gateway.Upstream{ID: "provider", Protocol: gateway.A2A, Endpoint: provider.URL + "/provider"}))
 	must(t, svc.PutCapability(ctx, operator, gateway.Capability{ID: "agent", UpstreamID: "provider", Protocol: gateway.A2A, Permission: "agent.send"}))
 	grant := gateway.Grant{Kind: alice.Kind, SubjectID: alice.SubjectID, Permission: "agent.send"}
@@ -138,7 +140,7 @@ func TestSendMessageScopesForwardingAndRevocation(t *testing.T) {
 		return w
 	}
 	invoke(identity.Actor{}, "SendMessage", params, http.StatusUnauthorized, 0)
-	invoke(otherTenant, "SendMessage", params, http.StatusNotFound, 0)
+	invoke(otherNamespace, "SendMessage", params, http.StatusNotFound, 0)
 	invoke(bob, "SendMessage", params, http.StatusNotFound, 0)
 	invoke(alice, "GetTask", `{"id":"task"}`, http.StatusOK, -32001)
 	invoke(alice, "SendMessage", `{`+message+`,"tenant":"other"}`, http.StatusOK, -32602)
@@ -204,6 +206,13 @@ func TestSendMessageScopesForwardingAndRevocation(t *testing.T) {
 	aliceID := send(alice)
 	if aliceID == "" || aliceID == "caller-id" || send(alice) != aliceID {
 		t.Fatal("upstream message ID should be scoped and stable across retries")
+	}
+	must(t, svc.PutUpstream(ctx, otherOperator, gateway.Upstream{ID: "provider", Protocol: gateway.A2A, Endpoint: provider.URL + "/provider"}))
+	must(t, svc.PutCapability(ctx, otherOperator, gateway.Capability{ID: "agent", UpstreamID: "provider", Protocol: gateway.A2A, Permission: "agent.send"}))
+	must(t, svc.SetGrant(ctx, otherOperator, grant, true))
+	otherID := send(otherNamespace)
+	if otherID == aliceID || send(otherNamespace) != otherID {
+		t.Fatal("same caller and message must have distinct, retry-stable upstream IDs in different namespaces")
 	}
 	must(t, svc.SetGrant(ctx, operator, gateway.Grant{Kind: bob.Kind, SubjectID: bob.SubjectID, Permission: grant.Permission}, true))
 	if send(bob) == aliceID {
@@ -314,8 +323,8 @@ func TestSendMessageBoundsUpstreamReply(t *testing.T) {
 	store, err := gateway.OpenSQLite(ctx, filepath.Join(t.TempDir(), "gateway.sqlite"))
 	must(t, err)
 	t.Cleanup(func() { must(t, store.Close()) })
-	operator := identity.Actor{Namespace: "tenant", Principal: identity.Principal{Kind: identity.Workload, SubjectID: "operator"}}
-	alice := identity.Actor{Namespace: "tenant", Principal: identity.Principal{Kind: identity.User, SubjectID: "alice"}}
+	operator := identity.Actor{Namespace: "namespace", Principal: identity.Principal{Kind: identity.Workload, SubjectID: "operator"}}
+	alice := identity.Actor{Namespace: "namespace", Principal: identity.Principal{Kind: identity.User, SubjectID: "alice"}}
 	svc := gateway.NewService(store, func(p identity.Actor) bool { return p == operator })
 	must(t, svc.PutUpstream(ctx, operator, gateway.Upstream{ID: "provider", Protocol: gateway.A2A, Endpoint: provider.URL}))
 	must(t, svc.PutCapability(ctx, operator, gateway.Capability{ID: "agent", UpstreamID: "provider", Protocol: gateway.A2A, Permission: "agent.send"}))

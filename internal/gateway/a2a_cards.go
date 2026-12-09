@@ -17,14 +17,14 @@ import (
 
 const a2aSchema = `
 CREATE TABLE IF NOT EXISTS gateway_a2a_cards (
-    tenant TEXT NOT NULL, upstream_id TEXT NOT NULL,
+    namespace TEXT NOT NULL, upstream_id TEXT NOT NULL,
     streaming INTEGER NOT NULL, push INTEGER NOT NULL,
-    PRIMARY KEY (tenant,upstream_id),
-    FOREIGN KEY (tenant,upstream_id) REFERENCES gateway_upstreams(tenant,id)
+    PRIMARY KEY (namespace,upstream_id),
+    FOREIGN KEY (namespace,upstream_id) REFERENCES gateway_upstreams(namespace,id)
 );
 CREATE TRIGGER IF NOT EXISTS clear_a2a_card AFTER UPDATE ON gateway_upstreams
 WHEN NEW.protocol = 'a2a'
-BEGIN DELETE FROM gateway_a2a_cards WHERE tenant=NEW.tenant AND upstream_id=NEW.id; END;
+BEGIN DELETE FROM gateway_a2a_cards WHERE namespace=NEW.namespace AND upstream_id=NEW.id; END;
 CREATE TABLE IF NOT EXISTS gateway_a2a_push (
     task_id TEXT NOT NULL REFERENCES gateway_a2a_tasks(id),
     id TEXT NOT NULL,
@@ -166,17 +166,17 @@ func compatibleVersion(v a2a.ProtocolVersion) bool {
 	return ok && patch != "" && strings.Trim(patch, "0123456789") == ""
 }
 
-func (s *SQLiteStore) RegisterA2AInterface(ctx context.Context, tenant, id, endpoint string, streaming, push bool) error {
+func (s *SQLiteStore) RegisterA2AInterface(ctx context.Context, namespace, id, endpoint string, streaming, push bool) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	res, err := tx.ExecContext(ctx, putUpstreamSQL, tenant, id, A2A, endpoint)
+	res, err := tx.ExecContext(ctx, putUpstreamSQL, namespace, id, A2A, endpoint)
 	if err = requireChange(res, err, ErrConflict); err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO gateway_a2a_cards(tenant,upstream_id,streaming,push) VALUES(?,?,?,?)`, tenant, id, streaming, push); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO gateway_a2a_cards(namespace,upstream_id,streaming,push) VALUES(?,?,?,?)`, namespace, id, streaming, push); err != nil {
 		return err
 	}
 	return tx.Commit()

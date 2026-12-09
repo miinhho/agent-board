@@ -112,7 +112,7 @@ func TestPushCreateRecovery(t *testing.T) {
 				db, err := gateway.OpenSQLite(ctx, path)
 				must(t, err)
 				svc := gateway.NewService(db, func(p identity.Actor) bool { return p == op })
-				relay, err := a2ahttp.NewPushRelay(svc, a2ahttp.PushPolicy{RelayURL: "https://relay.example/notify", Destinations: []a2ahttp.PushDestination{{Tenant: alice.Namespace, Capability: "agent", Upstream: provider.URL, URL: dest.URL, Bearer: "fixture-delivery"}}}, nil)
+				relay, err := a2ahttp.NewPushRelay(svc, a2ahttp.PushPolicy{RelayURL: "https://relay.example/notify", Destinations: []a2ahttp.PushDestination{{Namespace: alice.Namespace, Capability: "agent", Upstream: provider.URL, URL: dest.URL, Bearer: "fixture-delivery"}}}, nil, func(owner identity.Actor) bool { return owner == alice })
 				must(t, err)
 				h, err := relay.Handler("agent", principal(alice))
 				must(t, err)
