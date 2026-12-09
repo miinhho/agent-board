@@ -116,9 +116,38 @@ func TestMySQLCancellationReleasesSessionLock(t *testing.T) {
 	const driver = "mysql"
 	dsn := dbtest.DSN(t, driver)
 	db := openTestServer(t, driver, dsn)
+	other := openTestServer(t, driver, dsn)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	err := InitServer(ctx, db, driver, "inbox", "", func(Conn) error {
+	err := InitServer(ctx, db, driver, "inbox", "", func(conn Conn) error {
+		var database string
+		if err := conn.QueryRowContext(ctx, `SELECT IF(@@lower_case_table_names = 0, DATABASE(), LOWER(DATABASE()))`).Scan(&database); err != nil {
+			return err
+		}
+		key := mysqlLockName("inbox", database)
+		var owner sql.NullInt64
+		var session int64
+		if err := conn.QueryRowContext(ctx, `SELECT IS_USED_LOCK(?), CONNECTION_ID()`, key).Scan(&owner, &session); err != nil {
+			return err
+		}
+		if !owner.Valid || owner.Int64 != session {
+			t.Errorf("callback session %d did not own the initializer lock: %v", session, owner)
+		}
+		var competing sql.NullInt64
+		if err := other.QueryRowContext(ctx, `SELECT GET_LOCK(?, 0)`, key).Scan(&competing); err != nil {
+			return err
+		}
+		if !competing.Valid || competing.Int64 != 0 {
+			return errors.New("another MySQL session was not excluded from the schema lock")
+		}
+		waitCtx, stop := context.WithTimeout(ctx, 100*time.Millisecond)
+		defer stop()
+		waitErr := InitServer(waitCtx, other, driver, "inbox", "", func(Conn) error {
+			return errors.New("second initializer ran while first still held the lock")
+		})
+		if !errors.Is(waitErr, context.DeadlineExceeded) {
+			t.Errorf("waiting initializer got %v, want deadline exceeded", waitErr)
+		}
 		// No canceled SQL call closes the driver session on our behalf.
 		cancel()
 		return ctx.Err()
@@ -128,7 +157,6 @@ func TestMySQLCancellationReleasesSessionLock(t *testing.T) {
 	}
 	// Keep the original pool alive so a returned session cannot release a
 	// leaked lock only because the pool was closed.
-	other := openTestServer(t, driver, dsn)
 	waitCtx, stop := context.WithTimeout(t.Context(), time.Second)
 	defer stop()
 	err = InitServer(waitCtx, other, driver, "inbox", "", func(conn Conn) error {

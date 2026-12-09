@@ -2,6 +2,7 @@ package app
 
 import (
 	"errors"
+	"os"
 	"time"
 
 	"github.com/miinhho/agent-board/internal/gateway"
@@ -76,6 +77,10 @@ func (r *resolvedSettings) resolveCommandRoutes() error {
 		binding := runtimeBinding(item.Namespace, gateway.CommandBinding{CapabilityID: item.CapabilityID, CapabilityRevision: item.CapabilityRevision, Target: policy.target})
 		if err := toolruntime.ValidateRegistration(binding, item.Artifact, cfg.RuntimeCredentials, timeout, maxCommandInput, maxCommandOutput); err != nil {
 			return err
+		}
+		info, err := os.Stat(item.Artifact.Path)
+		if err != nil || !info.Mode().IsRegular() {
+			return errors.New("registered runtime requires a regular artifact file")
 		}
 		if item.Artifact.Credential != "" {
 			for _, subject := range cfg.RuntimeCredentials[item.Artifact.Credential].Subjects {

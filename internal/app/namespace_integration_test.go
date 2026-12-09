@@ -1,12 +1,17 @@
 package app
 
 import (
+	"context"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	gatewayv1 "github.com/miinhho/agent-board/gen/go/gateway/v1"
 	inboxv1 "github.com/miinhho/agent-board/gen/go/inbox/v1"
+	workspacev1 "github.com/miinhho/agent-board/gen/go/workspace/v1"
+	"github.com/miinhho/agent-board/internal/platform/auth"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"go.uber.org/fx"
 	"google.golang.org/grpc/codes"
@@ -114,5 +119,63 @@ func TestNamespaceAdmissionAcrossRPCAndHTTP(t *testing.T) {
 		if res.StatusCode != http.StatusForbidden {
 			t.Fatalf("route %s escaped namespace policy: %s", path, res.Status)
 		}
+	}
+}
+
+func TestTrackedWorkspaceDelegationBindsNamespace(t *testing.T) {
+	owner := identity.Actor{Namespace: "blue", Principal: identity.Principal{Kind: identity.User, SubjectID: "owner"}}
+	worker := identity.Actor{Namespace: owner.Namespace, Principal: identity.Principal{Kind: identity.Workload, SubjectID: "execution"}}
+	otherOwner, otherWorker := owner, worker
+	otherOwner.Namespace, otherWorker.Namespace = "red", "red"
+	userToken, workerToken, secret := strings.Repeat("u", 32), strings.Repeat("w", 32), strings.Repeat("d", 32)
+	commands := make(chan workflowCommand, 1)
+	var providerCalls atomic.Int64
+	provider := workflowProvider(t, commands, nil, &providerCalls)
+	t.Cleanup(provider.Close)
+	cfg := fixtureAdmission(serviceSettings{
+		DataDir: t.TempDir(), WorkspaceDelegation: secret,
+		Workspace: &workspaceSettings{URL: provider.URL, AllowLoopbackHTTP: true, DefaultImage: "test:image"},
+	}, []fixtureCredential{{userToken, owner}, {workerToken, worker}})
+	fixtureMember(&cfg, otherOwner)
+	fixtureMember(&cfg, otherWorker)
+	client := workspacev1.NewWorkspaceServiceClient(testConnection(t, startRole(t, Workspace, cfg)))
+	created, err := client.CreateWorkspace(outgoingCredential(t.Context(), userToken), &workspacev1.CreateWorkspaceRequest{
+		Namespace: owner.Namespace, OperationId: "protected",
+	})
+	mustWork(t, err)
+	id := created.GetWorkspace().GetId()
+	delegation, err := auth.NewDelegation(secret)
+	mustWork(t, err)
+	contextFor := func(user identity.Actor, stop bool) context.Context {
+		t.Helper()
+		token, err := delegation.IssueAttempt(user, worker.SubjectID, id, "attempt", stop, time.Now())
+		mustWork(t, err)
+		return metadata.AppendToOutgoingContext(outgoingCredential(t.Context(), workerToken), delegationHeader, token)
+	}
+	prior := providerCalls.Load()
+	run := &workspacev1.RunCommandRequest{Namespace: owner.Namespace, WorkspaceId: id, AttemptId: "attempt", Argv: []string{"checked-command"}}
+	if _, err := client.RunCommand(contextFor(otherOwner, false), run); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("tracked launch accepted the wrong signed namespace: %v", err)
+	}
+	if _, err := client.StopAttemptCommand(contextFor(otherOwner, true), &workspacev1.StopAttemptCommandRequest{
+		Namespace: owner.Namespace, WorkspaceId: id, AttemptId: run.AttemptId,
+	}); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("tracked stop accepted the wrong signed namespace: %v", err)
+	}
+	if got := providerCalls.Load(); got != prior {
+		t.Fatalf("denied calls reached the Workspace provider: %d -> %d", prior, got)
+	}
+	result, err := client.RunCommand(contextFor(owner, false), run)
+	mustWork(t, err)
+	if result.GetExitCode() != 0 {
+		t.Fatalf("correctly delegated command exited with %d", result.GetExitCode())
+	}
+	select {
+	case command := <-commands:
+		if len(command.Argv) != 1 || command.Argv[0] != "checked-command" {
+			t.Fatalf("unexpected provider dispatch: %+v", command)
+		}
+	default:
+		t.Fatal("successful delegated launch did not dispatch a provider command")
 	}
 }

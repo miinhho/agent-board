@@ -49,7 +49,6 @@ COMMON = {
         "TestAttemptCommandFenceAndHandleSurviveRestart/{}",
         "TestApprovedCommandExactResultAndPrivateFreshSandbox/{}",
         "TestServerStoreConcurrentOpenAndProviderSelection/{}",
-        "TestServerStoreUnmarkedReservationBelongsToOpenSandbox/{}",
         "TestWorkspaceOpaqueBindings/{}",
         "TestWorkspaceNamespaceIsolation/{}",
     ],

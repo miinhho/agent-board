@@ -27,8 +27,12 @@ type Config struct {
 	Listen     string
 	ConfigFile string
 	Check      bool
-	ShardMode  string
-	ShardID    string
+	Shard      *ShardConfig
+}
+
+type ShardConfig struct {
+	Mode string
+	ID   string
 }
 
 func selectedRoles(selection Role) ([]Role, error) {
@@ -81,9 +85,8 @@ func options(cfg Config, components map[Role]fx.Option) (fx.Option, error) {
 func Run(cfg Config) error {
 	var configured fx.Option
 	var err error
-	guarded := cfg.ShardMode != "" || cfg.ShardID != ""
 	if cfg.ConfigFile == "" {
-		if cfg.Check || guarded {
+		if cfg.Check || cfg.Shard != nil {
 			return errors.New("configuration file required for config check or shard startup")
 		}
 		configured, err = options(cfg, nil)
@@ -93,8 +96,8 @@ func Run(cfg Config) error {
 			return err
 		}
 		var lock *os.File
-		if guarded {
-			guard, err := resolveShard(cfg, settings)
+		if cfg.Shard != nil {
+			guard, err := resolveShard(*cfg.Shard, settings)
 			if err != nil {
 				return err
 			}

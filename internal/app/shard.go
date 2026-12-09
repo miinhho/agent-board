@@ -11,8 +11,8 @@ type shardGuard struct {
 	mode, id, database, lock string
 }
 
-func resolveShard(cfg Config, settings resolvedSettings) (shardGuard, error) {
-	if len(settings.roles) != 1 || (cfg.ShardMode != "new" && cfg.ShardMode != "resume") || strings.TrimSpace(cfg.ShardID) == "" || strings.ContainsAny(cfg.ShardID, "\x00\n\r") {
+func resolveShard(cfg ShardConfig, settings resolvedSettings) (shardGuard, error) {
+	if len(settings.roles) != 1 || (cfg.Mode != "new" && cfg.Mode != "resume") || strings.TrimSpace(cfg.ID) == "" || strings.ContainsAny(cfg.ID, "\x00\n\r") {
 		return shardGuard{}, errors.New("shard guard requires one role, new or resume, and a shard ID")
 	}
 	role := settings.roles[0]
@@ -23,13 +23,18 @@ func resolveShard(cfg Config, settings resolvedSettings) (shardGuard, error) {
 	if target.address != settings.database(string(role)) {
 		return shardGuard{}, errors.New("shard database does not match the selected role")
 	}
-	guard := shardGuard{mode: cfg.ShardMode, id: cfg.ShardID, database: target.address,
+	guard := shardGuard{mode: cfg.Mode, id: cfg.ID, database: target.address,
 		lock: filepath.Join(filepath.Dir(target.address), "."+string(role)+".writer.lock")}
 	return guard, guard.check()
 }
 
 func (g shardGuard) check() error {
-	marker, err := os.ReadFile(filepath.Join(filepath.Dir(g.database), ".agent-board-shard"))
+	markerPath := filepath.Join(filepath.Dir(g.database), ".agent-board-shard")
+	info, err := os.Lstat(markerPath)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > int64(len(g.id))+2 {
+		return errors.New("expected shard marker must be a regular file containing the shard ID")
+	}
+	marker, err := os.ReadFile(markerPath)
 	if err != nil || strings.TrimRight(string(marker), "\r\n") != g.id {
 		return errors.New("expected shard marker is missing or wrong")
 	}

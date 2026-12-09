@@ -75,8 +75,7 @@ func (f format) initMySQL(ctx context.Context, db *sql.DB, init func(Conn) error
 	if !database.Valid {
 		return errors.New("MySQL schema initialization requires a database in the DSN")
 	}
-	key := sha256.Sum256([]byte("agent-board.schema:" + f.role + ":" + database.String))
-	lock := hex.EncodeToString(key[:])
+	lock := mysqlLockName(f.role, database.String)
 	var acquired sql.NullInt64
 	if err := conn.QueryRowContext(ctx, `SELECT GET_LOCK(?, 10)`, lock).Scan(&acquired); err != nil {
 		// The server could have acquired the lock just as the caller was
@@ -104,6 +103,11 @@ func (f format) initMySQL(ctx context.Context, db *sql.DB, init func(Conn) error
 		}
 	}
 	return init(conn)
+}
+
+func mysqlLockName(role, database string) string {
+	key := sha256.Sum256([]byte("agent-board.schema:" + role + ":" + database))
+	return hex.EncodeToString(key[:])
 }
 
 func releaseMySQLLock(ctx context.Context, conn *sql.Conn, lock string) error {

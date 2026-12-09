@@ -49,8 +49,8 @@ func NewNamespaces(entries map[string]Membership) (Namespaces, error) {
 		}
 		operators := make(map[Principal]struct{}, len(entry.Operators))
 		for _, p := range entry.Operators {
-			if _, ok := members[p]; !ok || p.Kind != User {
-				return Namespaces{}, fmt.Errorf("namespace %q: operator must be an admitted user", name)
+			if _, ok := members[p]; !ok {
+				return Namespaces{}, fmt.Errorf("namespace %q: operator must be an admitted principal", name)
 			}
 			if _, ok := operators[p]; ok {
 				return Namespaces{}, fmt.Errorf("namespace %q: duplicate operator", name)

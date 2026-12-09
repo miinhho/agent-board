@@ -25,16 +25,21 @@ fi
 
 # The same token is admitted in both namespaces. The original Run and Attempt
 # must not resolve in the other namespace, even for their actual owner.
+assert_wrong_namespace() {
+    method=$1
+    if output=$(rpc "$method" "$2" 2>&1); then
+        printf 'wrong-namespace %s unexpectedly succeeded\n' "$method" >&2
+        exit 1
+    fi
+    if ! printf '%s\n' "$output" | grep -E '^[[:space:]]*Code: NotFound$' >/dev/null; then
+        printf 'wrong-namespace %s: expected NotFound, got:\n%s\n' "$method" "$output" >&2
+        exit 1
+    fi
+}
+foreign=$(printf '"namespace":"%s",%s' "$1" "$attempt")
 wrong_checkpoint=$(printf 'wrong namespace' | base64)
-wrong_request=$(printf '{"namespace":"%s",%s,"checkpoint":"%s"}' "$1" "$attempt" "$wrong_checkpoint")
-if output=$(rpc SaveCheckpoint "$wrong_request" 2>&1); then
-    echo "wrong-namespace SaveCheckpoint unexpectedly succeeded" >&2
-    exit 1
-fi
-if ! printf '%s\n' "$output" | grep -E '^[[:space:]]*Code: NotFound$' >/dev/null; then
-    printf 'wrong-namespace SaveCheckpoint: expected NotFound, got:\n%s\n' "$output" >&2
-    exit 1
-fi
+assert_wrong_namespace SaveCheckpoint "{$foreign,\"checkpoint\":\"$wrong_checkpoint\"}"
+assert_wrong_namespace PrepareWait "{$foreign,\"key\":\"sample-wake\"}"
 state_after_rejection=$(rpc GetRun "$run")
 if printf '%s\n' "$state_after_rejection" | grep -q '"checkpoint"'; then
     echo "rejected SaveCheckpoint changed the original Run" >&2
@@ -44,4 +49,5 @@ fi
 scope=$(printf '"namespace":"%s",%s' "$AGENT_BOARD_NAMESPACE" "$attempt")
 rpc SaveCheckpoint "{$scope,\"checkpoint\":\"$checkpoint\"}" >/dev/null
 rpc PrepareWait "{$scope,\"key\":\"sample-wake\"}" >/dev/null
+assert_wrong_namespace ParkAttempt "{$foreign,\"key\":\"sample-wake\"}"
 rpc ParkAttempt "{$scope,\"key\":\"sample-wake\"}" >/dev/null

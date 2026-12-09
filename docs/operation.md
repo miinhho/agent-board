@@ -19,12 +19,14 @@ not verify credentials on a peer, storage compatibility, or connectivity.
 After startup, make an authenticated request through each route in a test
 namespace before admitting traffic.
 
-Relative file paths, including the SQLite data directory, resolve from the
-directory of the config file's symlink target, not the process working
-directory. A config symlink can select a new revision on the next invocation;
-rotating it does not reconfigure a running process. Use the
-[configuration definitions](../internal/app/settings.go) for the full schema and
-the [Inbox quickstart](quickstart.md) for a complete example.
+Agent Board resolves file paths it manages, such as the SQLite data directory
+and TLS files, relative to the directory of the config file's symlink target,
+not the process working directory. The PostgreSQL driver handles paths inside
+its DSN separately; use absolute paths there for any file references, such as
+`sslrootcert`. A config symlink can select a new revision on the next invocation;
+rotating it does not reconfigure a running process. See the
+[configuration definitions](../internal/app/settings.go) for the full schema
+and the [Inbox quickstart](quickstart.md) for a complete example.
 
 ## Admit principals to namespaces
 
@@ -47,6 +49,14 @@ admit that same principal to the namespace on the receiving peer. Leave
 peer addresses unset for co-located roles.
 
 ## Secure split roles
+
+The service binds `-listen` for gRPC. Gateway uses a separate HTTP listener,
+`gateway.http_listen`, for MCP and A2A routes. The `execution.inbox_address`
+and `execution.workspace_address` settings are outbound destinations from
+Execution to separate peers, not bind addresses. Use `tls://host:port` for
+TLS peers; plaintext peer addresses must be on literal loopback.
+`execution.control_address` advertises the Execution gRPC host and port
+that sandbox programs can reach for callbacks. It does not open a listener.
 
 1. Issue certificates for the names peers will dial. Configure the certificate
    and private key on each receiving service, and install the issuing CA in
@@ -77,9 +87,9 @@ assignment across publishers, subscribers, workers, and callbacks. Do not
 round-robin requests for the same namespace across independent SQLite stores.
 
 Use a local filesystem per role and shard; keep SQLite and its WAL together.
-On Linux, mount a read-only service config and put a unique identity in
-`.agent-board-shard` next to the expected database. Start one SQLite role with
-the binary's shard guard:
+On Linux, mount a read-only service config and put a unique identity in a
+regular `.agent-board-shard` file next to the expected database.
+Start one SQLite role with the binary's shard guard:
 
 ```sh
 agent-board -role inbox -config /config/inbox.json -listen 127.0.0.1:8080 \

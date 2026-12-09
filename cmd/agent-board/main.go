@@ -21,7 +21,13 @@ func main() {
 		os.Exit(2)
 	}
 
-	if err := app.Run(app.Config{Role: app.Role(*role), Listen: *listen, ConfigFile: *config, Check: *check, ShardMode: *shardMode, ShardID: *shardID}); err != nil {
+	cfg := app.Config{Role: app.Role(*role), Listen: *listen, ConfigFile: *config, Check: *check}
+	flag.Visit(func(f *flag.Flag) {
+		if cfg.Shard == nil && (f.Name == "shard-mode" || f.Name == "shard-id") {
+			cfg.Shard = &app.ShardConfig{Mode: *shardMode, ID: *shardID}
+		}
+	})
+	if err := app.Run(cfg); err != nil {
 		slog.Error("invalid configuration", "error", err)
 		os.Exit(2)
 	}

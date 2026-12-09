@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/miinhho/agent-board/internal/platform/identity"
@@ -49,6 +50,13 @@ type Program struct {
 }
 
 func ValidateRegistration(binding Binding, a Artifact, grants map[string]Grant, timeout time.Duration, maxInput, maxOutput int) error {
+	var expected [sha256.Size]byte
+	if a.Path == "" || len(a.SHA256) != sha256.Size*2 || a.SHA256 != strings.ToLower(a.SHA256) {
+		return errors.New("registered runtime requires a path and a lowercase SHA-256 digest")
+	}
+	if _, err := hex.Decode(expected[:], []byte(a.SHA256)); err != nil {
+		return errors.New("registered runtime requires a valid SHA-256 digest")
+	}
 	if !identity.ValidNamespace(binding.Namespace) || binding.CommandRevision != a.Revision() || !validName(binding.CommandID) || !validName(binding.CapabilityID) || !validName(binding.CapabilityRevision) || !validName(a.Handler) || (a.Credential != "" && !validName(a.Credential)) {
 		return errors.New("invalid registered runtime binding or revision")
 	}

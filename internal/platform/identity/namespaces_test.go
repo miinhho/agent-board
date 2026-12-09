@@ -13,6 +13,7 @@ func TestNamespacesSeparateMembershipAndOperatorAuthority(t *testing.T) {
 	policy, err := NewNamespaces(map[string]Membership{
 		"red":  {Members: []Principal{alice, bob, worker}, Operators: []Principal{alice}},
 		"blue": {Members: []Principal{alice}},
+		"ops":  {Members: []Principal{worker}, Operators: []Principal{worker}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -28,6 +29,10 @@ func TestNamespacesSeparateMembershipAndOperatorAuthority(t *testing.T) {
 	redWorker, err := policy.Admit("red", worker)
 	if err != nil || policy.IsOperator(redWorker) {
 		t.Fatalf("workload with the user's subject ID must not inherit authority: %+v (%v)", redWorker, err)
+	}
+	operator, err := policy.Admit("ops", worker)
+	if err != nil || !policy.IsOperator(operator) {
+		t.Fatalf("explicit workload operator admission: %+v (%v)", operator, err)
 	}
 	for _, attempt := range []struct {
 		name      string
@@ -54,7 +59,7 @@ func TestNamespacesRejectAmbiguousOrUnadmittedOperatorConfiguration(t *testing.T
 		{Members: []Principal{user, user}},
 		{Operators: []Principal{user}},
 		{Members: []Principal{user}, Operators: []Principal{user, user}},
-		{Members: []Principal{worker}, Operators: []Principal{worker}},
+		{Members: []Principal{worker}, Operators: []Principal{user}},
 	} {
 		if _, err := NewNamespaces(map[string]Membership{"red": entry}); err == nil {
 			t.Errorf("accepted invalid membership: %+v", entry)

@@ -38,6 +38,9 @@ func TestRunHistoryDefaultSDKAcrossRestart(t *testing.T) {
 		Execution: &executionSettings{},
 	}, []fixtureCredential{{Token: ownerToken, Principal: owner}, {Token: workerToken, Principal: worker}, {Token: otherToken, Principal: stranger}})
 	fixtureExecutionWorkload(&cfg, owner, workload{SubjectID: worker.SubjectID, Token: workerToken})
+	second := owner
+	second.Namespace = "another"
+	fixtureMember(&cfg, second)
 	connect := func(t *testing.T) *grpc.ClientConn {
 		t.Helper()
 		server := startRole(t, All, cfg)
@@ -134,6 +137,16 @@ func TestRunHistoryDefaultSDKAcrossRestart(t *testing.T) {
 			mustWork(t, err)
 			if err := stream.RecvMsg(new(executionv1.ReadRunResponse)); status.Code(err) != codes.Unauthenticated {
 				t.Fatalf("unauthenticated stream: %v", err)
+			}
+		}
+		for _, scope := range []struct {
+			name string
+			want codes.Code
+		}{{"", codes.InvalidArgument}, {"unknown", codes.PermissionDenied}, {second.Namespace, codes.NotFound}} {
+			stream, err := exec.ReadRun(user, &executionv1.ReadRunRequest{Namespace: scope.name, RunId: ids[0], Part: executionv1.RunPart_RUN_PART_INPUT})
+			mustWork(t, err)
+			if _, err := stream.Recv(); status.Code(err) != scope.want {
+				t.Fatalf("read existing run with namespace %q: got %v, want %v", scope.name, err, scope.want)
 			}
 		}
 		page, err := exec.ListRunIds(user, &executionv1.ListRunIdsRequest{Namespace: owner.Namespace, TaskId: taskID, PageSize: 2, AfterRunId: cursor})

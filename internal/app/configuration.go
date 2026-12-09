@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -43,32 +44,72 @@ type resolvedSettings struct {
 	cards               []gateway.CardRegistration
 }
 
-func rejectDuplicateKeys(dec *json.Decoder) error {
+// Struct field names are exact. Map keys and embedded schemas retain their
+// case-sensitive meanings rather than being folded like Go struct fields.
+func checkConfigKeys(dec *json.Decoder, shape reflect.Type) error {
+	if shape != nil && shape.Kind() == reflect.Pointer {
+		shape = shape.Elem()
+	}
+	if shape == reflect.TypeFor[json.RawMessage]() {
+		shape = nil
+	}
 	token, err := dec.Token()
 	if err != nil {
 		return err
 	}
 	switch token {
 	case json.Delim('{'):
+		var fields map[string]reflect.Type
+		var member reflect.Type
+		if shape != nil {
+			switch shape.Kind() {
+			case reflect.Struct:
+				fields = make(map[string]reflect.Type, shape.NumField())
+				for i := range shape.NumField() {
+					field := shape.Field(i)
+					name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+					if !field.IsExported() || name == "-" {
+						continue
+					}
+					if name == "" {
+						name = field.Name
+					}
+					fields[name] = field.Type
+				}
+			case reflect.Map:
+				member = shape.Elem()
+			}
+		}
 		seen := map[string]struct{}{}
 		for dec.More() {
 			key, err := dec.Token()
 			if err != nil {
 				return err
 			}
-			folded := strings.ToLower(key.(string))
-			if _, ok := seen[folded]; ok {
+			name := key.(string)
+			if _, ok := seen[name]; ok {
 				return errors.New("duplicate configuration object key")
 			}
-			seen[folded] = struct{}{}
-			if err := rejectDuplicateKeys(dec); err != nil {
+			seen[name] = struct{}{}
+			if fields != nil {
+				var known bool
+				member, known = fields[name]
+				if !known {
+					return errors.New("unknown configuration field")
+				}
+			}
+			if err := checkConfigKeys(dec, member); err != nil {
 				return err
 			}
 		}
 		_, err = dec.Token()
 	case json.Delim('['):
+		var member reflect.Type
+		if shape != nil && (shape.Kind() == reflect.Slice || shape.Kind() == reflect.Array) {
+			member = shape.Elem()
+		}
 		for dec.More() {
-			if err := rejectDuplicateKeys(dec); err != nil {
+			if err := checkConfigKeys(dec, member); err != nil {
 				return err
 			}
 		}
@@ -97,7 +138,7 @@ func resolveSettings(cfg Config) (resolvedSettings, error) {
 	r := resolvedSettings{roles: roles, storage: make(map[Role]storageTarget, len(roles))}
 	tokens := json.NewDecoder(bytes.NewReader(data))
 	tokens.UseNumber()
-	if err := rejectDuplicateKeys(tokens); err != nil {
+	if err := checkConfigKeys(tokens, reflect.TypeFor[serviceSettings]()); err != nil {
 		return resolvedSettings{}, errors.New("invalid or ambiguous configuration JSON")
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
@@ -195,6 +236,11 @@ func (r *resolvedSettings) resolve(listen, dir string) error {
 			if err != nil {
 				return fmt.Errorf("cannot resolve %s SQLite path", role)
 			}
+			for _, target := range r.storage {
+				if target.driver == "sqlite" && target.address == address {
+					return errors.New("selected roles must use separate SQLite files")
+				}
+			}
 		}
 		r.storage[role] = storageTarget{driver: driver, address: address}
 	}
@@ -204,7 +250,7 @@ func (r *resolvedSettings) resolve(listen, dir string) error {
 		}
 	}
 	if r.serves(Gateway) {
-		if err := r.resolveGateway(dir); err != nil {
+		if err := r.resolveGateway(listen, dir); err != nil {
 			return err
 		}
 	}
@@ -295,7 +341,7 @@ func (r resolvedSettings) resolveExecution() error {
 	return cfg.validateWorkloads(r.identity, remoteInbox || remoteWorkspace)
 }
 
-func (r *resolvedSettings) resolveGateway(dir string) error {
+func (r *resolvedSettings) resolveGateway(grpcListen, dir string) error {
 	cfg := r.Gateway
 	if cfg.HTTPListen == "" {
 		if len(cfg.MCP)+len(cfg.A2A)+len(cfg.A2ACards) != 0 || cfg.A2APush != nil {
@@ -303,6 +349,9 @@ func (r *resolvedSettings) resolveGateway(dir string) error {
 		}
 	} else if err := validateListen(cfg.HTTPListen, r.tlsConfig != nil); err != nil {
 		return fmt.Errorf("gateway.http_listen: %w", err)
+	}
+	if cfg.HTTPListen != "" && listenConflict(grpcListen, cfg.HTTPListen) {
+		return errors.New("gateway.http_listen conflicts with the gRPC listener")
 	}
 	routes := make(map[string]struct{}, len(cfg.MCP)+len(cfg.A2A)+1)
 	checkRoute := func(path, ns, id string) error {
@@ -404,6 +453,19 @@ func validateListen(address string, secure bool) error {
 		return errors.New("non-loopback listener requires TLS")
 	}
 	return nil
+}
+
+func listenConflict(first, second string) bool {
+	firstHost, firstPort, _ := net.SplitHostPort(first)
+	secondHost, secondPort, _ := net.SplitHostPort(second)
+	p, _ := strconv.ParseUint(firstPort, 10, 16)
+	q, _ := strconv.ParseUint(secondPort, 10, 16)
+	if p == 0 || p != q {
+		return false
+	}
+	a, b := net.ParseIP(firstHost), net.ParseIP(secondHost)
+	return firstHost == "" || secondHost == "" || a.IsUnspecified() || b.IsUnspecified() ||
+		strings.EqualFold(firstHost, secondHost) || (a != nil && a.Equal(b))
 }
 
 func validTCPAddress(address string, listen bool) bool {
