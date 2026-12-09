@@ -9,7 +9,6 @@ import unittest
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 REPORT = SCRIPTS / "verify-go-contracts.py"
-SCOPE = SCRIPTS / "ci-scope.py"
 CONTRACTS = runpy.run_path(REPORT)
 PREFIX = "github.com/miinhho/agent-board/internal/"
 
@@ -31,41 +30,6 @@ def event(action, pkg, test=None, output=None):
     if output is not None:
         value["Output"] = output
     return value
-
-
-class ScopeTests(unittest.TestCase):
-    def test_valid_path_sets(self):
-        cases = (
-            (b"", "false", "false", "false", []),
-            (b"README.md\0docs/file with spaces.md\0", "false", "false", "false", []),
-            (b"sdk/python/tests/test_sdk.py\0", "false", "true", "false", ["python"]),
-            (b"internal/inbox/service.go\0", "true", "true", "true", ["go", "python", "rust", "typescript"]),
-            (b"build/tool\xff\0", "true", "true", "true", ["go", "python", "rust", "typescript"]),
-        )
-        with TemporaryDirectory() as scratch:
-            report = Path(scratch) / "paths"
-            for content, core, sdk, opensandbox, languages in cases:
-                with self.subTest(content=content):
-                    report.write_bytes(content)
-                    result = execute(SCOPE, "--paths", report)
-                    self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertEqual(dict(line.split("=", 1) for line in result.stdout.splitlines()), {
-                        "core": core, "sdk": sdk, "opensandbox": opensandbox, "languages": json.dumps(languages),
-                    })
-
-    def test_invalid_or_missing_input_does_not_emit_scope(self):
-        with TemporaryDirectory() as scratch:
-            truncated = Path(scratch) / "truncated"
-            truncated.write_bytes(b"README.md\0sdk/python/client.py")
-            cases = ([], ["--al"], ["--all", "--paths", truncated], ["--paths", Path(scratch) / "absent"], ["--paths", truncated])
-            for args in cases:
-                with self.subTest(args=args):
-                    result = execute(SCOPE, *args)
-                    self.assertNotEqual(result.returncode, 0)
-                    self.assertEqual(result.stdout, "")
-            full = execute(SCOPE, "--all")
-            self.assertEqual(full.returncode, 0, full.stderr)
-            self.assertIn("opensandbox=true", full.stdout)
 
 
 class ReportTests(unittest.TestCase):

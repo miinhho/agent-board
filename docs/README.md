@@ -17,4 +17,4 @@
 | Public gRPC messages and methods | [Protobuf definitions](../api/) |
 | Accepted service configuration | [`serviceSettings` and role settings](../internal/app/settings.go) |
 | Component ownership and shared contracts | [Repository rules](../AGENTS.md) |
-| Required CI checks and tool versions | [CI workflow](../.github/workflows/ci.yml) |
+| Required CI checks and tool versions | [Verification](verification.md) |

@@ -279,7 +279,12 @@ impl Transport {
         tokio::select! {
             biased;
             _ = self.channels.closed.cancelled() => Err(Error::Closed),
-            result = timeout_at(deadline, future) => result.map_err(|_| Error::DeadlineExceeded)?,
+            result = timeout_at(deadline, future) => match result {
+                Ok(closed @ Err(Error::Closed)) => closed,
+                // Tonic and the local timer can both be ready in the same poll.
+                Ok(result) if Instant::now() < deadline => result,
+                _ => Err(Error::DeadlineExceeded),
+            },
         }
     }
 
@@ -327,5 +332,32 @@ impl Transport {
             Ok(send(channel, request).await?.into_inner())
         })
         .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tonic::Code;
+
+    #[tokio::test]
+    async fn ready_transport_error_cannot_win_after_the_deadline() {
+        let options = ConnectionOptions::new("https://localhost:443", "test");
+        let (_, [transport, ..]) = Channels::new("test".into(), options.into()).unwrap();
+        let failure = || async { Err::<(), _>(Status::unknown("transport error").into()) };
+
+        let before = transport
+            .until(transport.deadline(None), failure())
+            .await
+            .unwrap_err();
+        assert_eq!(before.code(), Some(Code::Unknown));
+
+        let elapsed = transport.until(Instant::now(), failure()).await;
+        assert!(matches!(elapsed, Err(Error::DeadlineExceeded)));
+
+        let closed = transport
+            .until(Instant::now(), async { Err::<(), _>(Error::Closed) })
+            .await;
+        assert!(matches!(closed, Err(Error::Closed)));
     }
 }
