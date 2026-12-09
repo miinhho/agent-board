@@ -33,6 +33,8 @@ def stub(tool, args):
     network = state / "network"
     volume = state / "volume"
     image = state / "guest-image"
+    node_archive = state / "node-archive"
+    imported = state / "guest-imported"
 
     def fetch(url):
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -47,6 +49,9 @@ def stub(tool, args):
 
     def guest_tag():
         return f"agent-board-opensandbox-waitpoint:{(state / 'cluster-name').read_text()}"
+
+    def server_node():
+        return f"k3d-{cluster.read_text()}-server-0"
 
     def verify_tls(purpose, address):
         ca, cert, key = (Path(os.environ[f"AGENT_BOARD_TEST_{purpose}_{field}"]) for field in ("CA", "CERT", "KEY"))
@@ -100,10 +105,10 @@ def stub(tool, args):
             assert name == volume.read_text()
             volume.unlink()
         case "docker", ["port", node, "6443/tcp"]:
-            assert node == f"k3d-{cluster.read_text()}-server-0"
+            assert node == server_node()
             print(os.environ["FIXTURE_API_URL"].removeprefix("https://"))
         case "docker", ["exec", node, "crictl", "pull", _]:
-            assert node == f"k3d-{cluster.read_text()}-server-0"
+            assert node == server_node()
         case "docker", ["buildx", "build", "--load", "--platform", "linux/amd64", "--build-arg", base, "--label", label, "--tag", tag, directory]:
             assert base == "BASE_IMAGE=" + os.environ["AGENT_BOARD_TEST_CANCEL_IMAGE"]
             assert label == f"agent-board.opensandbox-test={(state / 'cluster-name').read_text()}"
@@ -128,10 +133,28 @@ def stub(tool, args):
         case "docker", ["image", "rm", tag]:
             assert tag == guest_tag() == image.read_text()
             image.unlink()
+        case "docker", ["image", "save", "--output", archive, tag]:
+            connected()
+            assert tag == guest_tag() == image.read_text()
+            assert Path(archive).parent == kubeconfig.parent
+            Path(archive).write_text(tag)
+        case "docker", ["cp", archive, destination]:
+            assert destination == f"{server_node()}:/tmp/agent-board-waitpoint-image.tar"
+            node_archive.write_text(Path(archive).read_text())
+        case "docker", ["exec", node, "ctr", "--namespace", "k8s.io", "images", "import", archive]:
+            assert node == server_node() and archive == "/tmp/agent-board-waitpoint-image.tar"
+            imported.write_text("docker.io/library/" + node_archive.read_text())
+        case "docker", ["exec", node, "rm", archive]:
+            assert node == server_node() and archive == "/tmp/agent-board-waitpoint-image.tar"
+            node_archive.unlink()
         case "docker", ["exec", node, "crictl", "inspecti", tag]:
-            assert node == f"k3d-{cluster.read_text()}-server-0"
-            assert tag == "docker.io/library/" + image.read_text()
-            assert (state / "guest-imported").read_text() == cluster.read_text()
+            assert node == server_node() and tag == imported.read_text()
+            if mode == "missing-cri-image":
+                return 48
+            transient = state / "guest-delayed"
+            if mode == "delayed-cri-image" and not transient.exists():
+                transient.touch()
+                return 48
             (state / "guest-available").touch()
         case "k3d", ["cluster", "create", name, *flags]:
             assert flags[flags.index("--api-port") + 1] == "127.0.0.1:0"
@@ -147,15 +170,12 @@ def stub(tool, args):
             if mode in {"fail-both", "fail-delete"}:
                 return 42
             cluster.unlink(missing_ok=True)
+            node_archive.unlink(missing_ok=True)
             if mode != "partial-create":
                 volume.unlink()
         case "k3d", ["kubeconfig", "get", name]:
             assert name == cluster.read_text()
             print("https://127.0.0.1:0")
-        case "k3d", ["image", "import", "--cluster", name, tag]:
-            connected()
-            assert name == cluster.read_text() and tag == image.read_text()
-            (state / "guest-imported").write_text(name)
         case "kubectl", ["config", "set-cluster", name, server]:
             assert name == f"k3d-{cluster.read_text()}"
             kubeconfig.write_text(server.removeprefix("--server="))
@@ -406,6 +426,21 @@ class HarnessTest(unittest.TestCase):
         state, process, _ = self.launch("existing-image", "existing-image")
         output = self.check_result(state, process, 1, image_removed=False)
         self.assertIn("refusing to replace existing guest tag", output)
+
+    def test_successful_import_without_guest_image_in_cri_fails_before_scenarios(self):
+        state, process, _ = self.launch("missing-cri-image", "missing-cri-image")
+        output = self.check_result(state, process, 48)
+        self.assertIn("through CRI after import", output)
+        self.assertTrue((state / "guest-imported").exists())
+        self.assertFalse((state / "node-archive").exists())
+        self.assertFalse((state / "ingress-available").exists())
+        self.assertFalse((state / "test-ready").exists())
+
+    def test_guest_import_waits_for_delayed_cri_visibility(self):
+        state, process, _ = self.launch("delayed-cri-image", "delayed-cri-image")
+        self.check_result(state, process, 0)
+        self.assertTrue((state / "guest-delayed").exists())
+        self.assertTrue((state / "test-ready").exists())
 
 
 if __name__ == "__main__":

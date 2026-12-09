@@ -197,17 +197,40 @@ run_interruptibly k3d cluster create "$cluster" --image rancher/k3s:v1.34.3-k3s1
   --servers 1 --agents 0 --no-lb --network "$network_name" \
   --api-port 127.0.0.1:0 --k3s-arg '--disable=traefik,servicelb,metrics-server@server:*' \
   --kubeconfig-update-default=false --kubeconfig-switch-context=false --wait --timeout 2m
+server_node="k3d-$cluster-server-0"
 # Docker publishes the API port atomically; k3d 5.8.3 writes the requested
 # port (0) to its kubeconfig. Change only the URL, retaining k3d's TLS settings.
-api_address=$(docker port "k3d-$cluster-server-0" 6443/tcp)
+api_address=$(docker port "$server_node" 6443/tcp)
 if [[ ! "$api_address" =~ ^127\.0\.0\.1:[1-9][0-9]{0,4}$ ]]; then
   printf 'OpenSandbox: expected one loopback API address for %s, got %q\n' "$cluster" "$api_address" >&2
   exit 1
 fi
 k3d kubeconfig get "$cluster" > "$KUBECONFIG"
 kubectl config set-cluster "k3d-$cluster" --server="https://$api_address"
-run_interruptibly k3d image import --cluster "$cluster" "$guest_image"
-docker exec "k3d-$cluster-server-0" crictl inspecti "$AGENT_BOARD_TEST_WAITPOINT_IMAGE" > /dev/null
+# Copy directly to the node that runs the guest. k3d's shared-volume
+# importer can return success even when the node cannot see its archive.
+guest_archive="$scratch/waitpoint-image.tar"
+node_archive=/tmp/agent-board-waitpoint-image.tar
+run_interruptibly docker image save --output "$guest_archive" "$guest_image"
+run_interruptibly docker cp "$guest_archive" "$server_node:$node_archive"
+run_interruptibly docker exec "$server_node" ctr --namespace k8s.io images import "$node_archive"
+run_interruptibly docker exec "$server_node" rm "$node_archive"
+rm -- "$guest_archive"
+# Containerd's CRI image cache is updated asynchronously after ctr returns.
+status=1
+for attempt in {1..10}; do
+  if run_interruptibly timeout -k 1s 2s docker exec "$server_node" crictl inspecti "$AGENT_BOARD_TEST_WAITPOINT_IMAGE" > /dev/null 2>&1; then
+    status=0
+    break
+  else
+    status=$?
+  fi
+  sleep 0.2
+done
+if (( status != 0 )); then
+  printf 'OpenSandbox: %s cannot see guest image %s through CRI after import\n' "$server_node" "$AGENT_BOARD_TEST_WAITPOINT_IMAGE" >&2
+  exit "$status"
+fi
 ns=opensandbox-system
 helm install base "$charts/base"
 kubectl create namespace opensandbox
@@ -247,7 +270,7 @@ helm -n "$ns" install server "$charts/server" --set server.image.repository=open
   --set-file "configToml=$scratch/server.toml" --set-string 'server.env[0].name=OPENSANDBOX_SERVER_API_KEY' \
   --set-string 'server.env[0].valueFrom.secretKeyRef.name=opensandbox-api-key,server.env[0].valueFrom.secretKeyRef.key=api-key'
 for image in "$AGENT_BOARD_TEST_CANCEL_IMAGE" "docker.io/$execd"; do
-  run_interruptibly docker exec "k3d-$cluster-server-0" crictl pull "$image"
+  run_interruptibly docker exec "$server_node" crictl pull "$image"
 done
 wait_for_deployment --all
 start_forward opensandbox-server

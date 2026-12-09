@@ -440,7 +440,8 @@ async fn verify_execution(
     let local_wait = session_runs.wait(&run.id, fast).await.unwrap_err();
     assert!(
         matches!(local_wait, SdkError::DeadlineExceeded)
-            || local_wait.code() == Some(Code::DeadlineExceeded)
+            || local_wait.code() == Some(Code::DeadlineExceeded),
+        "expected a wait deadline, got {local_wait:?}"
     );
     session.close();
     assert!(matches!(
