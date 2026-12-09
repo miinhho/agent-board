@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"go.uber.org/fx"
+	"go.uber.org/goleak"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
@@ -16,6 +17,8 @@ import (
 )
 
 func TestBootstrapHealthAndShutdown(t *testing.T) {
+	// Register first so the application and client cleanups run before the leak check.
+	t.Cleanup(func() { goleak.VerifyNone(t) })
 	configured, err := options(Config{Role: All, Listen: "127.0.0.1:0"}, nil)
 	if err != nil {
 		t.Fatal(err)

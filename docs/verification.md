@@ -12,6 +12,9 @@ Choose a check based on what you need to verify:
 When [CI skips a documentation-only PR](../.github/workflows/ci.yml), run the
 relevant check manually if the instructions depend on runtime behavior.
 
+Use `make help` to see the local test, lint, and benchmark commands. Run
+`make bench` explicitly to measure performance; CI does not run benchmarks.
+
 ## Replay a domain history
 
 Use this procedure when a Rapid test fails for a sequence of operations. Inbox
@@ -86,18 +89,18 @@ without compression to the test receiver. Use isolated addresses.
 
 ## Database recovery
 
-On a Docker host with Compose, Go, Bash, Python 3, GNU `timeout`, and `jq`, run:
+With a local Docker daemon, Go, Bash, Python 3, and `jq`, run:
 
 ```sh
 bash scripts/test-databases.sh
 ```
 
-The runner starts disposable MySQL and PostgreSQL instances on loopback and
-removes them afterward. In the waitpoint test, expect no ACK before the
-receipt commits. After the test drops the first ACK and reopens the services,
-expect the same delivery under a fresh lease and exactly one resume Attempt
-for the original Run. The test uses a Workspace fixture, not a real sandbox
-program.
+The Testcontainers runner starts one MySQL and one PostgreSQL instance on
+loopback for the suite and removes them afterward. In the waitpoint test,
+expect no ACK before the receipt commits. After the test drops the first ACK
+and reopens the services, expect the same delivery under a fresh lease and
+exactly one resume Attempt for the original Run. The test uses a Workspace
+fixture, not a real sandbox program.
 
 In CI, check the results of the MySQL and PostgreSQL subtests directly. A
 passing parent test is not evidence of recovery if those subtests were skipped.
@@ -112,7 +115,8 @@ On a disposable Linux/amd64 host with a local rootful Docker daemon, Go, Bash,
 bash scripts/test-opensandbox.sh /path/to/OpenSandbox/manifests/charts
 ```
 
-The runner provisions one disposable cluster and runs both scenarios:
+The runner starts one disposable K3s cluster with Testcontainers and runs
+both scenarios:
 
 - [Cancellation](../internal/app/opensandbox_cancel_live_test.go): observe the
   target command and its child exit while another command in the same

@@ -1,9 +1,10 @@
 # Contributing to Agent Board
 
 Clone the repository and run the checks for the code you change. The
-[Go workflow](.github/workflows/ci.yml) and [SDK workflow](.github/workflows/sdk.yml)
-define the tool versions used in CI. See the [repository rules](AGENTS.md) for
-component ownership and shared contracts.
+[Makefile](Makefile) and the [Core](.github/workflows/ci.yml) and
+[SDK](.github/workflows/sdk.yml) workflows specify the commands and tool
+versions. See the [repository rules](AGENTS.md) for component ownership and
+shared contracts.
 
 ## Go services and SDK
 
@@ -13,8 +14,7 @@ callers. For an Inbox-only change, start with `go test ./internal/inbox`; for an
 isolated Go SDK change, use `go test ./sdk/go`.
 
 ```sh
-go mod tidy -diff
-go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run
+make tidy-check lint
 ```
 
 See [verification](docs/verification.md) for tests that need a database, a split

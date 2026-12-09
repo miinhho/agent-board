@@ -35,7 +35,7 @@ jobs:
         with:
           go-version: '1.26.10'
       - name: Lint GitHub Actions workflows
-        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.11 -shellcheck= -pyflakes=
+        run: make workflow-lint
       - uses: bufbuild/buf-action@37ac33d8960807670a6e9719080e885197b09cc6 # v1
         with:
           version: '1.76.0'
@@ -55,21 +55,22 @@ jobs:
           buf generate --output "$output"
           diff -ru gen/go "$output/gen/go"
       - name: Check that go.mod and go.sum are tidy
-        run: go mod tidy -diff
+        run: make tidy-check
       - name: Check Go formatting and lint
-        run: go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run
-      - name: Start MySQL and PostgreSQL integration fixtures
-        run: docker compose -f scripts/db-test.compose.yml up -d --wait --wait-timeout 150
+        run: make lint
+      - name: Build the database fixture runner
+        run: go build -o "$RUNNER_TEMP/database-fixtures" ./internal/testharness/database
       - name: Run Go tests with the race detector and database fixtures
+        id: go-tests
         shell: bash
         run: |
           report="$RUNNER_TEMP/go-tests.jsonl"
-          core_packages=$(go list ./... | grep -v '/sdk/go$')
+          core_packages=$(go list ./... | grep -vE '/(bench|sdk/go)$')
           mapfile -t packages <<< "$core_packages"
-          if ! bash scripts/db-test-env.sh go test -race -count=1 -json "${packages[@]}" > "$report"; then
-            jq -jr 'select(.Action == "output" or .Action == "build-output") | .Output' "$report"
-            exit 1
-          fi
+          exec "$RUNNER_TEMP/database-fixtures" -- go test -race -count=1 -json "${packages[@]}" > "$report"
+      - name: Show failed Go test output
+        if: failure() && steps.go-tests.outcome == 'failure'
+        run: jq -jr 'select(.Action == "output" or .Action == "build-output") | .Output' "$RUNNER_TEMP/go-tests.jsonl"
       - name: Require database integration and Rapid model tests to pass
         run: |
           python3 scripts/verify-go-contracts.py "$RUNNER_TEMP/go-tests.jsonl" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -94,6 +95,3 @@ jobs:
           path: ${{ runner.temp }}/rapid-histories
           if-no-files-found: error
           retention-days: 7
-      - name: Remove MySQL and PostgreSQL integration fixtures
-        if: always()
-        run: docker compose -f scripts/db-test.compose.yml down -v

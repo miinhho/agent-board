@@ -49,9 +49,9 @@ areas. Local guides add to these repository-wide rules.
 ## Verification and review
 
 - Put behavioral guarantees in tests. Use comments for rationale and constraints the code cannot express, not to narrate execution.
-- For Go changes, format with `gofmt`, run `go mod tidy -diff`, use the lint
-  command pinned in [Core CI](.github/workflows/ci.yml), and test the changed
-  behavior in components and their callers. Linux CI runs Go race tests.
+- For Go changes, format with `gofmt`, run `make tidy-check` and `make lint`,
+  and test the changed behavior in components and their callers. Linux CI runs
+  Go race tests.
 - Verify persistence claims with an actual database and a restart; mocks do
   not establish recovery. Use [Verification](docs/verification.md) to select
   the check that matches the claim.
