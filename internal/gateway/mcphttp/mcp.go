@@ -18,8 +18,30 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+const (
+	legacyProtocolVersion          = "2025-11-25"
+	structuredValueProtocolVersion = "2026-07-28" // SEP-2106
+)
+
+type dispatchFenceKey struct{}
+
 var upstreamClient = sync.OnceValue(func() *mcp.Client {
-	return mcp.NewClient(&mcp.Implementation{Name: "agent-board-gateway", Version: "1"}, nil)
+	client := mcp.NewClient(&mcp.Implementation{Name: "agent-board-gateway", Version: "1"}, &mcp.ClientOptions{
+		MultiRoundTrip: &mcp.MultiRoundTripOptions{Disabled: true},
+	})
+	client.AddSendingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			// CallTool can refresh parameter-header definitions and send again.
+			// Recheck authorization after any such upstream round trip.
+			if method == "tools/call" {
+				if err := ctx.Value(dispatchFenceKey{}).(func() error)(); err != nil {
+					return nil, err
+				}
+			}
+			return next(ctx, method, req)
+		}
+	})
+	return client
 })
 
 // Adapter uses the Gateway HTTP policy for outbound MCP. The zero value uses
@@ -52,15 +74,15 @@ func (a Adapter) NewHandler(svc *gateway.Service, virtualServerID string, resolv
 		return nil, fmt.Errorf("%w: MCP ingress accepts one command provider", gateway.ErrInvalid)
 	}
 	server := mcp.NewServer(&mcp.Implementation{Name: virtualServerID, Version: "1"}, &mcp.ServerOptions{
-		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
-		// SDK parameter-header validation only sees statically registered tools.
-		SupportedProtocolVersions: []string{"2025-11-25"},
+		Capabilities:              &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
+		SupportedProtocolVersions: []string{structuredValueProtocolVersion, legacyProtocolVersion},
 	})
 	server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 			switch method {
 			case "tools/list":
-				params := req.(*mcp.ListToolsRequest).Params
+				request := req.(*mcp.ListToolsRequest)
+				params := request.Params
 				if params != nil && params.Cursor != "" {
 					return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "invalid tool cursor"}
 				}
@@ -68,13 +90,23 @@ func (a Adapter) NewHandler(svc *gateway.Service, virtualServerID string, resolv
 				if err != nil {
 					return nil, wireError(err)
 				}
+				if request.ProtocolVersion() < structuredValueProtocolVersion {
+					for _, tool := range tools {
+						// Old clients cannot consume a non-object output schema.
+						if !hasObjectOutputSchema(tool.OutputSchema) {
+							tool.OutputSchema = nil
+						}
+					}
+				}
 				return &mcp.ListToolsResult{Tools: tools}, nil
 			case "tools/call":
-				params := req.(*mcp.CallToolRequest).Params
+				request := req.(*mcp.CallToolRequest)
+				params := request.Params
 				if params == nil || params.RequestState != "" || len(params.InputResponses) != 0 {
 					return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "expected a single-round tool call"}
 				}
-				result, err := a.CallTool(ctx, svc, ingress.Principal(ctx), virtualServerID, params.Name, params.Arguments, providers...)
+				legacy := request.ProtocolVersion() < structuredValueProtocolVersion
+				result, err := a.callTool(ctx, svc, ingress.Principal(ctx), virtualServerID, params.Name, params.Arguments, legacy, providers...)
 				if err != nil {
 					return nil, wireError(err)
 				}
@@ -90,6 +122,18 @@ func (a Adapter) NewHandler(svc *gateway.Service, virtualServerID string, resolv
 	return ingress.Authenticate(resolve, func(ctx context.Context, p identity.Actor) error {
 		return svc.CheckVirtualServer(ctx, p, virtualServerID)
 	}, transport), nil
+}
+
+func hasObjectOutputSchema(schema any) bool {
+	switch schema := schema.(type) {
+	case map[string]any:
+		return schema["type"] == "object"
+	case json.RawMessage:
+		var root struct{ Type string }
+		return json.Unmarshal(schema, &root) == nil && root.Type == "object"
+	default:
+		return false
+	}
 }
 
 // ListTools fetches definitions only for the configured and authorized alias
@@ -222,6 +266,10 @@ func CallTool(ctx context.Context, svc *gateway.Service, p identity.Actor, virtu
 
 // CallTool invokes an authorized alias using the adapter's upstream transport.
 func (a Adapter) CallTool(ctx context.Context, svc *gateway.Service, p identity.Actor, virtualServerID, alias string, args json.RawMessage, providers ...gateway.CommandProvider) (*mcp.CallToolResult, error) {
+	return a.callTool(ctx, svc, p, virtualServerID, alias, args, false, providers...)
+}
+
+func (a Adapter) callTool(ctx context.Context, svc *gateway.Service, p identity.Actor, virtualServerID, alias string, args json.RawMessage, legacy bool, providers ...gateway.CommandProvider) (*mcp.CallToolResult, error) {
 	var provider gateway.CommandProvider
 	if len(providers) == 1 {
 		provider = providers[0]
@@ -235,6 +283,9 @@ func (a Adapter) CallTool(ctx context.Context, svc *gateway.Service, p identity.
 		return nil, err
 	}
 	if native != nil {
+		if legacy {
+			return legacyToolResult(native, result.Output), nil
+		}
 		return native, nil
 	}
 	raw := bytes.TrimSpace(result.Output)
@@ -251,6 +302,25 @@ func (a Adapter) CallTool(ctx context.Context, svc *gateway.Service, p identity.
 	return wire, nil
 }
 
+func legacyToolResult(native *mcp.CallToolResult, output json.RawMessage) *mcp.CallToolResult {
+	// Do not forward the upstream protocol's result discriminator. The
+	// structured value is already validated by the protocol-neutral invoker.
+	result := &mcp.CallToolResult{
+		Content: native.Content, StructuredContent: native.StructuredContent, IsError: native.IsError,
+	}
+	if result.StructuredContent != nil && output[0] != '{' {
+		result.StructuredContent = nil
+		text := string(output)
+		for _, block := range result.Content {
+			if existing, ok := block.(*mcp.TextContent); ok && existing.Text == text {
+				return result
+			}
+		}
+		result.Content = append(result.Content, &mcp.TextContent{Text: text})
+	}
+	return result
+}
+
 // InvokeUpstream implements the protocol-neutral Gateway upstream backend.
 func (a Adapter) InvokeUpstream(ctx context.Context, route gateway.ToolRoute, input json.RawMessage, beforeDispatch func() error) (*gateway.InvocationResult, error) {
 	return a.upstreamInvoker(nil)(ctx, route, input, beforeDispatch)
@@ -265,10 +335,15 @@ func (a Adapter) upstreamInvoker(native **mcp.CallToolResult) gateway.UpstreamIn
 			return nil, err
 		}
 		defer func() { _ = session.Close() }()
-		if err := beforeDispatch(); err != nil {
-			return nil, err
-		}
+		var fenceErr error
+		ctx = context.WithValue(ctx, dispatchFenceKey{}, func() error {
+			fenceErr = beforeDispatch()
+			return fenceErr
+		})
 		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: route.UpstreamTool, Arguments: args})
+		if fenceErr != nil {
+			return nil, fenceErr
+		}
 		if err != nil {
 			return nil, fmt.Errorf("%w: call MCP upstream tool: %w", gateway.ErrUpstream, err)
 		}
@@ -303,7 +378,7 @@ func singleRoundResult(result *mcp.CallToolResult) (*mcp.CallToolResult, error) 
 	if result == nil {
 		return nil, fmt.Errorf("%w: missing MCP tool result", gateway.ErrUpstream)
 	}
-	if result.NeedsInput() {
+	if result.NeedsInput() || result.RequestState != "" || result.InputRequests != nil {
 		return nil, fmt.Errorf("%w: MCP multi-round tool calls are not supported", gateway.ErrUpstream)
 	}
 	result.Meta = nil

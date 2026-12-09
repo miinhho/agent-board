@@ -18,7 +18,11 @@ import (
 	"go.opentelemetry.io/otel/propagation"
 )
 
-const fixtureTraceParent = "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01"
+const (
+	fixtureTraceParent = "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01"
+	legacyProtocol     = "2025-11-25"
+	modernProtocol     = "2026-07-28"
+)
 
 func TestStreamableHTTPProjectsAndCallsOnlyAuthorizedAliases(t *testing.T) {
 	ctx := t.Context()
@@ -111,11 +115,11 @@ func TestStreamableHTTPProjectsAndCallsOnlyAuthorizedAliases(t *testing.T) {
 	client := mcp.NewClient(&mcp.Implementation{Name: "fixture-client", Version: "1"}, nil)
 	session, err := client.Connect(ctx, &mcp.StreamableClientTransport{
 		Endpoint: gatewayServer.URL, HTTPClient: &http.Client{Transport: clientTransport{}}, DisableStandaloneSSE: true,
-	}, nil)
+	}, &mcp.ClientSessionOptions{ProtocolVersion: legacyProtocol})
 	must(t, err)
 	t.Cleanup(func() { must(t, session.Close()) })
-	if got := session.InitializeResult().ProtocolVersion; got != "2025-11-25" {
-		t.Fatalf("negotiated protocol version = %q, want 2025-11-25", got)
+	if got := session.InitializeResult().ProtocolVersion; got != legacyProtocol {
+		t.Fatalf("negotiated protocol version = %q, want %s", got, legacyProtocol)
 	}
 
 	callsBefore := upstreamRequests.Load()
@@ -183,7 +187,7 @@ func TestStreamableHTTPProjectsAndCallsOnlyAuthorizedAliases(t *testing.T) {
 }
 
 func TestReauthorizeUpstreamAfterHandshake(t *testing.T) {
-	for _, operation := range []string{"revoke-direct", "revoke-alias", "rebind-alias"} {
+	for _, operation := range []string{"revoke-direct", "revoke-alias", "rebind-alias", "revoke-during-header-refresh"} {
 		t.Run(operation, func(t *testing.T) {
 			ctx := t.Context()
 			actor := identity.Actor{Namespace: "namespace", Principal: identity.Principal{SubjectID: "alice", Kind: identity.User}}
@@ -195,44 +199,60 @@ func TestReauthorizeUpstreamAfterHandshake(t *testing.T) {
 			bind := func(rev string) error {
 				return svc.PutVirtualServer(ctx, actor, gateway.VirtualServer{ID: "catalog", Tools: []gateway.ToolBinding{{Alias: "published", CapabilityID: "lookup", Revision: rev}}})
 			}
-			var handshakes, calls atomic.Int32
-			upstream := mcp.NewServer(&mcp.Implementation{Name: "provider"}, nil)
+			var handshakes, refreshes, calls atomic.Int32
+			upstream := mcp.NewServer(&mcp.Implementation{Name: "provider"}, &mcp.ServerOptions{SupportedProtocolVersions: []string{modernProtocol}})
+			if operation == "revoke-during-header-refresh" {
+				upstream.AddTool(&mcp.Tool{Name: "lookup", InputSchema: json.RawMessage(`{"type":"object","properties":{"value":{"type":"string","x-mcp-header":"Value"}}}`)},
+					func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+						return &mcp.CallToolResult{StructuredContent: map[string]string{"output": "unexpected"}}, nil
+					})
+			}
 			upstream.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
 				return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
-					if method == "initialize" {
-						var changeErr error
-						if operation == "rebind-alias" {
-							changeErr = bind("r2")
-						} else {
-							changeErr = svc.SetGrant(ctx, actor, grant, false)
-						}
-						if changeErr != nil {
-							return nil, changeErr
-						}
+					switch method {
+					case "server/discover":
 						handshakes.Add(1)
-					}
-					if method == "tools/call" {
+						switch operation {
+						case "rebind-alias":
+							if err := bind("r2"); err != nil {
+								return nil, err
+							}
+						case "revoke-alias", "revoke-direct":
+							if err := svc.SetGrant(ctx, actor, grant, false); err != nil {
+								return nil, err
+							}
+						}
+					case "tools/list":
+						refreshes.Add(1)
+						if err := svc.SetGrant(ctx, actor, grant, false); err != nil {
+							return nil, err
+						}
+					case "tools/call":
 						calls.Add(1)
 					}
 					return next(ctx, method, req)
 				}
 			})
-			server := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return upstream }, &mcp.StreamableHTTPOptions{JSONResponse: true}))
-			t.Cleanup(server.Close)
+			server := serveMCPFixture(t, upstream)
 			must(t, svc.PutUpstream(ctx, actor, gateway.Upstream{ID: "peer", Protocol: gateway.MCP, Endpoint: server.URL}))
 			for _, rev := range []string{"r1", "r2"} {
 				must(t, svc.PutCapability(ctx, actor, gateway.Capability{ID: "lookup", Revision: rev, InputSchema: `{"type":"object"}`, OutputSchema: `{"type":"object"}`, Permission: grant.Permission, UpstreamID: "peer", UpstreamTool: "lookup", Protocol: gateway.MCP}))
 			}
 			must(t, svc.SetGrant(ctx, actor, grant, true))
 			must(t, bind("r1"))
-			if operation == "revoke-direct" {
+			var wantRefreshes int32
+			switch operation {
+			case "revoke-direct":
 				invoker := gateway.Invoker{Service: svc, Upstream: mcphttp.Adapter{}.InvokeUpstream}
 				_, err = invoker.InvokeCapability(ctx, actor, "lookup", "r1", nil)
-			} else {
+			case "revoke-during-header-refresh":
+				wantRefreshes = 1
+				_, err = mcphttp.CallTool(ctx, svc, actor, "catalog", "published", json.RawMessage(`{"value":"fixture"}`))
+			default:
 				_, err = mcphttp.CallTool(ctx, svc, actor, "catalog", "published", nil)
 			}
-			if !errors.Is(err, gateway.ErrNotFound) || handshakes.Load() != 1 || calls.Load() != 0 {
-				t.Fatalf("stale dispatch: err=%v handshakes=%d tools/call=%d", err, handshakes.Load(), calls.Load())
+			if !errors.Is(err, gateway.ErrNotFound) || handshakes.Load() != 1 || refreshes.Load() != wantRefreshes || calls.Load() != 0 {
+				t.Fatalf("stale dispatch: err=%v handshakes=%d tools/list=%d tools/call=%d", err, handshakes.Load(), refreshes.Load(), calls.Load())
 			}
 		})
 	}
