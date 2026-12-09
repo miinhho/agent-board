@@ -144,9 +144,9 @@ impl Workspaces {
     }
 
     /// Creates a Workspace, awaits the operation, then tries to delete the returned ID with
-    /// a fresh deadline of at most ten seconds. Keep this future alive through cleanup; dropping
-    /// it or panicking does not run async cleanup. If creation fails before returning an ID,
-    /// reconcile or replay using the error's original operation ID.
+    /// a fresh deadline of at most ten seconds. Drive this future to completion, including
+    /// cleanup: dropping it or panicking does not perform async deletion. If creation fails
+    /// before returning an ID, reconcile or replay using the error's original operation ID.
     pub async fn temporary<T, E>(
         &self,
         operation_id: &str,
