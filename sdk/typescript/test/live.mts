@@ -16,7 +16,7 @@ function requiredEnv(name: string): string {
 }
 
 const address = requiredEnv("AGENT_BOARD_SDK_ENDPOINT");
-const executionAddress = requiredEnv("AGENT_BOARD_SDK_EXECUTION_ENDPOINT");
+const executionAddress = process.env.AGENT_BOARD_SDK_EXECUTION_ENDPOINT;
 const token = requiredEnv("AGENT_BOARD_SDK_TOKEN");
 const workloadToken = requiredEnv("AGENT_BOARD_SDK_WORKLOAD_TOKEN");
 const tls = readFileSync(requiredEnv("AGENT_BOARD_SDK_CA"));
