@@ -64,12 +64,10 @@ live OpenSandbox provider are needed.
 
 ## SDK consumers
 
-See [SDK clients](sdk.md) for public workflows, native checks, and package
-installation. Run `python sdk/verification/run.py` for the Go
-consumer, or pass a native consumer command to the launcher for another
-language. The launcher starts a disposable all-role server. Its OpenSandbox
-fixture lets clients exercise public Workspace cancellation without requiring
-a sandbox cluster. It does not prove physical process termination.
+Use the [SDK workflow](../.github/workflows/sdk.yml) to reproduce a packaged
+consumer check for one language. The Workspace fixture observes cancellation
+of the command stream; only the [live OpenSandbox tests](#live-opensandbox-tests)
+check whether the process stopped.
 
 ## OTLP correlation
 

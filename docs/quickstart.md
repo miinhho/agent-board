@@ -8,8 +8,8 @@ see [Operations](operation.md) for TLS and workload credentials.
 ## Start Inbox
 
 Open two terminals at the repository root. You'll need a POSIX shell, Go (see
-[`go.mod`](../go.mod)), Python, and [uv](https://docs.astral.sh/uv/). In the first
-terminal, create a private demo directory and start Inbox:
+[`go.mod`](../go.mod)), and Python with `venv` and `pip`. In the first terminal,
+create a private directory for this demo's configuration and database:
 
 ```sh
 umask 077
@@ -25,16 +25,32 @@ credential = {"token": secrets.token_hex(32), "principal": principal}
 config = {"data_dir": str(demo), "credentials": [credential], "inbox": {}}
 (demo / "config.json").write_text(json.dumps(config), encoding="utf-8")
 PY
-go run ./cmd/agent-board -role inbox -listen 127.0.0.1:8080 -config "$HOME/.agent-board-inbox-demo/config.json"
+```
+
+Start Inbox in the same terminal:
+
+```sh
+go run ./cmd/agent-board -role inbox -listen 127.0.0.1:8080 \
+  -config "$HOME/.agent-board-inbox-demo/config.json"
 ```
 
 ## Deliver a message
 
-Once the first terminal reports `gRPC listening`, run this in the second
-terminal. The local workload is both publisher and subscriber.
+Once the first terminal reports `gRPC listening`, install the SDK from this
+checkout into a virtual environment in the second terminal. In Git Bash on
+Windows, use `venv/Scripts/activate` instead of `venv/bin/activate`:
 
 ```sh
-uv run --isolated --no-project --with ./sdk/python python - <<'PY'
+python -m venv "$HOME/.agent-board-inbox-demo/venv"
+. "$HOME/.agent-board-inbox-demo/venv/bin/activate"
+python -m pip install ./sdk/python
+```
+
+Run this example in the same terminal. The local workload is both publisher
+and subscriber:
+
+```sh
+python - <<'PY'
 import json
 from pathlib import Path
 from uuid import uuid4
@@ -47,6 +63,8 @@ with AgentBoard("127.0.0.1:8080", token, insecure=True, timeout=5) as board:
     inbox.subscribe("jobs", "reader")
     inbox.publish("jobs", uuid4().hex, b"build complete")
     delivery = inbox.claim("reader")
+    if delivery is None:
+        raise RuntimeError("No message was delivered")
     print(delivery.payload.decode())
     delivery.ack()
     print("queue empty:", inbox.claim("reader") is None)
@@ -58,4 +76,4 @@ reuse the database, start Inbox again with the same `go run` command; don't
 recreate the config. To discard the demo, remove the demo directory and its
 credential after stopping the server.
 
-See the [SDK guide](sdk.md) for Go, Python, TypeScript, and Rust examples.
+See the [SDK guide](sdk.md) for other Agent Board workflows.
