@@ -190,12 +190,19 @@ impl Route {
 }
 
 pub(crate) struct Channels {
+    namespace: String,
     routes: Mutex<Option<Vec<Route>>>,
     closed: CancellationToken,
 }
 
 impl Channels {
-    pub(crate) fn new(options: AgentBoardOptions) -> Result<(Arc<Self>, [Transport; ROLE_COUNT])> {
+    pub(crate) fn new(
+        namespace: String,
+        options: AgentBoardOptions,
+    ) -> Result<(Arc<Self>, [Transport; ROLE_COUNT])> {
+        if namespace.is_empty() {
+            return Err(Error::Configuration("namespace is required"));
+        }
         let default = &options.default;
         let overrides = [
             &options.gateway,
@@ -229,6 +236,7 @@ impl Channels {
             *selection = (index, timeout);
         }
         let channels = Arc::new(Self {
+            namespace,
             routes: Mutex::new(Some(routes)),
             closed: CancellationToken::new(),
         });
@@ -254,6 +262,10 @@ pub(crate) struct Transport {
 }
 
 impl Transport {
+    pub(crate) fn namespace(&self) -> &str {
+        &self.channels.namespace
+    }
+
     pub(crate) fn deadline(&self, outer: Option<Instant>) -> Instant {
         let deadline = Instant::now() + self.timeout;
         outer.map_or(deadline, |outer| outer.min(deadline))

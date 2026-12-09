@@ -17,8 +17,12 @@ pub struct AgentBoard {
 }
 
 impl AgentBoard {
-    pub fn new(options: impl Into<AgentBoardOptions>) -> Result<Self> {
-        let (channels, [gateway, inbox, workspaces, execution]) = Channels::new(options.into())?;
+    pub fn new(
+        namespace: impl Into<String>,
+        options: impl Into<AgentBoardOptions>,
+    ) -> Result<Self> {
+        let (channels, [gateway, inbox, workspaces, execution]) =
+            Channels::new(namespace.into(), options.into())?;
         Ok(Self {
             channels,
             gateway: Gateway(gateway),

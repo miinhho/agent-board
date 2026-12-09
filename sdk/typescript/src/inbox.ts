@@ -1,10 +1,16 @@
 import type { ClaimResponse, InboxServiceClient } from "./gen/inbox/v1/inbox";
 import type { Timestamp } from "./time";
-import { type CallOptions, type Rpc, required } from "./transport";
+import {
+	type CallOptions,
+	type Rpc,
+	RpcError,
+	RpcStatus,
+	required,
+} from "./transport";
 
 export interface Delivery {
 	readonly messageId: string;
-	readonly publisherTenantId: string;
+	readonly namespace: string;
 	readonly publisherSubjectId: string;
 	readonly publisherKind: string;
 	readonly payload: Buffer;
@@ -29,7 +35,13 @@ export class Inbox {
 		options?: CallOptions,
 	): Promise<void> {
 		await this.#rpc.unary(
-			(c, m, o, cb) => c.publish({ topic, messageId, payload }, m, o, cb),
+			(c, m, o, cb) =>
+				c.publish(
+					{ namespace: this.#rpc.namespace, topic, messageId, payload },
+					m,
+					o,
+					cb,
+				),
 			options,
 		);
 	}
@@ -40,7 +52,13 @@ export class Inbox {
 		options?: CallOptions,
 	): Promise<void> {
 		await this.#rpc.unary(
-			(c, m, o, cb) => c.subscribe({ topic, subscriptionId }, m, o, cb),
+			(c, m, o, cb) =>
+				c.subscribe(
+					{ namespace: this.#rpc.namespace, topic, subscriptionId },
+					m,
+					o,
+					cb,
+				),
 			options,
 		);
 	}
@@ -50,26 +68,35 @@ export class Inbox {
 		options?: CallOptions,
 	): Promise<Delivery | undefined> {
 		const { delivery } = await this.#rpc.unary<ClaimResponse>(
-			(c, m, o, cb) => c.claim({ subscriptionId }, m, o, cb),
+			(c, m, o, cb) =>
+				c.claim({ namespace: this.#rpc.namespace, subscriptionId }, m, o, cb),
 			options,
 		);
 		if (!delivery) return undefined;
 		const { lease: received, ...message } = delivery;
 		const lease = required(received, "delivery lease");
+		if (lease.namespace !== this.#rpc.namespace)
+			throw new RpcError(
+				RpcStatus.DATA_LOSS,
+				"Inbox returned a lease in a different namespace",
+			);
 		return {
 			...message,
+			namespace: lease.namespace,
 			subscriptionId: lease.subscriptionId,
 			deliveryId: lease.deliveryId,
 			expiresAt: lease.expiresAt && { ...lease.expiresAt },
 			ack: async (options) => {
 				await this.#rpc.unary(
-					(c, m, o, cb) => c.ack({ lease }, m, o, cb),
+					(c, m, o, cb) =>
+						c.ack({ namespace: lease.namespace, lease }, m, o, cb),
 					options,
 				);
 			},
 			reject: async (reason, options) => {
 				await this.#rpc.unary(
-					(c, m, o, cb) => c.reject({ lease, reason }, m, o, cb),
+					(c, m, o, cb) =>
+						c.reject({ namespace: lease.namespace, lease, reason }, m, o, cb),
 					options,
 				);
 			},

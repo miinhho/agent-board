@@ -60,41 +60,53 @@ message Grant {
   string permission = 3;
 }
 message PutUpstreamRequest {
+  string namespace = 100;
   Upstream upstream = 1;
 }
 message PutUpstreamResponse {}
 message PutCapabilityRequest {
+  string namespace = 100;
   Capability capability = 1;
 }
 message PutCapabilityResponse {}
 message SetGrantRequest {
+  string namespace = 100;
   Grant grant = 1;
   bool allowed = 2;
 }
 message SetGrantResponse {}
 message PutVirtualServerRequest {
+  string namespace = 100;
   VirtualServer virtual_server = 1;
 }
 message PutVirtualServerResponse {}
-message ListUpstreamsRequest {}
+message ListUpstreamsRequest {
+  string namespace = 100;
+}
 message ListUpstreamsResponse {
   repeated Upstream upstreams = 1;
 }
-message ListCapabilitiesRequest {}
+message ListCapabilitiesRequest {
+  string namespace = 100;
+}
 message ListCapabilitiesResponse {
   repeated Capability capabilities = 1;
 }
-message ListVirtualServersRequest {}
+message ListVirtualServersRequest {
+  string namespace = 100;
+}
 message ListVirtualServersResponse {
   repeated string ids = 1;
 }
 message ListToolsRequest {
+  string namespace = 100;
   string virtual_server_id = 1;
 }
 message ListToolsResponse {
   repeated ToolBinding tools = 1;
 }
 message CallToolRequest {
+  string namespace = 100;
   string virtual_server_id = 1;
   string alias = 2;
   bytes arguments_json = 3;
@@ -103,6 +115,7 @@ message CallToolResponse {
   bytes result_json = 1;
 }
 message InvokeCapabilityRequest {
+  string namespace = 100;
   string capability_id = 1;
   string revision = 2;
   bytes input_json = 3;

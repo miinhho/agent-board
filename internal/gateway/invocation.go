@@ -31,8 +31,8 @@ type InvocationResult struct {
 }
 
 type CommandProvider interface {
-	Describe(context.Context, identity.Principal, CommandBinding) (*Definition, error)
-	Invoke(context.Context, identity.Principal, CommandBinding, json.RawMessage) (*InvocationResult, error)
+	Describe(context.Context, identity.Actor, CommandBinding) (*Definition, error)
+	Invoke(context.Context, identity.Actor, CommandBinding, json.RawMessage) (*InvocationResult, error)
 }
 
 // UpstreamInvoker must call beforeDispatch after any connection handshake
@@ -47,7 +47,7 @@ type Invoker struct {
 	Upstream UpstreamInvoker
 }
 
-func (i Invoker) InvokeCapability(ctx context.Context, p identity.Principal, id, revision string, input json.RawMessage) (*InvocationResult, error) {
+func (i Invoker) InvokeCapability(ctx context.Context, p identity.Actor, id, revision string, input json.RawMessage) (*InvocationResult, error) {
 	if err := ValidatePrincipal(p); err != nil {
 		return nil, err
 	}
@@ -57,11 +57,11 @@ func (i Invoker) InvokeCapability(ctx context.Context, p identity.Principal, id,
 	return i.invoke(ctx, p, input, func() (ToolRoute, error) { return i.Service.store.ResolveRevision(ctx, p, id, revision) })
 }
 
-func (i Invoker) InvokeAlias(ctx context.Context, p identity.Principal, serverID, alias string, input json.RawMessage) (*InvocationResult, error) {
+func (i Invoker) InvokeAlias(ctx context.Context, p identity.Actor, serverID, alias string, input json.RawMessage) (*InvocationResult, error) {
 	return i.invoke(ctx, p, input, func() (ToolRoute, error) { return i.Service.ResolveTool(ctx, p, serverID, alias) })
 }
 
-func (i Invoker) invoke(ctx context.Context, p identity.Principal, input json.RawMessage, resolve func() (ToolRoute, error)) (*InvocationResult, error) {
+func (i Invoker) invoke(ctx context.Context, p identity.Actor, input json.RawMessage, resolve func() (ToolRoute, error)) (*InvocationResult, error) {
 	route, err := resolve()
 	if err != nil {
 		return nil, err

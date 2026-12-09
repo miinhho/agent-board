@@ -6,12 +6,13 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strings"
+	"path/filepath"
 	"time"
 
 	"github.com/miinhho/agent-board/internal/execution"
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/inbox"
+	"github.com/miinhho/agent-board/internal/platform/serverdb"
 	"github.com/miinhho/agent-board/internal/workspace"
 )
 
@@ -28,14 +29,13 @@ type databaseSettings struct {
 	DSN    string `json:"dsn,omitempty"`
 }
 
-// Resolve storage only when building the role that owns it. A server-only
-// deployment need not mount or create any local database directory.
+// Resolve only selected roles without touching database files.
 func (s serviceSettings) storage(role Role, db *databaseSettings) (driver, address string, err error) {
 	if db != nil {
 		switch db.Driver {
 		case "mysql", "postgres":
-			if strings.TrimSpace(db.DSN) == "" {
-				return "", "", fmt.Errorf("%s.database requires a DSN for %s", role, db.Driver)
+			if err := serverdb.ValidateDSN(db.Driver, db.DSN); err != nil {
+				return "", "", fmt.Errorf("%s.database: %w", role, err)
 			}
 			return db.Driver, db.DSN, nil
 		case "sqlite":
@@ -49,9 +49,6 @@ func (s serviceSettings) storage(role Role, db *databaseSettings) (driver, addre
 	if s.DataDir == "" {
 		return "", "", fmt.Errorf("%s requires data_dir for SQLite", role)
 	}
-	if err := os.MkdirAll(s.DataDir, 0o700); err != nil {
-		return "", "", err
-	}
 	return "sqlite", s.database(string(role)), nil
 }
 
@@ -60,8 +57,8 @@ type gatewayStore interface {
 	io.Closer
 }
 
-func (s serviceSettings) openGatewayStore(ctx context.Context) (gatewayStore, error) {
-	driver, address, err := s.storage(Gateway, s.Gateway.Database)
+func (s resolvedSettings) openGatewayStore(ctx context.Context) (gatewayStore, error) {
+	driver, address, err := s.target(Gateway)
 	if err != nil {
 		return nil, err
 	}
@@ -77,8 +74,8 @@ type workspaceStore interface {
 	SetProvider(context.Context, string) error
 }
 
-func (s serviceSettings) openWorkspaceStore(ctx context.Context) (workspaceStore, error) {
-	driver, address, err := s.storage(Workspace, s.Workspace.Database)
+func (s resolvedSettings) openWorkspaceStore(ctx context.Context) (workspaceStore, error) {
+	driver, address, err := s.target(Workspace)
 	if err != nil {
 		return nil, err
 	}
@@ -93,8 +90,8 @@ type inboxStore interface {
 	io.Closer
 }
 
-func (s serviceSettings) openInboxStore(ctx context.Context) (inboxStore, error) {
-	driver, address, err := s.storage(Inbox, s.Inbox.Database)
+func (s resolvedSettings) openInboxStore(ctx context.Context) (inboxStore, error) {
+	driver, address, err := s.target(Inbox)
 	if err != nil {
 		return nil, err
 	}
@@ -104,8 +101,8 @@ func (s serviceSettings) openInboxStore(ctx context.Context) (inboxStore, error)
 	return inbox.OpenServerStore(ctx, driver, address)
 }
 
-func (s serviceSettings) openExecutionService(ctx context.Context, cfg execution.Config) (*execution.Service, error) {
-	driver, address, err := s.storage(Execution, s.Execution.Database)
+func (s resolvedSettings) openExecutionService(ctx context.Context, cfg execution.Config) (*execution.Service, error) {
+	driver, address, err := s.target(Execution)
 	if err != nil {
 		return nil, err
 	}
@@ -122,4 +119,14 @@ func (s serviceSettings) openExecutionService(ctx context.Context, cfg execution
 		return nil, errors.Join(err, store.Close())
 	}
 	return service, nil
+}
+
+func (s resolvedSettings) target(role Role) (string, string, error) {
+	target := s.storage[role]
+	if target.driver == "sqlite" {
+		if err := os.MkdirAll(filepath.Dir(target.address), 0o700); err != nil {
+			return "", "", err
+		}
+	}
+	return target.driver, target.address, nil
 }

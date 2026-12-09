@@ -89,11 +89,11 @@ def verify_inbox(agent: AgentBoard, consumer: AgentBoard, prefix: str) -> None:
     delivery = consumer.inbox.claim(subscription)
     assert delivery is not None
     assert (delivery.message_id, delivery.payload) == (message_id, payload), delivery
-    assert (
-        delivery.publisher_tenant_id,
-        delivery.publisher_subject_id,
-        delivery.publisher_kind,
-    ) == ("sdk-smoke", "sdk-consumer", "user"), delivery
+    assert (delivery.publisher_subject_id, delivery.publisher_kind) == (
+        "sdk-consumer",
+        "user",
+    ), delivery
+    assert delivery.lease.namespace == "sdk-smoke", delivery.lease
     assert delivery.lease.subscription_id == subscription, delivery.lease
     delivery.ack()
     expect_status(grpc.StatusCode.FAILED_PRECONDITION, delivery.ack)
@@ -238,6 +238,7 @@ def main() -> None:
         AgentBoard(
             endpoint,
             user_token,
+            namespace="sdk-smoke",
             root_certificates=roots,
             timeout=5,
             execution=RoleOptions(
@@ -245,7 +246,11 @@ def main() -> None:
             ),
         ) as agent,
         AgentBoard(
-            endpoint, workload_token, root_certificates=roots, timeout=5
+            endpoint,
+            workload_token,
+            namespace="sdk-smoke",
+            root_certificates=roots,
+            timeout=5,
         ) as consumer,
     ):
         verify_gateway(agent, consumer, prefix)
@@ -256,12 +261,17 @@ def main() -> None:
                 AgentBoard(
                     endpoint,
                     user_token,
+                    namespace="sdk-smoke",
                     root_certificates=roots,
                     timeout=5,
                     inbox=RoleOptions(target=split_inbox),
                 ) as split_agent,
                 AgentBoard(
-                    split_inbox, workload_token, root_certificates=roots, timeout=5
+                    split_inbox,
+                    workload_token,
+                    namespace="sdk-smoke",
+                    root_certificates=roots,
+                    timeout=5,
                 ) as split_consumer,
             ):
                 verify_inbox(split_agent, split_consumer, f"{prefix}-split")

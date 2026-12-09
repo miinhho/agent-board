@@ -13,7 +13,7 @@ func active(r storedRun, attemptID string, now time.Time) bool {
 	return r.Status == RunRunning && r.ActiveAttemptID == attemptID && now.Before(r.attemptEnds)
 }
 
-func (s *sqlStore) CheckpointAttempt(ctx context.Context, actor identity.Principal, runID, attemptID string, payload []byte) error {
+func (s *sqlStore) CheckpointAttempt(ctx context.Context, actor identity.Actor, runID, attemptID string, payload []byte) error {
 	return s.write(ctx, func(tx queries) error {
 		r, err := lockedRun(ctx, tx, actor, runID)
 		if err != nil {
@@ -33,7 +33,7 @@ func (s *sqlStore) CheckpointAttempt(ctx context.Context, actor identity.Princip
 
 // Call PrepareWait before exposing the correlation to the publisher so a
 // signal arriving before the park is not lost.
-func (s *sqlStore) PrepareWait(ctx context.Context, actor identity.Principal, runID, attemptID, key string) error {
+func (s *sqlStore) PrepareWait(ctx context.Context, actor identity.Actor, runID, attemptID, key string) error {
 	return s.write(ctx, func(tx queries) error {
 		r, err := lockedRun(ctx, tx, actor, runID)
 		if err != nil {
@@ -67,7 +67,7 @@ func (s *sqlStore) PrepareWait(ctx context.Context, actor identity.Principal, ru
 	})
 }
 
-func (s *sqlStore) ParkAttempt(ctx context.Context, actor identity.Principal, runID, attemptID, key string) (RunTrace, error) {
+func (s *sqlStore) ParkAttempt(ctx context.Context, actor identity.Actor, runID, attemptID, key string) (RunTrace, error) {
 	var parked RunTrace
 	err := s.write(ctx, func(tx queries) error {
 		r, err := lockedRun(ctx, tx, actor, runID)
@@ -127,7 +127,7 @@ func (s *sqlStore) wakeRun(ctx context.Context, tx queries, id string, payload [
 	return err
 }
 
-func (s *sqlStore) CancelRun(ctx context.Context, actor identity.Principal, id string) (Run, string, error) {
+func (s *sqlStore) CancelRun(ctx context.Context, actor identity.Actor, id string) (Run, string, error) {
 	var out Run
 	var target string
 	err := s.write(ctx, func(tx queries) error {
@@ -183,11 +183,11 @@ func (s *sqlStore) CancelRun(ctx context.Context, actor identity.Principal, id s
 	return out, target, nil
 }
 
-func (s *sqlStore) ConfirmCommandStop(ctx context.Context, actor identity.Principal, runID, attemptID string) error {
+func (s *sqlStore) ConfirmCommandStop(ctx context.Context, actor identity.Actor, runID, attemptID string) error {
 	const target = ` WHERE run_id = ? AND attempt_id = ?
 		AND EXISTS (SELECT 1 FROM execution_runs r JOIN execution_tasks t ON t.id = r.task_id
-		WHERE r.id = execution_command_stops.run_id AND t.tenant = ? AND t.owner = ?)`
-	args := []any{s.value(runID), s.value(attemptID), s.value(actor.TenantID), s.value(actor.SubjectID)}
+		WHERE r.id = execution_command_stops.run_id AND t.namespace = ? AND t.owner = ?)`
+	args := []any{s.value(runID), s.value(attemptID), s.value(actor.Namespace), s.value(actor.SubjectID)}
 	res, err := s.ExecContext(ctx, `UPDATE execution_command_stops SET state = 'confirmed'`+target+` AND state = 'pending'`, args...)
 	if err != nil {
 		return err

@@ -25,7 +25,6 @@ import (
 	executionv1 "github.com/miinhho/agent-board/gen/go/execution/v1"
 	inboxv1 "github.com/miinhho/agent-board/gen/go/inbox/v1"
 	workspacev1 "github.com/miinhho/agent-board/gen/go/workspace/v1"
-	"github.com/miinhho/agent-board/internal/platform/auth"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	tracepb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
 	tracev1 "go.opentelemetry.io/proto/otlp/trace/v1"
@@ -101,18 +100,16 @@ func checkSplitTLSFlow(t *testing.T, dir string, fixtureRoots *x509.CertPool, fa
 	provider := splitTLSProvider(t, commands)
 	t.Cleanup(provider.Close)
 
-	owner := identity.Principal{TenantID: "split-tls", SubjectID: "owner", Kind: identity.User}
-	worker := identity.Principal{TenantID: owner.TenantID, SubjectID: "worker", Kind: identity.Workload}
+	owner := identity.Actor{Namespace: "split-tls", Principal: identity.Principal{SubjectID: "owner", Kind: identity.User}}
+	worker := identity.Actor{Namespace: owner.Namespace, Principal: identity.Principal{SubjectID: "worker", Kind: identity.Workload}}
 	ownerToken, workerToken := rand.Text()+rand.Text(), rand.Text()+rand.Text()
-	settings := serviceSettings{
+	settings := fixtureAdmission(serviceSettings{
 		DataDir: t.TempDir(), Inbox: &inboxSettings{},
-		Workspace: &workspaceSettings{URL: provider.URL, AllowLoopbackHTTP: true, DefaultImage: "test:image"},
-		Execution: &executionSettings{Workloads: map[string]map[string]workload{
-			owner.TenantID: {owner.SubjectID: {SubjectID: worker.SubjectID, Token: workerToken}},
-		}},
+		Workspace:           &workspaceSettings{URL: provider.URL, AllowLoopbackHTTP: true, DefaultImage: "test:image"},
+		Execution:           &executionSettings{},
 		WorkspaceDelegation: rand.Text() + rand.Text(),
-		Credentials:         []auth.Credential{{Token: ownerToken, Principal: owner}, {Token: workerToken, Principal: worker}},
-	}
+	}, []fixtureCredential{{Token: ownerToken, Principal: owner}, {Token: workerToken, Principal: worker}})
+	fixtureExecutionWorkload(&settings, owner, workload{SubjectID: worker.SubjectID, Token: workerToken})
 	startPeer := func(role Role) (string, *grpc.ClientConn) {
 		cfg := settings
 		peerFault := ""
@@ -157,20 +154,20 @@ func checkSplitTLSFlow(t *testing.T, dir string, fixtureRoots *x509.CertPool, fa
 	defer cancel()
 	ownerCtx, workerCtx := outgoingCredential(ctx, ownerToken), outgoingCredential(ctx, workerToken)
 	const topic, messageID, payload = "tls-signal", "tls-message", `{"approved":true}`
-	_, err := inbox.Subscribe(workerCtx, &inboxv1.SubscribeRequest{Topic: topic, SubscriptionId: topic})
+	_, err := inbox.Subscribe(workerCtx, &inboxv1.SubscribeRequest{Namespace: owner.Namespace, Topic: topic, SubscriptionId: topic})
 	mustWork(t, err)
-	created, err := space.CreateWorkspace(ownerCtx, &workspacev1.CreateWorkspaceRequest{OperationId: "tls-workspace"})
+	created, err := space.CreateWorkspace(ownerCtx, &workspacev1.CreateWorkspaceRequest{Namespace: owner.Namespace, OperationId: "tls-workspace"})
 	mustWork(t, err)
-	_, err = inbox.Publish(ownerCtx, &inboxv1.PublishRequest{Topic: topic, MessageId: messageID, Payload: []byte(`{"payload":` + payload + `}`)})
+	_, err = inbox.Publish(ownerCtx, &inboxv1.PublishRequest{Namespace: owner.Namespace, Topic: topic, MessageId: messageID, Payload: []byte(`{"payload":` + payload + `}`)})
 	mustWork(t, err)
 	argv := []string{"tls-program", "literal arg"}
-	task, err := execution.CreateTask(ownerCtx, &executionv1.CreateTaskRequest{OperationId: "tls-task", Spec: &executionv1.TaskSpec{
+	task, err := execution.CreateTask(ownerCtx, &executionv1.CreateTaskRequest{Namespace: owner.Namespace, OperationId: "tls-task", Spec: &executionv1.TaskSpec{
 		WorkspaceId: created.GetWorkspace().GetId(), Argv: argv, MaxFailures: 1,
 		Schedule:             &executionv1.Schedule{Kind: executionv1.ScheduleKind_SCHEDULE_KIND_EVENT},
 		SignalSubscriptionId: topic, SignalPublisher: &executionv1.Publisher{SubjectId: owner.SubjectID, Kind: string(owner.Kind)},
 	}})
 	mustWork(t, err)
-	request := &executionv1.ListRunsRequest{TaskId: task.GetTask().GetId()}
+	request := &executionv1.ListRunsRequest{Namespace: owner.Namespace, TaskId: task.GetTask().GetId()}
 
 	select {
 	case got := <-rpcStatus:
@@ -184,7 +181,7 @@ func checkSplitTLSFlow(t *testing.T, dir string, fixtureRoots *x509.CertPool, fa
 		t.Fatalf("Execution did not finish the %s RPC: %v", link, ctx.Err())
 	}
 	if failedPeer == Inbox {
-		claim, err := inbox.Claim(workerCtx, &inboxv1.ClaimRequest{SubscriptionId: topic})
+		claim, err := inbox.Claim(workerCtx, &inboxv1.ClaimRequest{Namespace: owner.Namespace, SubscriptionId: topic})
 		mustWork(t, err)
 		if claim.GetDelivery().GetMessageId() != messageID {
 			t.Fatalf("signal not available after Execution's rejected claim: %v", claim)
@@ -197,7 +194,7 @@ func checkSplitTLSFlow(t *testing.T, dir string, fixtureRoots *x509.CertPool, fa
 		return
 	}
 
-	awaitSignalAck(t, ctx, settings.database("inbox"), owner.TenantID, topic, messageID)
+	awaitSignalAck(t, ctx, settings.database("inbox"), owner.Namespace, topic, messageID)
 	wantState := "succeeded"
 	if failedPeer == Workspace {
 		wantState = "failed"
@@ -226,7 +223,7 @@ func checkSplitTLSFlow(t *testing.T, dir string, fixtureRoots *x509.CertPool, fa
 	if run.GetState() != wantState || string(run.GetInput()) != payload {
 		t.Fatalf("unexpected Run state or signal input: %v; want %s with %s", run, wantState, payload)
 	}
-	attempts, err := execution.ListAttempts(ownerCtx, &executionv1.ListAttemptsRequest{RunId: run.GetId()})
+	attempts, err := execution.ListAttempts(ownerCtx, &executionv1.ListAttemptsRequest{Namespace: owner.Namespace, RunId: run.GetId()})
 	mustWork(t, err)
 	if len(attempts.GetAttempts()) != 1 || attempts.GetAttempts()[0].GetState() != wantState {
 		t.Fatalf("want exactly one %s Workspace attempt: %v", wantState, attempts)

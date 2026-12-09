@@ -23,14 +23,14 @@ var (
 // those services must agree on it. Each Service also limits in-flight
 // runner calls to twice MaxConcurrent, including revoked calls still unwinding.
 // If that local limit is reached, queued Runs can expire while waiting.
-// InboxFor must bind a consumer scoped to the task owner, not the whole tenant.
+// InboxFor must bind a consumer scoped to the task owner, not the whole namespace.
 // DecodeSignal maps the Inbox payload to an event or wait correlation.
 // Tracer processors and ObserveSignal must not block on export; application
 // wiring uses bounded SDK batch processors. Observations are best effort.
 type Config struct {
 	Path          string
 	Runner        ProgramRunner
-	InboxFor      func(identity.Principal) Inbox
+	InboxFor      func(identity.Actor) Inbox
 	DecodeSignal  func(Delivery) (Signal, error)
 	MaxConcurrent int
 	PollInterval  time.Duration
@@ -72,7 +72,7 @@ type TaskSpec struct {
 
 type Task struct {
 	ID           string
-	Owner        identity.Principal
+	Owner        identity.Actor
 	Spec         TaskSpec
 	CreatedAt    time.Time
 	InitialRunID string
@@ -95,7 +95,7 @@ const (
 type Run struct {
 	ID              string
 	TaskID          string
-	Owner           identity.Principal
+	Owner           identity.Actor
 	Status          RunStatus
 	CreatedAt       time.Time
 	ReadyAt         time.Time

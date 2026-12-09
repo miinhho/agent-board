@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/miinhho/agent-board/internal/platform/auth"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
 	"go.opentelemetry.io/otel/propagation"
@@ -44,12 +43,9 @@ func TestTelemetryExportsSpanOnShutdown(t *testing.T) {
 	t.Setenv("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "")
 	t.Setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", endpoint)
 	t.Setenv("OTEL_EXPORTER_OTLP_TRACES_COMPRESSION", "none")
-	settings := serviceSettings{
-		DataDir: t.TempDir(), Gateway: &gatewaySettings{},
-		Credentials: []auth.Credential{{Token: strings.Repeat("t", 32), Principal: identity.Principal{
-			Kind: identity.User, TenantID: "tenant", SubjectID: "user",
-		}}},
-	}
+	user := identity.Actor{Namespace: "tenant", Principal: identity.Principal{Kind: identity.User, SubjectID: "user"}}
+	settings := fixtureAdmission(serviceSettings{DataDir: t.TempDir(), Gateway: &gatewaySettings{}},
+		[]fixtureCredential{{Token: strings.Repeat("t", 32), Principal: user}})
 	base, err := configuredOptions(Config{Role: Gateway, Listen: "127.0.0.1:0", ConfigFile: writeTestSettings(t, settings)})
 	mustWork(t, err)
 	application := fx.New(base, fx.Invoke(func(lc fx.Lifecycle, instrumentation *telemetry) {

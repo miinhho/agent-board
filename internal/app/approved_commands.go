@@ -30,7 +30,7 @@ const (
 type approvedCommandPolicy struct {
 	ID           string          `json:"id"`
 	Revision     string          `json:"revision"`
-	Tenants      []string        `json:"tenants"`
+	Namespaces   []string        `json:"namespaces"`
 	Description  string          `json:"description"`
 	InputSchema  json.RawMessage `json:"input_schema"`
 	OutputSchema json.RawMessage `json:"output_schema"`
@@ -58,33 +58,35 @@ type commandPolicy struct {
 	input, output *jsonschema.Schema
 }
 
-func compileCommandPolicy(cfg approvedCommandPolicy) (*commandPolicy, error) {
-	if gateway.ValidateID(cfg.ID) != nil || gateway.ValidateID(cfg.Revision) != nil || len(cfg.Tenants) == 0 {
-		return nil, errors.New("approved command requires an ID, revision, and allowed tenants")
+func compileCommandPolicy(cfg approvedCommandPolicy, namespaces map[string]namespaceSettings) (*commandPolicy, error) {
+	if gateway.ValidateID(cfg.ID) != nil || gateway.ValidateID(cfg.Revision) != nil || len(cfg.Namespaces) == 0 {
+		return nil, errors.New("approved command requires an ID, revision, and allowed namespaces")
 	}
 	p := &commandPolicy{
 		target:     gateway.CommandTarget{ID: cfg.ID, Revision: cfg.Revision},
-		allowed:    make(map[string]struct{}, len(cfg.Tenants)),
+		allowed:    make(map[string]struct{}, len(cfg.Namespaces)),
 		definition: gateway.Definition{Description: cfg.Description, InputSchema: cfg.InputSchema, OutputSchema: cfg.OutputSchema},
 	}
-	for _, tenant := range cfg.Tenants {
-		if tenant == "" {
-			return nil, errors.New("approved command tenant cannot be empty")
+	for _, name := range cfg.Namespaces {
+		_, known := namespaces[name]
+		_, duplicate := p.allowed[name]
+		if !known || duplicate {
+			return nil, errors.New("approved command namespaces must be configured and unique")
 		}
-		p.allowed[tenant] = struct{}{}
+		p.allowed[name] = struct{}{}
 	}
 	var err error
 	if p.input, err = gateway.CompileObjectSchema(cfg.InputSchema); err != nil {
-		return nil, fmt.Errorf("command %s input schema: %w", cfg.ID, err)
+		return nil, errors.New("invalid approved command input schema")
 	}
 	if p.output, err = gateway.CompileObjectSchema(cfg.OutputSchema); err != nil {
-		return nil, fmt.Errorf("command %s output schema: %w", cfg.ID, err)
+		return nil, errors.New("invalid approved command output schema")
 	}
 	return p, nil
 }
 
-func (p *commandPolicy) permits(actor identity.Principal) bool {
-	_, allowed := p.allowed[actor.TenantID]
+func (p *commandPolicy) permits(actor identity.Actor) bool {
+	_, allowed := p.allowed[actor.Namespace]
 	return allowed && actor.Kind == identity.User && actor.SubjectID != ""
 }
 
@@ -105,17 +107,18 @@ type workspaceCommands struct {
 	workspacev1.UnimplementedApprovedCommandServiceServer
 	svc        *workspace.Service
 	delegation *auth.Delegation
+	policy     identity.Namespaces
 	commands   map[gateway.CommandTarget]workspaceCommand
 }
 
-func newWorkspaceCommands(svc *workspace.Service, cfg []workspaceCommandSettings, delegation *auth.Delegation) (*workspaceCommands, error) {
-	commands := &workspaceCommands{svc: svc, delegation: delegation, commands: make(map[gateway.CommandTarget]workspaceCommand, len(cfg))}
+func compileWorkspaceCommands(cfg []workspaceCommandSettings, namespaces map[string]namespaceSettings) (map[gateway.CommandTarget]workspaceCommand, error) {
+	commands := make(map[gateway.CommandTarget]workspaceCommand, len(cfg))
 	for _, item := range cfg {
-		policy, err := compileCommandPolicy(item.Policy)
+		policy, err := compileCommandPolicy(item.Policy, namespaces)
 		if err != nil {
 			return nil, err
 		}
-		if _, duplicate := commands.commands[policy.target]; duplicate {
+		if _, duplicate := commands[policy.target]; duplicate {
 			return nil, fmt.Errorf("duplicate isolated command %q", policy.target.ID)
 		}
 		timeout, err := parseConfiguredDuration(item.Timeout, 30*time.Second)
@@ -135,12 +138,12 @@ func newWorkspaceCommands(svc *workspace.Service, cfg []workspaceCommandSettings
 		if err := def.Validate(); err != nil {
 			return nil, fmt.Errorf("isolated command %s: %w", policy.target.ID, err)
 		}
-		commands.commands[policy.target] = workspaceCommand{commandPolicy: policy, definition: def}
+		commands[policy.target] = workspaceCommand{commandPolicy: policy, definition: def}
 	}
 	return commands, nil
 }
 
-func (r *workspaceCommands) invoke(ctx context.Context, actor identity.Principal, target gateway.CommandTarget, input json.RawMessage) (json.RawMessage, error) {
+func (r *workspaceCommands) invoke(ctx context.Context, actor identity.Actor, target gateway.CommandTarget, input json.RawMessage) (json.RawMessage, error) {
 	command, ok := r.commands[target]
 	if !ok || !command.permits(actor) {
 		return nil, gateway.ErrNotFound
@@ -169,6 +172,9 @@ func (r *workspaceCommands) InvokeApprovedCommand(ctx context.Context, req *work
 	if err != nil {
 		return nil, status.Error(codes.PermissionDenied, auth.ErrDelegation.Error())
 	}
+	if err := admitDelegated(r.policy, owner); err != nil {
+		return nil, err
+	}
 	result, err := r.invoke(ctx, owner, gateway.CommandTarget{ID: id, Revision: revision}, req.GetArgumentsJson())
 	if err != nil {
 		return nil, publicError(err,
@@ -192,6 +198,7 @@ type commandRouter struct {
 	backends   map[gateway.CommandTarget]commandBackend
 	delegation *auth.Delegation
 	workloads  map[string]workload
+	policy     identity.Namespaces
 }
 
 type commandRouterInputs struct {
@@ -202,57 +209,31 @@ type commandRouterInputs struct {
 	Local     *workspaceCommands `optional:"true"`
 }
 
-func newCommandRouter(in commandRouterInputs, cfg *gatewaySettings, delegation *auth.Delegation) (*commandRouter, error) {
-	r := &commandRouter{local: in.Local, delegation: delegation, workloads: cfg.CommandWorkloads}
-	if n := len(cfg.Commands) + len(cfg.RegisteredRuntimes); n != 0 {
-		r.backends = make(map[gateway.CommandTarget]commandBackend, n)
-	}
-	if err := r.registerRuntimes(in, cfg); err != nil {
-		return nil, err
-	}
-	if len(cfg.Commands) == 0 {
-		return r, nil
-	}
-	if delegation == nil {
-		return nil, errors.New("remote approved commands require command_delegation_secret")
-	}
-	for tenant, worker := range r.workloads {
-		if tenant == "" || worker.SubjectID == "" || auth.ValidateBearerToken(worker.Token) != nil {
-			return nil, errors.New("invalid approved command workload")
-		}
+type resolvedRemoteCommand struct {
+	*commandPolicy
+	address string
+	timeout time.Duration
+}
+
+func newCommandRouter(in commandRouterInputs, settings resolvedSettings, programs runtimePrograms) (*commandRouter, error) {
+	cfg := settings.Gateway
+	r := &commandRouter{
+		local: in.Local, delegation: settings.commandDelegation, workloads: cfg.CommandWorkloads, policy: settings.identity,
+		backends: programs,
 	}
 	connections := make(map[string]workspacev1.ApprovedCommandServiceClient)
-	for _, item := range cfg.Commands {
-		policy, err := compileCommandPolicy(item.Policy)
-		if err != nil {
-			return nil, err
-		}
-		for tenant := range policy.allowed {
-			if _, ok := r.workloads[tenant]; !ok {
-				return nil, fmt.Errorf("remote command %q lacks an approved workload for tenant %q", policy.target.ID, tenant)
-			}
-		}
-		if _, exists := r.find(policy.target); exists {
-			return nil, fmt.Errorf("duplicate approved command target %q", policy.target.ID)
-		}
-		if item.Address == "" {
-			return nil, errors.New("remote approved command requires an address")
-		}
-		timeout, err := parseConfiguredDuration(item.Timeout, 35*time.Second)
-		if err != nil || timeout > 5*time.Minute+5*time.Second {
-			return nil, fmt.Errorf("remote command %s timeout must be positive and at most 5m5s", policy.target.ID)
-		}
-		client := connections[item.Address]
+	for _, item := range settings.remoteCommands {
+		client := connections[item.address]
 		if client == nil {
-			conn, err := dialService(item.Address, in.Telemetry.dialOptions()...)
+			conn, err := dialService(item.address, in.Telemetry.dialOptions()...)
 			if err != nil {
 				return nil, err
 			}
 			in.Resources.own(in.Lifecycle, func(context.Context) error { return conn.Close() })
 			client = workspacev1.NewApprovedCommandServiceClient(conn)
-			connections[item.Address] = client
+			connections[item.address] = client
 		}
-		r.backends[policy.target] = commandBackend{commandPolicy: policy, client: client, timeout: timeout}
+		r.backends[item.target] = commandBackend{commandPolicy: item.commandPolicy, client: client, timeout: item.timeout}
 	}
 	return r, nil
 }
@@ -267,23 +248,34 @@ func (r *commandRouter) find(target gateway.CommandTarget) (commandBackend, bool
 	return command, ok
 }
 
-func (r *commandRouter) permits(actor identity.Principal, binding gateway.CommandBinding) bool {
-	command, ok := r.find(binding.Target)
-	return ok && command.permitsBinding(actor, binding)
+func (r *commandRouter) allowed(command commandBackend, actor identity.Actor, binding gateway.CommandBinding) bool {
+	if !command.permits(actor) {
+		return false
+	}
+	if command.program != nil {
+		return command.program.Permits(runtimeBinding(actor.Namespace, binding), actor)
+	}
+	_, err := admittedWorker(r.policy, actor, r.workloads[actor.Namespace])
+	return err == nil
 }
 
-func (r *commandRouter) Describe(_ context.Context, actor identity.Principal, binding gateway.CommandBinding) (*gateway.Definition, error) {
+func (r *commandRouter) permits(actor identity.Actor, binding gateway.CommandBinding) bool {
 	command, ok := r.find(binding.Target)
-	if !ok || !command.permitsBinding(actor, binding) {
+	return ok && r.allowed(command, actor, binding)
+}
+
+func (r *commandRouter) Describe(_ context.Context, actor identity.Actor, binding gateway.CommandBinding) (*gateway.Definition, error) {
+	command, ok := r.find(binding.Target)
+	if !ok || !r.allowed(command, actor, binding) {
 		return nil, gateway.ErrNotFound
 	}
 	return &command.definition, nil
 }
 
-func (r *commandRouter) Invoke(ctx context.Context, actor identity.Principal, binding gateway.CommandBinding, input json.RawMessage) (*gateway.InvocationResult, error) {
+func (r *commandRouter) Invoke(ctx context.Context, actor identity.Actor, binding gateway.CommandBinding, input json.RawMessage) (*gateway.InvocationResult, error) {
 	target := binding.Target
 	command, ok := r.find(target)
-	if !ok || !command.permitsBinding(actor, binding) {
+	if !ok || !r.allowed(command, actor, binding) {
 		return nil, gateway.ErrNotFound
 	}
 	if !command.inputAllowed(input) {
@@ -292,20 +284,20 @@ func (r *commandRouter) Invoke(ctx context.Context, actor identity.Principal, bi
 	var result json.RawMessage
 	var err error
 	if command.program != nil {
-		result, err = command.program.Invoke(ctx, runtimeBinding(binding), actor, input)
+		result, err = command.program.Invoke(ctx, runtimeBinding(actor.Namespace, binding), actor, input)
 	} else if command.client == nil {
 		result, err = r.local.invoke(ctx, actor, target, input)
 	} else {
 		ctx, cancel := context.WithTimeout(ctx, command.timeout)
 		defer cancel()
-		worker := r.workloads[actor.TenantID]
+		worker := r.workloads[actor.Namespace]
 		token, tokenErr := r.delegation.IssueCommand(actor, worker.SubjectID, target.ID, target.Revision, time.Now())
 		if tokenErr != nil {
 			return nil, gateway.ErrNotFound
 		}
 		ctx = metadata.AppendToOutgoingContext(outgoingCredential(ctx, worker.Token), commandDelegationHeader, token)
 		res, callErr := command.client.InvokeApprovedCommand(ctx, &workspacev1.InvokeApprovedCommandRequest{
-			CommandId: target.ID, Revision: target.Revision, ArgumentsJson: input,
+			Namespace: actor.Namespace, CommandId: target.ID, Revision: target.Revision, ArgumentsJson: input,
 		}, grpc.MaxCallRecvMsgSize(maxCommandOutput+32))
 		result, err = res.GetResultJson(), callErr
 	}

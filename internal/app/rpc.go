@@ -5,8 +5,6 @@ import (
 	"errors"
 	"time"
 
-	"github.com/miinhho/agent-board/internal/platform/auth"
-	"github.com/miinhho/agent-board/internal/platform/identity"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/durationpb"
@@ -14,13 +12,6 @@ import (
 )
 
 const delegationHeader = "x-agent-board-workspace-delegation"
-
-func actorFrom(ctx context.Context) (identity.Principal, error) {
-	if principal, ok := auth.Principal(ctx); ok {
-		return principal, nil
-	}
-	return identity.Principal{}, status.Error(codes.Unauthenticated, "missing verified caller")
-}
 
 type errorCode struct {
 	err  error

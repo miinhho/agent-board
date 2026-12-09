@@ -102,6 +102,8 @@ pub struct CreateTaskRequest {
     pub operation_id: ::prost::alloc::string::String,
     #[prost(message, optional, tag = "2")]
     pub spec: ::core::option::Option<TaskSpec>,
+    #[prost(string, tag = "100")]
+    pub namespace: ::prost::alloc::string::String,
 }
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -114,6 +116,8 @@ pub struct CreateTaskResponse {
 pub struct GetTaskRequest {
     #[prost(string, tag = "1")]
     pub task_id: ::prost::alloc::string::String,
+    #[prost(string, tag = "100")]
+    pub namespace: ::prost::alloc::string::String,
 }
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -130,6 +134,8 @@ pub struct StartRunRequest {
     pub operation_id: ::prost::alloc::string::String,
     #[prost(bytes = "vec", tag = "3")]
     pub input: ::prost::alloc::vec::Vec<u8>,
+    #[prost(string, tag = "100")]
+    pub namespace: ::prost::alloc::string::String,
 }
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -142,6 +148,8 @@ pub struct StartRunResponse {
 pub struct GetRunRequest {
     #[prost(string, tag = "1")]
     pub run_id: ::prost::alloc::string::String,
+    #[prost(string, tag = "100")]
+    pub namespace: ::prost::alloc::string::String,
 }
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -154,6 +162,8 @@ pub struct GetRunResponse {
 pub struct ListRunsRequest {
     #[prost(string, tag = "1")]
     pub task_id: ::prost::alloc::string::String,
+    #[prost(string, tag = "100")]
+    pub namespace: ::prost::alloc::string::String,
 }
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -168,6 +178,8 @@ pub struct ReadRunRequest {
     pub run_id: ::prost::alloc::string::String,
     #[prost(enumeration = "RunPart", tag = "2")]
     pub part: i32,
+    #[prost(string, tag = "100")]
+    pub namespace: ::prost::alloc::string::String,
 }
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -188,6 +200,8 @@ pub struct ListRunIdsRequest {
     /// Zero selects the default (100); maximum 1000.
     #[prost(int32, tag = "3")]
     pub page_size: i32,
+    #[prost(string, tag = "100")]
+    pub namespace: ::prost::alloc::string::String,
 }
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -204,6 +218,8 @@ pub struct ListRunIdsResponse {
 pub struct ListAttemptsRequest {
     #[prost(string, tag = "1")]
     pub run_id: ::prost::alloc::string::String,
+    #[prost(string, tag = "100")]
+    pub namespace: ::prost::alloc::string::String,
 }
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -216,6 +232,8 @@ pub struct ListAttemptsResponse {
 pub struct CancelRunRequest {
     #[prost(string, tag = "1")]
     pub run_id: ::prost::alloc::string::String,
+    #[prost(string, tag = "100")]
+    pub namespace: ::prost::alloc::string::String,
 }
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -232,6 +250,8 @@ pub struct SaveCheckpointRequest {
     pub attempt_id: ::prost::alloc::string::String,
     #[prost(bytes = "vec", tag = "3")]
     pub checkpoint: ::prost::alloc::vec::Vec<u8>,
+    #[prost(string, tag = "100")]
+    pub namespace: ::prost::alloc::string::String,
 }
 #[allow(clippy::all)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
@@ -245,6 +265,8 @@ pub struct PrepareWaitRequest {
     pub attempt_id: ::prost::alloc::string::String,
     #[prost(string, tag = "3")]
     pub key: ::prost::alloc::string::String,
+    #[prost(string, tag = "100")]
+    pub namespace: ::prost::alloc::string::String,
 }
 #[allow(clippy::all)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
@@ -258,6 +280,8 @@ pub struct ParkAttemptRequest {
     pub attempt_id: ::prost::alloc::string::String,
     #[prost(string, tag = "3")]
     pub key: ::prost::alloc::string::String,
+    #[prost(string, tag = "100")]
+    pub namespace: ::prost::alloc::string::String,
 }
 #[allow(clippy::all)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]

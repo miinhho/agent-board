@@ -91,7 +91,7 @@ const (
 )
 
 func (e *Tasks) Create(ctx context.Context, operationID string, spec TaskSpec) (*Task, error) {
-	res, err := unary(ctx, *e.role, wire.NewExecutionServiceClient, wire.ExecutionServiceClient.CreateTask, &wire.CreateTaskRequest{OperationId: operationID, Spec: taskSpecWire(spec)})
+	res, err := unary(ctx, *e.role, wire.NewExecutionServiceClient, wire.ExecutionServiceClient.CreateTask, &wire.CreateTaskRequest{Namespace: e.role.namespace, OperationId: operationID, Spec: taskSpecWire(spec)})
 	if err != nil {
 		return nil, err
 	}
@@ -99,7 +99,7 @@ func (e *Tasks) Create(ctx context.Context, operationID string, spec TaskSpec) (
 }
 
 func (e *Tasks) Get(ctx context.Context, id string) (*Task, error) {
-	res, err := unary(ctx, *e.role, wire.NewExecutionServiceClient, wire.ExecutionServiceClient.GetTask, &wire.GetTaskRequest{TaskId: id})
+	res, err := unary(ctx, *e.role, wire.NewExecutionServiceClient, wire.ExecutionServiceClient.GetTask, &wire.GetTaskRequest{Namespace: e.role.namespace, TaskId: id})
 	if err != nil {
 		return nil, err
 	}
@@ -107,7 +107,7 @@ func (e *Tasks) Get(ctx context.Context, id string) (*Task, error) {
 }
 
 func (e *Runs) Start(ctx context.Context, taskID, operationID string, input []byte) (*Run, error) {
-	res, err := unary(ctx, *e.role, wire.NewExecutionServiceClient, wire.ExecutionServiceClient.StartRun, &wire.StartRunRequest{TaskId: taskID, OperationId: operationID, Input: input})
+	res, err := unary(ctx, *e.role, wire.NewExecutionServiceClient, wire.ExecutionServiceClient.StartRun, &wire.StartRunRequest{Namespace: e.role.namespace, TaskId: taskID, OperationId: operationID, Input: input})
 	if err != nil {
 		return nil, err
 	}
@@ -115,7 +115,7 @@ func (e *Runs) Start(ctx context.Context, taskID, operationID string, input []by
 }
 
 func (e *Runs) Get(ctx context.Context, id string) (*Run, error) {
-	res, err := unary(ctx, *e.role, wire.NewExecutionServiceClient, wire.ExecutionServiceClient.GetRun, &wire.GetRunRequest{RunId: id})
+	res, err := unary(ctx, *e.role, wire.NewExecutionServiceClient, wire.ExecutionServiceClient.GetRun, &wire.GetRunRequest{Namespace: e.role.namespace, RunId: id})
 	if err != nil {
 		return nil, err
 	}
@@ -123,7 +123,7 @@ func (e *Runs) Get(ctx context.Context, id string) (*Run, error) {
 }
 
 func (e *Runs) List(ctx context.Context, taskID string) ([]Run, error) {
-	res, err := unary(ctx, *e.role, wire.NewExecutionServiceClient, wire.ExecutionServiceClient.ListRuns, &wire.ListRunsRequest{TaskId: taskID})
+	res, err := unary(ctx, *e.role, wire.NewExecutionServiceClient, wire.ExecutionServiceClient.ListRuns, &wire.ListRunsRequest{Namespace: e.role.namespace, TaskId: taskID})
 	if err != nil {
 		return nil, err
 	}
@@ -141,7 +141,7 @@ func (e *Runs) List(ctx context.Context, taskID string) ([]Run, error) {
 // ListIDs fetches a page in insertion order. Pass NextAfterRunID as the
 // next cursor; an empty cursor in the response means this is the last page.
 func (e *Runs) ListIDs(ctx context.Context, taskID, after string, size int32) (RunIDPage, error) {
-	res, err := unary(ctx, *e.role, wire.NewExecutionServiceClient, wire.ExecutionServiceClient.ListRunIds, &wire.ListRunIdsRequest{TaskId: taskID, AfterRunId: after, PageSize: size})
+	res, err := unary(ctx, *e.role, wire.NewExecutionServiceClient, wire.ExecutionServiceClient.ListRunIds, &wire.ListRunIdsRequest{Namespace: e.role.namespace, TaskId: taskID, AfterRunId: after, PageSize: size})
 	return RunIDPage{IDs: res.GetRunIds(), NextAfterRunID: res.GetNextAfterRunId()}, err
 }
 
@@ -170,7 +170,7 @@ func (e *Runs) IDs(ctx context.Context, taskID string, pageSize int32) iter.Seq2
 }
 
 func (e *Runs) ListAttempts(ctx context.Context, id string) ([]Attempt, error) {
-	res, err := unary(ctx, *e.role, wire.NewExecutionServiceClient, wire.ExecutionServiceClient.ListAttempts, &wire.ListAttemptsRequest{RunId: id})
+	res, err := unary(ctx, *e.role, wire.NewExecutionServiceClient, wire.ExecutionServiceClient.ListAttempts, &wire.ListAttemptsRequest{Namespace: e.role.namespace, RunId: id})
 	if err != nil {
 		return nil, err
 	}
@@ -182,7 +182,7 @@ func (e *Runs) ListAttempts(ctx context.Context, id string) ([]Attempt, error) {
 // Cancel records a cancellation request. After a transport error, use
 // Get to reconcile; failure to receive the reply does not undo cancellation.
 func (e *Runs) Cancel(ctx context.Context, id string) (*Run, error) {
-	res, err := unary(ctx, *e.role, wire.NewExecutionServiceClient, wire.ExecutionServiceClient.CancelRun, &wire.CancelRunRequest{RunId: id})
+	res, err := unary(ctx, *e.role, wire.NewExecutionServiceClient, wire.ExecutionServiceClient.CancelRun, &wire.CancelRunRequest{Namespace: e.role.namespace, RunId: id})
 	if err != nil {
 		return nil, err
 	}
@@ -211,7 +211,7 @@ func (e *Runs) read(ctx context.Context, id string, part wire.RunPart) iter.Seq2
 			yield(nil, err)
 			return
 		}
-		stream, err := wire.NewExecutionServiceClient(conn).ReadRun(ctx, &wire.ReadRunRequest{RunId: id, Part: part})
+		stream, err := wire.NewExecutionServiceClient(conn).ReadRun(ctx, &wire.ReadRunRequest{Namespace: e.role.namespace, RunId: id, Part: part})
 		if err != nil {
 			yield(nil, err)
 			return
@@ -310,17 +310,17 @@ type Worker struct {
 }
 
 func (w *Worker) Checkpoint(ctx context.Context, checkpoint []byte) error {
-	_, err := unary(ctx, w.role, wire.NewExecutionServiceClient, wire.ExecutionServiceClient.SaveCheckpoint, &wire.SaveCheckpointRequest{RunId: w.runID, AttemptId: w.attemptID, Checkpoint: checkpoint})
+	_, err := unary(ctx, w.role, wire.NewExecutionServiceClient, wire.ExecutionServiceClient.SaveCheckpoint, &wire.SaveCheckpointRequest{Namespace: w.role.namespace, RunId: w.runID, AttemptId: w.attemptID, Checkpoint: checkpoint})
 	return err
 }
 
 func (w *Worker) PrepareWait(ctx context.Context, key string) error {
-	_, err := unary(ctx, w.role, wire.NewExecutionServiceClient, wire.ExecutionServiceClient.PrepareWait, &wire.PrepareWaitRequest{RunId: w.runID, AttemptId: w.attemptID, Key: key})
+	_, err := unary(ctx, w.role, wire.NewExecutionServiceClient, wire.ExecutionServiceClient.PrepareWait, &wire.PrepareWaitRequest{Namespace: w.role.namespace, RunId: w.runID, AttemptId: w.attemptID, Key: key})
 	return err
 }
 
 func (w *Worker) Park(ctx context.Context, key string) error {
-	_, err := unary(ctx, w.role, wire.NewExecutionServiceClient, wire.ExecutionServiceClient.ParkAttempt, &wire.ParkAttemptRequest{RunId: w.runID, AttemptId: w.attemptID, Key: key})
+	_, err := unary(ctx, w.role, wire.NewExecutionServiceClient, wire.ExecutionServiceClient.ParkAttempt, &wire.ParkAttemptRequest{Namespace: w.role.namespace, RunId: w.runID, AttemptId: w.attemptID, Key: key})
 	return err
 }
 

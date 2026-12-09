@@ -638,6 +638,7 @@ type CreateTaskRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	OperationId   string                 `protobuf:"bytes,1,opt,name=operation_id,json=operationId,proto3" json:"operation_id,omitempty"`
 	Spec          *TaskSpec              `protobuf:"bytes,2,opt,name=spec,proto3" json:"spec,omitempty"`
+	Namespace     string                 `protobuf:"bytes,100,opt,name=namespace,proto3" json:"namespace,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -684,6 +685,13 @@ func (x *CreateTaskRequest) GetSpec() *TaskSpec {
 		return x.Spec
 	}
 	return nil
+}
+
+func (x *CreateTaskRequest) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
+	}
+	return ""
 }
 
 type CreateTaskResponse struct {
@@ -733,6 +741,7 @@ func (x *CreateTaskResponse) GetTask() *Task {
 type GetTaskRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	TaskId        string                 `protobuf:"bytes,1,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+	Namespace     string                 `protobuf:"bytes,100,opt,name=namespace,proto3" json:"namespace,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -770,6 +779,13 @@ func (*GetTaskRequest) Descriptor() ([]byte, []int) {
 func (x *GetTaskRequest) GetTaskId() string {
 	if x != nil {
 		return x.TaskId
+	}
+	return ""
+}
+
+func (x *GetTaskRequest) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
 	}
 	return ""
 }
@@ -823,6 +839,7 @@ type StartRunRequest struct {
 	TaskId        string                 `protobuf:"bytes,1,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
 	OperationId   string                 `protobuf:"bytes,2,opt,name=operation_id,json=operationId,proto3" json:"operation_id,omitempty"`
 	Input         []byte                 `protobuf:"bytes,3,opt,name=input,proto3" json:"input,omitempty"`
+	Namespace     string                 `protobuf:"bytes,100,opt,name=namespace,proto3" json:"namespace,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -878,6 +895,13 @@ func (x *StartRunRequest) GetInput() []byte {
 	return nil
 }
 
+func (x *StartRunRequest) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
+	}
+	return ""
+}
+
 type StartRunResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Run           *Run                   `protobuf:"bytes,1,opt,name=run,proto3" json:"run,omitempty"`
@@ -925,6 +949,7 @@ func (x *StartRunResponse) GetRun() *Run {
 type GetRunRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	RunId         string                 `protobuf:"bytes,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	Namespace     string                 `protobuf:"bytes,100,opt,name=namespace,proto3" json:"namespace,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -962,6 +987,13 @@ func (*GetRunRequest) Descriptor() ([]byte, []int) {
 func (x *GetRunRequest) GetRunId() string {
 	if x != nil {
 		return x.RunId
+	}
+	return ""
+}
+
+func (x *GetRunRequest) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
 	}
 	return ""
 }
@@ -1013,6 +1045,7 @@ func (x *GetRunResponse) GetRun() *Run {
 type ListRunsRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	TaskId        string                 `protobuf:"bytes,1,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+	Namespace     string                 `protobuf:"bytes,100,opt,name=namespace,proto3" json:"namespace,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1050,6 +1083,13 @@ func (*ListRunsRequest) Descriptor() ([]byte, []int) {
 func (x *ListRunsRequest) GetTaskId() string {
 	if x != nil {
 		return x.TaskId
+	}
+	return ""
+}
+
+func (x *ListRunsRequest) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
 	}
 	return ""
 }
@@ -1102,6 +1142,7 @@ type ReadRunRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	RunId         string                 `protobuf:"bytes,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
 	Part          RunPart                `protobuf:"varint,2,opt,name=part,proto3,enum=execution.v1.RunPart" json:"part,omitempty"`
+	Namespace     string                 `protobuf:"bytes,100,opt,name=namespace,proto3" json:"namespace,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1148,6 +1189,13 @@ func (x *ReadRunRequest) GetPart() RunPart {
 		return x.Part
 	}
 	return RunPart_RUN_PART_UNSPECIFIED
+}
+
+func (x *ReadRunRequest) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
+	}
+	return ""
 }
 
 type ReadRunResponse struct {
@@ -1202,7 +1250,8 @@ type ListRunIdsRequest struct {
 	// Exclusive cursor from the preceding page of this task.
 	AfterRunId string `protobuf:"bytes,2,opt,name=after_run_id,json=afterRunId,proto3" json:"after_run_id,omitempty"`
 	// Zero selects the default (100); maximum 1000.
-	PageSize      int32 `protobuf:"varint,3,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	PageSize      int32  `protobuf:"varint,3,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	Namespace     string `protobuf:"bytes,100,opt,name=namespace,proto3" json:"namespace,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1256,6 +1305,13 @@ func (x *ListRunIdsRequest) GetPageSize() int32 {
 		return x.PageSize
 	}
 	return 0
+}
+
+func (x *ListRunIdsRequest) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
+	}
+	return ""
 }
 
 type ListRunIdsResponse struct {
@@ -1315,6 +1371,7 @@ func (x *ListRunIdsResponse) GetNextAfterRunId() string {
 type ListAttemptsRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	RunId         string                 `protobuf:"bytes,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	Namespace     string                 `protobuf:"bytes,100,opt,name=namespace,proto3" json:"namespace,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1352,6 +1409,13 @@ func (*ListAttemptsRequest) Descriptor() ([]byte, []int) {
 func (x *ListAttemptsRequest) GetRunId() string {
 	if x != nil {
 		return x.RunId
+	}
+	return ""
+}
+
+func (x *ListAttemptsRequest) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
 	}
 	return ""
 }
@@ -1403,6 +1467,7 @@ func (x *ListAttemptsResponse) GetAttempts() []*Attempt {
 type CancelRunRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	RunId         string                 `protobuf:"bytes,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	Namespace     string                 `protobuf:"bytes,100,opt,name=namespace,proto3" json:"namespace,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1440,6 +1505,13 @@ func (*CancelRunRequest) Descriptor() ([]byte, []int) {
 func (x *CancelRunRequest) GetRunId() string {
 	if x != nil {
 		return x.RunId
+	}
+	return ""
+}
+
+func (x *CancelRunRequest) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
 	}
 	return ""
 }
@@ -1493,6 +1565,7 @@ type SaveCheckpointRequest struct {
 	RunId         string                 `protobuf:"bytes,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
 	AttemptId     string                 `protobuf:"bytes,2,opt,name=attempt_id,json=attemptId,proto3" json:"attempt_id,omitempty"`
 	Checkpoint    []byte                 `protobuf:"bytes,3,opt,name=checkpoint,proto3" json:"checkpoint,omitempty"`
+	Namespace     string                 `protobuf:"bytes,100,opt,name=namespace,proto3" json:"namespace,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1548,6 +1621,13 @@ func (x *SaveCheckpointRequest) GetCheckpoint() []byte {
 	return nil
 }
 
+func (x *SaveCheckpointRequest) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
+	}
+	return ""
+}
+
 type SaveCheckpointResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -1589,6 +1669,7 @@ type PrepareWaitRequest struct {
 	RunId         string                 `protobuf:"bytes,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
 	AttemptId     string                 `protobuf:"bytes,2,opt,name=attempt_id,json=attemptId,proto3" json:"attempt_id,omitempty"`
 	Key           string                 `protobuf:"bytes,3,opt,name=key,proto3" json:"key,omitempty"`
+	Namespace     string                 `protobuf:"bytes,100,opt,name=namespace,proto3" json:"namespace,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1644,6 +1725,13 @@ func (x *PrepareWaitRequest) GetKey() string {
 	return ""
 }
 
+func (x *PrepareWaitRequest) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
+	}
+	return ""
+}
+
 type PrepareWaitResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -1685,6 +1773,7 @@ type ParkAttemptRequest struct {
 	RunId         string                 `protobuf:"bytes,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
 	AttemptId     string                 `protobuf:"bytes,2,opt,name=attempt_id,json=attemptId,proto3" json:"attempt_id,omitempty"`
 	Key           string                 `protobuf:"bytes,3,opt,name=key,proto3" json:"key,omitempty"`
+	Namespace     string                 `protobuf:"bytes,100,opt,name=namespace,proto3" json:"namespace,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1736,6 +1825,13 @@ func (x *ParkAttemptRequest) GetAttemptId() string {
 func (x *ParkAttemptRequest) GetKey() string {
 	if x != nil {
 		return x.Key
+	}
+	return ""
+}
+
+func (x *ParkAttemptRequest) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
 	}
 	return ""
 }
@@ -1834,70 +1930,82 @@ const file_execution_v1_execution_proto_rawDesc = "" +
 	"finishedAt\x12 \n" +
 	"\texit_code\x18\x05 \x01(\x05H\x00R\bexitCode\x88\x01\x01B\f\n" +
 	"\n" +
-	"_exit_code\"b\n" +
+	"_exit_code\"\x80\x01\n" +
 	"\x11CreateTaskRequest\x12!\n" +
 	"\foperation_id\x18\x01 \x01(\tR\voperationId\x12*\n" +
-	"\x04spec\x18\x02 \x01(\v2\x16.execution.v1.TaskSpecR\x04spec\"<\n" +
+	"\x04spec\x18\x02 \x01(\v2\x16.execution.v1.TaskSpecR\x04spec\x12\x1c\n" +
+	"\tnamespace\x18d \x01(\tR\tnamespace\"<\n" +
 	"\x12CreateTaskResponse\x12&\n" +
-	"\x04task\x18\x01 \x01(\v2\x12.execution.v1.TaskR\x04task\")\n" +
+	"\x04task\x18\x01 \x01(\v2\x12.execution.v1.TaskR\x04task\"G\n" +
 	"\x0eGetTaskRequest\x12\x17\n" +
-	"\atask_id\x18\x01 \x01(\tR\x06taskId\"9\n" +
+	"\atask_id\x18\x01 \x01(\tR\x06taskId\x12\x1c\n" +
+	"\tnamespace\x18d \x01(\tR\tnamespace\"9\n" +
 	"\x0fGetTaskResponse\x12&\n" +
-	"\x04task\x18\x01 \x01(\v2\x12.execution.v1.TaskR\x04task\"c\n" +
+	"\x04task\x18\x01 \x01(\v2\x12.execution.v1.TaskR\x04task\"\x81\x01\n" +
 	"\x0fStartRunRequest\x12\x17\n" +
 	"\atask_id\x18\x01 \x01(\tR\x06taskId\x12!\n" +
 	"\foperation_id\x18\x02 \x01(\tR\voperationId\x12\x14\n" +
-	"\x05input\x18\x03 \x01(\fR\x05input\"7\n" +
+	"\x05input\x18\x03 \x01(\fR\x05input\x12\x1c\n" +
+	"\tnamespace\x18d \x01(\tR\tnamespace\"7\n" +
 	"\x10StartRunResponse\x12#\n" +
-	"\x03run\x18\x01 \x01(\v2\x11.execution.v1.RunR\x03run\"&\n" +
+	"\x03run\x18\x01 \x01(\v2\x11.execution.v1.RunR\x03run\"D\n" +
 	"\rGetRunRequest\x12\x15\n" +
-	"\x06run_id\x18\x01 \x01(\tR\x05runId\"5\n" +
+	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x1c\n" +
+	"\tnamespace\x18d \x01(\tR\tnamespace\"5\n" +
 	"\x0eGetRunResponse\x12#\n" +
-	"\x03run\x18\x01 \x01(\v2\x11.execution.v1.RunR\x03run\"*\n" +
+	"\x03run\x18\x01 \x01(\v2\x11.execution.v1.RunR\x03run\"H\n" +
 	"\x0fListRunsRequest\x12\x17\n" +
-	"\atask_id\x18\x01 \x01(\tR\x06taskId\"9\n" +
+	"\atask_id\x18\x01 \x01(\tR\x06taskId\x12\x1c\n" +
+	"\tnamespace\x18d \x01(\tR\tnamespace\"9\n" +
 	"\x10ListRunsResponse\x12%\n" +
-	"\x04runs\x18\x01 \x03(\v2\x11.execution.v1.RunR\x04runs\"R\n" +
+	"\x04runs\x18\x01 \x03(\v2\x11.execution.v1.RunR\x04runs\"p\n" +
 	"\x0eReadRunRequest\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12)\n" +
-	"\x04part\x18\x02 \x01(\x0e2\x15.execution.v1.RunPartR\x04part\"%\n" +
+	"\x04part\x18\x02 \x01(\x0e2\x15.execution.v1.RunPartR\x04part\x12\x1c\n" +
+	"\tnamespace\x18d \x01(\tR\tnamespace\"%\n" +
 	"\x0fReadRunResponse\x12\x12\n" +
-	"\x04data\x18\x01 \x01(\fR\x04data\"k\n" +
+	"\x04data\x18\x01 \x01(\fR\x04data\"\x89\x01\n" +
 	"\x11ListRunIdsRequest\x12\x17\n" +
 	"\atask_id\x18\x01 \x01(\tR\x06taskId\x12 \n" +
 	"\fafter_run_id\x18\x02 \x01(\tR\n" +
 	"afterRunId\x12\x1b\n" +
-	"\tpage_size\x18\x03 \x01(\x05R\bpageSize\"X\n" +
+	"\tpage_size\x18\x03 \x01(\x05R\bpageSize\x12\x1c\n" +
+	"\tnamespace\x18d \x01(\tR\tnamespace\"X\n" +
 	"\x12ListRunIdsResponse\x12\x17\n" +
 	"\arun_ids\x18\x01 \x03(\tR\x06runIds\x12)\n" +
-	"\x11next_after_run_id\x18\x02 \x01(\tR\x0enextAfterRunId\",\n" +
+	"\x11next_after_run_id\x18\x02 \x01(\tR\x0enextAfterRunId\"J\n" +
 	"\x13ListAttemptsRequest\x12\x15\n" +
-	"\x06run_id\x18\x01 \x01(\tR\x05runId\"I\n" +
+	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x1c\n" +
+	"\tnamespace\x18d \x01(\tR\tnamespace\"I\n" +
 	"\x14ListAttemptsResponse\x121\n" +
-	"\battempts\x18\x01 \x03(\v2\x15.execution.v1.AttemptR\battempts\")\n" +
+	"\battempts\x18\x01 \x03(\v2\x15.execution.v1.AttemptR\battempts\"G\n" +
 	"\x10CancelRunRequest\x12\x15\n" +
-	"\x06run_id\x18\x01 \x01(\tR\x05runId\"8\n" +
+	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x1c\n" +
+	"\tnamespace\x18d \x01(\tR\tnamespace\"8\n" +
 	"\x11CancelRunResponse\x12#\n" +
-	"\x03run\x18\x01 \x01(\v2\x11.execution.v1.RunR\x03run\"m\n" +
+	"\x03run\x18\x01 \x01(\v2\x11.execution.v1.RunR\x03run\"\x8b\x01\n" +
 	"\x15SaveCheckpointRequest\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x1d\n" +
 	"\n" +
 	"attempt_id\x18\x02 \x01(\tR\tattemptId\x12\x1e\n" +
 	"\n" +
 	"checkpoint\x18\x03 \x01(\fR\n" +
-	"checkpoint\"\x18\n" +
-	"\x16SaveCheckpointResponse\"\\\n" +
+	"checkpoint\x12\x1c\n" +
+	"\tnamespace\x18d \x01(\tR\tnamespace\"\x18\n" +
+	"\x16SaveCheckpointResponse\"z\n" +
 	"\x12PrepareWaitRequest\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x1d\n" +
 	"\n" +
 	"attempt_id\x18\x02 \x01(\tR\tattemptId\x12\x10\n" +
-	"\x03key\x18\x03 \x01(\tR\x03key\"\x15\n" +
-	"\x13PrepareWaitResponse\"\\\n" +
+	"\x03key\x18\x03 \x01(\tR\x03key\x12\x1c\n" +
+	"\tnamespace\x18d \x01(\tR\tnamespace\"\x15\n" +
+	"\x13PrepareWaitResponse\"z\n" +
 	"\x12ParkAttemptRequest\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x1d\n" +
 	"\n" +
 	"attempt_id\x18\x02 \x01(\tR\tattemptId\x12\x10\n" +
-	"\x03key\x18\x03 \x01(\tR\x03key\"\x15\n" +
+	"\x03key\x18\x03 \x01(\tR\x03key\x12\x1c\n" +
+	"\tnamespace\x18d \x01(\tR\tnamespace\"\x15\n" +
 	"\x13ParkAttemptResponse*\xb2\x01\n" +
 	"\fScheduleKind\x12\x1d\n" +
 	"\x19SCHEDULE_KIND_UNSPECIFIED\x10\x00\x12\x18\n" +

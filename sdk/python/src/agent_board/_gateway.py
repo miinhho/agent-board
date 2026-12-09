@@ -177,7 +177,9 @@ class Tools:
     def list(self, virtual_server_id: str) -> tuple[ToolBinding, ...]:
         role = self._role
         reply = role.rpc.ListTools(
-            wire.ListToolsRequest(virtual_server_id=virtual_server_id),
+            wire.ListToolsRequest(
+                namespace=self._role.namespace, virtual_server_id=virtual_server_id
+            ),
             metadata=role.metadata,
             timeout=role.timeout,
         )
@@ -190,6 +192,7 @@ class Tools:
         self, virtual_server_id: str, alias: str, arguments: JSONObject
     ) -> ToolResult:
         request = wire.CallToolRequest(
+            namespace=self._role.namespace,
             virtual_server_id=virtual_server_id,
             alias=alias,
             arguments_json=_encode(arguments),
@@ -216,6 +219,7 @@ class Capabilities:
         self, capability_id: str, revision: str, arguments: JSONObject
     ) -> InvocationResult:
         request = wire.InvokeCapabilityRequest(
+            namespace=self._role.namespace,
             capability_id=capability_id,
             revision=revision,
             input_json=_encode(arguments),
@@ -235,21 +239,24 @@ class Upstreams:
         role = self._role
         role.rpc.PutUpstream(
             wire.PutUpstreamRequest(
+                namespace=self._role.namespace,
                 upstream=wire.Upstream(
                     id=upstream.id,
                     endpoint=upstream.endpoint,
                     protocol=wire.Protocol.ValueType(upstream.protocol),
-                )
+                ),
             ),
             metadata=role.metadata,
             timeout=role.timeout,
         )
 
     def list(self) -> tuple[Upstream, ...]:
-        """List upstreams in the caller's tenant (operator authorization required)."""
+        """List upstreams in the bound namespace (operator authorization required)."""
         role = self._role
         reply = role.rpc.ListUpstreams(
-            wire.ListUpstreamsRequest(), metadata=role.metadata, timeout=role.timeout
+            wire.ListUpstreamsRequest(namespace=self._role.namespace),
+            metadata=role.metadata,
+            timeout=role.timeout,
         )
         return tuple(
             Upstream(item.id, item.endpoint, Protocol(item.protocol))
@@ -264,7 +271,9 @@ class AdminCapabilities:
     def put(self, capability: Capability) -> None:
         role = self._role
         role.rpc.PutCapability(
-            wire.PutCapabilityRequest(capability=capability._wire()),
+            wire.PutCapabilityRequest(
+                namespace=self._role.namespace, capability=capability._wire()
+            ),
             metadata=role.metadata,
             timeout=role.timeout,
         )
@@ -273,7 +282,9 @@ class AdminCapabilities:
         """List only capabilities visible to the caller."""
         role = self._role
         reply = role.rpc.ListCapabilities(
-            wire.ListCapabilitiesRequest(), metadata=role.metadata, timeout=role.timeout
+            wire.ListCapabilitiesRequest(namespace=self._role.namespace),
+            metadata=role.metadata,
+            timeout=role.timeout,
         )
         return tuple(Capability._from_wire(item) for item in reply.capabilities)
 
@@ -286,6 +297,7 @@ class VirtualServers:
         role = self._role
         role.rpc.PutVirtualServer(
             wire.PutVirtualServerRequest(
+                namespace=self._role.namespace,
                 virtual_server=wire.VirtualServer(
                     id=server.id,
                     tools=[
@@ -296,7 +308,7 @@ class VirtualServers:
                         )
                         for item in server.tools
                     ],
-                )
+                ),
             ),
             metadata=role.metadata,
             timeout=role.timeout,
@@ -306,7 +318,7 @@ class VirtualServers:
         """Return discoverable IDs, not an operator inventory."""
         role = self._role
         reply = role.rpc.ListVirtualServers(
-            wire.ListVirtualServersRequest(),
+            wire.ListVirtualServersRequest(namespace=self._role.namespace),
             metadata=role.metadata,
             timeout=role.timeout,
         )
@@ -321,6 +333,7 @@ class Grants:
         role = self._role
         role.rpc.SetGrant(
             wire.SetGrantRequest(
+                namespace=self._role.namespace,
                 grant=wire.Grant(
                     principal_kind=grant.principal_kind,
                     subject_id=grant.subject_id,

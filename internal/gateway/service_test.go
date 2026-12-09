@@ -14,21 +14,21 @@ import (
 	"github.com/miinhho/agent-board/internal/platform/identity"
 )
 
-func TestRegistryReopenTenantIsolationAndRevocation(t *testing.T) {
+func TestRegistryReopenNamespaceIsolationAndRevocation(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "registry #%.sqlite")
 	store, service := openRegistry(t, path)
 	operatorA := principal("alpha", "registry", identity.Workload)
 	operatorB := principal("beta", "registry", identity.Workload)
 	alice := principal("alpha", "alice", identity.User)
-	aliceOtherTenant := principal("beta", "alice", identity.User)
+	aliceOtherNamespace := principal("beta", "alice", identity.User)
 	aliceWorkload := principal("alpha", "alice", identity.Workload)
 	grant := gateway.Grant{Kind: alice.Kind, SubjectID: alice.SubjectID, Permission: "tool.echo"}
 	capability := gateway.Capability{ID: "echo", Protocol: gateway.MCP, UpstreamID: "shared-id", UpstreamTool: "upstream.echo", Permission: grant.Permission, Description: "Echo text"}
-	virtual := gateway.VirtualServer{ID: "tenant-tools", Tools: []gateway.ToolBinding{{Alias: "stable.echo", CapabilityID: capability.ID}}}
+	virtual := gateway.VirtualServer{ID: "namespace-tools", Tools: []gateway.ToolBinding{{Alias: "stable.echo", CapabilityID: capability.ID}}}
 
 	for _, entry := range []struct {
-		operator identity.Principal
+		operator identity.Actor
 		endpoint string
 	}{{operatorA, "https://alpha.example/mcp"}, {operatorB, "https://beta.example/mcp"}} {
 		must(t, service.PutUpstream(ctx, entry.operator, gateway.Upstream{ID: capability.UpstreamID, Protocol: gateway.MCP, Endpoint: entry.endpoint}))
@@ -74,7 +74,7 @@ func TestRegistryReopenTenantIsolationAndRevocation(t *testing.T) {
 	if route != wantRoute {
 		t.Fatalf("direct resolved route: %+v", route)
 	}
-	for _, unauthorized := range []identity.Principal{aliceOtherTenant, aliceWorkload, operatorA} {
+	for _, unauthorized := range []identity.Actor{aliceOtherNamespace, aliceWorkload, operatorA} {
 		_, err = service.ResolveTool(ctx, unauthorized, virtual.ID, "stable.echo")
 		wantError(t, err, gateway.ErrNotFound)
 	}
@@ -87,14 +87,14 @@ func TestRegistryReopenTenantIsolationAndRevocation(t *testing.T) {
 	}
 	_, err = service.ResolveA2A(ctx, alice, capability.ID)
 	wantError(t, err, gateway.ErrNotFound)
-	_, err = service.ResolveA2A(ctx, aliceOtherTenant, "agent")
+	_, err = service.ResolveA2A(ctx, aliceOtherNamespace, "agent")
 	wantError(t, err, gateway.ErrNotFound)
 
 	must(t, service.SetGrant(ctx, operatorB, grant, true))
-	route, err = service.ResolveTool(ctx, aliceOtherTenant, virtual.ID, "stable.echo")
+	route, err = service.ResolveTool(ctx, aliceOtherNamespace, virtual.ID, "stable.echo")
 	must(t, err)
 	if route.Endpoint != "https://beta.example/mcp" {
-		t.Fatalf("same alias crossed tenants: %+v", route)
+		t.Fatalf("same alias crossed namespaces: %+v", route)
 	}
 	_, admin := openRegistry(t, path)
 	must(t, admin.SetGrant(ctx, operatorA, grant, false))
@@ -110,8 +110,8 @@ func TestRegistryReopenTenantIsolationAndRevocation(t *testing.T) {
 func TestRegistryRejectsBadDestinationsAndRollsBackReplacement(t *testing.T) {
 	ctx := t.Context()
 	_, service := openRegistry(t, filepath.Join(t.TempDir(), "registry.sqlite"))
-	operator := principal("tenant", "registry", identity.Workload)
-	actor := principal("tenant", "alice", identity.User)
+	operator := principal("namespace", "registry", identity.Workload)
+	actor := principal("namespace", "alice", identity.User)
 	for _, raw := range []string{
 		"//example.test/rpc", "file:///etc/config", "http:///rpc", "http://user:pass@example.test/rpc",
 		"https://example.test:65536/rpc", "http://example.test:0/", "https://example.test:/rpc",
@@ -125,8 +125,8 @@ func TestRegistryRejectsBadDestinationsAndRollsBackReplacement(t *testing.T) {
 	}
 	upstream := gateway.Upstream{ID: "upstream", Protocol: gateway.MCP, Endpoint: "http://[::1]:12345/mcp"}
 	wantError(t, service.PutUpstream(ctx, actor, upstream), gateway.ErrForbidden)
-	wantError(t, service.PutUpstream(ctx, principal("tenant", "registry", identity.User), upstream), gateway.ErrForbidden)
-	wantError(t, service.PutUpstream(ctx, identity.Principal{}, upstream), gateway.ErrUnauthenticated)
+	wantError(t, service.PutUpstream(ctx, principal("namespace", "registry", identity.User), upstream), gateway.ErrForbidden)
+	wantError(t, service.PutUpstream(ctx, identity.Actor{}, upstream), gateway.ErrUnauthenticated)
 	must(t, service.PutUpstream(ctx, operator, upstream))
 	wantError(t, service.PutUpstream(ctx, operator, gateway.Upstream{ID: "../upstream", Protocol: gateway.MCP, Endpoint: upstream.Endpoint}), gateway.ErrInvalid)
 	wantError(t, service.PutUpstream(ctx, operator, gateway.Upstream{ID: upstream.ID, Protocol: gateway.A2A, Endpoint: upstream.Endpoint}), gateway.ErrConflict)
@@ -169,7 +169,7 @@ func TestRegisterSelfContainedSchemas(t *testing.T) {
 	external := fmt.Sprintf(`{"type":"object","properties":{"name":{"$ref":%q}}}`, ref)
 	const local = `{"type":"object","properties":{"name":{"$ref":"#/$defs/name"}},"$defs":{"name":{"type":"string"}}}`
 	_, svc := openRegistry(t, filepath.Join(dir, "registry.sqlite"))
-	operator := principal("tenant", "registry", identity.Workload)
+	operator := principal("namespace", "registry", identity.Workload)
 	c := gateway.Capability{ID: "lookup", Revision: "v1", Permission: "read", Command: &gateway.CommandTarget{ID: "lookup", Revision: "build-123"}}
 	c.InputSchema, c.OutputSchema = external, local
 	wantError(t, svc.PutCapability(t.Context(), operator, c), gateway.ErrInvalid)
@@ -184,13 +184,13 @@ func openRegistry(t *testing.T, path string) (*gateway.SQLiteStore, *gateway.Ser
 	store, err := gateway.OpenSQLite(t.Context(), path)
 	must(t, err)
 	t.Cleanup(func() { must(t, store.Close()) })
-	return store, gateway.NewService(store, func(p identity.Principal) bool {
+	return store, gateway.NewService(store, func(p identity.Actor) bool {
 		return p.Kind == identity.Workload && p.SubjectID == "registry"
 	})
 }
 
-func principal(tenant, subject string, kind identity.Kind) identity.Principal {
-	return identity.Principal{TenantID: tenant, SubjectID: subject, Kind: kind}
+func principal(namespace, subject string, kind identity.Kind) identity.Actor {
+	return identity.Actor{Namespace: namespace, Principal: identity.Principal{SubjectID: subject, Kind: kind}}
 }
 
 func must(t *testing.T, err error) {

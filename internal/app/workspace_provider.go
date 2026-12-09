@@ -7,10 +7,12 @@ import (
 	"github.com/miinhho/agent-board/internal/workspace/opensandbox"
 )
 
-func (cfg *workspaceSettings) provider() (string, workspace.Provider, error) {
-	if cfg.Provider != "" && cfg.Provider != "opensandbox" {
-		return "", nil, fmt.Errorf("%w: unsupported workspace provider %q; use opensandbox", workspace.ErrInvalidArgument, cfg.Provider)
+const workspaceProviderName = "opensandbox"
+
+func (cfg *workspaceSettings) providerConfig() (opensandbox.Config, error) {
+	if cfg.Provider != "" && cfg.Provider != workspaceProviderName {
+		return opensandbox.Config{}, fmt.Errorf("%w: unsupported workspace provider; use opensandbox", workspace.ErrInvalidArgument)
 	}
-	p, err := opensandbox.New(opensandbox.Config{URL: cfg.URL, APIKey: cfg.APIKey, AllowLoopbackHTTP: cfg.AllowLoopbackHTTP})
-	return "opensandbox", p, err
+	provider := opensandbox.Config{URL: cfg.URL, APIKey: cfg.APIKey, AllowLoopbackHTTP: cfg.AllowLoopbackHTTP}
+	return provider, provider.Validate()
 }

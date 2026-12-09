@@ -4,7 +4,7 @@ CREATE TABLE IF NOT EXISTS execution_capacity (
 
 CREATE TABLE IF NOT EXISTS execution_tasks (
     id VARBINARY(64) PRIMARY KEY,
-    tenant LONGBLOB NOT NULL,
+    namespace LONGBLOB NOT NULL,
     owner LONGBLOB NOT NULL,
     request_key BINARY(32) NOT NULL,
     spec LONGBLOB NOT NULL,
@@ -12,11 +12,11 @@ CREATE TABLE IF NOT EXISTS execution_tasks (
     initial_run_id VARBINARY(64) NOT NULL DEFAULT '',
     subscription LONGBLOB NOT NULL,
     next_at BIGINT NOT NULL DEFAULT 0,
-    tenant_hash BINARY(32) GENERATED ALWAYS AS (UNHEX(SHA2(tenant, 256))) STORED,
+    namespace_hash BINARY(32) GENERATED ALWAYS AS (UNHEX(SHA2(namespace, 256))) STORED,
     owner_hash BINARY(32) GENERATED ALWAYS AS (UNHEX(SHA2(owner, 256))) STORED,
     subscription_hash BINARY(32) GENERATED ALWAYS AS (UNHEX(SHA2(NULLIF(subscription, ''), 256))) STORED,
-    UNIQUE (request_key, tenant_hash, owner_hash),
-    UNIQUE (subscription_hash, tenant_hash, owner_hash),
+    UNIQUE (request_key, namespace_hash, owner_hash),
+    UNIQUE (subscription_hash, namespace_hash, owner_hash),
     INDEX execution_tasks_due (next_at, id)
 ) ENGINE=InnoDB;
 

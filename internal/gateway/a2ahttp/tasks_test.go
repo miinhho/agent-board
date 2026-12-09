@@ -151,36 +151,36 @@ func TestTaskLifecycleAcrossGatewayReopen(t *testing.T) {
 
 	ctx := t.Context()
 	db := filepath.Join(t.TempDir(), "gateway.sqlite")
-	alice := identity.Principal{TenantID: "tenant", Kind: identity.User, SubjectID: "alice"}
-	bob := identity.Principal{TenantID: "tenant", Kind: identity.User, SubjectID: "bob"}
-	worker := identity.Principal{TenantID: "tenant", Kind: identity.Workload, SubjectID: "alice"}
-	other := identity.Principal{TenantID: "another", Kind: identity.User, SubjectID: "alice"}
-	operator := func(tenant string) identity.Principal {
-		return identity.Principal{TenantID: tenant, Kind: identity.Workload, SubjectID: "operator"}
+	alice := identity.Actor{Namespace: "namespace", Principal: identity.Principal{Kind: identity.User, SubjectID: "alice"}}
+	bob := identity.Actor{Namespace: "namespace", Principal: identity.Principal{Kind: identity.User, SubjectID: "bob"}}
+	worker := identity.Actor{Namespace: "namespace", Principal: identity.Principal{Kind: identity.Workload, SubjectID: "alice"}}
+	other := identity.Actor{Namespace: "another", Principal: identity.Principal{Kind: identity.User, SubjectID: "alice"}}
+	operator := func(namespace string) identity.Actor {
+		return identity.Actor{Namespace: namespace, Principal: identity.Principal{Kind: identity.Workload, SubjectID: "operator"}}
 	}
 	var svc *gateway.Service
 	open := func() *gateway.SQLiteStore {
 		t.Helper()
 		store, err := gateway.OpenSQLite(ctx, db)
 		must(t, err)
-		svc = gateway.NewService(store, func(p identity.Principal) bool { return p == operator(p.TenantID) })
+		svc = gateway.NewService(store, func(p identity.Actor) bool { return p == operator(p.Namespace) })
 		return store
 	}
 	store := open()
 	t.Cleanup(func() { must(t, store.Close()) })
-	register := func(tenant, providerID, capability, endpoint string) {
+	register := func(namespace, providerID, capability, endpoint string) {
 		t.Helper()
-		must(t, svc.PutUpstream(ctx, operator(tenant), gateway.Upstream{ID: providerID, Protocol: gateway.A2A, Endpoint: endpoint}))
-		must(t, svc.PutCapability(ctx, operator(tenant), gateway.Capability{ID: capability, UpstreamID: providerID, Protocol: gateway.A2A, Permission: "agent.send"}))
+		must(t, svc.PutUpstream(ctx, operator(namespace), gateway.Upstream{ID: providerID, Protocol: gateway.A2A, Endpoint: endpoint}))
+		must(t, svc.PutCapability(ctx, operator(namespace), gateway.Capability{ID: capability, UpstreamID: providerID, Protocol: gateway.A2A, Permission: "agent.send"}))
 	}
-	register(alice.TenantID, "provider", "agent", provider.URL)
-	register(alice.TenantID, "alias-provider", "alias", provider.URL+"/")
-	register(other.TenantID, "provider", "agent", provider.URL+"/")
-	grant := func(p identity.Principal, allow bool) {
+	register(alice.Namespace, "provider", "agent", provider.URL)
+	register(alice.Namespace, "alias-provider", "alias", provider.URL+"/")
+	register(other.Namespace, "provider", "agent", provider.URL+"/")
+	grant := func(p identity.Actor, allow bool) {
 		t.Helper()
-		must(t, svc.SetGrant(ctx, operator(p.TenantID), gateway.Grant{Kind: p.Kind, SubjectID: p.SubjectID, Permission: "agent.send"}, allow))
+		must(t, svc.SetGrant(ctx, operator(p.Namespace), gateway.Grant{Kind: p.Kind, SubjectID: p.SubjectID, Permission: "agent.send"}, allow))
 	}
-	for _, p := range []identity.Principal{alice, bob, worker, other} {
+	for _, p := range []identity.Actor{alice, bob, worker, other} {
 		grant(p, true)
 	}
 	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
@@ -188,9 +188,9 @@ func TestTaskLifecycleAcrossGatewayReopen(t *testing.T) {
 		req.Header.Set("X-Transport-Fixture", "task")
 		return http.DefaultTransport.RoundTrip(req)
 	})
-	invoke := func(p identity.Principal, capability, method, params string, wantHTTP, wantCode int) json.RawMessage {
+	invoke := func(p identity.Actor, capability, method, params string, wantHTTP, wantCode int) json.RawMessage {
 		t.Helper()
-		h, err := a2ahttp.NewHandlerWithTransport(svc, capability, func(context.Context) (identity.Principal, bool) { return p, true }, transport)
+		h, err := a2ahttp.NewHandlerWithTransport(svc, capability, func(context.Context) (identity.Actor, bool) { return p, true }, transport)
 		must(t, err)
 		r := httptest.NewRequest(http.MethodPost, "/agent", strings.NewReader(fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":%q,"params":%s}`, method, params)))
 		r.Header.Set("Content-Type", "application/json")
@@ -256,7 +256,7 @@ func TestTaskLifecycleAcrossGatewayReopen(t *testing.T) {
 	get := fmt.Sprintf(`{"id":%q}`, created.ID)
 	follow := fmt.Sprintf(`{"message":{%s,"taskId":%q}}`, message, created.ID)
 	before := calls.Load()
-	for _, p := range []identity.Principal{bob, worker, other} {
+	for _, p := range []identity.Actor{bob, worker, other} {
 		invoke(p, "agent", "GetTask", get, 200, -32001)
 		invoke(p, "agent", "CancelTask", get, 200, -32001)
 		invoke(p, "agent", "SendMessage", follow, 200, -32001)
@@ -269,13 +269,13 @@ func TestTaskLifecycleAcrossGatewayReopen(t *testing.T) {
 	grant(alice, false)
 	invoke(alice, "agent", "GetTask", get, 404, 0)
 	grant(alice, true)
-	register(alice.TenantID, "provider", "agent", provider.URL+"/")
+	register(alice.Namespace, "provider", "agent", provider.URL+"/")
 	invoke(alice, "agent", "GetTask", get, 200, -32001)
 	if calls.Load() != before {
 		t.Fatal("denied lifecycle request reached the upstream")
 	}
 	invoke(alice, "agent", "SendMessage", initial, 200, -32603)
-	register(alice.TenantID, "provider", "agent", provider.URL)
+	register(alice.Namespace, "provider", "agent", provider.URL)
 
 	for _, tc := range []struct {
 		params string
@@ -303,7 +303,7 @@ func TestTaskLifecycleAcrossGatewayReopen(t *testing.T) {
 		t.Fatalf("follow-up retry returned another Task: %+v", retry)
 	}
 	invoke(alice, "agent", "CancelTask", get, 200, -32002)
-	register(alice.TenantID, "cancelable", "cancelable", provider.URL+"/cancelable")
+	register(alice.Namespace, "cancelable", "cancelable", provider.URL+"/cancelable")
 	pending := decodeSend(invoke(alice, "cancelable", "SendMessage", initial, 200, 0))
 	var canceledTask taskReply
 	must(t, json.Unmarshal(invoke(alice, "cancelable", "CancelTask", fmt.Sprintf(`{"id":%q,"metadata":{"private":true}}`, pending.ID), 200, 0), &canceledTask))
@@ -312,13 +312,13 @@ func TestTaskLifecycleAcrossGatewayReopen(t *testing.T) {
 	}
 	invoke(alice, "cancelable", "CancelTask", fmt.Sprintf(`{"id":%q}`, pending.ID), 200, -32002)
 
-	register(alice.TenantID, "contextless", "contextless", provider.URL+"/contextless")
+	register(alice.Namespace, "contextless", "contextless", provider.URL+"/contextless")
 	contextless := decodeSend(invoke(alice, "contextless", "SendMessage", `{"configuration":{"returnImmediately":true},"message":{`+message+`}}`, 200, 0))
 	var fetched taskReply
 	must(t, json.Unmarshal(invoke(alice, "contextless", "GetTask", fmt.Sprintf(`{"id":%q}`, contextless.ID), 200, 0), &fetched))
 	if contextless.ID == "" || fetched.ID != contextless.ID || fetched.Status.State != "TASK_STATE_UNSPECIFIED" {
 		t.Fatalf("valid contextless task was not admitted and queryable: %+v / %+v", contextless, fetched)
 	}
-	register(alice.TenantID, "malformed", "malformed", provider.URL+"/malformed")
+	register(alice.Namespace, "malformed", "malformed", provider.URL+"/malformed")
 	invoke(alice, "malformed", "SendMessage", initial, 200, -32603)
 }

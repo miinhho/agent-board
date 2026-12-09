@@ -81,20 +81,22 @@ func TestSendMessageScopesForwardingAndRevocation(t *testing.T) {
 	t.Cleanup(provider.Close)
 
 	ctx := t.Context()
-	operator := identity.Principal{TenantID: "tenant", SubjectID: "operator", Kind: identity.Workload}
-	alice := identity.Principal{TenantID: "tenant", SubjectID: "alice", Kind: identity.User}
-	bob := identity.Principal{TenantID: "tenant", SubjectID: "bob", Kind: identity.User}
-	otherTenant := identity.Principal{TenantID: "other", SubjectID: "alice", Kind: identity.User}
+	operator := identity.Actor{Namespace: "namespace", Principal: identity.Principal{SubjectID: "operator", Kind: identity.Workload}}
+	alice := identity.Actor{Namespace: "namespace", Principal: identity.Principal{SubjectID: "alice", Kind: identity.User}}
+	bob := identity.Actor{Namespace: "namespace", Principal: identity.Principal{SubjectID: "bob", Kind: identity.User}}
+	otherNamespace := identity.Actor{Namespace: "other", Principal: identity.Principal{SubjectID: "alice", Kind: identity.User}}
 	store, err := gateway.OpenSQLite(ctx, filepath.Join(t.TempDir(), "gateway.sqlite"))
 	must(t, err)
 	t.Cleanup(func() { must(t, store.Close()) })
-	svc := gateway.NewService(store, func(p identity.Principal) bool { return p == operator })
+	otherOperator := operator
+	otherOperator.Namespace = otherNamespace.Namespace
+	svc := gateway.NewService(store, func(p identity.Actor) bool { return p == operator || p == otherOperator })
 	must(t, svc.PutUpstream(ctx, operator, gateway.Upstream{ID: "provider", Protocol: gateway.A2A, Endpoint: provider.URL + "/provider"}))
 	must(t, svc.PutCapability(ctx, operator, gateway.Capability{ID: "agent", UpstreamID: "provider", Protocol: gateway.A2A, Permission: "agent.send"}))
 	grant := gateway.Grant{Kind: alice.Kind, SubjectID: alice.SubjectID, Permission: "agent.send"}
 	must(t, svc.SetGrant(ctx, operator, grant, true))
-	h, err := a2ahttp.NewHandlerWithTransport(svc, "agent", func(ctx context.Context) (identity.Principal, bool) {
-		p, ok := ctx.Value(principalKey{}).(identity.Principal)
+	h, err := a2ahttp.NewHandlerWithTransport(svc, "agent", func(ctx context.Context) (identity.Actor, bool) {
+		p, ok := ctx.Value(principalKey{}).(identity.Actor)
 		return p, ok
 	}, roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		req = req.Clone(req.Context())
@@ -106,7 +108,7 @@ func TestSendMessageScopesForwardingAndRevocation(t *testing.T) {
 
 	const message = `"message":{"messageId":"caller-id","role":"ROLE_USER","parts":[{"text":"hello","metadata":{"ignored":true}},{"data":{"ids":[9007199254740993,9007199254740997],"magnitude":1.7976931348623157e308}}],"metadata":{"ignored":true},"extensions":["urn:ignored"]}`
 	const params = `{` + message + `,"metadata":{"ignored":true}}`
-	invoke := func(p identity.Principal, method, params string, status, rpcCode int) *httptest.ResponseRecorder {
+	invoke := func(p identity.Actor, method, params string, status, rpcCode int) *httptest.ResponseRecorder {
 		t.Helper()
 		r := httptest.NewRequest(http.MethodPost, "/a2a", strings.NewReader(fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":%q,"params":%s}`, method, params)))
 		r.Header.Set("Content-Type", "application/json")
@@ -117,7 +119,7 @@ func TestSendMessageScopesForwardingAndRevocation(t *testing.T) {
 		r.Header.Set("Tracestate", "vendor=ingress-only")
 		r.Header.Set("Baggage", "tenant=ingress-only")
 		requestContext := propagator.Extract(r.Context(), propagation.HeaderCarrier(r.Header))
-		if p != (identity.Principal{}) {
+		if p != (identity.Actor{}) {
 			requestContext = context.WithValue(requestContext, principalKey{}, p)
 		}
 		w := httptest.NewRecorder()
@@ -137,8 +139,8 @@ func TestSendMessageScopesForwardingAndRevocation(t *testing.T) {
 		}
 		return w
 	}
-	invoke(identity.Principal{}, "SendMessage", params, http.StatusUnauthorized, 0)
-	invoke(otherTenant, "SendMessage", params, http.StatusNotFound, 0)
+	invoke(identity.Actor{}, "SendMessage", params, http.StatusUnauthorized, 0)
+	invoke(otherNamespace, "SendMessage", params, http.StatusNotFound, 0)
 	invoke(bob, "SendMessage", params, http.StatusNotFound, 0)
 	invoke(alice, "GetTask", `{"id":"task"}`, http.StatusOK, -32001)
 	invoke(alice, "SendMessage", `{`+message+`,"tenant":"other"}`, http.StatusOK, -32602)
@@ -149,7 +151,7 @@ func TestSendMessageScopesForwardingAndRevocation(t *testing.T) {
 		t.Fatal("rejected requests reached the upstream")
 	}
 
-	send := func(p identity.Principal) string {
+	send := func(p identity.Actor) string {
 		t.Helper()
 		w := invoke(p, "SendMessage", params, http.StatusOK, 0)
 		var response struct {
@@ -204,6 +206,13 @@ func TestSendMessageScopesForwardingAndRevocation(t *testing.T) {
 	aliceID := send(alice)
 	if aliceID == "" || aliceID == "caller-id" || send(alice) != aliceID {
 		t.Fatal("upstream message ID should be scoped and stable across retries")
+	}
+	must(t, svc.PutUpstream(ctx, otherOperator, gateway.Upstream{ID: "provider", Protocol: gateway.A2A, Endpoint: provider.URL + "/provider"}))
+	must(t, svc.PutCapability(ctx, otherOperator, gateway.Capability{ID: "agent", UpstreamID: "provider", Protocol: gateway.A2A, Permission: "agent.send"}))
+	must(t, svc.SetGrant(ctx, otherOperator, grant, true))
+	otherID := send(otherNamespace)
+	if otherID == aliceID || send(otherNamespace) != otherID {
+		t.Fatal("same caller and message must have distinct, retry-stable upstream IDs in different namespaces")
 	}
 	must(t, svc.SetGrant(ctx, operator, gateway.Grant{Kind: bob.Kind, SubjectID: bob.SubjectID, Permission: grant.Permission}, true))
 	if send(bob) == aliceID {
@@ -314,13 +323,13 @@ func TestSendMessageBoundsUpstreamReply(t *testing.T) {
 	store, err := gateway.OpenSQLite(ctx, filepath.Join(t.TempDir(), "gateway.sqlite"))
 	must(t, err)
 	t.Cleanup(func() { must(t, store.Close()) })
-	operator := identity.Principal{TenantID: "tenant", Kind: identity.Workload, SubjectID: "operator"}
-	alice := identity.Principal{TenantID: "tenant", Kind: identity.User, SubjectID: "alice"}
-	svc := gateway.NewService(store, func(p identity.Principal) bool { return p == operator })
+	operator := identity.Actor{Namespace: "namespace", Principal: identity.Principal{Kind: identity.Workload, SubjectID: "operator"}}
+	alice := identity.Actor{Namespace: "namespace", Principal: identity.Principal{Kind: identity.User, SubjectID: "alice"}}
+	svc := gateway.NewService(store, func(p identity.Actor) bool { return p == operator })
 	must(t, svc.PutUpstream(ctx, operator, gateway.Upstream{ID: "provider", Protocol: gateway.A2A, Endpoint: provider.URL}))
 	must(t, svc.PutCapability(ctx, operator, gateway.Capability{ID: "agent", UpstreamID: "provider", Protocol: gateway.A2A, Permission: "agent.send"}))
 	must(t, svc.SetGrant(ctx, operator, gateway.Grant{Kind: alice.Kind, SubjectID: alice.SubjectID, Permission: "agent.send"}, true))
-	handler, err := a2ahttp.NewHandler(svc, "agent", func(context.Context) (identity.Principal, bool) { return alice, true })
+	handler, err := a2ahttp.NewHandler(svc, "agent", func(context.Context) (identity.Actor, bool) { return alice, true })
 	must(t, err)
 
 	for _, tc := range []struct {

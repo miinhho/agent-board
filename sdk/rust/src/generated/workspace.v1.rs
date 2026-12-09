@@ -8,6 +8,8 @@ pub struct InvokeApprovedCommandRequest {
     pub revision: ::prost::alloc::string::String,
     #[prost(bytes = "vec", tag = "3")]
     pub arguments_json: ::prost::alloc::vec::Vec<u8>,
+    #[prost(string, tag = "100")]
+    pub namespace: ::prost::alloc::string::String,
 }
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -36,6 +38,8 @@ pub struct CreateWorkspaceRequest {
     pub image: ::prost::alloc::string::String,
     #[prost(message, optional, tag = "3")]
     pub ttl: ::core::option::Option<::prost_types::Duration>,
+    #[prost(string, tag = "100")]
+    pub namespace: ::prost::alloc::string::String,
 }
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -48,6 +52,8 @@ pub struct CreateWorkspaceResponse {
 pub struct GetWorkspaceRequest {
     #[prost(string, tag = "1")]
     pub workspace_id: ::prost::alloc::string::String,
+    #[prost(string, tag = "100")]
+    pub namespace: ::prost::alloc::string::String,
 }
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -60,6 +66,8 @@ pub struct GetWorkspaceResponse {
 pub struct DeleteWorkspaceRequest {
     #[prost(string, tag = "1")]
     pub workspace_id: ::prost::alloc::string::String,
+    #[prost(string, tag = "100")]
+    pub namespace: ::prost::alloc::string::String,
 }
 #[allow(clippy::all)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
@@ -79,6 +87,8 @@ pub struct RunCommandRequest {
     /// Reserved for delegated Execution commands.
     #[prost(string, tag = "4")]
     pub attempt_id: ::prost::alloc::string::String,
+    #[prost(string, tag = "100")]
+    pub namespace: ::prost::alloc::string::String,
 }
 #[allow(clippy::all)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
@@ -93,6 +103,8 @@ pub struct StopAttemptCommandRequest {
     pub workspace_id: ::prost::alloc::string::String,
     #[prost(string, tag = "2")]
     pub attempt_id: ::prost::alloc::string::String,
+    #[prost(string, tag = "100")]
+    pub namespace: ::prost::alloc::string::String,
 }
 #[allow(clippy::all)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/miinhho/agent-board/internal/platform/schemainit"
 	"github.com/miinhho/agent-board/internal/platform/serverdb"
 )
 
@@ -23,28 +24,20 @@ func OpenServerStore(ctx context.Context, driver, dsn string) (Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &sqlStore{queries: queries{conn: db, driver: driver}, db: db}
-	var migrateErr error
+	schema := mysqlSchema
 	if driver == "postgres" {
-		migrateErr = s.write(ctx, func(tx queries) error {
-			// Concurrent CREATE TABLE IF NOT EXISTS can race PostgreSQL's catalog insertion.
-			if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(638203850542001)`); err != nil {
-				return err
-			}
-			return migrateServer(ctx, tx, postgresSchema)
-		})
-	} else {
-		// MySQL commits each DDL statement. Each table, including its indexes and
-		// constraints, is installed atomically so an interrupted migration can resume.
-		migrateErr = migrateServer(ctx, s.queries, mysqlSchema)
+		schema = postgresSchema
 	}
-	if migrateErr != nil {
-		return nil, errors.Join(fmt.Errorf("migrate execution: %w", migrateErr), db.Close())
+	err = schemainit.InitServer(ctx, db, driver, "execution", `SELECT pg_advisory_xact_lock(638203850542001)`, func(conn schemainit.Conn) error {
+		return initServerSchema(ctx, queries{conn: conn, driver: driver}, schema)
+	})
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("initialize execution: %w", err), db.Close())
 	}
-	return s, nil
+	return &sqlStore{queries: queries{conn: db, driver: driver}, db: db}, nil
 }
 
-func migrateServer(ctx context.Context, q queries, schema string) error {
+func initServerSchema(ctx context.Context, q queries, schema string) error {
 	for stmt := range strings.SplitSeq(schema, ";") {
 		stmt = strings.TrimSpace(stmt)
 		if stmt != "" {

@@ -23,6 +23,8 @@ from agent_board.workspace.v1 import workspace_pb2, workspace_pb2_grpc
 TOOL_RESULT = (
     b'{"content":[{"type":"text","text":"ok"}],"structuredContent":{"ok":true}}'
 )
+# Field 100, wire type 2 (string), carrying the independently selected namespace.
+NAMESPACE_WIRE = b"\xa2\x06\x04test"
 
 
 def wire_reply(expected: bytes, response: bytes) -> grpc.RpcMethodHandler[bytes, bytes]:
@@ -34,9 +36,8 @@ def wire_reply(expected: bytes, response: bytes) -> grpc.RpcMethodHandler[bytes,
 
 
 def reject_duplicate(request: bytes, context: grpc.ServicerContext) -> bytes:
-    assert request == b"\x0a\x07signals\x12\x09duplicate\x1a\x03\x00\x80\xff", (
-        request.hex()
-    )
+    expected = b"\x0a\x07signals\x12\x09duplicate\x1a\x03\x00\x80\xff" + NAMESPACE_WIRE
+    assert request == expected, request.hex()
     context.abort(grpc.StatusCode.ALREADY_EXISTS, "duplicate message")
 
 
@@ -45,6 +46,7 @@ def verify_calls(channel: grpc.Channel) -> None:
     run = assert_type(
         execution.StartRun(
             execution_pb2.StartRunRequest(
+                namespace="test",
                 task_id="task",
                 operation_id="op",
                 input=b"\x00\xff\x80",
@@ -60,6 +62,7 @@ def verify_calls(channel: grpc.Channel) -> None:
     try:
         inbox.Publish(
             inbox_pb2.PublishRequest(
+                namespace="test",
                 topic="signals",
                 message_id="duplicate",
                 payload=b"\x00\x80\xff",
@@ -77,6 +80,7 @@ def verify_calls(channel: grpc.Channel) -> None:
     exit_code = assert_type(
         workspace.RunCommand(
             workspace_pb2.RunCommandRequest(
+                namespace="test",
                 workspace_id="space",
                 argv=["echo", "x"],
                 env={"TOKEN": "fixed"},
@@ -93,6 +97,7 @@ async def verify_gateway(target: str) -> None:
         gateway = gateway_pb2_grpc.GatewayServiceStub(channel)
         response = await gateway.CallTool(
             gateway_pb2.CallToolRequest(
+                namespace="test",
                 virtual_server_id="public",
                 alias="tool",
                 arguments_json=b'{"x":1}',
@@ -154,6 +159,7 @@ def verify_split(
         with AgentBoard(
             gateway,
             "test",
+            namespace="test",
             insecure=True,
             timeout=5,
             execution=RoleOptions(target=execution),
@@ -175,7 +181,7 @@ def main() -> None:
             "execution.v1.ExecutionService",
             "StartRun",
             wire_reply(
-                b"\x0a\x04task\x12\x02op\x1a\x03\x00\xff\x80",
+                b"\x0a\x04task\x12\x02op\x1a\x03\x00\xff\x80" + NAMESPACE_WIRE,
                 b"\x0a\x12\x0a\x03run\x12\x04task\x22\x03\x00\xff\x80\x58\x00",
             ),
         ),
@@ -183,7 +189,7 @@ def main() -> None:
             "gateway.v1.GatewayService",
             "CallTool",
             wire_reply(
-                b'\x0a\x06public\x12\x04tool\x1a\x07{"x":1}',
+                b'\x0a\x06public\x12\x04tool\x1a\x07{"x":1}' + NAMESPACE_WIRE,
                 bytes((10, len(TOOL_RESULT))) + TOOL_RESULT,
             ),
         ),
@@ -198,7 +204,8 @@ def main() -> None:
             "workspace.v1.WorkspaceService",
             "RunCommand",
             wire_reply(
-                b"\x0a\x05space\x12\x04echo\x12\x01x\x1a\x0e\x0a\x05TOKEN\x12\x05fixed",
+                b"\x0a\x05space\x12\x04echo\x12\x01x\x1a\x0e\x0a\x05TOKEN\x12\x05fixed"
+                + NAMESPACE_WIRE,
                 b"\x08\x17",
             ),
         ),

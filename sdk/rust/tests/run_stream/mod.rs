@@ -192,7 +192,7 @@ async fn interrupted_snapshot_is_an_error_and_dropping_raw_stream_stops_read() {
             .add_service(peer.clone())
             .serve_with_incoming(TcpListenerStream::new(socket)),
     );
-    let app = AgentBoard::new(config).unwrap();
+    let app = AgentBoard::new("test", config).unwrap();
     let runs = app.execution().runs();
     let error = runs
         .wait("interrupted", WaitOptions::default())
@@ -234,9 +234,10 @@ async fn run_ids_fetches_pages_on_demand_and_stops_on_drop_or_error() {
             .add_service(peer)
             .serve_with_incoming(TcpListenerStream::new(socket)),
     );
-    let app = AgentBoard::new(config).unwrap();
+    let app = AgentBoard::new("test", config).unwrap();
     let runs = app.execution().runs();
     let request = |task_id: &str, after_run_id: &str| ListRunIdsRequest {
+        namespace: "test".into(),
         task_id: task_id.into(),
         after_run_id: after_run_id.into(),
         page_size: 2,

@@ -11,8 +11,8 @@ import (
 )
 
 type Credential struct {
-	Token     string             `json:"token"`
-	Principal identity.Principal `json:"principal"`
+	Token     string
+	Principal identity.Principal
 }
 
 // Credentials stores token digests rather than retaining the presented tokens.
@@ -42,8 +42,7 @@ func NewCredentials(entries []Credential) (*Credentials, error) {
 		if err := ValidateBearerToken(entry.Token); err != nil {
 			return nil, fmt.Errorf("credential %d: %w", i+1, err)
 		}
-		if principal.TenantID == "" || principal.SubjectID == "" ||
-			(principal.Kind != identity.User && principal.Kind != identity.Workload) {
+		if !principal.Valid() {
 			return nil, fmt.Errorf("credential %d: invalid principal", i+1)
 		}
 		digest := sha256.Sum256([]byte(entry.Token))
@@ -63,9 +62,9 @@ func (c *Credentials) Authenticate(header string) (identity.Principal, error) {
 	if !found || !strings.EqualFold(scheme, "bearer") || raw == "" {
 		return identity.Principal{}, ErrUnauthenticated
 	}
-	actor, ok := c.principals[sha256.Sum256([]byte(raw))]
+	principal, ok := c.principals[sha256.Sum256([]byte(raw))]
 	if !ok {
 		return identity.Principal{}, ErrUnauthenticated
 	}
-	return actor, nil
+	return principal, nil
 }

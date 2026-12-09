@@ -15,7 +15,7 @@ const maxRequestBytes = 4 << 20
 
 // Authenticate gates every protocol request, including negotiation and any
 // SDK operation that does not call back into the Gateway service.
-func Authenticate(resolve gateway.PrincipalResolver, authorize func(context.Context, identity.Principal) error, next http.Handler) http.Handler {
+func Authenticate(resolve gateway.PrincipalResolver, authorize func(context.Context, identity.Actor) error, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		p, ok := resolve(r.Context())
@@ -38,7 +38,7 @@ func Authenticate(resolve gateway.PrincipalResolver, authorize func(context.Cont
 	})
 }
 
-func Principal(ctx context.Context) identity.Principal {
-	p, _ := ctx.Value(principalKey{}).(identity.Principal)
+func Principal(ctx context.Context) identity.Actor {
+	p, _ := ctx.Value(principalKey{}).(identity.Actor)
 	return p
 }

@@ -1,6 +1,8 @@
 package app
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -24,6 +26,13 @@ type Config struct {
 	Role       Role
 	Listen     string
 	ConfigFile string
+	Check      bool
+	Shard      *ShardConfig
+}
+
+type ShardConfig struct {
+	Mode string
+	ID   string
 }
 
 func selectedRoles(selection Role) ([]Role, error) {
@@ -74,9 +83,46 @@ func options(cfg Config, components map[Role]fx.Option) (fx.Option, error) {
 }
 
 func Run(cfg Config) error {
-	configured, err := options(cfg, nil)
-	if cfg.ConfigFile != "" {
-		configured, err = configuredOptions(cfg)
+	var configured fx.Option
+	var err error
+	if cfg.ConfigFile == "" {
+		if cfg.Check || cfg.Shard != nil {
+			return errors.New("configuration file required for config check or shard startup")
+		}
+		configured, err = options(cfg, nil)
+	} else {
+		settings, err := resolveSettings(cfg)
+		if err != nil {
+			return err
+		}
+		var guard shardGuard
+		if cfg.Shard != nil {
+			guard, err = resolveShard(*cfg.Shard, settings)
+			if err != nil {
+				return err
+			}
+		}
+		ctx := context.Background()
+		programs, err := compileRuntimePrograms(ctx, settings.runtimes, len(settings.remoteCommands))
+		if err != nil {
+			return err
+		}
+		if cfg.Check {
+			return programs.close(ctx)
+		}
+		if cfg.Shard != nil {
+			lock, err := guard.lockWriter()
+			if err != nil {
+				return errors.Join(err, programs.close(ctx))
+			}
+			defer func() { _ = lock.Close() }()
+		}
+		configured, err := resolvedOptions(cfg, settings, programs)
+		if err != nil {
+			return err
+		}
+		fx.New(configured).Run()
+		return nil
 	}
 	if err != nil {
 		return err

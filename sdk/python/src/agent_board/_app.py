@@ -24,6 +24,7 @@ class AgentBoard:
         target: str,
         token: str,
         *,
+        namespace: str,
         insecure: bool = False,
         credentials: grpc.ChannelCredentials | None = None,
         root_certificates: bytes | None = None,
@@ -33,8 +34,10 @@ class AgentBoard:
         workspaces: RoleOptions = _INHERIT,
         execution: RoleOptions = _INHERIT,
     ) -> None:
+        if not namespace:
+            raise ValueError("Agent Board namespace is required")
         base = _Connection(target, token, insecure, credentials, root_certificates)
-        self._channels = channels = _Channels()
+        self._channels = channels = _Channels(namespace)
 
         def deadline(options: RoleOptions) -> float | None:
             return timeout if options.timeout is None else options.timeout

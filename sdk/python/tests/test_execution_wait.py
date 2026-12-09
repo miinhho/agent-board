@@ -31,7 +31,7 @@ def test_wait_returns_only_complete_snapshots_within_budget():
         server.start()
         try:
             with AgentBoard(
-                f"127.0.0.1:{port}", "test", insecure=True, timeout=5
+                f"127.0.0.1:{port}", "test", namespace="test", insecure=True, timeout=5
             ) as agent:
                 runs = agent.execution.runs
                 with pytest.raises(RunSizeLimitError):

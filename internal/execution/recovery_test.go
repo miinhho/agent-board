@@ -2,6 +2,7 @@ package execution
 
 import (
 	"bufio"
+	"bytes"
 	"compress/gzip"
 	"context"
 	"database/sql/driver"
@@ -17,6 +18,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/miinhho/agent-board/internal/platform/schemainit"
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 )
@@ -549,7 +551,7 @@ func TestSQLiteClaimsShareLimitAndBoundWriterContention(t *testing.T) {
 
 func restoreRiverFixture(t *testing.T, name string) string {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "upgrade.sqlite")
+	path := filepath.Join(t.TempDir(), name+".sqlite")
 	fixture, err := os.Open(filepath.Join("testdata", name+".sqlite.gz"))
 	check(t, err)
 	gz, err := gzip.NewReader(fixture)
@@ -561,46 +563,27 @@ func restoreRiverFixture(t *testing.T, name string) string {
 	return path
 }
 
-// testdata/legacy.sqlite.gz is a closed Execution database produced by the
-// River-backed service at b1cb3b8: one pending dispatch, one accepted dispatch
-// and one checkpointed active Attempt, all at the fixed time below.
-func TestUpgradeRiverDeploymentPreservesDispatchAndLeases(t *testing.T) {
-	path := restoreRiverFixture(t, "legacy")
-	s := testOpen(t, path)
-	base := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
-	now := fixedClock(s)
-	*now = base
-	task := makeTask(t, s, "upgrade", spec())
-	active := makeRun(t, s, task, "active", nil)
-	if active.Status != RunRunning || active.AttemptCount != 1 || string(active.Checkpoint) != "retained progress" {
-		t.Fatalf("lost active lease: %+v", active)
-	}
-	seen := map[string]bool{}
-	for range 2 {
-		in, err := s.claim(t.Context())
-		check(t, err)
-		key := string(in.Run.Input)
-		if (key != "accepted" && key != "pending") || seen[key] || in.Attempt.Number != 1 || in.Run.Failures != 0 {
-			t.Fatalf("incorrect migrated dispatch: %+v", in)
-		}
-		seen[key] = true
-		check(t, s.finishProgram(t.Context(), in.AttemptInput, Outcome{}, nil))
-	}
-	check(t, s.Close())
-	s = testOpen(t, path)
-	now = fixedClock(s)
-	*now = base
-	check(t, s.store.Reconcile(t.Context()))
-	in, err := s.claim(t.Context())
-	check(t, err)
-	if in.Attempt.ID != "" {
-		t.Fatalf("upgrade replayed an existing lease or completed Run: %+v", in)
-	}
-	*now = base.Add(task.Spec.AttemptTimeout)
-	check(t, s.store.Reconcile(t.Context()))
-	resumed := claimRun(t, s, active.ID)
-	if resumed.Attempt.Number != 2 || resumed.Attempt.ID == active.ActiveAttemptID || string(resumed.Run.Checkpoint) != "retained progress" {
-		t.Fatalf("failed to recover prior running attempt: %+v", resumed)
+func TestExecutionRefusesLegacySQLiteWithoutChangingFixture(t *testing.T) {
+	for _, name := range []string{"legacy", "traced"} {
+		t.Run(name, func(t *testing.T) {
+			path := restoreRiverFixture(t, name)
+			before, err := os.ReadFile(path)
+			check(t, err)
+			for range 2 {
+				store, err := OpenSQLiteStore(t.Context(), path)
+				if store != nil {
+					_ = store.Close()
+				}
+				wantError(t, err, schemainit.ErrIncompatible)
+			}
+			after, err := os.ReadFile(path)
+			check(t, err)
+			files, err := os.ReadDir(filepath.Dir(path))
+			check(t, err)
+			if !bytes.Equal(before, after) || len(files) != 1 {
+				t.Fatalf("opening legacy database changed its contents or created sidecars: %v", files)
+			}
+		})
 	}
 }
 

@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/miinhho/agent-board/internal/gateway"
-	"github.com/miinhho/agent-board/internal/platform/auth"
 	"github.com/miinhho/agent-board/internal/platform/dbtest"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/miinhho/agent-board/internal/platform/serverdb"
@@ -21,11 +20,10 @@ func TestGraphFailureClosesAcquiredGatewayStore(t *testing.T) {
 	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
 	t.Setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "")
 	t.Setenv("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", "")
-	actor := identity.Principal{Kind: identity.User, TenantID: "tenant", SubjectID: "user"}
-	settings := serviceSettings{
+	actor := identity.Actor{Namespace: "red", Principal: identity.Principal{Kind: identity.User, SubjectID: "user"}}
+	settings := fixtureAdmission(serviceSettings{
 		DataDir: t.TempDir(), Gateway: &gatewaySettings{},
-		Credentials: []auth.Credential{{Token: strings.Repeat("t", 32), Principal: actor}},
-	}
+	}, []fixtureCredential{{Token: strings.Repeat("t", 32), Principal: actor}})
 	configured, err := configuredOptions(Config{Role: Gateway, Listen: "127.0.0.1:0", ConfigFile: writeTestSettings(t, settings)})
 	mustWork(t, err)
 	var acquired *gateway.Service
@@ -56,9 +54,7 @@ func TestLockedPostgresDatabaseFailsRoleStartupAndAllowsRetry(t *testing.T) {
 	} {
 		t.Run(string(tc.role), func(t *testing.T) {
 			dsn := dbtest.DSN(t, "postgres")
-			settings := serviceSettings{
-				Credentials: []auth.Credential{{Token: strings.Repeat("t", 32), Principal: identity.Principal{Kind: identity.User, TenantID: "tenant", SubjectID: "user"}}},
-			}
+			settings := startupAdmission(serviceSettings{})
 			database := &databaseSettings{Driver: "postgres", DSN: dsn}
 			if tc.role == Gateway {
 				settings.Gateway = &gatewaySettings{Database: database}
@@ -134,31 +130,27 @@ func TestLockedPostgresDatabaseFailsRoleStartupAndAllowsRetry(t *testing.T) {
 }
 
 func TestInvalidWorkspacePolicyLeavesUnusedStoreAvailable(t *testing.T) {
-	settings := serviceSettings{
-		DataDir:     t.TempDir(),
-		Workspace:   &workspaceSettings{Provider: "opensandbox", URL: "http://127.0.0.1:1", AllowLoopbackHTTP: true, DefaultImage: "template", DefaultTTL: "30s"},
-		Credentials: []auth.Credential{{Token: strings.Repeat("t", 32), Principal: identity.Principal{Kind: identity.User, TenantID: "tenant", SubjectID: "user"}}},
-	}
-	configured, err := configuredOptions(Config{Role: Workspace, Listen: "127.0.0.1:0", ConfigFile: writeTestSettings(t, settings)})
-	mustWork(t, err)
-	if err := fx.New(configured, fx.NopLogger).Err(); !errors.Is(err, workspace.ErrInvalidArgument) {
+	settings := startupAdmission(serviceSettings{
+		DataDir:   t.TempDir(),
+		Workspace: &workspaceSettings{Provider: "opensandbox", URL: "http://127.0.0.1:1", AllowLoopbackHTTP: true, DefaultImage: "template", DefaultTTL: "30s"},
+	})
+	err := startupConfigError(t, Workspace, settings)
+	if !errors.Is(err, workspace.ErrInvalidArgument) {
 		t.Fatalf("starting Workspace with a 30-second TTL: got %v, want invalid argument", err)
 	}
-	store, err := settings.openWorkspaceStore(t.Context())
+	store, err := workspace.OpenSQLite(t.Context(), settings.database("workspace"))
 	mustWork(t, err)
 	t.Cleanup(func() { mustWork(t, store.Close()) })
 	mustWork(t, store.SetProvider(t.Context(), "cubesandbox"))
 }
 
 func TestRemovedWorkspaceProviderDoesNotFallBackToOpenSandbox(t *testing.T) {
-	settings := serviceSettings{
-		DataDir:     t.TempDir(),
-		Workspace:   &workspaceSettings{Provider: "cubesandbox", URL: "http://127.0.0.1:1", DefaultImage: "template", DefaultTTL: "1m"},
-		Credentials: []auth.Credential{{Token: strings.Repeat("t", 32), Principal: identity.Principal{Kind: identity.User, TenantID: "tenant", SubjectID: "user"}}},
-	}
-	configured, err := configuredOptions(Config{Role: Workspace, Listen: "127.0.0.1:0", ConfigFile: writeTestSettings(t, settings)})
-	mustWork(t, err)
-	if err := fx.New(configured, fx.NopLogger).Err(); !errors.Is(err, workspace.ErrInvalidArgument) || !strings.Contains(err.Error(), "unsupported workspace provider") {
+	settings := startupAdmission(serviceSettings{
+		DataDir:   t.TempDir(),
+		Workspace: &workspaceSettings{Provider: "cubesandbox", URL: "http://127.0.0.1:1", DefaultImage: "template", DefaultTTL: "1m"},
+	})
+	err := startupConfigError(t, Workspace, settings)
+	if !errors.Is(err, workspace.ErrInvalidArgument) || !strings.Contains(err.Error(), "unsupported workspace provider") {
 		t.Fatalf("removed workspace provider was not rejected: %v", err)
 	}
 }
@@ -172,16 +164,29 @@ func TestWorkspaceRejectsPlaintextAtStartup(t *testing.T) {
 		{name: "private IP with opt-in", url: "http://10.0.0.2:1", allow: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			settings := serviceSettings{
-				DataDir:     t.TempDir(),
-				Workspace:   &workspaceSettings{URL: tc.url, AllowLoopbackHTTP: tc.allow, DefaultImage: "test:image"},
-				Credentials: []auth.Credential{{Token: strings.Repeat("t", 32), Principal: identity.Principal{Kind: identity.User, TenantID: "tenant", SubjectID: "user"}}},
-			}
-			configured, err := configuredOptions(Config{Role: Workspace, Listen: "127.0.0.1:0", ConfigFile: writeTestSettings(t, settings)})
-			mustWork(t, err)
-			if err := fx.New(configured, fx.NopLogger).Err(); err == nil || !strings.Contains(err.Error(), "OpenSandbox requires HTTPS") {
+			settings := startupAdmission(serviceSettings{
+				DataDir:   t.TempDir(),
+				Workspace: &workspaceSettings{URL: tc.url, AllowLoopbackHTTP: tc.allow, DefaultImage: "test:image"},
+			})
+			err := startupConfigError(t, Workspace, settings)
+			if err == nil || !strings.Contains(err.Error(), "OpenSandbox requires HTTPS") {
 				t.Fatalf("startup did not reject plaintext provider: %v", err)
 			}
 		})
 	}
+}
+
+func startupAdmission(settings serviceSettings) serviceSettings {
+	return fixtureAdmission(settings, []fixtureCredential{{Token: strings.Repeat("t", 32), Principal: identity.Actor{
+		Namespace: "red", Principal: identity.Principal{Kind: identity.User, SubjectID: "user"},
+	}}})
+}
+
+func startupConfigError(t *testing.T, role Role, settings serviceSettings) error {
+	t.Helper()
+	options, err := configuredOptions(Config{Role: role, Listen: "127.0.0.1:0", ConfigFile: writeTestSettings(t, settings)})
+	if err != nil {
+		return err
+	}
+	return fx.New(options, fx.NopLogger).Err()
 }

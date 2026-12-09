@@ -8,11 +8,31 @@ import (
 	"fmt"
 	"time"
 
-	_ "github.com/go-sql-driver/mysql"
+	"github.com/go-sql-driver/mysql"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/stdlib"
 )
+
+// ValidateDSN checks driver configuration without opening a database pool.
+func ValidateDSN(driver, dsn string) error {
+	if dsn == "" {
+		return errors.New("server database requires a DSN")
+	}
+	var err error
+	switch driver {
+	case "postgres":
+		_, err = pgx.ParseConfig(dsn)
+	case "mysql":
+		_, err = mysql.ParseDSN(dsn)
+	default:
+		return errors.New("unsupported server database driver: expected mysql or postgres")
+	}
+	if err != nil {
+		return errors.New("invalid server database configuration")
+	}
+	return nil
+}
 
 // Open returns a reachable pool owned by the caller. PostgreSQL databases must
 // use UTF8. Driver errors can include DSN values, so do not surface them in

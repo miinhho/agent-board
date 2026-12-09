@@ -78,6 +78,7 @@ export interface Grant {
 }
 
 export interface PutUpstreamRequest {
+  namespace: string;
   upstream: Upstream | undefined;
 }
 
@@ -85,6 +86,7 @@ export interface PutUpstreamResponse {
 }
 
 export interface PutCapabilityRequest {
+  namespace: string;
   capability: Capability | undefined;
 }
 
@@ -92,6 +94,7 @@ export interface PutCapabilityResponse {
 }
 
 export interface SetGrantRequest {
+  namespace: string;
   grant: Grant | undefined;
   allowed: boolean;
 }
@@ -100,6 +103,7 @@ export interface SetGrantResponse {
 }
 
 export interface PutVirtualServerRequest {
+  namespace: string;
   virtualServer: VirtualServer | undefined;
 }
 
@@ -107,6 +111,7 @@ export interface PutVirtualServerResponse {
 }
 
 export interface ListUpstreamsRequest {
+  namespace: string;
 }
 
 export interface ListUpstreamsResponse {
@@ -114,6 +119,7 @@ export interface ListUpstreamsResponse {
 }
 
 export interface ListCapabilitiesRequest {
+  namespace: string;
 }
 
 export interface ListCapabilitiesResponse {
@@ -121,6 +127,7 @@ export interface ListCapabilitiesResponse {
 }
 
 export interface ListVirtualServersRequest {
+  namespace: string;
 }
 
 export interface ListVirtualServersResponse {
@@ -128,6 +135,7 @@ export interface ListVirtualServersResponse {
 }
 
 export interface ListToolsRequest {
+  namespace: string;
   virtualServerId: string;
 }
 
@@ -136,6 +144,7 @@ export interface ListToolsResponse {
 }
 
 export interface CallToolRequest {
+  namespace: string;
   virtualServerId: string;
   alias: string;
   argumentsJson: Buffer;
@@ -146,6 +155,7 @@ export interface CallToolResponse {
 }
 
 export interface InvokeCapabilityRequest {
+  namespace: string;
   capabilityId: string;
   revision: string;
   inputJson: Buffer;
@@ -704,11 +714,14 @@ export const Grant: MessageFns<Grant> = {
 };
 
 function createBasePutUpstreamRequest(): PutUpstreamRequest {
-  return { upstream: undefined };
+  return { namespace: "", upstream: undefined };
 }
 
 export const PutUpstreamRequest: MessageFns<PutUpstreamRequest> = {
   encode(message: PutUpstreamRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.namespace !== "") {
+      writer.uint32(802).string(message.namespace);
+    }
     if (message.upstream !== undefined) {
       Upstream.encode(message.upstream, writer.uint32(10).fork()).join();
     }
@@ -728,6 +741,14 @@ export const PutUpstreamRequest: MessageFns<PutUpstreamRequest> = {
       while (reader.pos < end) {
         const tag = reader.uint32();
         switch (tag >>> 3) {
+          case 100: {
+            if (tag !== 802) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
           case 1: {
             if (tag !== 10) {
               break;
@@ -753,6 +774,7 @@ export const PutUpstreamRequest: MessageFns<PutUpstreamRequest> = {
   },
   fromPartial<I extends Exact<DeepPartial<PutUpstreamRequest>, I>>(object: I): PutUpstreamRequest {
     const message = createBasePutUpstreamRequest();
+    message.namespace = object.namespace ?? "";
     message.upstream = (object.upstream !== undefined && object.upstream !== null)
       ? Upstream.fromPartial(object.upstream)
       : undefined;
@@ -804,11 +826,14 @@ export const PutUpstreamResponse: MessageFns<PutUpstreamResponse> = {
 };
 
 function createBasePutCapabilityRequest(): PutCapabilityRequest {
-  return { capability: undefined };
+  return { namespace: "", capability: undefined };
 }
 
 export const PutCapabilityRequest: MessageFns<PutCapabilityRequest> = {
   encode(message: PutCapabilityRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.namespace !== "") {
+      writer.uint32(802).string(message.namespace);
+    }
     if (message.capability !== undefined) {
       Capability.encode(message.capability, writer.uint32(10).fork()).join();
     }
@@ -828,6 +853,14 @@ export const PutCapabilityRequest: MessageFns<PutCapabilityRequest> = {
       while (reader.pos < end) {
         const tag = reader.uint32();
         switch (tag >>> 3) {
+          case 100: {
+            if (tag !== 802) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
           case 1: {
             if (tag !== 10) {
               break;
@@ -853,6 +886,7 @@ export const PutCapabilityRequest: MessageFns<PutCapabilityRequest> = {
   },
   fromPartial<I extends Exact<DeepPartial<PutCapabilityRequest>, I>>(object: I): PutCapabilityRequest {
     const message = createBasePutCapabilityRequest();
+    message.namespace = object.namespace ?? "";
     message.capability = (object.capability !== undefined && object.capability !== null)
       ? Capability.fromPartial(object.capability)
       : undefined;
@@ -904,11 +938,14 @@ export const PutCapabilityResponse: MessageFns<PutCapabilityResponse> = {
 };
 
 function createBaseSetGrantRequest(): SetGrantRequest {
-  return { grant: undefined, allowed: false };
+  return { namespace: "", grant: undefined, allowed: false };
 }
 
 export const SetGrantRequest: MessageFns<SetGrantRequest> = {
   encode(message: SetGrantRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.namespace !== "") {
+      writer.uint32(802).string(message.namespace);
+    }
     if (message.grant !== undefined) {
       Grant.encode(message.grant, writer.uint32(10).fork()).join();
     }
@@ -931,6 +968,14 @@ export const SetGrantRequest: MessageFns<SetGrantRequest> = {
       while (reader.pos < end) {
         const tag = reader.uint32();
         switch (tag >>> 3) {
+          case 100: {
+            if (tag !== 802) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
           case 1: {
             if (tag !== 10) {
               break;
@@ -964,6 +1009,7 @@ export const SetGrantRequest: MessageFns<SetGrantRequest> = {
   },
   fromPartial<I extends Exact<DeepPartial<SetGrantRequest>, I>>(object: I): SetGrantRequest {
     const message = createBaseSetGrantRequest();
+    message.namespace = object.namespace ?? "";
     message.grant = (object.grant !== undefined && object.grant !== null) ? Grant.fromPartial(object.grant) : undefined;
     message.allowed = object.allowed ?? false;
     return message;
@@ -1014,11 +1060,14 @@ export const SetGrantResponse: MessageFns<SetGrantResponse> = {
 };
 
 function createBasePutVirtualServerRequest(): PutVirtualServerRequest {
-  return { virtualServer: undefined };
+  return { namespace: "", virtualServer: undefined };
 }
 
 export const PutVirtualServerRequest: MessageFns<PutVirtualServerRequest> = {
   encode(message: PutVirtualServerRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.namespace !== "") {
+      writer.uint32(802).string(message.namespace);
+    }
     if (message.virtualServer !== undefined) {
       VirtualServer.encode(message.virtualServer, writer.uint32(10).fork()).join();
     }
@@ -1038,6 +1087,14 @@ export const PutVirtualServerRequest: MessageFns<PutVirtualServerRequest> = {
       while (reader.pos < end) {
         const tag = reader.uint32();
         switch (tag >>> 3) {
+          case 100: {
+            if (tag !== 802) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
           case 1: {
             if (tag !== 10) {
               break;
@@ -1063,6 +1120,7 @@ export const PutVirtualServerRequest: MessageFns<PutVirtualServerRequest> = {
   },
   fromPartial<I extends Exact<DeepPartial<PutVirtualServerRequest>, I>>(object: I): PutVirtualServerRequest {
     const message = createBasePutVirtualServerRequest();
+    message.namespace = object.namespace ?? "";
     message.virtualServer = (object.virtualServer !== undefined && object.virtualServer !== null)
       ? VirtualServer.fromPartial(object.virtualServer)
       : undefined;
@@ -1114,11 +1172,14 @@ export const PutVirtualServerResponse: MessageFns<PutVirtualServerResponse> = {
 };
 
 function createBaseListUpstreamsRequest(): ListUpstreamsRequest {
-  return {};
+  return { namespace: "" };
 }
 
 export const ListUpstreamsRequest: MessageFns<ListUpstreamsRequest> = {
-  encode(_: ListUpstreamsRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+  encode(message: ListUpstreamsRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.namespace !== "") {
+      writer.uint32(802).string(message.namespace);
+    }
     return writer;
   },
 
@@ -1135,6 +1196,14 @@ export const ListUpstreamsRequest: MessageFns<ListUpstreamsRequest> = {
       while (reader.pos < end) {
         const tag = reader.uint32();
         switch (tag >>> 3) {
+          case 100: {
+            if (tag !== 802) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -1150,8 +1219,9 @@ export const ListUpstreamsRequest: MessageFns<ListUpstreamsRequest> = {
   create<I extends Exact<DeepPartial<ListUpstreamsRequest>, I>>(base?: I): ListUpstreamsRequest {
     return ListUpstreamsRequest.fromPartial(base ?? ({} as any));
   },
-  fromPartial<I extends Exact<DeepPartial<ListUpstreamsRequest>, I>>(_: I): ListUpstreamsRequest {
+  fromPartial<I extends Exact<DeepPartial<ListUpstreamsRequest>, I>>(object: I): ListUpstreamsRequest {
     const message = createBaseListUpstreamsRequest();
+    message.namespace = object.namespace ?? "";
     return message;
   },
 };
@@ -1212,11 +1282,14 @@ export const ListUpstreamsResponse: MessageFns<ListUpstreamsResponse> = {
 };
 
 function createBaseListCapabilitiesRequest(): ListCapabilitiesRequest {
-  return {};
+  return { namespace: "" };
 }
 
 export const ListCapabilitiesRequest: MessageFns<ListCapabilitiesRequest> = {
-  encode(_: ListCapabilitiesRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+  encode(message: ListCapabilitiesRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.namespace !== "") {
+      writer.uint32(802).string(message.namespace);
+    }
     return writer;
   },
 
@@ -1233,6 +1306,14 @@ export const ListCapabilitiesRequest: MessageFns<ListCapabilitiesRequest> = {
       while (reader.pos < end) {
         const tag = reader.uint32();
         switch (tag >>> 3) {
+          case 100: {
+            if (tag !== 802) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -1248,8 +1329,9 @@ export const ListCapabilitiesRequest: MessageFns<ListCapabilitiesRequest> = {
   create<I extends Exact<DeepPartial<ListCapabilitiesRequest>, I>>(base?: I): ListCapabilitiesRequest {
     return ListCapabilitiesRequest.fromPartial(base ?? ({} as any));
   },
-  fromPartial<I extends Exact<DeepPartial<ListCapabilitiesRequest>, I>>(_: I): ListCapabilitiesRequest {
+  fromPartial<I extends Exact<DeepPartial<ListCapabilitiesRequest>, I>>(object: I): ListCapabilitiesRequest {
     const message = createBaseListCapabilitiesRequest();
+    message.namespace = object.namespace ?? "";
     return message;
   },
 };
@@ -1310,11 +1392,14 @@ export const ListCapabilitiesResponse: MessageFns<ListCapabilitiesResponse> = {
 };
 
 function createBaseListVirtualServersRequest(): ListVirtualServersRequest {
-  return {};
+  return { namespace: "" };
 }
 
 export const ListVirtualServersRequest: MessageFns<ListVirtualServersRequest> = {
-  encode(_: ListVirtualServersRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+  encode(message: ListVirtualServersRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.namespace !== "") {
+      writer.uint32(802).string(message.namespace);
+    }
     return writer;
   },
 
@@ -1331,6 +1416,14 @@ export const ListVirtualServersRequest: MessageFns<ListVirtualServersRequest> = 
       while (reader.pos < end) {
         const tag = reader.uint32();
         switch (tag >>> 3) {
+          case 100: {
+            if (tag !== 802) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -1346,8 +1439,9 @@ export const ListVirtualServersRequest: MessageFns<ListVirtualServersRequest> = 
   create<I extends Exact<DeepPartial<ListVirtualServersRequest>, I>>(base?: I): ListVirtualServersRequest {
     return ListVirtualServersRequest.fromPartial(base ?? ({} as any));
   },
-  fromPartial<I extends Exact<DeepPartial<ListVirtualServersRequest>, I>>(_: I): ListVirtualServersRequest {
+  fromPartial<I extends Exact<DeepPartial<ListVirtualServersRequest>, I>>(object: I): ListVirtualServersRequest {
     const message = createBaseListVirtualServersRequest();
+    message.namespace = object.namespace ?? "";
     return message;
   },
 };
@@ -1408,11 +1502,14 @@ export const ListVirtualServersResponse: MessageFns<ListVirtualServersResponse> 
 };
 
 function createBaseListToolsRequest(): ListToolsRequest {
-  return { virtualServerId: "" };
+  return { namespace: "", virtualServerId: "" };
 }
 
 export const ListToolsRequest: MessageFns<ListToolsRequest> = {
   encode(message: ListToolsRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.namespace !== "") {
+      writer.uint32(802).string(message.namespace);
+    }
     if (message.virtualServerId !== "") {
       writer.uint32(10).string(message.virtualServerId);
     }
@@ -1432,6 +1529,14 @@ export const ListToolsRequest: MessageFns<ListToolsRequest> = {
       while (reader.pos < end) {
         const tag = reader.uint32();
         switch (tag >>> 3) {
+          case 100: {
+            if (tag !== 802) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
           case 1: {
             if (tag !== 10) {
               break;
@@ -1457,6 +1562,7 @@ export const ListToolsRequest: MessageFns<ListToolsRequest> = {
   },
   fromPartial<I extends Exact<DeepPartial<ListToolsRequest>, I>>(object: I): ListToolsRequest {
     const message = createBaseListToolsRequest();
+    message.namespace = object.namespace ?? "";
     message.virtualServerId = object.virtualServerId ?? "";
     return message;
   },
@@ -1518,11 +1624,14 @@ export const ListToolsResponse: MessageFns<ListToolsResponse> = {
 };
 
 function createBaseCallToolRequest(): CallToolRequest {
-  return { virtualServerId: "", alias: "", argumentsJson: Buffer.alloc(0) };
+  return { namespace: "", virtualServerId: "", alias: "", argumentsJson: Buffer.alloc(0) };
 }
 
 export const CallToolRequest: MessageFns<CallToolRequest> = {
   encode(message: CallToolRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.namespace !== "") {
+      writer.uint32(802).string(message.namespace);
+    }
     if (message.virtualServerId !== "") {
       writer.uint32(10).string(message.virtualServerId);
     }
@@ -1548,6 +1657,14 @@ export const CallToolRequest: MessageFns<CallToolRequest> = {
       while (reader.pos < end) {
         const tag = reader.uint32();
         switch (tag >>> 3) {
+          case 100: {
+            if (tag !== 802) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
           case 1: {
             if (tag !== 10) {
               break;
@@ -1589,6 +1706,7 @@ export const CallToolRequest: MessageFns<CallToolRequest> = {
   },
   fromPartial<I extends Exact<DeepPartial<CallToolRequest>, I>>(object: I): CallToolRequest {
     const message = createBaseCallToolRequest();
+    message.namespace = object.namespace ?? "";
     message.virtualServerId = object.virtualServerId ?? "";
     message.alias = object.alias ?? "";
     message.argumentsJson = object.argumentsJson ?? Buffer.alloc(0);
@@ -1652,11 +1770,14 @@ export const CallToolResponse: MessageFns<CallToolResponse> = {
 };
 
 function createBaseInvokeCapabilityRequest(): InvokeCapabilityRequest {
-  return { capabilityId: "", revision: "", inputJson: Buffer.alloc(0) };
+  return { namespace: "", capabilityId: "", revision: "", inputJson: Buffer.alloc(0) };
 }
 
 export const InvokeCapabilityRequest: MessageFns<InvokeCapabilityRequest> = {
   encode(message: InvokeCapabilityRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.namespace !== "") {
+      writer.uint32(802).string(message.namespace);
+    }
     if (message.capabilityId !== "") {
       writer.uint32(10).string(message.capabilityId);
     }
@@ -1682,6 +1803,14 @@ export const InvokeCapabilityRequest: MessageFns<InvokeCapabilityRequest> = {
       while (reader.pos < end) {
         const tag = reader.uint32();
         switch (tag >>> 3) {
+          case 100: {
+            if (tag !== 802) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
           case 1: {
             if (tag !== 10) {
               break;
@@ -1723,6 +1852,7 @@ export const InvokeCapabilityRequest: MessageFns<InvokeCapabilityRequest> = {
   },
   fromPartial<I extends Exact<DeepPartial<InvokeCapabilityRequest>, I>>(object: I): InvokeCapabilityRequest {
     const message = createBaseInvokeCapabilityRequest();
+    message.namespace = object.namespace ?? "";
     message.capabilityId = object.capabilityId ?? "";
     message.revision = object.revision ?? "";
     message.inputJson = object.inputJson ?? Buffer.alloc(0);

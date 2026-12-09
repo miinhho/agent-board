@@ -223,7 +223,11 @@ class Tasks:
     def create(self, operation_id: str, spec: TaskSpec) -> Task:
         role = self._role
         reply = role.rpc.CreateTask(
-            wire.CreateTaskRequest(operation_id=operation_id, spec=spec._wire()),
+            wire.CreateTaskRequest(
+                namespace=self._role.namespace,
+                operation_id=operation_id,
+                spec=spec._wire(),
+            ),
             metadata=role.metadata,
             timeout=role.timeout,
         )
@@ -234,7 +238,7 @@ class Tasks:
     def get(self, task_id: str) -> Task:
         role = self._role
         reply = role.rpc.GetTask(
-            wire.GetTaskRequest(task_id=task_id),
+            wire.GetTaskRequest(namespace=self._role.namespace, task_id=task_id),
             metadata=role.metadata,
             timeout=role.timeout,
         )
@@ -251,7 +255,10 @@ class Runs:
         role = self._role
         reply = role.rpc.StartRun(
             wire.StartRunRequest(
-                task_id=task_id, operation_id=operation_id, input=input
+                namespace=self._role.namespace,
+                task_id=task_id,
+                operation_id=operation_id,
+                input=input,
             ),
             metadata=role.metadata,
             timeout=role.timeout,
@@ -264,14 +271,16 @@ class Runs:
     def _get(self, run_id: str, timeout: float | None) -> Run:
         role = self._role
         reply = role.rpc.GetRun(
-            wire.GetRunRequest(run_id=run_id), metadata=role.metadata, timeout=timeout
+            wire.GetRunRequest(namespace=self._role.namespace, run_id=run_id),
+            metadata=role.metadata,
+            timeout=timeout,
         )
         return Run._from_wire(reply.run)
 
     def list(self, task_id: str) -> tuple[Run, ...]:
         role = self._role
         reply = role.rpc.ListRuns(
-            wire.ListRunsRequest(task_id=task_id),
+            wire.ListRunsRequest(namespace=self._role.namespace, task_id=task_id),
             metadata=role.metadata,
             timeout=role.timeout,
         )
@@ -283,7 +292,10 @@ class Runs:
         role = self._role
         reply = role.rpc.ListRunIds(
             wire.ListRunIdsRequest(
-                task_id=task_id, after_run_id=after, page_size=page_size
+                namespace=self._role.namespace,
+                task_id=task_id,
+                after_run_id=after,
+                page_size=page_size,
             ),
             metadata=role.metadata,
             timeout=role.timeout,
@@ -303,7 +315,7 @@ class Runs:
     def attempts(self, run_id: str) -> tuple[Attempt, ...]:
         role = self._role
         reply = role.rpc.ListAttempts(
-            wire.ListAttemptsRequest(run_id=run_id),
+            wire.ListAttemptsRequest(namespace=self._role.namespace, run_id=run_id),
             metadata=role.metadata,
             timeout=role.timeout,
         )
@@ -313,7 +325,7 @@ class Runs:
         """Request cancellation; query the Run to reconcile an ambiguous RPC error."""
         role = self._role
         reply = role.rpc.CancelRun(
-            wire.CancelRunRequest(run_id=run_id),
+            wire.CancelRunRequest(namespace=self._role.namespace, run_id=run_id),
             metadata=role.metadata,
             timeout=role.timeout,
         )
@@ -331,7 +343,9 @@ class Runs:
     ) -> Iterator[Iterator[bytes]]:
         role = self._role
         stream = role.rpc.ReadRun(
-            wire.ReadRunRequest(run_id=run_id, part=part),
+            wire.ReadRunRequest(
+                namespace=self._role.namespace, run_id=run_id, part=part
+            ),
             metadata=role.metadata,
             timeout=timeout,
         )
@@ -403,7 +417,10 @@ class Worker:
         role = self._role
         role.rpc.SaveCheckpoint(
             wire.SaveCheckpointRequest(
-                run_id=self._run_id, attempt_id=self._attempt_id, checkpoint=data
+                namespace=self._role.namespace,
+                run_id=self._run_id,
+                attempt_id=self._attempt_id,
+                checkpoint=data,
             ),
             metadata=role.metadata,
             timeout=role.timeout,
@@ -413,7 +430,10 @@ class Worker:
         role = self._role
         role.rpc.PrepareWait(
             wire.PrepareWaitRequest(
-                run_id=self._run_id, attempt_id=self._attempt_id, key=key
+                namespace=self._role.namespace,
+                run_id=self._run_id,
+                attempt_id=self._attempt_id,
+                key=key,
             ),
             metadata=role.metadata,
             timeout=role.timeout,
@@ -423,7 +443,10 @@ class Worker:
         role = self._role
         role.rpc.ParkAttempt(
             wire.ParkAttemptRequest(
-                run_id=self._run_id, attempt_id=self._attempt_id, key=key
+                namespace=self._role.namespace,
+                run_id=self._run_id,
+                attempt_id=self._attempt_id,
+                key=key,
             ),
             metadata=role.metadata,
             timeout=role.timeout,

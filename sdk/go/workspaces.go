@@ -28,6 +28,7 @@ type WorkspaceOptions struct {
 
 func (w *Workspaces) Create(ctx context.Context, operationID string, options WorkspaceOptions) (*Workspace, error) {
 	res, err := unary(ctx, w.role, wire.NewWorkspaceServiceClient, wire.WorkspaceServiceClient.CreateWorkspace, &wire.CreateWorkspaceRequest{
+		Namespace:   w.role.namespace,
 		OperationId: operationID, Image: options.Image, Ttl: duration(options.TTL),
 	})
 	if err != nil {
@@ -37,7 +38,7 @@ func (w *Workspaces) Create(ctx context.Context, operationID string, options Wor
 }
 
 func (w *Workspaces) Get(ctx context.Context, id string) (*Workspace, error) {
-	res, err := unary(ctx, w.role, wire.NewWorkspaceServiceClient, wire.WorkspaceServiceClient.GetWorkspace, &wire.GetWorkspaceRequest{WorkspaceId: id})
+	res, err := unary(ctx, w.role, wire.NewWorkspaceServiceClient, wire.WorkspaceServiceClient.GetWorkspace, &wire.GetWorkspaceRequest{Namespace: w.role.namespace, WorkspaceId: id})
 	if err != nil {
 		return nil, err
 	}
@@ -45,13 +46,13 @@ func (w *Workspaces) Get(ctx context.Context, id string) (*Workspace, error) {
 }
 
 func (w *Workspaces) Run(ctx context.Context, id string, argv []string, env map[string]string) (int32, error) {
-	res, err := unary(ctx, w.role, wire.NewWorkspaceServiceClient, wire.WorkspaceServiceClient.RunCommand, &wire.RunCommandRequest{WorkspaceId: id, Argv: argv, Env: env})
+	res, err := unary(ctx, w.role, wire.NewWorkspaceServiceClient, wire.WorkspaceServiceClient.RunCommand, &wire.RunCommandRequest{Namespace: w.role.namespace, WorkspaceId: id, Argv: argv, Env: env})
 	return res.GetExitCode(), err
 }
 
 // Delete requests deletion; its receipt is not proof that a process exited.
 func (w *Workspaces) Delete(ctx context.Context, id string) error {
-	_, err := unary(ctx, w.role, wire.NewWorkspaceServiceClient, wire.WorkspaceServiceClient.DeleteWorkspace, &wire.DeleteWorkspaceRequest{WorkspaceId: id})
+	_, err := unary(ctx, w.role, wire.NewWorkspaceServiceClient, wire.WorkspaceServiceClient.DeleteWorkspace, &wire.DeleteWorkspaceRequest{Namespace: w.role.namespace, WorkspaceId: id})
 	return err
 }
 

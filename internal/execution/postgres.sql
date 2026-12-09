@@ -4,7 +4,7 @@ CREATE TABLE IF NOT EXISTS execution_capacity (
 
 CREATE TABLE IF NOT EXISTS execution_tasks (
     id BYTEA PRIMARY KEY,
-    tenant BYTEA NOT NULL,
+    namespace BYTEA NOT NULL,
     owner BYTEA NOT NULL,
     request_key BYTEA NOT NULL,
     spec BYTEA NOT NULL,
@@ -12,11 +12,11 @@ CREATE TABLE IF NOT EXISTS execution_tasks (
     initial_run_id BYTEA NOT NULL DEFAULT '',
     subscription BYTEA NOT NULL,
     next_at BIGINT NOT NULL DEFAULT 0,
-    tenant_hash BYTEA GENERATED ALWAYS AS (sha256(tenant)) STORED,
+    namespace_hash BYTEA GENERATED ALWAYS AS (sha256(namespace)) STORED,
     owner_hash BYTEA GENERATED ALWAYS AS (sha256(owner)) STORED,
     subscription_hash BYTEA GENERATED ALWAYS AS (sha256(NULLIF(subscription, ''))) STORED,
-    UNIQUE (request_key, tenant_hash, owner_hash),
-    UNIQUE (subscription_hash, tenant_hash, owner_hash)
+    UNIQUE (request_key, namespace_hash, owner_hash),
+    UNIQUE (subscription_hash, namespace_hash, owner_hash)
 );
 CREATE INDEX IF NOT EXISTS execution_tasks_due ON execution_tasks (next_at, id);
 

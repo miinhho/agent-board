@@ -27,8 +27,8 @@ assert.equal(workspace.WorkspaceServiceClient, WorkspaceServiceClient);
 
 // Independent wire fixture: two runs, opaque input, a timestamp whose int64
 // exceeds JS's safe integer range, and an explicitly present zero exit code.
-const requestWire = Buffer.from("0a067461736b2d31", "hex"); // task-1
-const missingWire = Buffer.from("0a076d697373696e67", "hex"); // missing
+const requestWire = Buffer.from("0a067461736b2d31a2060474657374", "hex"); // task-1, test
+const missingWire = Buffer.from("0a076d697373696e67a2060474657374", "hex"); // missing, test
 const responseWire = Buffer.from(
 	"0a1a0a036f6e65220400ff80414a0b08818080808080801010015800" + "0a050a0374776f",
 	"hex",
@@ -74,6 +74,7 @@ try {
 		);
 	});
 	const client = new AgentBoard({
+		namespace: "test",
 		roles: {
 			execution: { address: `127.0.0.1:${port}`, tls: false, timeoutMs: 3000 },
 		},

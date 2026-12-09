@@ -22,6 +22,7 @@ const workloadToken = requiredEnv("AGENT_BOARD_SDK_WORKLOAD_TOKEN");
 const tls = readFileSync(requiredEnv("AGENT_BOARD_SDK_CA"));
 assert.notEqual(token, workloadToken);
 const options = {
+	namespace: "sdk-smoke",
 	address,
 	token,
 	tls,
@@ -153,7 +154,7 @@ try {
 		assert.ok(delivery);
 		assert.equal(delivery.subscriptionId, id);
 		assert.equal(delivery.messageId, id);
-		assert.equal(delivery.publisherTenantId, "sdk-smoke");
+		assert.equal(delivery.namespace, options.namespace);
 		assert.equal(delivery.publisherSubjectId, "sdk-consumer");
 		assert.equal(delivery.publisherKind, "user");
 		assert.deepEqual(delivery.payload, payload);

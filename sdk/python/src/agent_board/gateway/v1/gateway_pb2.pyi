@@ -210,17 +210,20 @@ Global___Grant: _TypeAlias = Grant  # noqa: Y015
 class PutUpstreamRequest(_message.Message):
     DESCRIPTOR: _descriptor.Descriptor
 
+    NAMESPACE_FIELD_NUMBER: _builtins.int
     UPSTREAM_FIELD_NUMBER: _builtins.int
+    namespace: _builtins.str
     @_builtins.property
     def upstream(self) -> Global___Upstream: ...
     def __init__(
         self,
         *,
+        namespace: _builtins.str = ...,
         upstream: Global___Upstream | None = ...,
     ) -> None: ...
     _HasFieldArgType: _TypeAlias = _typing.Literal["upstream", b"upstream"]  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _typing.Literal["upstream", b"upstream"]  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["namespace", b"namespace", "upstream", b"upstream"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 
@@ -245,17 +248,20 @@ Global___PutUpstreamResponse: _TypeAlias = PutUpstreamResponse  # noqa: Y015
 class PutCapabilityRequest(_message.Message):
     DESCRIPTOR: _descriptor.Descriptor
 
+    NAMESPACE_FIELD_NUMBER: _builtins.int
     CAPABILITY_FIELD_NUMBER: _builtins.int
+    namespace: _builtins.str
     @_builtins.property
     def capability(self) -> Global___Capability: ...
     def __init__(
         self,
         *,
+        namespace: _builtins.str = ...,
         capability: Global___Capability | None = ...,
     ) -> None: ...
     _HasFieldArgType: _TypeAlias = _typing.Literal["capability", b"capability"]  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _typing.Literal["capability", b"capability"]  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["capability", b"capability", "namespace", b"namespace"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 
@@ -280,20 +286,23 @@ Global___PutCapabilityResponse: _TypeAlias = PutCapabilityResponse  # noqa: Y015
 class SetGrantRequest(_message.Message):
     DESCRIPTOR: _descriptor.Descriptor
 
+    NAMESPACE_FIELD_NUMBER: _builtins.int
     GRANT_FIELD_NUMBER: _builtins.int
     ALLOWED_FIELD_NUMBER: _builtins.int
+    namespace: _builtins.str
     allowed: _builtins.bool
     @_builtins.property
     def grant(self) -> Global___Grant: ...
     def __init__(
         self,
         *,
+        namespace: _builtins.str = ...,
         grant: Global___Grant | None = ...,
         allowed: _builtins.bool = ...,
     ) -> None: ...
     _HasFieldArgType: _TypeAlias = _typing.Literal["grant", b"grant"]  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _typing.Literal["allowed", b"allowed", "grant", b"grant"]  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["allowed", b"allowed", "grant", b"grant", "namespace", b"namespace"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 
@@ -318,17 +327,20 @@ Global___SetGrantResponse: _TypeAlias = SetGrantResponse  # noqa: Y015
 class PutVirtualServerRequest(_message.Message):
     DESCRIPTOR: _descriptor.Descriptor
 
+    NAMESPACE_FIELD_NUMBER: _builtins.int
     VIRTUAL_SERVER_FIELD_NUMBER: _builtins.int
+    namespace: _builtins.str
     @_builtins.property
     def virtual_server(self) -> Global___VirtualServer: ...
     def __init__(
         self,
         *,
+        namespace: _builtins.str = ...,
         virtual_server: Global___VirtualServer | None = ...,
     ) -> None: ...
     _HasFieldArgType: _TypeAlias = _typing.Literal["virtual_server", b"virtual_server"]  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _typing.Literal["virtual_server", b"virtual_server"]  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["namespace", b"namespace", "virtual_server", b"virtual_server"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 
@@ -353,12 +365,16 @@ Global___PutVirtualServerResponse: _TypeAlias = PutVirtualServerResponse  # noqa
 class ListUpstreamsRequest(_message.Message):
     DESCRIPTOR: _descriptor.Descriptor
 
+    NAMESPACE_FIELD_NUMBER: _builtins.int
+    namespace: _builtins.str
     def __init__(
         self,
+        *,
+        namespace: _builtins.str = ...,
     ) -> None: ...
     _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["namespace", b"namespace"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 
@@ -388,12 +404,16 @@ Global___ListUpstreamsResponse: _TypeAlias = ListUpstreamsResponse  # noqa: Y015
 class ListCapabilitiesRequest(_message.Message):
     DESCRIPTOR: _descriptor.Descriptor
 
+    NAMESPACE_FIELD_NUMBER: _builtins.int
+    namespace: _builtins.str
     def __init__(
         self,
+        *,
+        namespace: _builtins.str = ...,
     ) -> None: ...
     _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["namespace", b"namespace"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 
@@ -423,12 +443,16 @@ Global___ListCapabilitiesResponse: _TypeAlias = ListCapabilitiesResponse  # noqa
 class ListVirtualServersRequest(_message.Message):
     DESCRIPTOR: _descriptor.Descriptor
 
+    NAMESPACE_FIELD_NUMBER: _builtins.int
+    namespace: _builtins.str
     def __init__(
         self,
+        *,
+        namespace: _builtins.str = ...,
     ) -> None: ...
     _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["namespace", b"namespace"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 
@@ -458,16 +482,19 @@ Global___ListVirtualServersResponse: _TypeAlias = ListVirtualServersResponse  # 
 class ListToolsRequest(_message.Message):
     DESCRIPTOR: _descriptor.Descriptor
 
+    NAMESPACE_FIELD_NUMBER: _builtins.int
     VIRTUAL_SERVER_ID_FIELD_NUMBER: _builtins.int
+    namespace: _builtins.str
     virtual_server_id: _builtins.str
     def __init__(
         self,
         *,
+        namespace: _builtins.str = ...,
         virtual_server_id: _builtins.str = ...,
     ) -> None: ...
     _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _typing.Literal["virtual_server_id", b"virtual_server_id"]  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["namespace", b"namespace", "virtual_server_id", b"virtual_server_id"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 
@@ -497,22 +524,25 @@ Global___ListToolsResponse: _TypeAlias = ListToolsResponse  # noqa: Y015
 class CallToolRequest(_message.Message):
     DESCRIPTOR: _descriptor.Descriptor
 
+    NAMESPACE_FIELD_NUMBER: _builtins.int
     VIRTUAL_SERVER_ID_FIELD_NUMBER: _builtins.int
     ALIAS_FIELD_NUMBER: _builtins.int
     ARGUMENTS_JSON_FIELD_NUMBER: _builtins.int
+    namespace: _builtins.str
     virtual_server_id: _builtins.str
     alias: _builtins.str
     arguments_json: _builtins.bytes
     def __init__(
         self,
         *,
+        namespace: _builtins.str = ...,
         virtual_server_id: _builtins.str = ...,
         alias: _builtins.str = ...,
         arguments_json: _builtins.bytes = ...,
     ) -> None: ...
     _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _typing.Literal["alias", b"alias", "arguments_json", b"arguments_json", "virtual_server_id", b"virtual_server_id"]  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["alias", b"alias", "arguments_json", b"arguments_json", "namespace", b"namespace", "virtual_server_id", b"virtual_server_id"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 
@@ -541,22 +571,25 @@ Global___CallToolResponse: _TypeAlias = CallToolResponse  # noqa: Y015
 class InvokeCapabilityRequest(_message.Message):
     DESCRIPTOR: _descriptor.Descriptor
 
+    NAMESPACE_FIELD_NUMBER: _builtins.int
     CAPABILITY_ID_FIELD_NUMBER: _builtins.int
     REVISION_FIELD_NUMBER: _builtins.int
     INPUT_JSON_FIELD_NUMBER: _builtins.int
+    namespace: _builtins.str
     capability_id: _builtins.str
     revision: _builtins.str
     input_json: _builtins.bytes
     def __init__(
         self,
         *,
+        namespace: _builtins.str = ...,
         capability_id: _builtins.str = ...,
         revision: _builtins.str = ...,
         input_json: _builtins.bytes = ...,
     ) -> None: ...
     _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _typing.Literal["capability_id", b"capability_id", "input_json", b"input_json", "revision", b"revision"]  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["capability_id", b"capability_id", "input_json", b"input_json", "namespace", b"namespace", "revision", b"revision"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 

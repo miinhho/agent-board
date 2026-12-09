@@ -13,7 +13,6 @@ import (
 	"testing"
 
 	gatewayv1 "github.com/miinhho/agent-board/gen/go/gateway/v1"
-	"github.com/miinhho/agent-board/internal/platform/auth"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -24,14 +23,14 @@ import (
 
 func TestCapabilityInvocationIndependentOfPublication(t *testing.T) {
 	ctx := t.Context()
-	operator := identity.Principal{TenantID: "tenant", SubjectID: "operator", Kind: identity.User}
-	other := identity.Principal{TenantID: operator.TenantID, SubjectID: "other", Kind: identity.User}
+	operator := identity.Actor{Namespace: "tenant", Principal: identity.Principal{SubjectID: "operator", Kind: identity.User}}
+	other := identity.Actor{Namespace: operator.Namespace, Principal: identity.Principal{SubjectID: "other", Kind: identity.User}}
 	token, otherToken := strings.Repeat("u", 32), strings.Repeat("o", 32)
 	var web *gatewayHTTP
-	client := gatewayv1.NewGatewayServiceClient(testConnection(t, startRole(t, Gateway, serviceSettings{
-		DataDir: t.TempDir(), Credentials: []auth.Credential{{Token: token, Principal: operator}, {Token: otherToken, Principal: other}},
-		Gateway: &gatewaySettings{HTTPListen: "127.0.0.1:0", Operators: []identity.Principal{operator}, MCP: map[string]string{"/mcp": "catalog"}},
-	}, fx.Populate(&web))))
+	cfg := fixtureAdmission(serviceSettings{
+		DataDir: t.TempDir(), Gateway: &gatewaySettings{HTTPListen: "127.0.0.1:0", MCP: map[string]mcpRoute{"/mcp": {Namespace: operator.Namespace, VirtualServerID: "catalog"}}},
+	}, []fixtureCredential{{Token: token, Principal: operator}, {Token: otherToken, Principal: other}}, operator)
+	client := gatewayv1.NewGatewayServiceClient(testConnection(t, startRole(t, Gateway, cfg, fx.Populate(&web))))
 	rpc := outgoingCredential(ctx, token)
 	var requests atomic.Int32
 	var invalidOutput atomic.Bool
@@ -53,18 +52,18 @@ func TestCapabilityInvocationIndependentOfPublication(t *testing.T) {
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return provider }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { requests.Add(1); handler.ServeHTTP(w, r) }))
 	t.Cleanup(server.Close)
-	_, err := client.PutUpstream(rpc, &gatewayv1.PutUpstreamRequest{Upstream: &gatewayv1.Upstream{Id: "provider", Protocol: gatewayv1.Protocol_PROTOCOL_MCP, Endpoint: server.URL}})
+	_, err := client.PutUpstream(rpc, &gatewayv1.PutUpstreamRequest{Namespace: operator.Namespace, Upstream: &gatewayv1.Upstream{Id: "provider", Protocol: gatewayv1.Protocol_PROTOCOL_MCP, Endpoint: server.URL}})
 	mustWork(t, err)
 	capability := &gatewayv1.Capability{Id: "lookup", Revision: "public-2", Permission: "read", Protocol: gatewayv1.Protocol_PROTOCOL_MCP, UpstreamId: "provider", UpstreamTool: "internal_lookup", InputSchemaJson: []byte(`{"type":"object","required":["key"],"properties":{"key":{"type":"string"}}}`), OutputSchemaJson: []byte(`{"type":"object","required":["answer"],"properties":{"answer":{"type":"string"}}}`)}
-	_, err = client.PutCapability(rpc, &gatewayv1.PutCapabilityRequest{Capability: capability})
+	_, err = client.PutCapability(rpc, &gatewayv1.PutCapabilityRequest{Namespace: operator.Namespace, Capability: capability})
 	mustWork(t, err)
 	grant := func(allowed bool) {
 		t.Helper()
-		_, err := client.SetGrant(rpc, &gatewayv1.SetGrantRequest{Allowed: allowed, Grant: &gatewayv1.Grant{PrincipalKind: "user", SubjectId: operator.SubjectID, Permission: "read"}})
+		_, err := client.SetGrant(rpc, &gatewayv1.SetGrantRequest{Namespace: operator.Namespace, Allowed: allowed, Grant: &gatewayv1.Grant{PrincipalKind: "user", SubjectId: operator.SubjectID, Permission: "read"}})
 		mustWork(t, err)
 	}
 	grant(true)
-	discovery, err := client.ListCapabilities(rpc, &gatewayv1.ListCapabilitiesRequest{})
+	discovery, err := client.ListCapabilities(rpc, &gatewayv1.ListCapabilitiesRequest{Namespace: operator.Namespace})
 	mustWork(t, err)
 	if len(discovery.Capabilities) != 1 {
 		t.Fatalf("unpublished discovery: %v", discovery.Capabilities)
@@ -73,7 +72,7 @@ func TestCapabilityInvocationIndependentOfPublication(t *testing.T) {
 	if found.Id != capability.Id || found.Revision != capability.Revision || !bytes.Equal(found.InputSchemaJson, capability.InputSchemaJson) || !bytes.Equal(found.OutputSchemaJson, capability.OutputSchemaJson) {
 		t.Fatalf("discovered wrong contract: %v", found)
 	}
-	invocation := &gatewayv1.InvokeCapabilityRequest{CapabilityId: found.Id, Revision: found.Revision, InputJson: []byte(`{"key":"from input"}`)}
+	invocation := &gatewayv1.InvokeCapabilityRequest{Namespace: operator.Namespace, CapabilityId: found.Id, Revision: found.Revision, InputJson: []byte(`{"key":"from input"}`)}
 	direct, err := client.InvokeCapability(rpc, invocation)
 	mustWork(t, err)
 	if direct.GetFailed() || string(direct.GetOutputJson()) != `{"answer":"from input"}` {
@@ -85,7 +84,7 @@ func TestCapabilityInvocationIndependentOfPublication(t *testing.T) {
 		if visible {
 			v.Tools = []*gatewayv1.ToolBinding{{Alias: "search", CapabilityId: "lookup", Revision: "public-2"}}
 		}
-		_, err := client.PutVirtualServer(rpc, &gatewayv1.PutVirtualServerRequest{VirtualServer: v})
+		_, err := client.PutVirtualServer(rpc, &gatewayv1.PutVirtualServerRequest{Namespace: operator.Namespace, VirtualServer: v})
 		mustWork(t, err)
 	}
 	publish(true)
@@ -149,12 +148,12 @@ func TestCapabilityInvocationIndependentOfPublication(t *testing.T) {
 		c := &gatewayv1.Capability{Id: "blocks", Revision: "r1", Permission: capability.Permission,
 			Protocol: capability.Protocol, UpstreamId: capability.UpstreamId, UpstreamTool: capability.UpstreamTool,
 			InputSchemaJson: capability.InputSchemaJson, OutputSchemaJson: []byte(`{"type":"object","required":["content"],"properties":{"content":{"type":"array","minItems":2}}}`)}
-		_, err := client.PutCapability(rpc, &gatewayv1.PutCapabilityRequest{Capability: c})
+		_, err := client.PutCapability(rpc, &gatewayv1.PutCapabilityRequest{Namespace: operator.Namespace, Capability: c})
 		mustWork(t, err)
-		_, err = client.PutVirtualServer(rpc, &gatewayv1.PutVirtualServerRequest{VirtualServer: &gatewayv1.VirtualServer{Id: "catalog", Tools: []*gatewayv1.ToolBinding{{Alias: "published-blocks", CapabilityId: c.Id, Revision: c.Revision}}}})
+		_, err = client.PutVirtualServer(rpc, &gatewayv1.PutVirtualServerRequest{Namespace: operator.Namespace, VirtualServer: &gatewayv1.VirtualServer{Id: "catalog", Tools: []*gatewayv1.ToolBinding{{Alias: "published-blocks", CapabilityId: c.Id, Revision: c.Revision}}}})
 		mustWork(t, err)
 		input := json.RawMessage(`{"key":"content-only"}`)
-		res, err := client.InvokeCapability(rpc, &gatewayv1.InvokeCapabilityRequest{CapabilityId: c.Id, Revision: c.Revision, InputJson: input})
+		res, err := client.InvokeCapability(rpc, &gatewayv1.InvokeCapabilityRequest{Namespace: operator.Namespace, CapabilityId: c.Id, Revision: c.Revision, InputJson: input})
 		mustWork(t, err)
 		var expected map[string]any
 		mustWork(t, json.Unmarshal(res.OutputJson, &expected))
@@ -171,7 +170,7 @@ func TestCapabilityInvocationIndependentOfPublication(t *testing.T) {
 	})
 	publish(true)
 	before = requests.Load()
-	_, err = client.InvokeCapability(rpc, &gatewayv1.InvokeCapabilityRequest{CapabilityId: "lookup", Revision: "public-2", InputJson: []byte(`{"key":42}`)})
+	_, err = client.InvokeCapability(rpc, &gatewayv1.InvokeCapabilityRequest{Namespace: operator.Namespace, CapabilityId: "lookup", Revision: "public-2", InputJson: []byte(`{"key":42}`)})
 	if status.Code(err) != codes.InvalidArgument || requests.Load() != before {
 		t.Fatalf("invalid public input reached backend: %v", err)
 	}

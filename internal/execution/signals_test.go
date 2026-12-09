@@ -95,7 +95,7 @@ func TestInboxSlowClaimDoesNotStarveHealthyBinding(t *testing.T) {
 				return err
 			},
 		}
-		s.config.InboxFor = func(identity.Principal) Inbox { return provider }
+		s.config.InboxFor = func(identity.Actor) Inbox { return provider }
 		s.config.DecodeSignal = decodeEvent
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan struct{})
@@ -153,7 +153,7 @@ func TestInboxPollerDrainsPendingBindingsBeforeRepeating(t *testing.T) {
 				return Delivery{}, false, ctx.Err()
 			}
 		}}
-		s.config.InboxFor = func(identity.Principal) Inbox { return provider }
+		s.config.InboxFor = func(identity.Actor) Inbox { return provider }
 		s.config.DecodeSignal = decodeEvent
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan struct{})
@@ -254,7 +254,7 @@ func BenchmarkInboxHealthyAck(b *testing.B) {
 				return nil
 			},
 		}
-		s.config.InboxFor = func(identity.Principal) Inbox { return provider }
+		s.config.InboxFor = func(identity.Actor) Inbox { return provider }
 		go func() {
 			defer close(done)
 			s.inboxLoop(ctx)

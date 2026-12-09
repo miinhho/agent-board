@@ -23,6 +23,7 @@ message InvokeApprovedCommandRequest {
   string command_id = 1;
   string revision = 2;
   bytes arguments_json = 3;
+  string namespace = 100;
 }
 message InvokeApprovedCommandResponse {
   bytes result_json = 1;
@@ -38,18 +39,21 @@ message CreateWorkspaceRequest {
   string operation_id = 1;
   string image = 2;
   google.protobuf.Duration ttl = 3;
+  string namespace = 100;
 }
 message CreateWorkspaceResponse {
   Workspace workspace = 1;
 }
 message GetWorkspaceRequest {
   string workspace_id = 1;
+  string namespace = 100;
 }
 message GetWorkspaceResponse {
   Workspace workspace = 1;
 }
 message DeleteWorkspaceRequest {
   string workspace_id = 1;
+  string namespace = 100;
 }
 message DeleteWorkspaceResponse {}
 message RunCommandRequest {
@@ -58,6 +62,7 @@ message RunCommandRequest {
   map<string, string> env = 3;
   // Reserved for delegated Execution commands.
   string attempt_id = 4;
+  string namespace = 100;
 }
 message RunCommandResponse {
   int32 exit_code = 1;
@@ -65,6 +70,7 @@ message RunCommandResponse {
 message StopAttemptCommandRequest {
   string workspace_id = 1;
   string attempt_id = 2;
+  string namespace = 100;
 }
 message StopAttemptCommandResponse {
   bool confirmed = 1;

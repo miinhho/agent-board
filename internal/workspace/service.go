@@ -45,11 +45,11 @@ type Runtime struct {
 // Store owns the atomic reservation of a create operation and its sandbox binding.
 // Both find methods return ErrNotFound for a missing record.
 type Store interface {
-	FindOperation(ctx context.Context, actor identity.Principal, operationID string) (Record, error)
+	FindOperation(ctx context.Context, actor identity.Actor, operationID string) (Record, error)
 	Reserve(ctx context.Context, record Record) (bool, error)
 	ReleaseReservation(ctx context.Context, id string) error
 	Bind(ctx context.Context, id string, runtime Runtime) (time.Time, error)
-	FindWorkspace(ctx context.Context, actor identity.Principal, id string) (Record, error)
+	FindWorkspace(ctx context.Context, actor identity.Actor, id string) (Record, error)
 	MarkDeleted(ctx context.Context, id string) error
 	ReserveCommand(ctx context.Context, workspaceID, attemptID string) (bool, error)
 	BindCommand(ctx context.Context, workspaceID, attemptID, handle string) (stopping bool, err error)
@@ -59,7 +59,7 @@ type Store interface {
 
 type Record struct {
 	ID         string
-	Owner      identity.Principal
+	Owner      identity.Actor
 	Request    CreateRequest
 	Image      string
 	ProviderID string
@@ -75,7 +75,23 @@ type Config struct {
 	MaxTTL        time.Duration
 }
 
-// CreateRequest identifies one operation scoped to the current tenant and user.
+// Validate checks the policy without opening a store or contacting a provider.
+func (cfg Config) Validate() error {
+	if cfg.DefaultImage == "" || !safeText(cfg.DefaultImage) {
+		return fmt.Errorf("%w: a default image is required", ErrInvalidArgument)
+	}
+	if cfg.DefaultTTL < time.Minute || cfg.DefaultTTL%time.Second != 0 || cfg.MaxTTL%time.Second != 0 || cfg.MaxTTL < cfg.DefaultTTL {
+		return fmt.Errorf("%w: configure whole-second TTLs with default at least 60 seconds and at most maximum", ErrInvalidArgument)
+	}
+	for _, image := range cfg.AllowedImages {
+		if image == "" || !safeText(image) {
+			return fmt.Errorf("%w: allowed images must be nonempty", ErrInvalidArgument)
+		}
+	}
+	return nil
+}
+
+// CreateRequest identifies one operation scoped to the current namespace and user.
 // An empty Image or zero TTL selects the respective configured default.
 type CreateRequest struct {
 	OperationID string
@@ -116,18 +132,12 @@ type Service struct {
 }
 
 func NewService(store Store, provider Provider, cfg Config) (*Service, error) {
-	if cfg.DefaultImage == "" || !safeText(cfg.DefaultImage) {
-		return nil, fmt.Errorf("%w: a default image is required", ErrInvalidArgument)
-	}
-	if cfg.DefaultTTL < time.Minute || cfg.DefaultTTL%time.Second != 0 || cfg.MaxTTL%time.Second != 0 || cfg.MaxTTL < cfg.DefaultTTL {
-		return nil, fmt.Errorf("%w: configure whole-second TTLs with default at least 60 seconds and at most maximum", ErrInvalidArgument)
+	if err := cfg.Validate(); err != nil {
+		return nil, err
 	}
 	images := make(map[string]struct{}, len(cfg.AllowedImages)+1)
 	images[cfg.DefaultImage] = struct{}{}
 	for _, image := range cfg.AllowedImages {
-		if image == "" || !safeText(image) {
-			return nil, fmt.Errorf("%w: allowed images must be nonempty", ErrInvalidArgument)
-		}
 		images[image] = struct{}{}
 	}
 	life, stop := context.WithCancel(context.Background())
@@ -142,7 +152,7 @@ func (s *Service) StopObservers() {
 	s.observers.Wait()
 }
 
-func (s *Service) Create(ctx context.Context, actor identity.Principal, req CreateRequest) (Workspace, error) {
+func (s *Service) Create(ctx context.Context, actor identity.Actor, req CreateRequest) (Workspace, error) {
 	if err := authorize(actor); err != nil {
 		return Workspace{}, err
 	}
@@ -235,7 +245,7 @@ func (s *Service) bindCreate(ctx context.Context, record Record, runtime Runtime
 	return record.workspace(runtime)
 }
 
-func (s *Service) Get(ctx context.Context, actor identity.Principal, id string) (Workspace, error) {
+func (s *Service) Get(ctx context.Context, actor identity.Actor, id string) (Workspace, error) {
 	record, err := s.lookup(ctx, actor, id)
 	if err != nil {
 		return Workspace{}, err
@@ -254,7 +264,7 @@ func (s *Service) get(ctx context.Context, record Record) (Workspace, error) {
 	return record.workspace(runtime)
 }
 
-func (s *Service) Delete(ctx context.Context, actor identity.Principal, id string) error {
+func (s *Service) Delete(ctx context.Context, actor identity.Actor, id string) error {
 	record, err := s.lookup(ctx, actor, id)
 	if err != nil {
 		return err
@@ -274,7 +284,7 @@ func (s *Service) Delete(ctx context.Context, actor identity.Principal, id strin
 	return s.store.MarkDeleted(deleteCtx, id)
 }
 
-func (s *Service) Run(ctx context.Context, actor identity.Principal, id string, command Command) (RunResult, error) {
+func (s *Service) Run(ctx context.Context, actor identity.Actor, id string, command Command) (RunResult, error) {
 	record, err := s.lookup(ctx, actor, id)
 	if err != nil {
 		return RunResult{}, err
@@ -293,7 +303,7 @@ func (s *Service) Run(ctx context.Context, actor identity.Principal, id string, 
 	return s.provider.Run(ctx, record.ProviderID, command)
 }
 
-func (s *Service) lookup(ctx context.Context, actor identity.Principal, id string) (Record, error) {
+func (s *Service) lookup(ctx context.Context, actor identity.Actor, id string) (Record, error) {
 	if err := authorize(actor); err != nil {
 		return Record{}, err
 	}
@@ -315,9 +325,12 @@ func (r Record) workspace(runtime Runtime) (Workspace, error) {
 	return Workspace{ID: r.ID, Image: r.Image, State: runtime.State, ExpiresAt: expiry}, nil
 }
 
-func authorize(actor identity.Principal) error {
-	if actor.Kind != identity.User || actor.SubjectID == "" || actor.TenantID == "" {
+func authorize(actor identity.Actor) error {
+	if actor.Kind != identity.User || actor.SubjectID == "" {
 		return ErrUnauthorized
+	}
+	if !identity.ValidNamespace(actor.Namespace) {
+		return fmt.Errorf("%w: invalid namespace", ErrInvalidArgument)
 	}
 	return nil
 }

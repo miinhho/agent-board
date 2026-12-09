@@ -19,7 +19,7 @@ type A2ATaskRoute struct {
 }
 
 // BindA2ATask stores an upstream Task only while its owner can use that route.
-func (s *Service) BindA2ATask(ctx context.Context, p identity.Principal, capabilityID string, route A2ATaskRoute) (string, error) {
+func (s *Service) BindA2ATask(ctx context.Context, p identity.Actor, capabilityID string, route A2ATaskRoute) (string, error) {
 	if err := ValidatePrincipal(p); err != nil {
 		return "", err
 	}
@@ -37,7 +37,7 @@ func (s *Service) BindA2ATask(ctx context.Context, p identity.Principal, capabil
 }
 
 // ResolveA2ATask checks owner, capability, current grant and original endpoint.
-func (s *Service) ResolveA2ATask(ctx context.Context, p identity.Principal, capabilityID, id string) (A2ATaskRoute, error) {
+func (s *Service) ResolveA2ATask(ctx context.Context, p identity.Actor, capabilityID, id string) (A2ATaskRoute, error) {
 	if err := ValidatePrincipal(p); err != nil {
 		return A2ATaskRoute{}, err
 	}

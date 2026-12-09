@@ -18,23 +18,23 @@ import (
 // Committing a signal also deduplicates its message before the caller ACKs it.
 // Resource operations scope reads and writes to the supplied owner.
 type Store interface {
-	CreateTask(ctx context.Context, actor identity.Principal, key string, spec TaskSpec, origin RunOrigin) (Task, error)
+	CreateTask(ctx context.Context, actor identity.Actor, key string, spec TaskSpec, origin RunOrigin) (Task, error)
 	// ReplayTask returns only an exact historical reservation; it never creates one.
-	ReplayTask(ctx context.Context, actor identity.Principal, key string, spec TaskSpec) (Task, error)
-	GetTask(ctx context.Context, actor identity.Principal, id string) (Task, error)
-	GetRun(ctx context.Context, actor identity.Principal, id string) (Run, error)
-	GetRunPayload(ctx context.Context, actor identity.Principal, id string, field RunPayload) ([]byte, error)
-	ListRunIDs(ctx context.Context, actor identity.Principal, taskID, after string, pageSize int) ([]string, string, error)
-	ListRuns(ctx context.Context, actor identity.Principal, taskID string) ([]Run, error)
-	StartRun(ctx context.Context, actor identity.Principal, taskID, key string, input []byte, origin RunOrigin) (Run, error)
-	ListAttempts(ctx context.Context, actor identity.Principal, runID string) ([]Attempt, error)
-	CheckpointAttempt(ctx context.Context, actor identity.Principal, runID, attemptID string, payload []byte) error
-	PrepareWait(ctx context.Context, actor identity.Principal, runID, attemptID, key string) error
-	ParkAttempt(ctx context.Context, actor identity.Principal, runID, attemptID, key string) (RunTrace, error)
+	ReplayTask(ctx context.Context, actor identity.Actor, key string, spec TaskSpec) (Task, error)
+	GetTask(ctx context.Context, actor identity.Actor, id string) (Task, error)
+	GetRun(ctx context.Context, actor identity.Actor, id string) (Run, error)
+	GetRunPayload(ctx context.Context, actor identity.Actor, id string, field RunPayload) ([]byte, error)
+	ListRunIDs(ctx context.Context, actor identity.Actor, taskID, after string, pageSize int) ([]string, string, error)
+	ListRuns(ctx context.Context, actor identity.Actor, taskID string) ([]Run, error)
+	StartRun(ctx context.Context, actor identity.Actor, taskID, key string, input []byte, origin RunOrigin) (Run, error)
+	ListAttempts(ctx context.Context, actor identity.Actor, runID string) ([]Attempt, error)
+	CheckpointAttempt(ctx context.Context, actor identity.Actor, runID, attemptID string, payload []byte) error
+	PrepareWait(ctx context.Context, actor identity.Actor, runID, attemptID, key string) error
+	ParkAttempt(ctx context.Context, actor identity.Actor, runID, attemptID, key string) (RunTrace, error)
 	// CancelRun fences the Run and persists its stop target before returning
 	// the pending attempt ID. Replaying it returns that same target.
-	CancelRun(ctx context.Context, actor identity.Principal, id string) (run Run, stopAttemptID string, err error)
-	ConfirmCommandStop(ctx context.Context, actor identity.Principal, runID, attemptID string) error
+	CancelRun(ctx context.Context, actor identity.Actor, id string) (run Run, stopAttemptID string, err error)
+	ConfirmCommandStop(ctx context.Context, actor identity.Actor, runID, attemptID string) error
 	CommitSignal(context.Context, Task, string, Signal, RunOrigin) (SignalCommit, error)
 	InboxBindings(context.Context) ([]InboxBinding, error)
 	ScheduleOccurrences(context.Context, RunOrigin) error
@@ -88,15 +88,11 @@ func newService(config Config) (*Service, error) {
 
 func (s *Service) Close() error { return s.store.Close() }
 
-func verifiedUser(actor identity.Principal) bool {
-	return actor.Kind == identity.User && actor.TenantID != "" && actor.SubjectID != ""
+func verifiedUser(actor identity.Actor) bool {
+	return actor.Kind == identity.User && actor.Namespace != "" && actor.SubjectID != ""
 }
 
-func validPublisher(actor identity.Principal) bool {
-	return actor.TenantID != "" && actor.SubjectID != "" && (actor.Kind == identity.User || actor.Kind == identity.Workload)
-}
-
-func normalizeSpec(actor identity.Principal, spec TaskSpec) (TaskSpec, error) {
+func normalizeSpec(spec TaskSpec) (TaskSpec, error) {
 	if spec.WorkspaceID == "" || len(spec.Argv) == 0 || spec.Argv[0] == "" || spec.RunTimeout < 0 || spec.AttemptTimeout < 0 || spec.RetryDelay < 0 || spec.MaxFailures < 0 {
 		return TaskSpec{}, ErrInvalid
 	}
@@ -121,7 +117,7 @@ func normalizeSpec(actor identity.Principal, spec TaskSpec) (TaskSpec, error) {
 		if spec.SignalPublisher != (identity.Principal{}) {
 			return TaskSpec{}, ErrInvalid
 		}
-	} else if !validPublisher(spec.SignalPublisher) || spec.SignalPublisher.TenantID != actor.TenantID {
+	} else if !spec.SignalPublisher.Valid() {
 		return TaskSpec{}, ErrInvalid
 	}
 	if spec.Schedule.Kind == "" {
@@ -161,11 +157,11 @@ func normalizeSpec(actor identity.Principal, spec TaskSpec) (TaskSpec, error) {
 	return spec, nil
 }
 
-func (s *Service) CreateTask(ctx context.Context, actor identity.Principal, key string, spec TaskSpec) (Task, error) {
+func (s *Service) CreateTask(ctx context.Context, actor identity.Actor, key string, spec TaskSpec) (Task, error) {
 	if !verifiedUser(actor) {
 		return Task{}, ErrUnauthorized
 	}
-	spec, err := normalizeSpec(actor, spec)
+	spec, err := normalizeSpec(spec)
 	if err != nil || key == "" {
 		return Task{}, ErrInvalid
 	}
@@ -185,14 +181,14 @@ func (s *Service) CreateTask(ctx context.Context, actor identity.Principal, key 
 	return out, err
 }
 
-func (s *Service) GetTask(ctx context.Context, actor identity.Principal, id string) (Task, error) {
+func (s *Service) GetTask(ctx context.Context, actor identity.Actor, id string) (Task, error) {
 	if !verifiedUser(actor) {
 		return Task{}, ErrUnauthorized
 	}
 	return s.store.GetTask(ctx, actor, id)
 }
 
-func (s *Service) GetRun(ctx context.Context, actor identity.Principal, id string) (Run, error) {
+func (s *Service) GetRun(ctx context.Context, actor identity.Actor, id string) (Run, error) {
 	if !verifiedUser(actor) {
 		return Run{}, ErrUnauthorized
 	}
@@ -208,14 +204,14 @@ const (
 	SignalPayload     RunPayload = "signal"
 )
 
-func (s *Service) GetRunPayload(ctx context.Context, actor identity.Principal, id string, field RunPayload) ([]byte, error) {
+func (s *Service) GetRunPayload(ctx context.Context, actor identity.Actor, id string, field RunPayload) ([]byte, error) {
 	if !verifiedUser(actor) {
 		return nil, ErrUnauthorized
 	}
 	return s.store.GetRunPayload(ctx, actor, id, field)
 }
 
-func (s *Service) ListRunIDs(ctx context.Context, actor identity.Principal, taskID, after string, pageSize int) ([]string, string, error) {
+func (s *Service) ListRunIDs(ctx context.Context, actor identity.Actor, taskID, after string, pageSize int) ([]string, string, error) {
 	if !verifiedUser(actor) {
 		return nil, "", ErrUnauthorized
 	}
@@ -228,14 +224,14 @@ func (s *Service) ListRunIDs(ctx context.Context, actor identity.Principal, task
 	return s.store.ListRunIDs(ctx, actor, taskID, after, pageSize)
 }
 
-func (s *Service) ListRuns(ctx context.Context, actor identity.Principal, taskID string) ([]Run, error) {
+func (s *Service) ListRuns(ctx context.Context, actor identity.Actor, taskID string) ([]Run, error) {
 	if !verifiedUser(actor) {
 		return nil, ErrUnauthorized
 	}
 	return s.store.ListRuns(ctx, actor, taskID)
 }
 
-func (s *Service) StartRun(ctx context.Context, actor identity.Principal, taskID, key string, input []byte) (Run, error) {
+func (s *Service) StartRun(ctx context.Context, actor identity.Actor, taskID, key string, input []byte) (Run, error) {
 	if !verifiedUser(actor) {
 		return Run{}, ErrUnauthorized
 	}
@@ -251,21 +247,21 @@ func (s *Service) StartRun(ctx context.Context, actor identity.Principal, taskID
 	return out, err
 }
 
-func (s *Service) ListAttempts(ctx context.Context, actor identity.Principal, runID string) ([]Attempt, error) {
+func (s *Service) ListAttempts(ctx context.Context, actor identity.Actor, runID string) ([]Attempt, error) {
 	if !verifiedUser(actor) {
 		return nil, ErrUnauthorized
 	}
 	return s.store.ListAttempts(ctx, actor, runID)
 }
 
-func (s *Service) CheckpointAttempt(ctx context.Context, actor identity.Principal, runID, attemptID string, payload []byte) error {
+func (s *Service) CheckpointAttempt(ctx context.Context, actor identity.Actor, runID, attemptID string, payload []byte) error {
 	if !verifiedUser(actor) {
 		return ErrUnauthorized
 	}
 	return s.store.CheckpointAttempt(ctx, actor, runID, attemptID, payload)
 }
 
-func (s *Service) PrepareWait(ctx context.Context, actor identity.Principal, runID, attemptID, key string) error {
+func (s *Service) PrepareWait(ctx context.Context, actor identity.Actor, runID, attemptID, key string) error {
 	if !verifiedUser(actor) {
 		return ErrUnauthorized
 	}
@@ -275,7 +271,7 @@ func (s *Service) PrepareWait(ctx context.Context, actor identity.Principal, run
 	return s.store.PrepareWait(ctx, actor, runID, attemptID, key)
 }
 
-func (s *Service) ParkAttempt(ctx context.Context, actor identity.Principal, runID, attemptID, key string) error {
+func (s *Service) ParkAttempt(ctx context.Context, actor identity.Actor, runID, attemptID, key string) error {
 	if !verifiedUser(actor) {
 		return ErrUnauthorized
 	}
@@ -290,7 +286,7 @@ func (s *Service) ParkAttempt(ctx context.Context, actor identity.Principal, run
 	return err
 }
 
-func (s *Service) CancelRun(ctx context.Context, actor identity.Principal, id string) (Run, error) {
+func (s *Service) CancelRun(ctx context.Context, actor identity.Actor, id string) (Run, error) {
 	if !verifiedUser(actor) {
 		return Run{}, ErrUnauthorized
 	}

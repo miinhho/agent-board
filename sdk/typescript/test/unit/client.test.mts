@@ -21,6 +21,7 @@ async function connectPeer(peer: Server): Promise<AgentBoard> {
 		);
 	});
 	const client = new AgentBoard({
+		namespace: "test",
 		address: `127.0.0.1:${port}`,
 		tls: false,
 		token: "test-token",
@@ -83,9 +84,11 @@ test("claim distinguishes an empty subscription from permission denied", async (
 test("breaking from readRun cancels the still-open RPC before closing the client", async () => {
 	const peer = new Server();
 	const bytes = Buffer.from([0, 255, 128, 65]);
+	let namespace: string | undefined;
 	const cancelled = new Promise<void>((resolve) => {
 		peer.addService(execution.ExecutionServiceService, {
 			readRun(call) {
+				namespace = call.request.namespace;
 				call.once("cancelled", resolve);
 				call.write({ data: bytes });
 				// Keep the response open so only the consumer can release it.
@@ -101,6 +104,7 @@ test("breaking from readRun cancels the still-open RPC before closing the client
 	}
 	await cancelled;
 	expect(received).toEqual(bytes);
+	expect(namespace).toBe("test");
 });
 
 test("Gateway rejects unsafe JSON numbers without sending lossy arguments", async () => {

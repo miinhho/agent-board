@@ -122,16 +122,16 @@ func (s *sqlStore) acceptWake(ctx context.Context, tx queries, task Task, messag
 }
 
 func (s *sqlStore) InboxBindings(ctx context.Context) ([]InboxBinding, error) {
-	rows, err := s.QueryContext(ctx, `SELECT id, tenant, owner, subscription FROM execution_tasks
-		WHERE subscription <> '' ORDER BY tenant, owner, subscription`)
+	rows, err := s.QueryContext(ctx, `SELECT id, namespace, owner, subscription FROM execution_tasks
+		WHERE subscription <> '' ORDER BY namespace, owner, subscription`)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
 	var bindings []InboxBinding
 	for rows.Next() {
-		binding := InboxBinding{Owner: identity.Principal{Kind: identity.User}}
-		if err := rows.Scan(&binding.TaskID, &binding.Owner.TenantID, &binding.Owner.SubjectID, &binding.Subscription); err != nil {
+		binding := InboxBinding{Owner: identity.Actor{Principal: identity.Principal{Kind: identity.User}}}
+		if err := rows.Scan(&binding.TaskID, &binding.Owner.Namespace, &binding.Owner.SubjectID, &binding.Subscription); err != nil {
 			return nil, err
 		}
 		bindings = append(bindings, binding)

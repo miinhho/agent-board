@@ -67,7 +67,20 @@ jobs:
         run: |
           buf lint
           if [ -n "$BASE_SHA" ] && git cat-file -e "$BASE_SHA:buf.yaml"; then
-            buf breaking --against ".git#ref=$BASE_SHA"
+            # Namespace is a prerelease cutover. Permit only the intentional
+            # removal of the publisher's old tenant field, not other breaks.
+            compatibility=$(mktemp)
+            if buf breaking --error-format=json --against ".git#ref=$BASE_SHA" > "$compatibility"; then
+              :
+            elif [ "$?" -ne 100 ] || ! jq -es '
+              length == 1 and
+              .[0].path == "api/inbox/v1/inbox.proto" and
+              .[0].type == "FIELD_NO_DELETE" and
+              .[0].message == "Previously present field \"3\" with name \"publisher_tenant_id\" on message \"Delivery\" was deleted."
+            ' "$compatibility" > /dev/null; then
+              cat "$compatibility"
+              exit 1
+            fi
           fi
           go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12
           go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.6.2

@@ -24,26 +24,26 @@ import (
 	"github.com/miinhho/agent-board/internal/platform/identity"
 )
 
-var alice = identity.Principal{TenantID: "tenant", Kind: identity.User, SubjectID: "alice"}
+var alice = identity.Actor{Namespace: "namespace", Principal: identity.Principal{Kind: identity.User, SubjectID: "alice"}}
 
-func admin(tenant string) identity.Principal {
-	return identity.Principal{TenantID: tenant, Kind: identity.Workload, SubjectID: "operator"}
+func admin(namespace string) identity.Actor {
+	return identity.Actor{Namespace: namespace, Principal: identity.Principal{Kind: identity.Workload, SubjectID: "operator"}}
 }
 func registry(t *testing.T) *gateway.Service {
 	t.Helper()
 	db, err := gateway.OpenSQLite(t.Context(), filepath.Join(t.TempDir(), "gateway.db"))
 	must(t, err)
 	t.Cleanup(func() { must(t, db.Close()) })
-	return gateway.NewService(db, func(p identity.Principal) bool { return p == admin(p.TenantID) })
+	return gateway.NewService(db, func(p identity.Actor) bool { return p == admin(p.Namespace) })
 }
-func allowAgent(t *testing.T, s *gateway.Service, p identity.Principal) {
+func allowAgent(t *testing.T, s *gateway.Service, p identity.Actor) {
 	t.Helper()
-	op := admin(p.TenantID)
+	op := admin(p.Namespace)
 	must(t, s.PutCapability(t.Context(), op, gateway.Capability{ID: "agent", UpstreamID: "provider", Protocol: gateway.A2A, Permission: "send"}))
 	must(t, s.SetGrant(t.Context(), op, gateway.Grant{SubjectID: p.SubjectID, Kind: p.Kind, Permission: "send"}, true))
 }
-func principal(p identity.Principal) gateway.PrincipalResolver {
-	return func(context.Context) (identity.Principal, bool) { return p, true }
+func principal(p identity.Actor) gateway.PrincipalResolver {
+	return func(context.Context) (identity.Actor, bool) { return p, true }
 }
 func rpc(ctx context.Context, endpoint, method, params string) (*http.Response, error) {
 	r, err := http.NewRequestWithContext(ctx, "POST", endpoint, strings.NewReader(fmt.Sprintf(`{"jsonrpc":"2.0","id":42,"method":%q,"params":%s}`, method, params)))
@@ -159,12 +159,12 @@ func TestDiscoveredAgentStreamSubscriptionAndPush(t *testing.T) {
 	providerMux.Handle("/rpc", a2asrv.NewJSONRPCHandler(p))
 	card := &a2a.AgentCard{Name: "Fixture", Version: "1", SupportedInterfaces: []*a2a.AgentInterface{a2a.NewAgentInterface(endpoint, a2a.TransportProtocolJSONRPC)}, Capabilities: a2a.AgentCapabilities{Streaming: true, PushNotifications: true}, Description: "Protocol fixture", DefaultInputModes: []string{"text/plain"}, DefaultOutputModes: []string{"text/plain"}, Skills: []a2a.AgentSkill{}}
 	providerMux.Handle("/.well-known/agent-card.json", a2asrv.NewStaticAgentCardHandler(card))
-	spec := gateway.CardRegistration{Operator: admin(alice.TenantID), UpstreamID: "provider", CardURL: up.URL + "/.well-known/agent-card.json", ApprovedEndpoints: []string{endpoint}, RequireStreaming: true, RequirePush: true}
+	spec := gateway.CardRegistration{Operator: admin(alice.Namespace), UpstreamID: "provider", CardURL: up.URL + "/.well-known/agent-card.json", ApprovedEndpoints: []string{endpoint}, RequireStreaming: true, RequirePush: true}
 	must(t, svc.RegisterA2ACard(ctx, spec, nil))
 	allowAgent(t, svc, alice)
 	other := alice
-	other.TenantID = "other"
-	must(t, svc.PutUpstream(ctx, admin(other.TenantID), gateway.Upstream{ID: "provider", Protocol: gateway.A2A, Endpoint: endpoint}))
+	other.Namespace = "other"
+	must(t, svc.PutUpstream(ctx, admin(other.Namespace), gateway.Upstream{ID: "provider", Protocol: gateway.A2A, Endpoint: endpoint}))
 	allowAgent(t, svc, other)
 	mux := http.NewServeMux()
 	srv := httptest.NewServer(mux)
@@ -192,16 +192,19 @@ func TestDiscoveredAgentStreamSubscriptionAndPush(t *testing.T) {
 		w.WriteHeader(204)
 	}))
 	t.Cleanup(dest.Close)
-	policy := a2ahttp.PushPolicy{RelayURL: srv.URL + "/relay", Destinations: []a2ahttp.PushDestination{{Tenant: alice.TenantID, Capability: "agent", Upstream: endpoint, URL: dest.URL, Bearer: "fixture-destination"}}}
-	relay, err := a2ahttp.NewPushRelay(svc, policy, nil)
+	policy := a2ahttp.PushPolicy{RelayURL: srv.URL + "/relay", Destinations: []a2ahttp.PushDestination{{Namespace: alice.Namespace, Capability: "agent", Upstream: endpoint, URL: dest.URL, Bearer: "fixture-destination"}}}
+	var revoked atomic.Bool
+	relay, err := a2ahttp.NewPushRelay(svc, policy, nil, func(owner identity.Actor) bool {
+		return owner == alice && !revoked.Load()
+	})
 	must(t, err)
 	mux.Handle(relay.Path(), relay)
-	for _, actor := range []identity.Principal{alice, other} {
+	for _, actor := range []identity.Actor{alice, other} {
 		h, err := relay.Handler("agent", principal(actor))
 		must(t, err)
-		mux.Handle("/"+actor.TenantID, h)
+		mux.Handle("/"+actor.Namespace, h)
 	}
-	local := srv.URL + "/tenant"
+	local := srv.URL + "/namespace"
 	denied := srv.URL + "/other"
 	resp, err := rpc(ctx, local, "SendStreamingMessage", sendParams)
 	must(t, err)
@@ -278,6 +281,9 @@ func TestDiscoveredAgentStreamSubscriptionAndPush(t *testing.T) {
 	}
 	notify("incorrect", p.task.ID, 401)
 	notify(remote.Auth.Credentials, "other-task", 400)
+	revoked.Store(true)
+	notify(remote.Auth.Credentials, p.task.ID, 401)
+	revoked.Store(false)
 	notify(remote.Auth.Credentials, p.task.ID, 204)
 	if <-delivery != task.ID {
 		t.Fatal("callback did not map task ID")
@@ -306,11 +312,13 @@ func TestDiscoveredAgentStreamSubscriptionAndPush(t *testing.T) {
 			t.Fatalf("callback after authority changed: unread=%d status=%d", reader.Len(), w.Code)
 		}
 	}
-	whileReading(func() { must(t, svc.SetGrant(ctx, admin(alice.TenantID), grant, false)) })
-	must(t, svc.SetGrant(ctx, admin(alice.TenantID), grant, true))
-	must(t, svc.SetGrant(ctx, admin(alice.TenantID), grant, false))
+	whileReading(func() { revoked.Store(true) })
+	revoked.Store(false)
+	whileReading(func() { must(t, svc.SetGrant(ctx, admin(alice.Namespace), grant, false)) })
+	must(t, svc.SetGrant(ctx, admin(alice.Namespace), grant, true))
+	must(t, svc.SetGrant(ctx, admin(alice.Namespace), grant, false))
 	notify(remote.Auth.Credentials, p.task.ID, 401)
-	must(t, svc.SetGrant(ctx, admin(alice.TenantID), grant, true))
+	must(t, svc.SetGrant(ctx, admin(alice.Namespace), grant, true))
 	whileReading(func() { invokeRPC(t, local, "DeleteTaskPushNotificationConfig", lookup, 0) })
 	if d := <-p.deleted; d.ID != remote.ID || d.TaskID != p.task.ID {
 		t.Fatal("deleted wrong provider config")
@@ -384,7 +392,7 @@ func TestRejectInvalidReplyMessages(t *testing.T) {
 		}
 		for _, field := range fields {
 			t.Run(kind+"/"+field, func(t *testing.T) {
-				must(t, svc.PutUpstream(t.Context(), admin(alice.TenantID), gateway.Upstream{ID: "provider", Protocol: gateway.A2A, Endpoint: provider.URL + "/" + kind + "/" + field}))
+				must(t, svc.PutUpstream(t.Context(), admin(alice.Namespace), gateway.Upstream{ID: "provider", Protocol: gateway.A2A, Endpoint: provider.URL + "/" + kind + "/" + field}))
 				allowAgent(t, svc, alice)
 				invokeRPC(t, srv.URL, "SendMessage", sendParams, -32603)
 			})
@@ -418,7 +426,7 @@ func TestBlockingSendCancellation(t *testing.T) {
 		_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%q,"result":{"task":{"id":"upstream","status":{"state":%q}}}}`, c.ID, state)
 	}))
 	t.Cleanup(provider.Close)
-	must(t, svc.PutUpstream(t.Context(), admin(alice.TenantID), gateway.Upstream{ID: "provider", Protocol: gateway.A2A, Endpoint: provider.URL}))
+	must(t, svc.PutUpstream(t.Context(), admin(alice.Namespace), gateway.Upstream{ID: "provider", Protocol: gateway.A2A, Endpoint: provider.URL}))
 	allowAgent(t, svc, alice)
 	h, err := a2ahttp.NewHandler(svc, "agent", principal(alice))
 	must(t, err)

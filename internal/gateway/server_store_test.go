@@ -61,57 +61,57 @@ func TestServerRegistry(t *testing.T) {
 			ctx := t.Context()
 			dsn := dbtest.DSN(t, driver)
 			p := openPair(t, driver, dsn)
-			owner := principal("T"+strings.Repeat("n", 255), strings.Repeat("é", 128), identity.User)
-			tenant := owner.TenantID
+			owner := principal("n"+strings.Repeat("a", 62), strings.Repeat("é", 128), identity.User)
+			namespace := owner.Namespace
 			u := gateway.Upstream{ID: "Peer", Protocol: gateway.MCP, Endpoint: "https://example.test/MCP"}
-			must(t, p[0].PutUpstream(ctx, tenant, u))
-			must(t, p[1].PutUpstream(ctx, tenant, u))
+			must(t, p[0].PutUpstream(ctx, namespace, u))
+			must(t, p[1].PutUpstream(ctx, namespace, u))
 			changed := u
 			changed.Protocol = gateway.A2A
-			wantError(t, p[1].PutUpstream(ctx, tenant, changed), gateway.ErrConflict)
+			wantError(t, p[1].PutUpstream(ctx, namespace, changed), gateway.ErrConflict)
 			changed.ID = "peer"
-			must(t, p[1].PutUpstream(ctx, tenant, changed))
-			peers, err := p[0].ListUpstreams(ctx, tenant)
+			must(t, p[1].PutUpstream(ctx, namespace, changed))
+			peers, err := p[0].ListUpstreams(ctx, namespace)
 			must(t, err)
 			if !reflect.DeepEqual(peers, []gateway.Upstream{u, changed}) {
 				t.Fatalf("case-distinct peers: %v", peers)
 			}
 			cap := gateway.Capability{ID: "Format", Revision: "v1", Permission: "Use", Command: &gateway.CommandTarget{ID: "fmt", Revision: "build-1"}, InputSchema: `{"type":"object","description":"` + strings.Repeat("x", 70000) + `"}`, OutputSchema: `{"type":"object"}`, Description: "Résumé\x00" + strings.Repeat("y", 70000)}
-			must(t, p[0].PutCapability(ctx, tenant, cap))
-			must(t, p[1].PutCapability(ctx, tenant, cap))
+			must(t, p[0].PutCapability(ctx, namespace, cap))
+			must(t, p[1].PutCapability(ctx, namespace, cap))
 			bad := cap
 			bad.Description += " "
-			wantError(t, p[1].PutCapability(ctx, tenant, bad), gateway.ErrConflict)
+			wantError(t, p[1].PutCapability(ctx, namespace, bad), gateway.ErrConflict)
 			bad = cap
 			bad.Command = &gateway.CommandTarget{ID: cap.Command.ID, Revision: "build-2"}
-			wantError(t, p[1].PutCapability(ctx, tenant, bad), gateway.ErrConflict)
+			wantError(t, p[1].PutCapability(ctx, namespace, bad), gateway.ErrConflict)
 			bad = cap
 			bad.Permission = "use"
-			wantError(t, p[1].PutCapability(ctx, tenant, bad), gateway.ErrConflict)
+			wantError(t, p[1].PutCapability(ctx, namespace, bad), gateway.ErrConflict)
 			g := gateway.Grant{Kind: owner.Kind, SubjectID: owner.SubjectID, Permission: cap.Permission}
-			must(t, p[0].SetGrant(ctx, tenant, g, true))
-			must(t, p[1].SetGrant(ctx, tenant, g, true))
+			must(t, p[0].SetGrant(ctx, namespace, g, true))
+			must(t, p[1].SetGrant(ctx, namespace, g, true))
 			// A different public revision has its own grant, not the grant on v1.
 			v2 := cap
 			v2.Revision, v2.Permission = "v2", "use"
-			must(t, p[0].PutCapability(ctx, tenant, v2))
+			must(t, p[0].PutCapability(ctx, namespace, v2))
 			_, err = p[1].ResolveRevision(ctx, owner, v2.ID, v2.Revision)
 			wantError(t, err, gateway.ErrNotFound)
 			mcp := gateway.Capability{ID: "format", Protocol: gateway.MCP, UpstreamID: u.ID, UpstreamTool: "fmt", Permission: g.Permission, Description: "legacy"}
-			must(t, p[0].PutCapability(ctx, tenant, mcp))
+			must(t, p[0].PutCapability(ctx, namespace, mcp))
 			mcp.Description = "updated"
-			must(t, p[1].PutCapability(ctx, tenant, mcp))
+			must(t, p[1].PutCapability(ctx, namespace, mcp))
 			agent := gateway.Capability{ID: "Agent", Protocol: gateway.A2A, UpstreamID: changed.ID, Permission: "none"}
 			missing := agent
 			missing.UpstreamID = u.ID
-			wantError(t, p[0].PutCapability(ctx, tenant, missing), gateway.ErrNotFound)
+			wantError(t, p[0].PutCapability(ctx, namespace, missing), gateway.ErrNotFound)
 			tool := mcp
 			tool.ID = agent.ID
 			es := concurrently(func(i int) error {
 				if i == 0 {
-					return p[i].PutCapability(ctx, tenant, agent)
+					return p[i].PutCapability(ctx, namespace, agent)
 				}
-				return p[i].PutCapability(ctx, tenant, tool)
+				return p[i].PutCapability(ctx, namespace, tool)
 			})
 			switch {
 			case es[0] == nil:
@@ -123,7 +123,7 @@ func TestServerRegistry(t *testing.T) {
 			}
 			binding := gateway.ToolBinding{Alias: "Fmt", CapabilityID: cap.ID, Revision: cap.Revision}
 			sets := [2]gateway.VirtualServer{{ID: "server", Tools: []gateway.ToolBinding{binding, {Alias: "fmt", CapabilityID: mcp.ID}}}, {ID: "server", Tools: []gateway.ToolBinding{{Alias: "other", CapabilityID: cap.ID, Revision: cap.Revision}}}}
-			es = concurrently(func(i int) error { return p[i].PutVirtualServer(ctx, tenant, sets[i]) })
+			es = concurrently(func(i int) error { return p[i].PutVirtualServer(ctx, namespace, sets[i]) })
 			for _, e := range es {
 				must(t, e)
 			}
@@ -134,8 +134,8 @@ func TestServerRegistry(t *testing.T) {
 			if !other && !formats {
 				t.Fatal("mixed publications after concurrent replacement")
 			}
-			must(t, p[0].PutVirtualServer(ctx, tenant, sets[0]))
-			wantError(t, p[1].PutVirtualServer(ctx, tenant, gateway.VirtualServer{ID: "server", Tools: []gateway.ToolBinding{{Alias: "missing", CapabilityID: cap.ID, Revision: "absent"}}}), gateway.ErrNotFound)
+			must(t, p[0].PutVirtualServer(ctx, namespace, sets[0]))
+			wantError(t, p[1].PutVirtualServer(ctx, namespace, gateway.VirtualServer{ID: "server", Tools: []gateway.ToolBinding{{Alias: "missing", CapabilityID: cap.ID, Revision: "absent"}}}), gateway.ErrNotFound)
 			p = p.reopen(t, driver, dsn)
 			caps, err := p[0].ListCapabilities(ctx, owner)
 			must(t, err)
@@ -157,7 +157,7 @@ func TestServerRegistry(t *testing.T) {
 			if !foundCommand || !foundMCP {
 				t.Fatal("authorized capability missing after restart")
 			}
-			for _, actor := range []identity.Principal{principal(strings.ToLower(tenant), owner.SubjectID, owner.Kind), principal(tenant, owner.SubjectID, identity.Workload), principal(tenant, strings.ToUpper(owner.SubjectID), owner.Kind)} {
+			for _, actor := range []identity.Actor{principal("other", owner.SubjectID, owner.Kind), principal(namespace, owner.SubjectID, identity.Workload), principal(namespace, strings.ToUpper(owner.SubjectID), owner.Kind)} {
 				_, err := p[0].ResolveTool(ctx, actor, "server", "Fmt")
 				wantError(t, err, gateway.ErrNotFound)
 			}
@@ -171,8 +171,23 @@ func TestServerRegistry(t *testing.T) {
 			if r.Endpoint != u.Endpoint || r.UpstreamTool != mcp.UpstreamTool {
 				t.Fatalf("unexpected MCP target: %+v", r)
 			}
-			must(t, p[0].PutVirtualServer(ctx, tenant, sets[1]))
-			must(t, p[0].CheckVirtualServer(ctx, tenant, "server"))
+			otherOwner := owner
+			otherOwner.Namespace = "other"
+			otherUpstream := u
+			otherUpstream.Endpoint = "https://other.example.test/mcp"
+			must(t, p[0].PutUpstream(ctx, otherOwner.Namespace, otherUpstream))
+			must(t, p[0].PutCapability(ctx, otherOwner.Namespace, mcp))
+			must(t, p[0].PutVirtualServer(ctx, otherOwner.Namespace, gateway.VirtualServer{ID: "server", Tools: []gateway.ToolBinding{{Alias: "fmt", CapabilityID: mcp.ID}}}))
+			_, err = p[1].ResolveTool(ctx, otherOwner, "server", "fmt")
+			wantError(t, err, gateway.ErrNotFound)
+			must(t, p[0].SetGrant(ctx, otherOwner.Namespace, gateway.Grant{Kind: owner.Kind, SubjectID: owner.SubjectID, Permission: mcp.Permission}, true))
+			r, err = p[1].ResolveTool(ctx, otherOwner, "server", "fmt")
+			must(t, err)
+			if r.Endpoint != otherUpstream.Endpoint {
+				t.Fatalf("same alias resolved outside its namespace: %+v", r)
+			}
+			must(t, p[0].PutVirtualServer(ctx, namespace, sets[1]))
+			must(t, p[0].CheckVirtualServer(ctx, namespace, "server"))
 			ids, err := p[1].DiscoverVirtualServers(ctx, owner, func(gateway.CommandBinding) bool { return false })
 			must(t, err)
 			if len(ids) != 0 {
@@ -183,7 +198,7 @@ func TestServerRegistry(t *testing.T) {
 			if !reflect.DeepEqual(ids, []string{"server"}) {
 				t.Fatalf("registry discovery: %v", ids)
 			}
-			must(t, p[1].SetGrant(ctx, tenant, g, false))
+			must(t, p[1].SetGrant(ctx, namespace, g, false))
 			_, err = p[0].ResolveRevision(ctx, owner, cap.ID, cap.Revision)
 			wantError(t, err, gateway.ErrNotFound)
 			_, err = p[0].ResolveTool(ctx, owner, "server", "other")
@@ -198,17 +213,17 @@ func TestServerTaskAndPushRecovery(t *testing.T) {
 			ctx := t.Context()
 			dsn := dbtest.DSN(t, driver)
 			p := openPair(t, driver, dsn)
-			alice := principal("Tenant", "Alice", identity.User)
-			bob := principal("Tenant", "alice", identity.User)
+			alice := principal("namespace", "Alice", identity.User)
+			bob := principal("namespace", "alice", identity.User)
 			u := gateway.Upstream{ID: "provider", Protocol: gateway.A2A, Endpoint: "https://provider.test/A" + strings.Repeat("z", 3900)}
 			c := gateway.Capability{ID: "agent", Protocol: gateway.A2A, UpstreamID: u.ID, Permission: "send"}
 			g := gateway.Grant{Kind: alice.Kind, SubjectID: alice.SubjectID, Permission: c.Permission}
-			must(t, p[0].RegisterA2AInterface(ctx, alice.TenantID, u.ID, u.Endpoint, false, true))
-			must(t, p[0].PutCapability(ctx, alice.TenantID, c))
-			must(t, p[0].SetGrant(ctx, alice.TenantID, g, true))
+			must(t, p[0].RegisterA2AInterface(ctx, alice.Namespace, u.ID, u.Endpoint, false, true))
+			must(t, p[0].PutCapability(ctx, alice.Namespace, c))
+			must(t, p[0].SetGrant(ctx, alice.Namespace, g, true))
 			bg := g
 			bg.SubjectID = bob.SubjectID
-			must(t, p[1].SetGrant(ctx, bob.TenantID, bg, true))
+			must(t, p[1].SetGrant(ctx, bob.Namespace, bg, true))
 			stream, push, err := p[1].A2AFeatures(ctx, alice, c.ID, u.Endpoint)
 			must(t, err)
 			if stream || !push {
@@ -310,22 +325,22 @@ func TestServerTaskAndPushRecovery(t *testing.T) {
 			if len(more) != 1 || rows[0].ID >= more[0].ID {
 				t.Fatal("push pagination missing or repeating binding")
 			}
-			must(t, p[1].SetGrant(ctx, alice.TenantID, g, false))
+			must(t, p[1].SetGrant(ctx, alice.Namespace, g, false))
 			_, err = svc.ResolvePushDelivery(ctx, first.Credential)
 			wantError(t, err, gateway.ErrNotFound)
 			_, err = svc.BindA2ATask(ctx, alice, c.ID, route)
 			wantError(t, err, gateway.ErrNotFound)
-			must(t, p[1].SetGrant(ctx, alice.TenantID, g, true))
+			must(t, p[1].SetGrant(ctx, alice.Namespace, g, true))
 			moved := u
 			moved.Endpoint = strings.Replace(u.Endpoint, "/A", "/a", 1)
-			must(t, p[1].PutUpstream(ctx, alice.TenantID, moved))
+			must(t, p[1].PutUpstream(ctx, alice.Namespace, moved))
 			_, err = svc.ResolvePushDelivery(ctx, first.Credential)
 			wantError(t, err, gateway.ErrNotFound)
 			_, err = svc.BindA2ATask(ctx, alice, c.ID, route)
 			wantError(t, err, gateway.ErrUpstream)
 			_, err = svc.ResolveA2ATask(ctx, alice, c.ID, h)
 			wantError(t, err, gateway.ErrNotFound)
-			must(t, p[0].PutUpstream(ctx, alice.TenantID, u))
+			must(t, p[0].PutUpstream(ctx, alice.Namespace, u))
 			stream, push, err = p[0].A2AFeatures(ctx, alice, c.ID, u.Endpoint)
 			must(t, err)
 			if !stream || !push {

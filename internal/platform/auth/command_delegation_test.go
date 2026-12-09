@@ -15,8 +15,8 @@ func TestCommandDelegationCannotAuthorizeRawWorkspaceCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
-	user := identity.Principal{Kind: identity.User, TenantID: "tenant", SubjectID: "user"}
-	worker := identity.Principal{Kind: identity.Workload, TenantID: user.TenantID, SubjectID: "gateway"}
+	user := identity.Actor{Namespace: "tenant", Principal: identity.Principal{Kind: identity.User, SubjectID: "user"}}
+	worker := identity.Actor{Namespace: user.Namespace, Principal: identity.Principal{Kind: identity.Workload, SubjectID: "gateway"}}
 	token, err := d.IssueCommand(user, worker.SubjectID, "command", "v1", now)
 	if err != nil {
 		t.Fatal(err)

@@ -27,6 +27,7 @@ type PublishRequest struct {
 	Topic         string                 `protobuf:"bytes,1,opt,name=topic,proto3" json:"topic,omitempty"`
 	MessageId     string                 `protobuf:"bytes,2,opt,name=message_id,json=messageId,proto3" json:"message_id,omitempty"`
 	Payload       []byte                 `protobuf:"bytes,3,opt,name=payload,proto3" json:"payload,omitempty"`
+	Namespace     string                 `protobuf:"bytes,100,opt,name=namespace,proto3" json:"namespace,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -82,6 +83,13 @@ func (x *PublishRequest) GetPayload() []byte {
 	return nil
 }
 
+func (x *PublishRequest) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
+	}
+	return ""
+}
+
 type PublishResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -122,6 +130,7 @@ type SubscribeRequest struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	Topic          string                 `protobuf:"bytes,1,opt,name=topic,proto3" json:"topic,omitempty"`
 	SubscriptionId string                 `protobuf:"bytes,2,opt,name=subscription_id,json=subscriptionId,proto3" json:"subscription_id,omitempty"`
+	Namespace      string                 `protobuf:"bytes,100,opt,name=namespace,proto3" json:"namespace,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -170,6 +179,13 @@ func (x *SubscribeRequest) GetSubscriptionId() string {
 	return ""
 }
 
+func (x *SubscribeRequest) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
+	}
+	return ""
+}
+
 type SubscribeResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -209,6 +225,7 @@ func (*SubscribeResponse) Descriptor() ([]byte, []int) {
 type ClaimRequest struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	SubscriptionId string                 `protobuf:"bytes,1,opt,name=subscription_id,json=subscriptionId,proto3" json:"subscription_id,omitempty"`
+	Namespace      string                 `protobuf:"bytes,100,opt,name=namespace,proto3" json:"namespace,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -246,6 +263,13 @@ func (*ClaimRequest) Descriptor() ([]byte, []int) {
 func (x *ClaimRequest) GetSubscriptionId() string {
 	if x != nil {
 		return x.SubscriptionId
+	}
+	return ""
+}
+
+func (x *ClaimRequest) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
 	}
 	return ""
 }
@@ -300,6 +324,7 @@ type Lease struct {
 	DeliveryId     string                 `protobuf:"bytes,2,opt,name=delivery_id,json=deliveryId,proto3" json:"delivery_id,omitempty"`
 	Token          string                 `protobuf:"bytes,3,opt,name=token,proto3" json:"token,omitempty"`
 	ExpiresAt      *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	Namespace      string                 `protobuf:"bytes,5,opt,name=namespace,proto3" json:"namespace,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -362,11 +387,17 @@ func (x *Lease) GetExpiresAt() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *Lease) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
+	}
+	return ""
+}
+
 type Delivery struct {
 	state              protoimpl.MessageState `protogen:"open.v1"`
 	Lease              *Lease                 `protobuf:"bytes,1,opt,name=lease,proto3" json:"lease,omitempty"`
 	MessageId          string                 `protobuf:"bytes,2,opt,name=message_id,json=messageId,proto3" json:"message_id,omitempty"`
-	PublisherTenantId  string                 `protobuf:"bytes,3,opt,name=publisher_tenant_id,json=publisherTenantId,proto3" json:"publisher_tenant_id,omitempty"`
 	PublisherSubjectId string                 `protobuf:"bytes,4,opt,name=publisher_subject_id,json=publisherSubjectId,proto3" json:"publisher_subject_id,omitempty"`
 	PublisherKind      string                 `protobuf:"bytes,5,opt,name=publisher_kind,json=publisherKind,proto3" json:"publisher_kind,omitempty"`
 	Payload            []byte                 `protobuf:"bytes,6,opt,name=payload,proto3" json:"payload,omitempty"`
@@ -418,13 +449,6 @@ func (x *Delivery) GetMessageId() string {
 	return ""
 }
 
-func (x *Delivery) GetPublisherTenantId() string {
-	if x != nil {
-		return x.PublisherTenantId
-	}
-	return ""
-}
-
 func (x *Delivery) GetPublisherSubjectId() string {
 	if x != nil {
 		return x.PublisherSubjectId
@@ -449,6 +473,7 @@ func (x *Delivery) GetPayload() []byte {
 type AckRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Lease         *Lease                 `protobuf:"bytes,1,opt,name=lease,proto3" json:"lease,omitempty"`
+	Namespace     string                 `protobuf:"bytes,100,opt,name=namespace,proto3" json:"namespace,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -488,6 +513,13 @@ func (x *AckRequest) GetLease() *Lease {
 		return x.Lease
 	}
 	return nil
+}
+
+func (x *AckRequest) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
+	}
+	return ""
 }
 
 type AckResponse struct {
@@ -530,6 +562,7 @@ type RejectRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Lease         *Lease                 `protobuf:"bytes,1,opt,name=lease,proto3" json:"lease,omitempty"`
 	Reason        string                 `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
+	Namespace     string                 `protobuf:"bytes,100,opt,name=namespace,proto3" json:"namespace,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -578,6 +611,13 @@ func (x *RejectRequest) GetReason() string {
 	return ""
 }
 
+func (x *RejectRequest) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
+	}
+	return ""
+}
+
 type RejectResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -618,43 +658,48 @@ var File_inbox_v1_inbox_proto protoreflect.FileDescriptor
 
 const file_inbox_v1_inbox_proto_rawDesc = "" +
 	"\n" +
-	"\x14inbox/v1/inbox.proto\x12\binbox.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"_\n" +
+	"\x14inbox/v1/inbox.proto\x12\binbox.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"}\n" +
 	"\x0ePublishRequest\x12\x14\n" +
 	"\x05topic\x18\x01 \x01(\tR\x05topic\x12\x1d\n" +
 	"\n" +
 	"message_id\x18\x02 \x01(\tR\tmessageId\x12\x18\n" +
-	"\apayload\x18\x03 \x01(\fR\apayload\"\x11\n" +
-	"\x0fPublishResponse\"Q\n" +
+	"\apayload\x18\x03 \x01(\fR\apayload\x12\x1c\n" +
+	"\tnamespace\x18d \x01(\tR\tnamespace\"\x11\n" +
+	"\x0fPublishResponse\"o\n" +
 	"\x10SubscribeRequest\x12\x14\n" +
 	"\x05topic\x18\x01 \x01(\tR\x05topic\x12'\n" +
-	"\x0fsubscription_id\x18\x02 \x01(\tR\x0esubscriptionId\"\x13\n" +
-	"\x11SubscribeResponse\"7\n" +
+	"\x0fsubscription_id\x18\x02 \x01(\tR\x0esubscriptionId\x12\x1c\n" +
+	"\tnamespace\x18d \x01(\tR\tnamespace\"\x13\n" +
+	"\x11SubscribeResponse\"U\n" +
 	"\fClaimRequest\x12'\n" +
-	"\x0fsubscription_id\x18\x01 \x01(\tR\x0esubscriptionId\"?\n" +
+	"\x0fsubscription_id\x18\x01 \x01(\tR\x0esubscriptionId\x12\x1c\n" +
+	"\tnamespace\x18d \x01(\tR\tnamespace\"?\n" +
 	"\rClaimResponse\x12.\n" +
-	"\bdelivery\x18\x01 \x01(\v2\x12.inbox.v1.DeliveryR\bdelivery\"\xa2\x01\n" +
+	"\bdelivery\x18\x01 \x01(\v2\x12.inbox.v1.DeliveryR\bdelivery\"\xc0\x01\n" +
 	"\x05Lease\x12'\n" +
 	"\x0fsubscription_id\x18\x01 \x01(\tR\x0esubscriptionId\x12\x1f\n" +
 	"\vdelivery_id\x18\x02 \x01(\tR\n" +
 	"deliveryId\x12\x14\n" +
 	"\x05token\x18\x03 \x01(\tR\x05token\x129\n" +
 	"\n" +
-	"expires_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\"\xf3\x01\n" +
+	"expires_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x12\x1c\n" +
+	"\tnamespace\x18\x05 \x01(\tR\tnamespace\"\xde\x01\n" +
 	"\bDelivery\x12%\n" +
 	"\x05lease\x18\x01 \x01(\v2\x0f.inbox.v1.LeaseR\x05lease\x12\x1d\n" +
 	"\n" +
-	"message_id\x18\x02 \x01(\tR\tmessageId\x12.\n" +
-	"\x13publisher_tenant_id\x18\x03 \x01(\tR\x11publisherTenantId\x120\n" +
+	"message_id\x18\x02 \x01(\tR\tmessageId\x120\n" +
 	"\x14publisher_subject_id\x18\x04 \x01(\tR\x12publisherSubjectId\x12%\n" +
 	"\x0epublisher_kind\x18\x05 \x01(\tR\rpublisherKind\x12\x18\n" +
-	"\apayload\x18\x06 \x01(\fR\apayload\"3\n" +
+	"\apayload\x18\x06 \x01(\fR\apayloadJ\x04\b\x03\x10\x04R\x13publisher_tenant_id\"Q\n" +
 	"\n" +
 	"AckRequest\x12%\n" +
-	"\x05lease\x18\x01 \x01(\v2\x0f.inbox.v1.LeaseR\x05lease\"\r\n" +
-	"\vAckResponse\"N\n" +
+	"\x05lease\x18\x01 \x01(\v2\x0f.inbox.v1.LeaseR\x05lease\x12\x1c\n" +
+	"\tnamespace\x18d \x01(\tR\tnamespace\"\r\n" +
+	"\vAckResponse\"l\n" +
 	"\rRejectRequest\x12%\n" +
 	"\x05lease\x18\x01 \x01(\v2\x0f.inbox.v1.LeaseR\x05lease\x12\x16\n" +
-	"\x06reason\x18\x02 \x01(\tR\x06reason\"\x10\n" +
+	"\x06reason\x18\x02 \x01(\tR\x06reason\x12\x1c\n" +
+	"\tnamespace\x18d \x01(\tR\tnamespace\"\x10\n" +
 	"\x0eRejectResponse2\xbf\x02\n" +
 	"\fInboxService\x12>\n" +
 	"\aPublish\x12\x18.inbox.v1.PublishRequest\x1a\x19.inbox.v1.PublishResponse\x12D\n" +

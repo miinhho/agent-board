@@ -9,6 +9,7 @@ from .inbox.v1.inbox_pb2_grpc import InboxServiceStub
 
 @dataclass(frozen=True)
 class Lease:
+    namespace: str
     subscription_id: str
     delivery_id: str
     expires_at: Instant | None
@@ -18,7 +19,6 @@ class Lease:
 class Delivery:
     lease: Lease
     message_id: str
-    publisher_tenant_id: str
     publisher_subject_id: str
     publisher_kind: str
     payload: bytes
@@ -29,7 +29,7 @@ class Delivery:
         """Acknowledge this exact delivery lease."""
         role = self._role
         role.rpc.Ack(
-            wire.AckRequest(lease=self._lease),
+            wire.AckRequest(namespace=self._lease.namespace, lease=self._lease),
             metadata=role.metadata,
             timeout=role.timeout,
         )
@@ -38,7 +38,9 @@ class Delivery:
         """Reject this exact delivery lease."""
         role = self._role
         role.rpc.Reject(
-            wire.RejectRequest(lease=self._lease, reason=reason),
+            wire.RejectRequest(
+                namespace=self._lease.namespace, lease=self._lease, reason=reason
+            ),
             metadata=role.metadata,
             timeout=role.timeout,
         )
@@ -51,7 +53,12 @@ class Inbox:
     def publish(self, topic: str, message_id: str, payload: bytes) -> None:
         role = self._role
         role.rpc.Publish(
-            wire.PublishRequest(topic=topic, message_id=message_id, payload=payload),
+            wire.PublishRequest(
+                namespace=self._role.namespace,
+                topic=topic,
+                message_id=message_id,
+                payload=payload,
+            ),
             metadata=role.metadata,
             timeout=role.timeout,
         )
@@ -59,7 +66,11 @@ class Inbox:
     def subscribe(self, topic: str, subscription_id: str) -> None:
         role = self._role
         role.rpc.Subscribe(
-            wire.SubscribeRequest(topic=topic, subscription_id=subscription_id),
+            wire.SubscribeRequest(
+                namespace=self._role.namespace,
+                topic=topic,
+                subscription_id=subscription_id,
+            ),
             metadata=role.metadata,
             timeout=role.timeout,
         )
@@ -67,7 +78,9 @@ class Inbox:
     def claim(self, subscription_id: str) -> Delivery | None:
         role = self._role
         reply = role.rpc.Claim(
-            wire.ClaimRequest(subscription_id=subscription_id),
+            wire.ClaimRequest(
+                namespace=self._role.namespace, subscription_id=subscription_id
+            ),
             metadata=role.metadata,
             timeout=role.timeout,
         )
@@ -77,14 +90,16 @@ class Inbox:
         if not value.HasField("lease"):
             raise RuntimeError("Claim returned a delivery without a lease")
         lease = value.lease
+        if lease.namespace != role.namespace:
+            raise RuntimeError("Inbox returned a lease in a different namespace")
         return Delivery(
             Lease(
+                lease.namespace,
                 lease.subscription_id,
                 lease.delivery_id,
                 _instant(lease.expires_at) if lease.HasField("expires_at") else None,
             ),
             value.message_id,
-            value.publisher_tenant_id,
             value.publisher_subject_id,
             value.publisher_kind,
             value.payload,

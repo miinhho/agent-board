@@ -162,6 +162,7 @@ impl Tasks {
             .call(
                 None,
                 wire::CreateTaskRequest {
+                    namespace: self.0.namespace().to_owned(),
                     operation_id: operation_id.into(),
                     spec: Some(spec.try_into()?),
                 },
@@ -180,7 +181,10 @@ impl Tasks {
             .0
             .call(
                 None,
-                wire::GetTaskRequest { task_id: id.into() },
+                wire::GetTaskRequest {
+                    namespace: self.0.namespace().to_owned(),
+                    task_id: id.into(),
+                },
                 |channel, request| async move {
                     ExecutionServiceClient::new(channel).get_task(request).await
                 },
@@ -197,6 +201,7 @@ impl Runs {
             .call(
                 None,
                 wire::StartRunRequest {
+                    namespace: self.0.namespace().to_owned(),
                     task_id: task_id.into(),
                     operation_id: operation_id.into(),
                     input,
@@ -220,7 +225,10 @@ impl Runs {
             .0
             .call(
                 limit,
-                wire::GetRunRequest { run_id: id.into() },
+                wire::GetRunRequest {
+                    namespace: self.0.namespace().to_owned(),
+                    run_id: id.into(),
+                },
                 |channel, request| async move {
                     ExecutionServiceClient::new(channel).get_run(request).await
                 },
@@ -236,6 +244,7 @@ impl Runs {
             .call(
                 None,
                 wire::ListRunsRequest {
+                    namespace: self.0.namespace().to_owned(),
                     task_id: task_id.into(),
                 },
                 |channel, request| async move {
@@ -273,6 +282,7 @@ impl Runs {
             .call(
                 None,
                 wire::ListRunIdsRequest {
+                    namespace: self.0.namespace().to_owned(),
                     task_id: task_id.into(),
                     after_run_id,
                     page_size,
@@ -318,6 +328,7 @@ impl Runs {
             .call(
                 None,
                 wire::ListAttemptsRequest {
+                    namespace: self.0.namespace().to_owned(),
                     run_id: run_id.into(),
                 },
                 |channel, request| async move {
@@ -346,7 +357,10 @@ impl Runs {
             .0
             .call(
                 None,
-                wire::CancelRunRequest { run_id: id.into() },
+                wire::CancelRunRequest {
+                    namespace: self.0.namespace().to_owned(),
+                    run_id: id.into(),
+                },
                 |channel, request| async move {
                     ExecutionServiceClient::new(channel)
                         .cancel_run(request)
@@ -384,6 +398,7 @@ impl Runs {
             .call_until(
                 deadline,
                 wire::ReadRunRequest {
+                    namespace: self.0.namespace().to_owned(),
                     run_id: id.into(),
                     part: part as i32,
                 },
@@ -468,6 +483,7 @@ impl Worker {
             .call(
                 None,
                 wire::SaveCheckpointRequest {
+                    namespace: self.transport.namespace().to_owned(),
                     run_id: self.run_id.clone(),
                     attempt_id: self.attempt_id.clone(),
                     checkpoint,
@@ -487,6 +503,7 @@ impl Worker {
             .call(
                 None,
                 wire::PrepareWaitRequest {
+                    namespace: self.transport.namespace().to_owned(),
                     run_id: self.run_id.clone(),
                     attempt_id: self.attempt_id.clone(),
                     key: key.into(),
@@ -506,6 +523,7 @@ impl Worker {
             .call(
                 None,
                 wire::ParkAttemptRequest {
+                    namespace: self.transport.namespace().to_owned(),
                     run_id: self.run_id.clone(),
                     attempt_id: self.attempt_id.clone(),
                     key: key.into(),

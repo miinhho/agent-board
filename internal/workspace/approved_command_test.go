@@ -107,7 +107,7 @@ func testApprovedCommandExactResultAndPrivateFreshSandbox(t *testing.T, db store
 	service, err := workspace.NewService(store, provider, policy)
 	requireError(t, err, nil)
 	ctx := testContext(t)
-	for i, caller := range []identity.Principal{owner, {Kind: identity.User, TenantID: "other-tenant", SubjectID: owner.SubjectID}} {
+	for i, caller := range []identity.Actor{owner, {Namespace: "other-namespace", Principal: owner.Principal}} {
 		got, err := service.RunApprovedCommand(ctx, caller, approvedDefinition, json.RawMessage(approvedInput))
 		if err != nil || string(got) != "{\n  \"fixture\": [2, true]\n}" {
 			t.Fatalf("result = %q, %v", got, err)
@@ -154,7 +154,7 @@ func TestApprovedCommandRejectsInvalidInputBeforeOpenSandbox(t *testing.T) {
 	unpinned.Image = "registry.test/acme/fixture:latest"
 	_, err := service.RunApprovedCommand(ctx, owner, unpinned, json.RawMessage(approvedInput))
 	requireError(t, err, workspace.ErrInvalidArgument)
-	_, err = service.RunApprovedCommand(ctx, identity.Principal{Kind: identity.Workload, TenantID: owner.TenantID, SubjectID: owner.SubjectID}, approvedDefinition, json.RawMessage(approvedInput))
+	_, err = service.RunApprovedCommand(ctx, identity.Actor{Namespace: owner.Namespace, Principal: identity.Principal{Kind: identity.Workload, SubjectID: owner.SubjectID}}, approvedDefinition, json.RawMessage(approvedInput))
 	requireError(t, err, workspace.ErrUnauthorized)
 	if requests.Load() != 0 {
 		t.Fatal("invalid input, unpinned image, or unauthorized caller reached OpenSandbox")

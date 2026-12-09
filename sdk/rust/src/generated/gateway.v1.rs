@@ -74,6 +74,8 @@ pub struct Grant {
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct PutUpstreamRequest {
+    #[prost(string, tag = "100")]
+    pub namespace: ::prost::alloc::string::String,
     #[prost(message, optional, tag = "1")]
     pub upstream: ::core::option::Option<Upstream>,
 }
@@ -83,6 +85,8 @@ pub struct PutUpstreamResponse {}
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct PutCapabilityRequest {
+    #[prost(string, tag = "100")]
+    pub namespace: ::prost::alloc::string::String,
     #[prost(message, optional, tag = "1")]
     pub capability: ::core::option::Option<Capability>,
 }
@@ -92,6 +96,8 @@ pub struct PutCapabilityResponse {}
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct SetGrantRequest {
+    #[prost(string, tag = "100")]
+    pub namespace: ::prost::alloc::string::String,
     #[prost(message, optional, tag = "1")]
     pub grant: ::core::option::Option<Grant>,
     #[prost(bool, tag = "2")]
@@ -103,6 +109,8 @@ pub struct SetGrantResponse {}
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct PutVirtualServerRequest {
+    #[prost(string, tag = "100")]
+    pub namespace: ::prost::alloc::string::String,
     #[prost(message, optional, tag = "1")]
     pub virtual_server: ::core::option::Option<VirtualServer>,
 }
@@ -110,8 +118,11 @@ pub struct PutVirtualServerRequest {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct PutVirtualServerResponse {}
 #[allow(clippy::all)]
-#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct ListUpstreamsRequest {}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ListUpstreamsRequest {
+    #[prost(string, tag = "100")]
+    pub namespace: ::prost::alloc::string::String,
+}
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ListUpstreamsResponse {
@@ -119,8 +130,11 @@ pub struct ListUpstreamsResponse {
     pub upstreams: ::prost::alloc::vec::Vec<Upstream>,
 }
 #[allow(clippy::all)]
-#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct ListCapabilitiesRequest {}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ListCapabilitiesRequest {
+    #[prost(string, tag = "100")]
+    pub namespace: ::prost::alloc::string::String,
+}
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ListCapabilitiesResponse {
@@ -128,8 +142,11 @@ pub struct ListCapabilitiesResponse {
     pub capabilities: ::prost::alloc::vec::Vec<Capability>,
 }
 #[allow(clippy::all)]
-#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct ListVirtualServersRequest {}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ListVirtualServersRequest {
+    #[prost(string, tag = "100")]
+    pub namespace: ::prost::alloc::string::String,
+}
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ListVirtualServersResponse {
@@ -139,6 +156,8 @@ pub struct ListVirtualServersResponse {
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ListToolsRequest {
+    #[prost(string, tag = "100")]
+    pub namespace: ::prost::alloc::string::String,
     #[prost(string, tag = "1")]
     pub virtual_server_id: ::prost::alloc::string::String,
 }
@@ -151,6 +170,8 @@ pub struct ListToolsResponse {
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct CallToolRequest {
+    #[prost(string, tag = "100")]
+    pub namespace: ::prost::alloc::string::String,
     #[prost(string, tag = "1")]
     pub virtual_server_id: ::prost::alloc::string::String,
     #[prost(string, tag = "2")]
@@ -167,6 +188,8 @@ pub struct CallToolResponse {
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct InvokeCapabilityRequest {
+    #[prost(string, tag = "100")]
+    pub namespace: ::prost::alloc::string::String,
     #[prost(string, tag = "1")]
     pub capability_id: ::prost::alloc::string::String,
     #[prost(string, tag = "2")]

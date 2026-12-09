@@ -47,7 +47,7 @@ func newHandler(svc *gateway.Service, capabilityID string, resolve gateway.Princ
 		upstream:     upstreamhttp.NewClient(transport),
 		push:         push,
 	})
-	return ingress.Authenticate(resolve, func(ctx context.Context, p identity.Principal) error {
+	return ingress.Authenticate(resolve, func(ctx context.Context, p identity.Actor) error {
 		_, err := svc.ResolveA2A(ctx, p, capabilityID)
 		return err
 	}, captureMessageData(handler)), nil
@@ -55,7 +55,7 @@ func newHandler(svc *gateway.Service, capabilityID string, resolve gateway.Princ
 
 func projectMessage(req *a2a.SendMessageRequest) (*a2a.SendMessageRequest, error) {
 	if req == nil || req.Message == nil || req.Tenant != "" {
-		return nil, fmt.Errorf("%w: expected a message without a tenant selector", gateway.ErrInvalid)
+		return nil, fmt.Errorf("%w: expected a message without a namespace selector", gateway.ErrInvalid)
 	}
 	message := req.Message
 	if err := gateway.ValidateID(message.ID); err != nil {
@@ -190,7 +190,7 @@ func (h *messageEndpoint) prepareSend(ctx context.Context, req *a2a.SendMessageR
 	// An upstream may deduplicate by message ID. Preserve the stable scope for
 	// new sends and include the local task ID for task-bound messages.
 	hash := sha256.New()
-	for _, field := range []string{p.TenantID, string(p.Kind), p.SubjectID, h.capabilityID, req.Message.ID} {
+	for _, field := range []string{p.Namespace, string(p.Kind), p.SubjectID, h.capabilityID, req.Message.ID} {
 		hash.Write([]byte(field))
 		hash.Write([]byte{0})
 	}
@@ -280,8 +280,8 @@ func (s taskScope) projectMessage(m *a2a.Message) error {
 	return nil
 }
 
-func (h *messageEndpoint) taskScope(ctx context.Context, tenant string, id a2a.TaskID) (taskScope, error) {
-	if tenant != "" || id == "" {
+func (h *messageEndpoint) taskScope(ctx context.Context, namespace string, id a2a.TaskID) (taskScope, error) {
+	if namespace != "" || id == "" {
 		return taskScope{}, a2a.ErrInvalidParams
 	}
 	route, err := h.service.ResolveA2ATask(ctx, ingress.Principal(ctx), h.capabilityID, string(id))

@@ -27,10 +27,14 @@ func TestPinnedModuleInstanceLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	artifact := Artifact{Path: path, SHA256: fmt.Sprintf("%x", sha256.Sum256(binary)), Runtime: HandlerRuntime, Handler: "echo"}
-	actor := identity.Principal{TenantID: "tenant", SubjectID: "reader", Kind: identity.User}
+	actor := identity.Actor{Namespace: "tenant", Principal: identity.Principal{SubjectID: "reader", Kind: identity.User}}
 	register := func(a Artifact, deadline time.Duration) (*Program, Binding, error) {
-		b := Binding{CapabilityID: "echo", CapabilityRevision: "v1", CommandID: "demo", CommandRevision: a.Revision()}
-		p, err := Register(t.Context(), b, a, nil, deadline, 4096, 4096)
+		b := Binding{Namespace: actor.Namespace, CapabilityID: "echo", CapabilityRevision: "v1", CommandID: "demo", CommandRevision: a.Revision()}
+		prepared, err := PrepareRegistration(b, a, nil, deadline, 4096, 4096)
+		if err != nil {
+			return nil, b, err
+		}
+		p, err := prepared.Activate(t.Context())
 		if p != nil {
 			t.Cleanup(func() {
 				if err := p.Close(context.Background()); err != nil {
@@ -46,7 +50,7 @@ func TestPinnedModuleInstanceLifecycle(t *testing.T) {
 	}
 	changed := artifact
 	changed.Handler = "spin"
-	if _, err := Register(t.Context(), b, changed, nil, time.Second, 4096, 4096); err == nil {
+	if _, err := PrepareRegistration(b, changed, nil, time.Second, 4096, 4096); err == nil {
 		t.Fatal("changed handler accepted under old revision")
 	}
 	changed.Handler = "absent"
@@ -63,12 +67,21 @@ func TestPinnedModuleInstanceLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	prepared, err := PrepareRegistration(b, artifact, nil, time.Second, 4096, 4096)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err = os.WriteFile(path, []byte("replacement"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err = register(artifact, time.Second); err == nil {
 		t.Fatal("replacement file accepted with original digest")
 	}
+	fromPrepared, err := prepared.Activate(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = fromPrepared.Close(context.Background()) })
 	var closed atomic.Int32
 	ctx := experimental.WithCloseNotifier(t.Context(), experimental.CloseNotifyFunc(func(context.Context, uint32) { closed.Add(1) }))
 	input := []byte(`{"title":"A Field Guide","handler":"spin"}`)
@@ -84,7 +97,7 @@ func TestPinnedModuleInstanceLifecycle(t *testing.T) {
 		t.Fatal("denied input allocated a guest instance")
 	}
 	for range 2 {
-		out, err := p.Invoke(ctx, b, actor, input)
+		out, err := fromPrepared.Invoke(ctx, b, actor, input)
 		if !bytes.Equal(out, input) || err != nil {
 			t.Fatalf("pinned handler/state isolation: %s, %v", out, err)
 		}

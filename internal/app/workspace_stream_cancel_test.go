@@ -14,7 +14,6 @@ import (
 
 	executionv1 "github.com/miinhho/agent-board/gen/go/execution/v1"
 	workspacev1 "github.com/miinhho/agent-board/gen/go/workspace/v1"
-	"github.com/miinhho/agent-board/internal/platform/auth"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
@@ -43,18 +42,16 @@ func TestCancelRunCancelsWorkspaceProviderStream(t *testing.T) {
 			t.Cleanup(provider.Close)
 			defer close(release)
 
-			owner := identity.Principal{TenantID: "stream-cancel", SubjectID: "owner", Kind: identity.User}
-			worker := identity.Principal{TenantID: owner.TenantID, SubjectID: "worker", Kind: identity.Workload}
+			owner := identity.Actor{Namespace: "stream-cancel", Principal: identity.Principal{SubjectID: "owner", Kind: identity.User}}
+			worker := identity.Actor{Namespace: owner.Namespace, Principal: identity.Principal{SubjectID: "worker", Kind: identity.Workload}}
 			ownerToken, workerToken := strings.Repeat("u", 32), strings.Repeat("w", 32)
-			cfg := serviceSettings{
+			cfg := fixtureAdmission(serviceSettings{
 				DataDir: t.TempDir(), Gateway: &gatewaySettings{}, Inbox: &inboxSettings{},
-				Workspace: &workspaceSettings{URL: provider.URL, AllowLoopbackHTTP: true, DefaultImage: "test:image", DefaultTTL: "4m"},
-				Execution: &executionSettings{Workloads: map[string]map[string]workload{
-					owner.TenantID: {owner.SubjectID: {SubjectID: worker.SubjectID, Token: workerToken}},
-				}},
+				Workspace:           &workspaceSettings{URL: provider.URL, AllowLoopbackHTTP: true, DefaultImage: "test:image", DefaultTTL: "4m"},
+				Execution:           &executionSettings{},
 				WorkspaceDelegation: strings.Repeat("d", 32),
-				Credentials:         []auth.Credential{{Token: ownerToken, Principal: owner}, {Token: workerToken, Principal: worker}},
-			}
+			}, []fixtureCredential{{Token: ownerToken, Principal: owner}, {Token: workerToken, Principal: worker}})
+			fixtureExecutionWorkload(&cfg, owner, workload{SubjectID: worker.SubjectID, Token: workerToken})
 			var executionConn, workspaceConn *grpc.ClientConn
 			if tc.binding == "split" {
 				inbox, space := startRole(t, Inbox, cfg), startRole(t, Workspace, cfg)
@@ -71,9 +68,9 @@ func TestCancelRunCancelsWorkspaceProviderStream(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
 			ownerCtx := outgoingCredential(ctx, ownerToken)
-			created, err := space.CreateWorkspace(ownerCtx, &workspacev1.CreateWorkspaceRequest{OperationId: "stream-workspace"})
+			created, err := space.CreateWorkspace(ownerCtx, &workspacev1.CreateWorkspaceRequest{Namespace: owner.Namespace, OperationId: "stream-workspace"})
 			mustWork(t, err)
-			task, err := execution.CreateTask(ownerCtx, &executionv1.CreateTaskRequest{OperationId: "stream-task", Spec: &executionv1.TaskSpec{
+			task, err := execution.CreateTask(ownerCtx, &executionv1.CreateTaskRequest{Namespace: owner.Namespace, OperationId: "stream-task", Spec: &executionv1.TaskSpec{
 				WorkspaceId: created.GetWorkspace().GetId(), Argv: []string{"program"},
 				Schedule:    &executionv1.Schedule{Kind: executionv1.ScheduleKind_SCHEDULE_KIND_MANUAL},
 				MaxFailures: 2,
@@ -96,7 +93,7 @@ func TestCancelRunCancelsWorkspaceProviderStream(t *testing.T) {
 						END;`)
 				mustWork(t, err)
 			}
-			started, err := execution.StartRun(ownerCtx, &executionv1.StartRunRequest{TaskId: task.GetTask().GetId(), OperationId: "stream-run"})
+			started, err := execution.StartRun(ownerCtx, &executionv1.StartRunRequest{Namespace: owner.Namespace, TaskId: task.GetTask().GetId(), OperationId: "stream-run"})
 			mustWork(t, err)
 			runID := started.GetRun().GetId()
 
@@ -117,14 +114,14 @@ func TestCancelRunCancelsWorkspaceProviderStream(t *testing.T) {
 			if tc.name == "missing-handle" || tc.name == "exit-write-failure" {
 				close(exitAllowed)
 				awaitLiveSandbox(t, ctx, "original attempt to report its exit", func() bool {
-					current, err := execution.GetRun(ownerCtx, &executionv1.GetRunRequest{RunId: runID})
+					current, err := execution.GetRun(ownerCtx, &executionv1.GetRunRequest{Namespace: owner.Namespace, RunId: runID})
 					mustWork(t, err)
 					if current.GetRun().GetState() == "failed" {
 						t.Fatal("command reported a successful exit but Execution failed its Run")
 					}
 					return current.GetRun().GetState() == "succeeded"
 				})
-				attempts, err := execution.ListAttempts(ownerCtx, &executionv1.ListAttemptsRequest{RunId: runID})
+				attempts, err := execution.ListAttempts(ownerCtx, &executionv1.ListAttemptsRequest{Namespace: owner.Namespace, RunId: runID})
 				mustWork(t, err)
 				if len(attempts.GetAttempts()) != 1 || attempts.GetAttempts()[0].GetId() != stream.command.Env["AGENT_BOARD_ATTEMPT_ID"] {
 					t.Fatalf("expected one successful attempt for the original command: %v", attempts.GetAttempts())
@@ -143,7 +140,7 @@ func TestCancelRunCancelsWorkspaceProviderStream(t *testing.T) {
 				return
 			}
 
-			canceled, err := execution.CancelRun(ownerCtx, &executionv1.CancelRunRequest{RunId: runID})
+			canceled, err := execution.CancelRun(ownerCtx, &executionv1.CancelRunRequest{Namespace: owner.Namespace, RunId: runID})
 			mustWork(t, err)
 			if state := canceled.GetRun().GetState(); state != "canceled" {
 				t.Fatalf("CancelRun returned %q, want canceled", state)
@@ -177,15 +174,15 @@ func TestCancelRunCancelsWorkspaceProviderStream(t *testing.T) {
 				t.Fatal("provider never received the command-specific interrupt")
 			}
 			close(statusAvailable)
-			retried, err := execution.CancelRun(ownerCtx, &executionv1.CancelRunRequest{RunId: runID})
+			retried, err := execution.CancelRun(ownerCtx, &executionv1.CancelRunRequest{Namespace: owner.Namespace, RunId: runID})
 			mustWork(t, err)
 			if retried.GetRun().GetCommandStop() != "confirmed" || retried.GetRun().GetState() != "canceled" {
 				t.Fatalf("retry did not reconcile the fenced Run: %v", retried.GetRun())
 			}
-			current, err := execution.GetRun(ownerCtx, &executionv1.GetRunRequest{RunId: runID})
+			current, err := execution.GetRun(ownerCtx, &executionv1.GetRunRequest{Namespace: owner.Namespace, RunId: runID})
 			mustWork(t, err)
 			var streamed executionv1.Run
-			mustWork(t, proto.Unmarshal(readRunBytes(t, ownerCtx, execution, runID, executionv1.RunPart_RUN_PART_FULL), &streamed))
+			mustWork(t, proto.Unmarshal(readRunBytes(t, ownerCtx, execution, owner.Namespace, runID, executionv1.RunPart_RUN_PART_FULL), &streamed))
 			if current.GetRun().GetCommandStop() != "confirmed" || !proto.Equal(current.GetRun(), &streamed) {
 				t.Fatalf("full stream differs from confirmed cancellation: unary=%v stream=%v", current.GetRun(), &streamed)
 			}

@@ -15,42 +15,6 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-// traced.sqlite.gz was created by the River-backed foundation at 754a18f0
-// with a caller-traced manual Run and an hourly cron Task due at :15.
-func TestUpgradeRiverDeploymentPreservesTraceAndCron(t *testing.T) {
-	ctx := t.Context()
-	tracer := sdktrace.NewTracerProvider()
-	t.Cleanup(func() { check(t, tracer.Shutdown(context.Background())) })
-	path := restoreRiverFixture(t, "traced")
-	s := testOpen(t, path, func(cfg *Config) { cfg.Tracer = tracer.Tracer("upgrade") })
-	now := fixedClock(s)
-	*now = time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
-	in, err := s.store.Claim(ctx, 1, false)
-	check(t, err)
-	parent := trace.SpanContextFromContext(s.runTraceParent(ctx, in.TraceContext))
-	if string(in.Run.Input) != "existing input" || !parent.IsRemote() ||
-		parent.TraceID().String() != "0123456789abcdef0123456789abcdef" || parent.TraceState().String() != "vendor=before-cutover" {
-		t.Fatalf("migrated claim lost its input or origin: Run %q, parent %v", in.Run.ID, parent)
-	}
-	check(t, s.finishProgram(ctx, in.AttemptInput, Outcome{}, nil))
-
-	base := *now
-	*now = base.Add(75 * time.Minute)
-	spec := spec()
-	spec.Schedule = Schedule{Kind: ScheduleRecurring, Cron: "15 * * * *"}
-	task := makeTask(t, s, "calendar", spec)
-	if !task.CreatedAt.Equal(base) {
-		t.Fatal("replay reserved a new cron task")
-	}
-	check(t, s.scheduleOccurrences(ctx))
-	check(t, s.scheduleOccurrences(ctx))
-	runs, err := s.ListRuns(ctx, testOwner, task.ID)
-	check(t, err)
-	if len(runs) != 1 || runs[0].Status != RunQueued || !runs[0].ReadyAt.Equal(*now) {
-		t.Fatalf("migrated cron did not coalesce to its latest scheduled slot: %+v", runs)
-	}
-}
-
 func TestRunTraceSurvivesQueueAndRetryReopen(t *testing.T) {
 	const state = "vendor=caller"
 	path := filepath.Join(t.TempDir(), "trace.sqlite")
@@ -191,35 +155,6 @@ func TestRunTraceOriginForScheduledAndEventStarts(t *testing.T) {
 	}
 }
 
-func TestRunTraceUpgradePreservesQueuedRun(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "before-run-tracing.sqlite")
-	old := testOpen(t, path)
-	task := makeTask(t, old, "task", spec())
-	run := makeRun(t, old, task, "run", []byte("prior input"))
-	_, err := old.store.(*sqlStore).db.ExecContext(t.Context(), `ALTER TABLE execution_runs DROP COLUMN trace_context`)
-	check(t, err)
-	check(t, old.Close())
-	upgraded := testOpen(t, path)
-	check(t, upgraded.Close())
-
-	provider := sdktrace.NewTracerProvider()
-	t.Cleanup(func() { check(t, provider.Shutdown(context.Background())) })
-	tracer := provider.Tracer("test")
-	s := testOpen(t, path, func(cfg *Config) {
-		cfg.Tracer = tracer
-		cfg.Runner = programFunc(func(ctx context.Context, in AttemptInput) (Outcome, error) {
-			if trace.SpanContextFromContext(ctx).IsValid() || in.Run.ID != run.ID || string(in.Run.Input) != "prior input" {
-				t.Errorf("upgraded Run acquired an unrelated parent or lost its input: %+v", in.Run)
-			}
-			return Outcome{}, nil
-		})
-	})
-	startup, span := tracer.Start(t.Context(), "startup")
-	defer span.End()
-	check(t, s.Start(startup))
-	eventually(t, "Run from schema without trace context", func() bool { return readRun(t, s, run.ID).Status == RunSucceeded })
-}
-
 func TestRunTraceMarksRolledBackOrigin(t *testing.T) {
 	recorder := tracetest.NewSpanRecorder()
 	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
@@ -261,7 +196,7 @@ func TestAcceptedSignalReportsRecordedPublisherLink(t *testing.T) {
 			var observedID string
 			s := testOpen(t, "", func(cfg *Config) {
 				cfg.Tracer = provider.Tracer("test-inbox")
-				cfg.InboxFor = func(identity.Principal) Inbox { return inbox }
+				cfg.InboxFor = func(identity.Actor) Inbox { return inbox }
 				cfg.DecodeSignal = func(d Delivery) (Signal, error) { return Signal{Payload: d.Payload}, nil }
 				cfg.ObserveSignal = func(_ context.Context, runID, outcome string, linked bool) {
 					observedID = runID
@@ -312,7 +247,7 @@ func TestRunTraceSettlesInboxBeforeExport(t *testing.T) {
 			var signal Signal
 			s := testOpen(t, "", func(cfg *Config) {
 				cfg.Tracer = provider.Tracer("test-inbox")
-				cfg.InboxFor = func(identity.Principal) Inbox { return inbox }
+				cfg.InboxFor = func(identity.Actor) Inbox { return inbox }
 				cfg.DecodeSignal = func(d Delivery) (Signal, error) {
 					decoded := signal
 					decoded.Payload = d.Payload

@@ -46,13 +46,13 @@ func (s *registryReader) row(ctx context.Context, q string, args ...any) *sql.Ro
 
 func (s *registryReader) Close() error { return s.db.Close() }
 
-func (s *registryReader) ListUpstreams(ctx context.Context, tenant string) ([]Upstream, error) {
+func (s *registryReader) ListUpstreams(ctx context.Context, namespace string) ([]Upstream, error) {
 	return queryMany(ctx, s.query, func(rows *sql.Rows, out *Upstream) error {
 		return rows.Scan(&out.ID, &out.Protocol, &out.Endpoint)
-	}, `SELECT id, protocol, endpoint FROM gateway_upstreams WHERE tenant = ? ORDER BY id`, tenant)
+	}, `SELECT id, protocol, endpoint FROM gateway_upstreams WHERE namespace = ? ORDER BY id`, namespace)
 }
 
-func (s *registryReader) ListCapabilities(ctx context.Context, p identity.Principal) ([]Capability, error) {
+func (s *registryReader) ListCapabilities(ctx context.Context, p identity.Actor) ([]Capability, error) {
 	return queryMany(ctx, s.query, func(rows *sql.Rows, out *Capability) error {
 		var target CommandTarget
 		err := rows.Scan(&out.ID, &out.UpstreamID, &out.Protocol, &out.UpstreamTool, &out.Permission, &out.Description, &target.ID, &target.Revision, &out.Revision, &out.InputSchema, &out.OutputSchema)
@@ -62,22 +62,22 @@ func (s *registryReader) ListCapabilities(ctx context.Context, p identity.Princi
 		return err
 	}, `SELECT c.id, COALESCE(c.upstream_id,''), COALESCE(c.protocol,''), c.upstream_tool, c.permission, c.description, c.command_id, c.command_revision, c.public_revision, c.input_schema, c.output_schema
 FROM gateway_grants g JOIN (
-  SELECT tenant,id,upstream_id,protocol,upstream_tool,permission,description,command_id,command_revision,public_revision,input_schema,output_schema FROM gateway_tool_revisions
-  UNION ALL SELECT tenant,id,upstream_id,protocol,upstream_tool,permission,description,'','','','','' FROM gateway_capabilities
-) c ON c.tenant=g.tenant AND c.permission=g.permission
-WHERE g.tenant=? AND g.kind=? AND g.subject=? ORDER BY c.id,c.public_revision`, p.TenantID, p.Kind, p.SubjectID)
+  SELECT namespace,id,upstream_id,protocol,upstream_tool,permission,description,command_id,command_revision,public_revision,input_schema,output_schema FROM gateway_tool_revisions
+  UNION ALL SELECT namespace,id,upstream_id,protocol,upstream_tool,permission,description,'','','','','' FROM gateway_capabilities
+) c ON c.namespace=g.namespace AND c.permission=g.permission
+WHERE g.namespace=? AND g.kind=? AND g.subject=? ORDER BY c.id,c.public_revision`, p.Namespace, p.Kind, p.SubjectID)
 }
 
-func (s *registryReader) ListVirtualServers(ctx context.Context, p identity.Principal) ([]string, error) {
+func (s *registryReader) ListVirtualServers(ctx context.Context, p identity.Actor) ([]string, error) {
 	return queryMany(ctx, s.query, func(rows *sql.Rows, out *string) error {
 		return rows.Scan(out)
-	}, `SELECT DISTINCT b.server_id `+authorizedToolJoin+` ORDER BY b.server_id`, p.TenantID, p.Kind, p.SubjectID)
+	}, `SELECT DISTINCT b.server_id `+authorizedToolJoin+` ORDER BY b.server_id`, p.Namespace, p.Kind, p.SubjectID)
 }
 
-func (s *registryReader) DiscoverVirtualServers(ctx context.Context, p identity.Principal, eligible func(CommandBinding) bool) ([]string, error) {
+func (s *registryReader) DiscoverVirtualServers(ctx context.Context, p identity.Actor, eligible func(CommandBinding) bool) ([]string, error) {
 	rows, err := s.query(ctx, `
 SELECT DISTINCT b.server_id, c.id, c.public_revision, c.command_id, c.command_revision `+authorizedToolJoin+`
-ORDER BY b.server_id`, p.TenantID, p.Kind, p.SubjectID)
+ORDER BY b.server_id`, p.Namespace, p.Kind, p.SubjectID)
 	if err != nil {
 		return nil, err
 	}
@@ -99,26 +99,26 @@ ORDER BY b.server_id`, p.TenantID, p.Kind, p.SubjectID)
 	return ids, rows.Err()
 }
 
-func (s *registryReader) CheckVirtualServer(ctx context.Context, tenant, serverID string) error {
+func (s *registryReader) CheckVirtualServer(ctx context.Context, namespace, serverID string) error {
 	var exists int
-	return classifyLookup(s.row(ctx, `SELECT 1 FROM gateway_virtual_servers WHERE tenant = ? AND id = ?`,
-		tenant, serverID).Scan(&exists))
+	return classifyLookup(s.row(ctx, `SELECT 1 FROM gateway_virtual_servers WHERE namespace = ? AND id = ?`,
+		namespace, serverID).Scan(&exists))
 }
 
 const authorizedRevisions = `
 FROM gateway_grants g
-JOIN gateway_tool_revisions c ON c.tenant=g.tenant AND c.permission=g.permission`
+JOIN gateway_tool_revisions c ON c.namespace=g.namespace AND c.permission=g.permission`
 
 const publishedRevisions = authorizedRevisions + `
-JOIN gateway_publications b ON b.tenant=c.tenant AND b.capability_id=c.id AND b.public_revision=c.public_revision`
+JOIN gateway_publications b ON b.namespace=c.namespace AND b.capability_id=c.id AND b.public_revision=c.public_revision`
 
 const authorizedToolFilter = `
-WHERE g.tenant = ? AND g.kind = ? AND g.subject = ?`
+WHERE g.namespace = ? AND g.kind = ? AND g.subject = ?`
 
 const authorizedToolJoin = publishedRevisions + authorizedToolFilter
 
 const routeFields = `c.id,c.public_revision,c.input_schema,c.output_schema,c.description,c.upstream_tool,COALESCE(u.endpoint,''),c.command_id,c.command_revision `
-const routeEndpoint = ` LEFT JOIN gateway_upstreams u ON u.tenant=c.tenant AND u.id=c.upstream_id `
+const routeEndpoint = ` LEFT JOIN gateway_upstreams u ON u.namespace=c.namespace AND u.id=c.upstream_id `
 const authorizedToolRouteQuery = `SELECT b.alias,` + routeFields + publishedRevisions + routeEndpoint + authorizedToolFilter + ` AND b.server_id=?`
 
 type scanner interface {
@@ -136,40 +136,40 @@ func scanToolRoute(row scanner, out *ToolRoute) error {
 	return nil
 }
 
-func (s *registryReader) ListTools(ctx context.Context, p identity.Principal, serverID string) ([]ToolRoute, error) {
+func (s *registryReader) ListTools(ctx context.Context, p identity.Actor, serverID string) ([]ToolRoute, error) {
 	return queryMany(ctx, s.query, func(rows *sql.Rows, out *ToolRoute) error {
 		return scanToolRoute(rows, out)
-	}, authorizedToolRouteQuery+` ORDER BY b.alias`, p.TenantID, p.Kind, p.SubjectID, serverID)
+	}, authorizedToolRouteQuery+` ORDER BY b.alias`, p.Namespace, p.Kind, p.SubjectID, serverID)
 }
 
-func (s *registryReader) ResolveTool(ctx context.Context, p identity.Principal, serverID, alias string) (ToolRoute, error) {
+func (s *registryReader) ResolveTool(ctx context.Context, p identity.Actor, serverID, alias string) (ToolRoute, error) {
 	var out ToolRoute
-	row := s.row(ctx, authorizedToolRouteQuery+` AND b.alias = ?`, p.TenantID, p.Kind, p.SubjectID, serverID, alias)
+	row := s.row(ctx, authorizedToolRouteQuery+` AND b.alias = ?`, p.Namespace, p.Kind, p.SubjectID, serverID, alias)
 	err := scanToolRoute(row, &out)
 	return out, classifyLookup(err)
 }
 
-func (s *registryReader) ResolveRevision(ctx context.Context, p identity.Principal, id, revision string) (ToolRoute, error) {
+func (s *registryReader) ResolveRevision(ctx context.Context, p identity.Actor, id, revision string) (ToolRoute, error) {
 	var out ToolRoute
 	row := s.row(ctx, `SELECT '',`+routeFields+authorizedRevisions+routeEndpoint+authorizedToolFilter+` AND c.id=? AND c.public_revision=?`,
-		p.TenantID, p.Kind, p.SubjectID, id, revision)
+		p.Namespace, p.Kind, p.SubjectID, id, revision)
 	err := scanToolRoute(row, &out)
 	return out, classifyLookup(err)
 }
 
 const authorizedA2ARoute = `
 FROM gateway_capabilities c
-JOIN gateway_grants g ON g.tenant = c.tenant AND g.permission = c.permission
-JOIN gateway_upstreams u ON u.tenant = c.tenant AND u.id = c.upstream_id
-WHERE c.tenant = ? AND c.id = ? AND c.protocol = 'a2a' AND g.kind = ? AND g.subject = ?`
+JOIN gateway_grants g ON g.namespace = c.namespace AND g.permission = c.permission
+JOIN gateway_upstreams u ON u.namespace = c.namespace AND u.id = c.upstream_id
+WHERE c.namespace = ? AND c.id = ? AND c.protocol = 'a2a' AND g.kind = ? AND g.subject = ?`
 
-func (s *registryReader) ResolveA2A(ctx context.Context, p identity.Principal, id string) (string, error) {
+func (s *registryReader) ResolveA2A(ctx context.Context, p identity.Actor, id string) (string, error) {
 	var endpoint string
-	err := s.row(ctx, `SELECT u.endpoint `+authorizedA2ARoute, p.TenantID, id, p.Kind, p.SubjectID).Scan(&endpoint)
+	err := s.row(ctx, `SELECT u.endpoint `+authorizedA2ARoute, p.Namespace, id, p.Kind, p.SubjectID).Scan(&endpoint)
 	return endpoint, classifyLookup(err)
 }
 
-func (s *registryReader) ResolveA2ATask(ctx context.Context, p identity.Principal, capabilityID, id string) (A2ATaskRoute, error) {
+func (s *registryReader) ResolveA2ATask(ctx context.Context, p identity.Actor, capabilityID, id string) (A2ATaskRoute, error) {
 	var route A2ATaskRoute
 	// Task lookup accepts any nonempty JSON string, including NUL. PostgreSQL
 	// therefore stores the handle as BYTEA; SQLite's existing key is TEXT.
@@ -180,11 +180,11 @@ func (s *registryReader) ResolveA2ATask(ctx context.Context, p identity.Principa
 	err := s.row(ctx, `
 SELECT t.endpoint, t.upstream_id, t.context_id
 FROM gateway_a2a_tasks t
-JOIN gateway_capabilities c ON c.tenant = t.tenant AND c.id = t.capability_id AND c.protocol = 'a2a'
-JOIN gateway_upstreams u ON u.tenant = c.tenant AND u.id = c.upstream_id AND u.endpoint = t.endpoint
-JOIN gateway_grants g ON g.tenant = t.tenant AND g.kind = t.kind AND g.subject = t.subject AND g.permission = c.permission
-WHERE t.id = ? AND t.tenant = ? AND t.kind = ? AND t.subject = ? AND t.capability_id = ?`,
-		handle, p.TenantID, p.Kind, p.SubjectID, capabilityID).Scan(&route.Endpoint, &route.UpstreamID, &route.ContextID)
+JOIN gateway_capabilities c ON c.namespace = t.namespace AND c.id = t.capability_id AND c.protocol = 'a2a'
+JOIN gateway_upstreams u ON u.namespace = c.namespace AND u.id = c.upstream_id AND u.endpoint = t.endpoint
+JOIN gateway_grants g ON g.namespace = t.namespace AND g.kind = t.kind AND g.subject = t.subject AND g.permission = c.permission
+WHERE t.id = ? AND t.namespace = ? AND t.kind = ? AND t.subject = ? AND t.capability_id = ?`,
+		handle, p.Namespace, p.Kind, p.SubjectID, capabilityID).Scan(&route.Endpoint, &route.UpstreamID, &route.ContextID)
 	return route, classifyLookup(err)
 }
 
@@ -223,21 +223,21 @@ func queryMany[T any](ctx context.Context, execute func(context.Context, string,
 	return out, rows.Err()
 }
 
-func (s *registryReader) A2AFeatures(ctx context.Context, p identity.Principal, capability, endpoint string) (streaming, push bool, err error) {
+func (s *registryReader) A2AFeatures(ctx context.Context, p identity.Actor, capability, endpoint string) (streaming, push bool, err error) {
 	err = s.row(ctx, `SELECT
-		COALESCE((SELECT streaming FROM gateway_a2a_cards WHERE tenant=c.tenant AND upstream_id=u.id),1),
-		COALESCE((SELECT push FROM gateway_a2a_cards WHERE tenant=c.tenant AND upstream_id=u.id),1)
-		`+authorizedA2ARoute+` AND u.endpoint=?`, p.TenantID, capability, p.Kind, p.SubjectID, endpoint).Scan(&streaming, &push)
+		COALESCE((SELECT streaming FROM gateway_a2a_cards WHERE namespace=c.namespace AND upstream_id=u.id),1),
+		COALESCE((SELECT push FROM gateway_a2a_cards WHERE namespace=c.namespace AND upstream_id=u.id),1)
+		`+authorizedA2ARoute+` AND u.endpoint=?`, p.Namespace, capability, p.Kind, p.SubjectID, endpoint).Scan(&streaming, &push)
 	return streaming, push, classifyLookup(err)
 }
 
 func (s *registryReader) ResolvePushDelivery(ctx context.Context, hash [sha256.Size]byte) (PushDelivery, error) {
 	var d PushDelivery
-	err := s.row(ctx, `SELECT t.tenant,t.kind,t.subject,t.capability_id,t.id,b.destination,b.notification_token,t.endpoint,t.upstream_id,t.context_id
+	err := s.row(ctx, `SELECT t.namespace,t.kind,t.subject,t.capability_id,t.id,b.destination,b.notification_token,t.endpoint,t.upstream_id,t.context_id
 	FROM gateway_a2a_push b JOIN gateway_a2a_tasks t ON t.id=b.task_id
-	JOIN gateway_capabilities c ON c.tenant=t.tenant AND c.id=t.capability_id AND c.protocol='a2a'
-	JOIN gateway_upstreams u ON u.tenant=c.tenant AND u.id=c.upstream_id AND u.endpoint=t.endpoint
-	JOIN gateway_grants g ON g.tenant=t.tenant AND g.kind=t.kind AND g.subject=t.subject AND g.permission=c.permission
-	WHERE b.credential_hash=?`, hash[:]).Scan(&d.Owner.TenantID, &d.Owner.Kind, &d.Owner.SubjectID, &d.Capability, &d.Task, &d.Destination, &d.Token, &d.Endpoint, &d.UpstreamID, &d.ContextID)
+	JOIN gateway_capabilities c ON c.namespace=t.namespace AND c.id=t.capability_id AND c.protocol='a2a'
+	JOIN gateway_upstreams u ON u.namespace=c.namespace AND u.id=c.upstream_id AND u.endpoint=t.endpoint
+	JOIN gateway_grants g ON g.namespace=t.namespace AND g.kind=t.kind AND g.subject=t.subject AND g.permission=c.permission
+	WHERE b.credential_hash=?`, hash[:]).Scan(&d.Owner.Namespace, &d.Owner.Kind, &d.Owner.SubjectID, &d.Capability, &d.Task, &d.Destination, &d.Token, &d.Endpoint, &d.UpstreamID, &d.ContextID)
 	return d, classifyLookup(err)
 }

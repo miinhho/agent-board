@@ -72,10 +72,10 @@ func testCompetingInboxServers(t *testing.T, driver string) {
 		return
 	}
 	first, second := inboxServerService(t, stores[0], time.Minute), inboxServerService(t, stores[1], time.Minute)
-	testFirstInboxTenantRace(t, first, second)
+	testFirstInboxNamespaceRace(t, first, second)
 	testInboxConcurrentPublishAndClaim(t, ctx, first, second)
 
-	actor := identity.Principal{TenantID: "settlement", SubjectID: "owner", Kind: identity.Workload}
+	actor := identity.Actor{Namespace: "settlement", Principal: identity.Principal{SubjectID: "owner", Kind: identity.Workload}}
 	sub := SubscribeRequest{Topic: "signals", SubscriptionID: "worker"}
 	requireInboxError(t, first.Subscribe(ctx, actor, sub), nil)
 	requireInboxError(t, first.Publish(ctx, actor, PublishRequest{Topic: sub.Topic, MessageID: "stale"}), nil)
@@ -102,10 +102,10 @@ func testCompetingInboxServers(t *testing.T, driver string) {
 	assertNoInboxDelivery(t, second, actor, sub.SubscriptionID)
 }
 
-func testFirstInboxTenantRace(t *testing.T, first, second *Service) {
+func testFirstInboxNamespaceRace(t *testing.T, first, second *Service) {
 	t.Helper()
 	ctx := t.Context()
-	actor := identity.Principal{TenantID: "new-tenant", SubjectID: "worker", Kind: identity.Workload}
+	actor := identity.Actor{Namespace: "new-scope", Principal: identity.Principal{SubjectID: "worker", Kind: identity.Workload}}
 	pubs := [2]PublishRequest{
 		{Topic: "signals", MessageID: "first", Payload: []byte("one")},
 		{Topic: "signals", MessageID: "first", Payload: []byte("two")},
@@ -161,7 +161,7 @@ func TestInboxServerMySQLRepeatedHour(t *testing.T) {
 	start := time.Date(2025, 11, 2, 5, 30, 0, 123456000, time.UTC)
 	setClock(start)
 	wall := localTime()
-	actor := identity.Principal{TenantID: "clock", SubjectID: "worker", Kind: identity.Workload}
+	actor := identity.Actor{Namespace: "clock", Principal: identity.Principal{SubjectID: "worker", Kind: identity.Workload}}
 	sub := SubscribeRequest{Topic: "signals", SubscriptionID: "clock"}
 	s := inboxServerService(t, store, time.Hour)
 	requireInboxError(t, s.Subscribe(ctx, actor, sub), nil)
@@ -191,12 +191,12 @@ func testReopenInboxServer(t *testing.T, driver string) {
 	store := openInboxServer(t, driver, dsn)
 	s := inboxServerService(t, store, math.MaxInt64)
 	long := strings.Repeat("識", 2000) + "\x00"
-	actor := identity.Principal{TenantID: long + "tenant", SubjectID: long + "owner", Kind: identity.Workload}
-	publisher := identity.Principal{TenantID: actor.TenantID, SubjectID: long + "user", Kind: identity.User}
+	actor := identity.Actor{Namespace: long + "scope", Principal: identity.Principal{SubjectID: long + "owner", Kind: identity.Workload}}
+	publisher := identity.Actor{Namespace: actor.Namespace, Principal: identity.Principal{SubjectID: long + "user", Kind: identity.User}}
 	sub := SubscribeRequest{Topic: long + "topic ", SubscriptionID: long + "sink"}
 	requireInboxError(t, s.Subscribe(ctx, actor, sub), nil)
 	other := actor
-	other.TenantID += "\x00"
+	other.Namespace += "\x00"
 	_, _, err := s.Claim(ctx, other, sub.SubscriptionID)
 	requireInboxError(t, err, ErrNotFound)
 	_, _, err = s.Claim(ctx, actor, sub.SubscriptionID+"\x00")
@@ -221,8 +221,8 @@ func testReopenInboxServer(t *testing.T, driver string) {
 	claim := func(wantID, wantTrace string) Delivery {
 		t.Helper()
 		d := claimTestDelivery(t, s, actor, sub.SubscriptionID)
-		if d.MessageID != wantID || d.Publisher != publisher || !bytes.Equal(d.Payload, payload) || d.PublisherTraceparent != wantTrace {
-			t.Fatalf("wrong publication returned for %q: id=%q publisher matches=%v trace=%q payload=%x", wantID, d.MessageID, d.Publisher == publisher, d.PublisherTraceparent, d.Payload)
+		if d.MessageID != wantID || d.Publisher != publisher.Principal || !bytes.Equal(d.Payload, payload) || d.PublisherTraceparent != wantTrace {
+			t.Fatalf("wrong publication returned for %q: id=%q publisher matches=%v trace=%q payload=%x", wantID, d.MessageID, d.Publisher == publisher.Principal, d.PublisherTraceparent, d.Payload)
 		}
 		return d
 	}
@@ -261,7 +261,7 @@ func testInboxServerRollback(t *testing.T, driver string) {
 	dsn := dbtest.DSN(t, driver)
 	store := openInboxServer(t, driver, dsn)
 	s := inboxServerService(t, store, time.Minute)
-	actor := identity.Principal{TenantID: "rollback", SubjectID: "owner", Kind: identity.Workload}
+	actor := identity.Actor{Namespace: "rollback", Principal: identity.Principal{SubjectID: "owner", Kind: identity.Workload}}
 	sub := SubscribeRequest{Topic: "signals", SubscriptionID: "worker"}
 	requireInboxError(t, s.Subscribe(ctx, actor, sub), nil)
 	_, err := store.db.ExecContext(ctx, `ALTER TABLE inbox_deliveries ADD CONSTRAINT fail_publication CHECK (state <> 'pending')`)

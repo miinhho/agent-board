@@ -11,7 +11,7 @@ import (
 
 func TestBearerCredentialIsNotDelegatedAuthority(t *testing.T) {
 	secret := strings.Repeat("a", 32)
-	actor := identity.Principal{TenantID: "red", SubjectID: "worker", Kind: identity.Workload}
+	actor := identity.Principal{SubjectID: "worker", Kind: identity.Workload}
 	credentials, err := NewCredentials([]Credential{{Token: secret, Principal: actor}})
 	if err != nil {
 		t.Fatal(err)
@@ -27,7 +27,7 @@ func TestBearerCredentialIsNotDelegatedAuthority(t *testing.T) {
 }
 
 func TestBearerCredentialTokenBoundaries(t *testing.T) {
-	actor := identity.Principal{TenantID: "red", SubjectID: "worker", Kind: identity.Workload}
+	actor := identity.Principal{SubjectID: "worker", Kind: identity.Workload}
 	prefix := strings.Repeat("a", 31)
 	cases := []struct {
 		name  string
@@ -74,8 +74,8 @@ func TestWorkspaceDelegationRejectsWrongActorResourceAndTime(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	user := identity.Principal{TenantID: "red", SubjectID: "alice", Kind: identity.User}
-	workload := identity.Principal{TenantID: "red", SubjectID: "runner", Kind: identity.Workload}
+	user := identity.Actor{Namespace: "red", Principal: identity.Principal{SubjectID: "alice", Kind: identity.User}}
+	workload := identity.Actor{Namespace: "red", Principal: identity.Principal{SubjectID: "runner", Kind: identity.Workload}}
 	token, err := delegation.Issue(user, workload.SubjectID, "ws-1", now)
 	if err != nil {
 		t.Fatal(err)
@@ -101,14 +101,14 @@ func TestWorkspaceDelegationRejectsWrongActorResourceAndTime(t *testing.T) {
 	cases := []struct {
 		name       string
 		verifier   *Delegation
-		caller     identity.Principal
+		caller     identity.Actor
 		workspace  string
 		at         time.Time
 		credential string
 	}{
 		{"different workspace", delegation, workload, "ws-2", now, token},
-		{"wrong tenant", delegation, identity.Principal{TenantID: "blue", SubjectID: "runner", Kind: identity.Workload}, "ws-1", now, token},
-		{"different workload", delegation, identity.Principal{TenantID: "red", SubjectID: "other", Kind: identity.Workload}, "ws-1", now, token},
+		{"wrong tenant", delegation, identity.Actor{Namespace: "blue", Principal: identity.Principal{SubjectID: "runner", Kind: identity.Workload}}, "ws-1", now, token},
+		{"different workload", delegation, identity.Actor{Namespace: "red", Principal: identity.Principal{SubjectID: "other", Kind: identity.Workload}}, "ws-1", now, token},
 		{"end user credential", delegation, user, "ws-1", now, token},
 		{"issued too far in future", delegation, workload, "ws-1", now.Add(-5*time.Second - time.Nanosecond), token},
 		{"expired", delegation, workload, "ws-1", now.Add(time.Minute), token},
@@ -117,7 +117,7 @@ func TestWorkspaceDelegationRejectsWrongActorResourceAndTime(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got, err := tc.verifier.Verify(tc.credential, tc.caller, tc.workspace, tc.at); err == nil || got != (identity.Principal{}) {
+			if got, err := tc.verifier.Verify(tc.credential, tc.caller, tc.workspace, tc.at); err == nil || got != (identity.Actor{}) {
 				t.Fatal("invalid delegation authenticated")
 			}
 		})
@@ -131,7 +131,7 @@ func TestWorkspaceDelegationRejectsInvalidLifetimes(t *testing.T) {
 	}
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	issuedAt := now.Add(2 * time.Second)
-	workload := identity.Principal{TenantID: "red", SubjectID: "runner", Kind: identity.Workload}
+	workload := identity.Actor{Namespace: "red", Principal: identity.Principal{SubjectID: "runner", Kind: identity.Workload}}
 	for _, validity := range []time.Duration{-time.Second, 0, 61 * time.Second} {
 		t.Run(validity.String(), func(t *testing.T) {
 			claims := delegationClaims{
@@ -139,13 +139,13 @@ func TestWorkspaceDelegationRejectsInvalidLifetimes(t *testing.T) {
 					Issuer: issuer, Subject: "alice", Audience: jwt.ClaimStrings{audience},
 					IssuedAt: jwt.NewNumericDate(issuedAt), ExpiresAt: jwt.NewNumericDate(issuedAt.Add(validity)),
 				},
-				Tenant: workload.TenantID, Executor: workload.SubjectID, WorkspaceID: "ws-1", Scope: scope,
+				Namespace: workload.Namespace, Executor: workload.SubjectID, WorkspaceID: "ws-1", Scope: scope,
 			}
 			token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(delegation.key)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got, err := delegation.Verify(token, workload, "ws-1", now); err != ErrDelegation || got != (identity.Principal{}) {
+			if got, err := delegation.Verify(token, workload, "ws-1", now); err != ErrDelegation || got != (identity.Actor{}) {
 				t.Fatalf("verify = (%+v, %v), want invalid delegation", got, err)
 			}
 		})

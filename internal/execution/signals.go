@@ -25,7 +25,7 @@ type signalAcceptance struct {
 }
 
 func (s *Service) persistSignal(ctx context.Context, task Task, delivery Delivery, signal Signal) (signalAcceptance, error) {
-	if task.Spec.SignalSubscriptionID == "" || delivery.SubscriptionID != task.Spec.SignalSubscriptionID || delivery.Publisher != task.Spec.SignalPublisher ||
+	if delivery.Namespace != task.Owner.Namespace || task.Spec.SignalSubscriptionID == "" || delivery.SubscriptionID != task.Spec.SignalSubscriptionID || delivery.Publisher != task.Spec.SignalPublisher ||
 		delivery.MessageID == "" || (signal.RunID == "") != (signal.WaitKey == "") || (signal.RunID == "" && task.Spec.Schedule.Kind != ScheduleEvent) {
 		return signalAcceptance{}, ErrInvalidSignal
 	}
@@ -78,7 +78,7 @@ const inboxClaimLimit = 4
 
 type InboxBinding struct {
 	TaskID       string
-	Owner        identity.Principal
+	Owner        identity.Actor
 	Subscription string
 }
 
@@ -142,6 +142,10 @@ func (s *Service) consumeInbox(ctx context.Context, inbox Inbox, binding InboxBi
 	delivery, found, err := inbox.Claim(ctx, binding.Subscription)
 	if err != nil || !found {
 		return err
+	}
+	// Never settle a claim outside this binding, even as a rejection.
+	if delivery.Namespace != binding.Owner.Namespace || delivery.SubscriptionID != binding.Subscription {
+		return ErrInvalidSignal
 	}
 	var accepted signalAcceptance
 	signal, decodeErr := s.config.DecodeSignal(delivery)

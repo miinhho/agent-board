@@ -45,7 +45,11 @@ class AgentBoardTests(unittest.TestCase):
             server.start()
             try:
                 with AgentBoard(
-                    f"127.0.0.1:{port}", "test", insecure=True, timeout=5
+                    f"127.0.0.1:{port}",
+                    "test",
+                    namespace="test",
+                    insecure=True,
+                    timeout=5,
                 ) as client:
                     found = client.workspaces.get("existing")
                     self.assertEqual((found.id, found.image), ("existing", "sample"))
@@ -72,7 +76,9 @@ class AgentBoardTests(unittest.TestCase):
             port = server.add_insecure_port("127.0.0.1:0")
             server.start()
             try:
-                with AgentBoard(f"127.0.0.1:{port}", "test", insecure=True) as client:
+                with AgentBoard(
+                    f"127.0.0.1:{port}", "test", namespace="test", insecure=True
+                ) as client:
                     with client.execution.runs.read("run", RunPart.INPUT) as chunks:
                         self.assertEqual(next(chunks), b"first")
                     self.assertTrue(

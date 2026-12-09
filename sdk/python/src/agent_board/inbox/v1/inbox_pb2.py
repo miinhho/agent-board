@@ -25,7 +25,7 @@ _sym_db = _symbol_database.Default()
 from google.protobuf import timestamp_pb2 as google_dot_protobuf_dot_timestamp__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n agent_board/inbox/v1/inbox.proto\x12\x08inbox.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"D\n\x0ePublishRequest\x12\r\n\x05topic\x18\x01 \x01(\t\x12\x12\n\nmessage_id\x18\x02 \x01(\t\x12\x0f\n\x07payload\x18\x03 \x01(\x0c\"\x11\n\x0fPublishResponse\":\n\x10SubscribeRequest\x12\r\n\x05topic\x18\x01 \x01(\t\x12\x17\n\x0fsubscription_id\x18\x02 \x01(\t\"\x13\n\x11SubscribeResponse\"\'\n\x0c\x43laimRequest\x12\x17\n\x0fsubscription_id\x18\x01 \x01(\t\"5\n\rClaimResponse\x12$\n\x08\x64\x65livery\x18\x01 \x01(\x0b\x32\x12.inbox.v1.Delivery\"t\n\x05Lease\x12\x17\n\x0fsubscription_id\x18\x01 \x01(\t\x12\x13\n\x0b\x64\x65livery_id\x18\x02 \x01(\t\x12\r\n\x05token\x18\x03 \x01(\t\x12.\n\nexpires_at\x18\x04 \x01(\x0b\x32\x1a.google.protobuf.Timestamp\"\xa2\x01\n\x08\x44\x65livery\x12\x1e\n\x05lease\x18\x01 \x01(\x0b\x32\x0f.inbox.v1.Lease\x12\x12\n\nmessage_id\x18\x02 \x01(\t\x12\x1b\n\x13publisher_tenant_id\x18\x03 \x01(\t\x12\x1c\n\x14publisher_subject_id\x18\x04 \x01(\t\x12\x16\n\x0epublisher_kind\x18\x05 \x01(\t\x12\x0f\n\x07payload\x18\x06 \x01(\x0c\",\n\nAckRequest\x12\x1e\n\x05lease\x18\x01 \x01(\x0b\x32\x0f.inbox.v1.Lease\"\r\n\x0b\x41\x63kResponse\"?\n\rRejectRequest\x12\x1e\n\x05lease\x18\x01 \x01(\x0b\x32\x0f.inbox.v1.Lease\x12\x0e\n\x06reason\x18\x02 \x01(\t\"\x10\n\x0eRejectResponse2\xbf\x02\n\x0cInboxService\x12>\n\x07Publish\x12\x18.inbox.v1.PublishRequest\x1a\x19.inbox.v1.PublishResponse\x12\x44\n\tSubscribe\x12\x1a.inbox.v1.SubscribeRequest\x1a\x1b.inbox.v1.SubscribeResponse\x12\x38\n\x05\x43laim\x12\x16.inbox.v1.ClaimRequest\x1a\x17.inbox.v1.ClaimResponse\x12\x32\n\x03\x41\x63k\x12\x14.inbox.v1.AckRequest\x1a\x15.inbox.v1.AckResponse\x12;\n\x06Reject\x12\x17.inbox.v1.RejectRequest\x1a\x18.inbox.v1.RejectResponseB8Z6github.com/miinhho/agent-board/gen/go/inbox/v1;inboxv1b\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n agent_board/inbox/v1/inbox.proto\x12\x08inbox.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"W\n\x0ePublishRequest\x12\r\n\x05topic\x18\x01 \x01(\t\x12\x12\n\nmessage_id\x18\x02 \x01(\t\x12\x0f\n\x07payload\x18\x03 \x01(\x0c\x12\x11\n\tnamespace\x18\x64 \x01(\t\"\x11\n\x0fPublishResponse\"M\n\x10SubscribeRequest\x12\r\n\x05topic\x18\x01 \x01(\t\x12\x17\n\x0fsubscription_id\x18\x02 \x01(\t\x12\x11\n\tnamespace\x18\x64 \x01(\t\"\x13\n\x11SubscribeResponse\":\n\x0c\x43laimRequest\x12\x17\n\x0fsubscription_id\x18\x01 \x01(\t\x12\x11\n\tnamespace\x18\x64 \x01(\t\"5\n\rClaimResponse\x12$\n\x08\x64\x65livery\x18\x01 \x01(\x0b\x32\x12.inbox.v1.Delivery\"\x87\x01\n\x05Lease\x12\x17\n\x0fsubscription_id\x18\x01 \x01(\t\x12\x13\n\x0b\x64\x65livery_id\x18\x02 \x01(\t\x12\r\n\x05token\x18\x03 \x01(\t\x12.\n\nexpires_at\x18\x04 \x01(\x0b\x32\x1a.google.protobuf.Timestamp\x12\x11\n\tnamespace\x18\x05 \x01(\t\"\xa0\x01\n\x08\x44\x65livery\x12\x1e\n\x05lease\x18\x01 \x01(\x0b\x32\x0f.inbox.v1.Lease\x12\x12\n\nmessage_id\x18\x02 \x01(\t\x12\x1c\n\x14publisher_subject_id\x18\x04 \x01(\t\x12\x16\n\x0epublisher_kind\x18\x05 \x01(\t\x12\x0f\n\x07payload\x18\x06 \x01(\x0cJ\x04\x08\x03\x10\x04R\x13publisher_tenant_id\"?\n\nAckRequest\x12\x1e\n\x05lease\x18\x01 \x01(\x0b\x32\x0f.inbox.v1.Lease\x12\x11\n\tnamespace\x18\x64 \x01(\t\"\r\n\x0b\x41\x63kResponse\"R\n\rRejectRequest\x12\x1e\n\x05lease\x18\x01 \x01(\x0b\x32\x0f.inbox.v1.Lease\x12\x0e\n\x06reason\x18\x02 \x01(\t\x12\x11\n\tnamespace\x18\x64 \x01(\t\"\x10\n\x0eRejectResponse2\xbf\x02\n\x0cInboxService\x12>\n\x07Publish\x12\x18.inbox.v1.PublishRequest\x1a\x19.inbox.v1.PublishResponse\x12\x44\n\tSubscribe\x12\x1a.inbox.v1.SubscribeRequest\x1a\x1b.inbox.v1.SubscribeResponse\x12\x38\n\x05\x43laim\x12\x16.inbox.v1.ClaimRequest\x1a\x17.inbox.v1.ClaimResponse\x12\x32\n\x03\x41\x63k\x12\x14.inbox.v1.AckRequest\x1a\x15.inbox.v1.AckResponse\x12;\n\x06Reject\x12\x17.inbox.v1.RejectRequest\x1a\x18.inbox.v1.RejectResponseB8Z6github.com/miinhho/agent-board/gen/go/inbox/v1;inboxv1b\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -34,29 +34,29 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['DESCRIPTOR']._loaded_options = None
   _globals['DESCRIPTOR']._serialized_options = b'Z6github.com/miinhho/agent-board/gen/go/inbox/v1;inboxv1'
   _globals['_PUBLISHREQUEST']._serialized_start=79
-  _globals['_PUBLISHREQUEST']._serialized_end=147
-  _globals['_PUBLISHRESPONSE']._serialized_start=149
-  _globals['_PUBLISHRESPONSE']._serialized_end=166
-  _globals['_SUBSCRIBEREQUEST']._serialized_start=168
-  _globals['_SUBSCRIBEREQUEST']._serialized_end=226
-  _globals['_SUBSCRIBERESPONSE']._serialized_start=228
-  _globals['_SUBSCRIBERESPONSE']._serialized_end=247
-  _globals['_CLAIMREQUEST']._serialized_start=249
-  _globals['_CLAIMREQUEST']._serialized_end=288
-  _globals['_CLAIMRESPONSE']._serialized_start=290
-  _globals['_CLAIMRESPONSE']._serialized_end=343
-  _globals['_LEASE']._serialized_start=345
-  _globals['_LEASE']._serialized_end=461
-  _globals['_DELIVERY']._serialized_start=464
-  _globals['_DELIVERY']._serialized_end=626
-  _globals['_ACKREQUEST']._serialized_start=628
-  _globals['_ACKREQUEST']._serialized_end=672
-  _globals['_ACKRESPONSE']._serialized_start=674
-  _globals['_ACKRESPONSE']._serialized_end=687
-  _globals['_REJECTREQUEST']._serialized_start=689
-  _globals['_REJECTREQUEST']._serialized_end=752
-  _globals['_REJECTRESPONSE']._serialized_start=754
-  _globals['_REJECTRESPONSE']._serialized_end=770
-  _globals['_INBOXSERVICE']._serialized_start=773
-  _globals['_INBOXSERVICE']._serialized_end=1092
+  _globals['_PUBLISHREQUEST']._serialized_end=166
+  _globals['_PUBLISHRESPONSE']._serialized_start=168
+  _globals['_PUBLISHRESPONSE']._serialized_end=185
+  _globals['_SUBSCRIBEREQUEST']._serialized_start=187
+  _globals['_SUBSCRIBEREQUEST']._serialized_end=264
+  _globals['_SUBSCRIBERESPONSE']._serialized_start=266
+  _globals['_SUBSCRIBERESPONSE']._serialized_end=285
+  _globals['_CLAIMREQUEST']._serialized_start=287
+  _globals['_CLAIMREQUEST']._serialized_end=345
+  _globals['_CLAIMRESPONSE']._serialized_start=347
+  _globals['_CLAIMRESPONSE']._serialized_end=400
+  _globals['_LEASE']._serialized_start=403
+  _globals['_LEASE']._serialized_end=538
+  _globals['_DELIVERY']._serialized_start=541
+  _globals['_DELIVERY']._serialized_end=701
+  _globals['_ACKREQUEST']._serialized_start=703
+  _globals['_ACKREQUEST']._serialized_end=766
+  _globals['_ACKRESPONSE']._serialized_start=768
+  _globals['_ACKRESPONSE']._serialized_end=781
+  _globals['_REJECTREQUEST']._serialized_start=783
+  _globals['_REJECTREQUEST']._serialized_end=865
+  _globals['_REJECTRESPONSE']._serialized_start=867
+  _globals['_REJECTRESPONSE']._serialized_end=883
+  _globals['_INBOXSERVICE']._serialized_start=886
+  _globals['_INBOXSERVICE']._serialized_end=1205
 # @@protoc_insertion_point(module_scope)

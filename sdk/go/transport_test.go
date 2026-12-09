@@ -29,6 +29,7 @@ func TestLazyChannelsShareOnlyEquivalentTransportPolicy(t *testing.T) {
 	roots := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 	timeout := time.Second
 	app, err := New(Config{
+		Namespace:  "test",
 		Endpoint:   Endpoint{Target: "dns:///never-dial.invalid:443", Token: "owner", TLS: TLS{RootCAPEM: roots}},
 		Inbox:      EndpointOverride{TLS: &TLS{RootCAPEM: bytes.Repeat(roots, 2)}, Timeout: &timeout},
 		Workspaces: EndpointOverride{TLS: &TLS{}},

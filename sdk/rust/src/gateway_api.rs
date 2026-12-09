@@ -165,6 +165,7 @@ impl Tools {
             .call(
                 None,
                 wire::ListToolsRequest {
+                    namespace: self.0.namespace().to_owned(),
                     virtual_server_id: virtual_server_id.into(),
                 },
                 |channel, request| async move {
@@ -189,6 +190,7 @@ impl Tools {
             .call(
                 None,
                 wire::CallToolRequest {
+                    namespace: self.0.namespace().to_owned(),
                     virtual_server_id: virtual_server_id.into(),
                     alias: alias.into(),
                     arguments_json: serde_json::to_vec(arguments)?,
@@ -209,6 +211,7 @@ impl Capabilities {
             .call(
                 None,
                 wire::InvokeCapabilityRequest {
+                    namespace: self.0.namespace().to_owned(),
                     capability_id: id.into(),
                     revision: revision.into(),
                     input_json: serde_json::to_vec(input)?,
@@ -233,6 +236,7 @@ impl Upstreams {
             .call(
                 None,
                 wire::PutUpstreamRequest {
+                    namespace: self.0.namespace().to_owned(),
                     upstream: Some(wire::Upstream {
                         id: upstream.id,
                         endpoint: upstream.endpoint,
@@ -249,13 +253,15 @@ impl Upstreams {
         Ok(())
     }
 
-    /// Lists upstreams for the operator's tenant. This requires operator access.
+    /// Lists upstreams in the bound namespace. This requires operator access.
     pub async fn list(&self) -> Result<Vec<Upstream>> {
         Ok(self
             .0
             .call(
                 None,
-                wire::ListUpstreamsRequest {},
+                wire::ListUpstreamsRequest {
+                    namespace: self.0.namespace().to_owned(),
+                },
                 |channel, request| async move {
                     GatewayServiceClient::new(channel)
                         .list_upstreams(request)
@@ -280,6 +286,7 @@ impl CapabilityRegistry {
             .call(
                 None,
                 wire::PutCapabilityRequest {
+                    namespace: self.0.namespace().to_owned(),
                     capability: Some(wire::Capability {
                         id: capability.id,
                         revision: capability.revision,
@@ -311,7 +318,9 @@ impl CapabilityRegistry {
         self.0
             .call(
                 None,
-                wire::ListCapabilitiesRequest {},
+                wire::ListCapabilitiesRequest {
+                    namespace: self.0.namespace().to_owned(),
+                },
                 |channel, request| async move {
                     GatewayServiceClient::new(channel)
                         .list_capabilities(request)
@@ -348,6 +357,7 @@ impl VirtualServers {
             .call(
                 None,
                 wire::PutVirtualServerRequest {
+                    namespace: self.0.namespace().to_owned(),
                     virtual_server: Some(wire::VirtualServer {
                         id: server.id,
                         tools: server
@@ -377,7 +387,9 @@ impl VirtualServers {
             .0
             .call(
                 None,
-                wire::ListVirtualServersRequest {},
+                wire::ListVirtualServersRequest {
+                    namespace: self.0.namespace().to_owned(),
+                },
                 |channel, request| async move {
                     GatewayServiceClient::new(channel)
                         .list_virtual_servers(request)
@@ -403,6 +415,7 @@ impl Grants {
             .call(
                 None,
                 wire::SetGrantRequest {
+                    namespace: self.0.namespace().to_owned(),
                     grant: Some(wire::Grant {
                         principal_kind: grant.principal_kind,
                         subject_id: grant.subject_id,

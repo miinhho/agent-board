@@ -102,7 +102,7 @@ func (s *Service) observeCommand(stream, caller context.Context, cancel context.
 	return result, err
 }
 
-func (s *Service) StopAttempt(ctx context.Context, actor identity.Principal, workspaceID, attemptID string) (bool, error) {
+func (s *Service) StopAttempt(ctx context.Context, actor identity.Actor, workspaceID, attemptID string) (bool, error) {
 	record, err := s.lookup(ctx, actor, workspaceID)
 	if err != nil {
 		return false, err

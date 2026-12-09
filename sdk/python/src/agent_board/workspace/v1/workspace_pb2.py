@@ -26,7 +26,7 @@ from google.protobuf import duration_pb2 as google_dot_protobuf_dot_duration__pb
 from google.protobuf import timestamp_pb2 as google_dot_protobuf_dot_timestamp__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n(agent_board/workspace/v1/workspace.proto\x12\x0cworkspace.v1\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\\\n\x1cInvokeApprovedCommandRequest\x12\x12\n\ncommand_id\x18\x01 \x01(\t\x12\x10\n\x08revision\x18\x02 \x01(\t\x12\x16\n\x0e\x61rguments_json\x18\x03 \x01(\x0c\"4\n\x1dInvokeApprovedCommandResponse\x12\x13\n\x0bresult_json\x18\x01 \x01(\x0c\"e\n\tWorkspace\x12\n\n\x02id\x18\x01 \x01(\t\x12\r\n\x05image\x18\x02 \x01(\t\x12\r\n\x05state\x18\x03 \x01(\t\x12.\n\nexpires_at\x18\x04 \x01(\x0b\x32\x1a.google.protobuf.Timestamp\"e\n\x16\x43reateWorkspaceRequest\x12\x14\n\x0coperation_id\x18\x01 \x01(\t\x12\r\n\x05image\x18\x02 \x01(\t\x12&\n\x03ttl\x18\x03 \x01(\x0b\x32\x19.google.protobuf.Duration\"E\n\x17\x43reateWorkspaceResponse\x12*\n\tworkspace\x18\x01 \x01(\x0b\x32\x17.workspace.v1.Workspace\"+\n\x13GetWorkspaceRequest\x12\x14\n\x0cworkspace_id\x18\x01 \x01(\t\"B\n\x14GetWorkspaceResponse\x12*\n\tworkspace\x18\x01 \x01(\x0b\x32\x17.workspace.v1.Workspace\".\n\x16\x44\x65leteWorkspaceRequest\x12\x14\n\x0cworkspace_id\x18\x01 \x01(\t\"\x19\n\x17\x44\x65leteWorkspaceResponse\"\xae\x01\n\x11RunCommandRequest\x12\x14\n\x0cworkspace_id\x18\x01 \x01(\t\x12\x0c\n\x04\x61rgv\x18\x02 \x03(\t\x12\x35\n\x03\x65nv\x18\x03 \x03(\x0b\x32(.workspace.v1.RunCommandRequest.EnvEntry\x12\x12\n\nattempt_id\x18\x04 \x01(\t\x1a*\n\x08\x45nvEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12\r\n\x05value\x18\x02 \x01(\t:\x02\x38\x01\"\'\n\x12RunCommandResponse\x12\x11\n\texit_code\x18\x01 \x01(\x05\"E\n\x19StopAttemptCommandRequest\x12\x14\n\x0cworkspace_id\x18\x01 \x01(\t\x12\x12\n\nattempt_id\x18\x02 \x01(\t\"/\n\x1aStopAttemptCommandResponse\x12\x11\n\tconfirmed\x18\x01 \x01(\x08\x32\xe3\x03\n\x10WorkspaceService\x12^\n\x0f\x43reateWorkspace\x12$.workspace.v1.CreateWorkspaceRequest\x1a%.workspace.v1.CreateWorkspaceResponse\x12U\n\x0cGetWorkspace\x12!.workspace.v1.GetWorkspaceRequest\x1a\".workspace.v1.GetWorkspaceResponse\x12^\n\x0f\x44\x65leteWorkspace\x12$.workspace.v1.DeleteWorkspaceRequest\x1a%.workspace.v1.DeleteWorkspaceResponse\x12O\n\nRunCommand\x12\x1f.workspace.v1.RunCommandRequest\x1a .workspace.v1.RunCommandResponse\x12g\n\x12StopAttemptCommand\x12\'.workspace.v1.StopAttemptCommandRequest\x1a(.workspace.v1.StopAttemptCommandResponse2\x8a\x01\n\x16\x41pprovedCommandService\x12p\n\x15InvokeApprovedCommand\x12*.workspace.v1.InvokeApprovedCommandRequest\x1a+.workspace.v1.InvokeApprovedCommandResponseB@Z>github.com/miinhho/agent-board/gen/go/workspace/v1;workspacev1b\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n(agent_board/workspace/v1/workspace.proto\x12\x0cworkspace.v1\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"o\n\x1cInvokeApprovedCommandRequest\x12\x12\n\ncommand_id\x18\x01 \x01(\t\x12\x10\n\x08revision\x18\x02 \x01(\t\x12\x16\n\x0e\x61rguments_json\x18\x03 \x01(\x0c\x12\x11\n\tnamespace\x18\x64 \x01(\t\"4\n\x1dInvokeApprovedCommandResponse\x12\x13\n\x0bresult_json\x18\x01 \x01(\x0c\"e\n\tWorkspace\x12\n\n\x02id\x18\x01 \x01(\t\x12\r\n\x05image\x18\x02 \x01(\t\x12\r\n\x05state\x18\x03 \x01(\t\x12.\n\nexpires_at\x18\x04 \x01(\x0b\x32\x1a.google.protobuf.Timestamp\"x\n\x16\x43reateWorkspaceRequest\x12\x14\n\x0coperation_id\x18\x01 \x01(\t\x12\r\n\x05image\x18\x02 \x01(\t\x12&\n\x03ttl\x18\x03 \x01(\x0b\x32\x19.google.protobuf.Duration\x12\x11\n\tnamespace\x18\x64 \x01(\t\"E\n\x17\x43reateWorkspaceResponse\x12*\n\tworkspace\x18\x01 \x01(\x0b\x32\x17.workspace.v1.Workspace\">\n\x13GetWorkspaceRequest\x12\x14\n\x0cworkspace_id\x18\x01 \x01(\t\x12\x11\n\tnamespace\x18\x64 \x01(\t\"B\n\x14GetWorkspaceResponse\x12*\n\tworkspace\x18\x01 \x01(\x0b\x32\x17.workspace.v1.Workspace\"A\n\x16\x44\x65leteWorkspaceRequest\x12\x14\n\x0cworkspace_id\x18\x01 \x01(\t\x12\x11\n\tnamespace\x18\x64 \x01(\t\"\x19\n\x17\x44\x65leteWorkspaceResponse\"\xc1\x01\n\x11RunCommandRequest\x12\x14\n\x0cworkspace_id\x18\x01 \x01(\t\x12\x0c\n\x04\x61rgv\x18\x02 \x03(\t\x12\x35\n\x03\x65nv\x18\x03 \x03(\x0b\x32(.workspace.v1.RunCommandRequest.EnvEntry\x12\x12\n\nattempt_id\x18\x04 \x01(\t\x12\x11\n\tnamespace\x18\x64 \x01(\t\x1a*\n\x08\x45nvEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12\r\n\x05value\x18\x02 \x01(\t:\x02\x38\x01\"\'\n\x12RunCommandResponse\x12\x11\n\texit_code\x18\x01 \x01(\x05\"X\n\x19StopAttemptCommandRequest\x12\x14\n\x0cworkspace_id\x18\x01 \x01(\t\x12\x12\n\nattempt_id\x18\x02 \x01(\t\x12\x11\n\tnamespace\x18\x64 \x01(\t\"/\n\x1aStopAttemptCommandResponse\x12\x11\n\tconfirmed\x18\x01 \x01(\x08\x32\xe3\x03\n\x10WorkspaceService\x12^\n\x0f\x43reateWorkspace\x12$.workspace.v1.CreateWorkspaceRequest\x1a%.workspace.v1.CreateWorkspaceResponse\x12U\n\x0cGetWorkspace\x12!.workspace.v1.GetWorkspaceRequest\x1a\".workspace.v1.GetWorkspaceResponse\x12^\n\x0f\x44\x65leteWorkspace\x12$.workspace.v1.DeleteWorkspaceRequest\x1a%.workspace.v1.DeleteWorkspaceResponse\x12O\n\nRunCommand\x12\x1f.workspace.v1.RunCommandRequest\x1a .workspace.v1.RunCommandResponse\x12g\n\x12StopAttemptCommand\x12\'.workspace.v1.StopAttemptCommandRequest\x1a(.workspace.v1.StopAttemptCommandResponse2\x8a\x01\n\x16\x41pprovedCommandService\x12p\n\x15InvokeApprovedCommand\x12*.workspace.v1.InvokeApprovedCommandRequest\x1a+.workspace.v1.InvokeApprovedCommandResponseB@Z>github.com/miinhho/agent-board/gen/go/workspace/v1;workspacev1b\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -37,35 +37,35 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_RUNCOMMANDREQUEST_ENVENTRY']._loaded_options = None
   _globals['_RUNCOMMANDREQUEST_ENVENTRY']._serialized_options = b'8\001'
   _globals['_INVOKEAPPROVEDCOMMANDREQUEST']._serialized_start=123
-  _globals['_INVOKEAPPROVEDCOMMANDREQUEST']._serialized_end=215
-  _globals['_INVOKEAPPROVEDCOMMANDRESPONSE']._serialized_start=217
-  _globals['_INVOKEAPPROVEDCOMMANDRESPONSE']._serialized_end=269
-  _globals['_WORKSPACE']._serialized_start=271
-  _globals['_WORKSPACE']._serialized_end=372
-  _globals['_CREATEWORKSPACEREQUEST']._serialized_start=374
-  _globals['_CREATEWORKSPACEREQUEST']._serialized_end=475
-  _globals['_CREATEWORKSPACERESPONSE']._serialized_start=477
-  _globals['_CREATEWORKSPACERESPONSE']._serialized_end=546
-  _globals['_GETWORKSPACEREQUEST']._serialized_start=548
-  _globals['_GETWORKSPACEREQUEST']._serialized_end=591
-  _globals['_GETWORKSPACERESPONSE']._serialized_start=593
-  _globals['_GETWORKSPACERESPONSE']._serialized_end=659
-  _globals['_DELETEWORKSPACEREQUEST']._serialized_start=661
-  _globals['_DELETEWORKSPACEREQUEST']._serialized_end=707
-  _globals['_DELETEWORKSPACERESPONSE']._serialized_start=709
-  _globals['_DELETEWORKSPACERESPONSE']._serialized_end=734
-  _globals['_RUNCOMMANDREQUEST']._serialized_start=737
-  _globals['_RUNCOMMANDREQUEST']._serialized_end=911
-  _globals['_RUNCOMMANDREQUEST_ENVENTRY']._serialized_start=869
-  _globals['_RUNCOMMANDREQUEST_ENVENTRY']._serialized_end=911
-  _globals['_RUNCOMMANDRESPONSE']._serialized_start=913
-  _globals['_RUNCOMMANDRESPONSE']._serialized_end=952
-  _globals['_STOPATTEMPTCOMMANDREQUEST']._serialized_start=954
-  _globals['_STOPATTEMPTCOMMANDREQUEST']._serialized_end=1023
-  _globals['_STOPATTEMPTCOMMANDRESPONSE']._serialized_start=1025
-  _globals['_STOPATTEMPTCOMMANDRESPONSE']._serialized_end=1072
-  _globals['_WORKSPACESERVICE']._serialized_start=1075
-  _globals['_WORKSPACESERVICE']._serialized_end=1558
-  _globals['_APPROVEDCOMMANDSERVICE']._serialized_start=1561
-  _globals['_APPROVEDCOMMANDSERVICE']._serialized_end=1699
+  _globals['_INVOKEAPPROVEDCOMMANDREQUEST']._serialized_end=234
+  _globals['_INVOKEAPPROVEDCOMMANDRESPONSE']._serialized_start=236
+  _globals['_INVOKEAPPROVEDCOMMANDRESPONSE']._serialized_end=288
+  _globals['_WORKSPACE']._serialized_start=290
+  _globals['_WORKSPACE']._serialized_end=391
+  _globals['_CREATEWORKSPACEREQUEST']._serialized_start=393
+  _globals['_CREATEWORKSPACEREQUEST']._serialized_end=513
+  _globals['_CREATEWORKSPACERESPONSE']._serialized_start=515
+  _globals['_CREATEWORKSPACERESPONSE']._serialized_end=584
+  _globals['_GETWORKSPACEREQUEST']._serialized_start=586
+  _globals['_GETWORKSPACEREQUEST']._serialized_end=648
+  _globals['_GETWORKSPACERESPONSE']._serialized_start=650
+  _globals['_GETWORKSPACERESPONSE']._serialized_end=716
+  _globals['_DELETEWORKSPACEREQUEST']._serialized_start=718
+  _globals['_DELETEWORKSPACEREQUEST']._serialized_end=783
+  _globals['_DELETEWORKSPACERESPONSE']._serialized_start=785
+  _globals['_DELETEWORKSPACERESPONSE']._serialized_end=810
+  _globals['_RUNCOMMANDREQUEST']._serialized_start=813
+  _globals['_RUNCOMMANDREQUEST']._serialized_end=1006
+  _globals['_RUNCOMMANDREQUEST_ENVENTRY']._serialized_start=964
+  _globals['_RUNCOMMANDREQUEST_ENVENTRY']._serialized_end=1006
+  _globals['_RUNCOMMANDRESPONSE']._serialized_start=1008
+  _globals['_RUNCOMMANDRESPONSE']._serialized_end=1047
+  _globals['_STOPATTEMPTCOMMANDREQUEST']._serialized_start=1049
+  _globals['_STOPATTEMPTCOMMANDREQUEST']._serialized_end=1137
+  _globals['_STOPATTEMPTCOMMANDRESPONSE']._serialized_start=1139
+  _globals['_STOPATTEMPTCOMMANDRESPONSE']._serialized_end=1186
+  _globals['_WORKSPACESERVICE']._serialized_start=1189
+  _globals['_WORKSPACESERVICE']._serialized_end=1672
+  _globals['_APPROVEDCOMMANDSERVICE']._serialized_start=1675
+  _globals['_APPROVEDCOMMANDSERVICE']._serialized_end=1813
 # @@protoc_insertion_point(module_scope)

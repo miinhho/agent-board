@@ -20,7 +20,6 @@ import (
 	gatewayv1 "github.com/miinhho/agent-board/gen/go/gateway/v1"
 	inboxv1 "github.com/miinhho/agent-board/gen/go/inbox/v1"
 	workspacev1 "github.com/miinhho/agent-board/gen/go/workspace/v1"
-	"github.com/miinhho/agent-board/internal/platform/auth"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/miinhho/agent-board/internal/platform/tracecontext"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -44,31 +43,33 @@ const privateMCPGRPCBody = "private-mcp-grpc-argument-sentinel"
 func TestGatewayInboxOTLP(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	user := identity.Principal{TenantID: "joined", SubjectID: "user", Kind: identity.User}
-	worker := identity.Principal{TenantID: user.TenantID, SubjectID: "worker", Kind: identity.Workload}
+	user := identity.Actor{Namespace: "joined", Principal: identity.Principal{SubjectID: "user", Kind: identity.User}}
+	worker := identity.Actor{Namespace: user.Namespace, Principal: identity.Principal{SubjectID: "worker", Kind: identity.Workload}}
 	userToken, workerToken := strings.Repeat("u", 32), strings.Repeat("w", 32)
 	exports := startSignalSink(t, userToken, workerToken, privateA2ABody, privateMCPHTTPBody, privateMCPGRPCBody)
 	commands, release := make(chan workflowCommand, 2), make(chan struct{})
 	provider := workflowProvider(t, commands, release, new(atomic.Int64))
 	t.Cleanup(provider.Close)
 	defer close(release)
-	cfg := serviceSettings{
+	cfg := fixtureAdmission(serviceSettings{
 		DataDir: t.TempDir(), Inbox: &inboxSettings{},
-		Credentials: []auth.Credential{{Token: userToken, Principal: user}, {Token: workerToken, Principal: worker}},
-		Gateway:     &gatewaySettings{HTTPListen: "127.0.0.1:0", Operators: []identity.Principal{user}, MCP: map[string]string{"/mcp": "mcp-tools"}, A2A: map[string]string{"/a2a": "a2a-cap"}},
-		Workspace:   &workspaceSettings{URL: provider.URL, AllowLoopbackHTTP: true, DefaultImage: "test:image"},
-		Execution:   &executionSettings{Workloads: map[string]map[string]workload{user.TenantID: {user.SubjectID: {SubjectID: worker.SubjectID, Token: workerToken}}}},
-	}
+		Gateway: &gatewaySettings{HTTPListen: "127.0.0.1:0",
+			MCP: map[string]mcpRoute{"/mcp": {Namespace: user.Namespace, VirtualServerID: "mcp-tools"}},
+			A2A: map[string]a2aRoute{"/a2a": {Namespace: user.Namespace, CapabilityID: "a2a-cap"}},
+		},
+		Workspace: &workspaceSettings{URL: provider.URL, AllowLoopbackHTTP: true, DefaultImage: "test:image"},
+		Execution: &executionSettings{Workloads: map[string]map[string]workload{user.Namespace: {user.SubjectID: {SubjectID: worker.SubjectID, Token: workerToken}}}},
+	}, []fixtureCredential{{Token: userToken, Principal: user}, {Token: workerToken, Principal: worker}}, user)
 	var web *gatewayHTTP
 	var workerProcess *executionProcess
 	conn := testConnection(t, startRole(t, All, cfg, fx.Populate(&web, &workerProcess)))
 	gateway, inbox := gatewayv1.NewGatewayServiceClient(conn), inboxv1.NewInboxServiceClient(conn)
 	publisher := outgoingCredential(ctx, userToken)
-	_, err := inbox.Subscribe(outgoingCredential(ctx, workerToken), &inboxv1.SubscribeRequest{Topic: "wake", SubscriptionId: "event-trigger"})
+	_, err := inbox.Subscribe(outgoingCredential(ctx, workerToken), &inboxv1.SubscribeRequest{Namespace: user.Namespace, Topic: "wake", SubscriptionId: "event-trigger"})
 	mustWork(t, err)
-	space, err := workspacev1.NewWorkspaceServiceClient(conn).CreateWorkspace(publisher, &workspacev1.CreateWorkspaceRequest{OperationId: "joined-space"})
+	space, err := workspacev1.NewWorkspaceServiceClient(conn).CreateWorkspace(publisher, &workspacev1.CreateWorkspaceRequest{Namespace: user.Namespace, OperationId: "joined-space"})
 	mustWork(t, err)
-	_, err = executionv1.NewExecutionServiceClient(conn).CreateTask(publisher, &executionv1.CreateTaskRequest{OperationId: "joined-task", Spec: &executionv1.TaskSpec{
+	_, err = executionv1.NewExecutionServiceClient(conn).CreateTask(publisher, &executionv1.CreateTaskRequest{Namespace: user.Namespace, OperationId: "joined-task", Spec: &executionv1.TaskSpec{
 		WorkspaceId: space.GetWorkspace().GetId(), Argv: []string{"program"}, Schedule: &executionv1.Schedule{Kind: executionv1.ScheduleKind_SCHEDULE_KIND_EVENT},
 		SignalSubscriptionId: "event-trigger", SignalPublisher: &executionv1.Publisher{SubjectId: user.SubjectID, Kind: string(user.Kind)},
 	}})
@@ -126,7 +127,7 @@ func TestGatewayInboxOTLP(t *testing.T) {
 				t.Error("unexpected additional A2A call")
 			}
 			pub := metadata.AppendToOutgoingContext(outgoingCredential(r.Context(), userToken), tracecontext.Header, r.Header.Get(tracecontext.Header))
-			if _, err := inbox.Publish(pub, &inboxv1.PublishRequest{Topic: "wake", MessageId: "joined-event", Payload: []byte(`{"payload":"` + privateObservationValue + `"}`)}); err != nil {
+			if _, err := inbox.Publish(pub, &inboxv1.PublishRequest{Namespace: user.Namespace, Topic: "wake", MessageId: "joined-event", Payload: []byte(`{"payload":"` + privateObservationValue + `"}`)}); err != nil {
 				t.Error(err)
 				http.Error(w, "publication failed", http.StatusBadGateway)
 				return
@@ -140,7 +141,7 @@ func TestGatewayInboxOTLP(t *testing.T) {
 		}
 	}))
 	t.Cleanup(providerRPC.Close)
-	bindTelemetryRoutes(t, publisher, gateway, providerRPC.URL, user.SubjectID)
+	bindTelemetryRoutes(t, publisher, gateway, providerRPC.URL, user)
 	base := "http://" + web.address.String()
 	const send = `{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{"message":{"messageId":"joined","role":"ROLE_USER","parts":[{"text":"` + privateA2ABody + `"}]}}}`
 	invoke := func(token string) (int, string) {
@@ -187,7 +188,7 @@ func TestGatewayInboxOTLP(t *testing.T) {
 		t.Fatalf("unexpected MCP HTTP result: %v", toolResult)
 	}
 	grpcTrace := metadata.AppendToOutgoingContext(publisher, tracecontext.Header, joinedParent, "tracestate", "vendor=grpc-ingress", "baggage", "private="+privateObservationValue)
-	tool, err := gateway.CallTool(grpcTrace, &gatewayv1.CallToolRequest{
+	tool, err := gateway.CallTool(grpcTrace, &gatewayv1.CallToolRequest{Namespace: user.Namespace,
 		VirtualServerId: "mcp-tools", Alias: "echo", ArgumentsJson: []byte(`{"proof":"` + privateMCPGRPCBody + `"}`),
 	})
 	mustWork(t, err)
@@ -199,7 +200,7 @@ func TestGatewayInboxOTLP(t *testing.T) {
 	if runID == "" || command.Env["TRACEPARENT"] == "" || command.Env["BAGGAGE"] != "" {
 		t.Fatalf("unexpected program context for event Run %q", runID)
 	}
-	awaitSignalAck(t, ctx, cfg.database("inbox"), user.TenantID, "event-trigger", "joined-event")
+	awaitSignalAck(t, ctx, cfg.database("inbox"), user.Namespace, "event-trigger", "joined-event")
 	exports.verify(t, ctx, runID, parent, [2]trace.SpanContext{readWireParent(mcpWire[0]), readWireParent(mcpWire[1])})
 	if !exports.relayed {
 		gate := &exportGate{entered: make(chan struct{}, 1), release: make(chan struct{})}
@@ -207,38 +208,38 @@ func TestGatewayInboxOTLP(t *testing.T) {
 		defer close(gate.release)
 		// Trigger an export and prove it is blocked before requiring another
 		// message on the same binding to commit and settle.
-		_, err = gateway.ListUpstreams(publisher, &gatewayv1.ListUpstreamsRequest{})
+		_, err = gateway.ListUpstreams(publisher, &gatewayv1.ListUpstreamsRequest{Namespace: user.Namespace})
 		mustWork(t, err)
 		select {
 		case <-gate.entered:
 		case <-ctx.Done():
 			t.Fatal("the OTLP trace request never reached the blocked sink")
 		}
-		_, err = inbox.Publish(publisher, &inboxv1.PublishRequest{Topic: "wake", MessageId: "during-export", Payload: []byte(`{"payload":"next"}`)})
+		_, err = inbox.Publish(publisher, &inboxv1.PublishRequest{Namespace: user.Namespace, Topic: "wake", MessageId: "during-export", Payload: []byte(`{"payload":"next"}`)})
 		mustWork(t, err)
-		awaitSignalAck(t, ctx, cfg.database("inbox"), user.TenantID, "event-trigger", "during-export")
+		awaitSignalAck(t, ctx, cfg.database("inbox"), user.Namespace, "event-trigger", "during-export")
 		stop, cancel := context.WithTimeout(ctx, time.Second)
 		defer cancel()
 		mustWork(t, workerProcess.service.Stop(stop))
 	}
 }
 
-func bindTelemetryRoutes(t *testing.T, ctx context.Context, g gatewayv1.GatewayServiceClient, base, user string) {
+func bindTelemetryRoutes(t *testing.T, ctx context.Context, g gatewayv1.GatewayServiceClient, base string, user identity.Actor) {
 	t.Helper()
 	for _, pair := range []struct {
 		name, tool string
 		protocol   gatewayv1.Protocol
 	}{{"mcp", "echo", gatewayv1.Protocol_PROTOCOL_MCP}, {"a2a", "", gatewayv1.Protocol_PROTOCOL_A2A}} {
-		_, err := g.PutUpstream(ctx, &gatewayv1.PutUpstreamRequest{Upstream: &gatewayv1.Upstream{Id: pair.name, Protocol: pair.protocol, Endpoint: base + "/" + pair.name}})
+		_, err := g.PutUpstream(ctx, &gatewayv1.PutUpstreamRequest{Namespace: user.Namespace, Upstream: &gatewayv1.Upstream{Id: pair.name, Protocol: pair.protocol, Endpoint: base + "/" + pair.name}})
 		mustWork(t, err)
-		_, err = g.PutCapability(ctx, &gatewayv1.PutCapabilityRequest{Capability: &gatewayv1.Capability{
+		_, err = g.PutCapability(ctx, &gatewayv1.PutCapabilityRequest{Namespace: user.Namespace, Capability: &gatewayv1.Capability{
 			Id: pair.name + "-cap", Protocol: pair.protocol, UpstreamId: pair.name, UpstreamTool: pair.tool, Permission: pair.name + ".invoke",
 		}})
 		mustWork(t, err)
-		_, err = g.SetGrant(ctx, &gatewayv1.SetGrantRequest{Grant: &gatewayv1.Grant{PrincipalKind: "user", SubjectId: user, Permission: pair.name + ".invoke"}, Allowed: true})
+		_, err = g.SetGrant(ctx, &gatewayv1.SetGrantRequest{Namespace: user.Namespace, Grant: &gatewayv1.Grant{PrincipalKind: "user", SubjectId: user.SubjectID, Permission: pair.name + ".invoke"}, Allowed: true})
 		mustWork(t, err)
 	}
-	_, err := g.PutVirtualServer(ctx, &gatewayv1.PutVirtualServerRequest{VirtualServer: &gatewayv1.VirtualServer{Id: "mcp-tools", Tools: []*gatewayv1.ToolBinding{{Alias: "echo", CapabilityId: "mcp-cap"}}}})
+	_, err := g.PutVirtualServer(ctx, &gatewayv1.PutVirtualServerRequest{Namespace: user.Namespace, VirtualServer: &gatewayv1.VirtualServer{Id: "mcp-tools", Tools: []*gatewayv1.ToolBinding{{Alias: "echo", CapabilityId: "mcp-cap"}}}})
 	mustWork(t, err)
 }
 

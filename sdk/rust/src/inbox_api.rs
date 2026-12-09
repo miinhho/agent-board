@@ -1,6 +1,6 @@
 use std::fmt;
 
-use crate::{Result, Timestamp, error::required, inbox::v1 as wire, transport::Transport};
+use crate::{Error, Result, Timestamp, error::required, inbox::v1 as wire, transport::Transport};
 use wire::inbox_service_client::InboxServiceClient;
 
 #[derive(Clone)]
@@ -8,7 +8,6 @@ pub struct Inbox(pub(crate) Transport);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Publisher {
-    pub tenant_id: String,
     pub subject_id: String,
     pub kind: String,
 }
@@ -36,6 +35,10 @@ impl fmt::Debug for Delivery {
 }
 
 impl Delivery {
+    pub fn namespace(&self) -> &str {
+        &self.lease.namespace
+    }
+
     pub fn delivery_id(&self) -> &str {
         &self.lease.delivery_id
     }
@@ -49,14 +52,14 @@ impl Delivery {
     }
 
     pub async fn ack(&self) -> Result<()> {
-        self.inbox.0.call(None, wire::AckRequest { lease: Some(self.lease.clone()) }, |channel, request| async move {
+        self.inbox.0.call(None, wire::AckRequest { namespace: self.lease.namespace.clone(), lease: Some(self.lease.clone()) }, |channel, request| async move {
             InboxServiceClient::new(channel).ack(request).await
         }).await?;
         Ok(())
     }
 
     pub async fn reject(&self, reason: &str) -> Result<()> {
-        self.inbox.0.call(None, wire::RejectRequest { lease: Some(self.lease.clone()), reason: reason.into() }, |channel, request| async move {
+        self.inbox.0.call(None, wire::RejectRequest { namespace: self.lease.namespace.clone(), lease: Some(self.lease.clone()), reason: reason.into() }, |channel, request| async move {
             InboxServiceClient::new(channel).reject(request).await
         }).await?;
         Ok(())
@@ -69,6 +72,7 @@ impl Inbox {
             .call(
                 None,
                 wire::PublishRequest {
+                    namespace: self.0.namespace().to_owned(),
                     topic: topic.into(),
                     message_id: message_id.into(),
                     payload,
@@ -86,6 +90,7 @@ impl Inbox {
             .call(
                 None,
                 wire::SubscribeRequest {
+                    namespace: self.0.namespace().to_owned(),
                     topic: topic.into(),
                     subscription_id: subscription_id.into(),
                 },
@@ -98,18 +103,23 @@ impl Inbox {
     }
 
     pub async fn claim(&self, subscription_id: &str) -> Result<Option<Delivery>> {
-        self.0.call(None, wire::ClaimRequest { subscription_id: subscription_id.into() }, |channel, request| async move {
+        self.0.call(None, wire::ClaimRequest { namespace: self.0.namespace().to_owned(), subscription_id: subscription_id.into() }, |channel, request| async move {
             InboxServiceClient::new(channel).claim(request).await
-        }).await?.delivery.map(|delivery| Ok(Delivery {
-            message_id: delivery.message_id,
-            publisher: Publisher {
-                tenant_id: delivery.publisher_tenant_id,
-                subject_id: delivery.publisher_subject_id,
-                kind: delivery.publisher_kind,
-            },
-            payload: delivery.payload,
-            lease: required(delivery.lease, "missing Inbox delivery lease")?,
-            inbox: self.clone(),
-        })).transpose()
+        }).await?.delivery.map(|delivery| {
+            let lease = required(delivery.lease, "missing Inbox delivery lease")?;
+            if lease.namespace != self.0.namespace() {
+                return Err(Error::Protocol("Inbox returned a lease in a different namespace"));
+            }
+            Ok(Delivery {
+                message_id: delivery.message_id,
+                publisher: Publisher {
+                    subject_id: delivery.publisher_subject_id,
+                    kind: delivery.publisher_kind,
+                },
+                payload: delivery.payload,
+                lease,
+                inbox: self.clone(),
+            })
+        }).transpose()
     }
 }

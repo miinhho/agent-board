@@ -14,6 +14,7 @@ import (
 
 	"github.com/go-sql-driver/mysql"
 	"github.com/miinhho/agent-board/internal/platform/identity"
+	"github.com/miinhho/agent-board/internal/platform/schemainit"
 	"github.com/miinhho/agent-board/internal/platform/serverdb"
 )
 
@@ -57,7 +58,7 @@ func OpenServerStore(ctx context.Context, driver, dsn string) (*ServerStore, err
 	if driver == "postgres" {
 		s.dialect = postgres
 	}
-	if err := s.migrate(ctx); err != nil {
+	if err := s.initSchema(ctx, driver); err != nil {
 		return nil, errors.Join(fmt.Errorf("initialize workspace schema: %w", err), db.Close())
 	}
 	return s, nil
@@ -77,7 +78,7 @@ func (s *ServerStore) transaction(ctx context.Context, fn func(*sql.Tx) error) e
 	return tx.Commit()
 }
 
-func (s *ServerStore) migrate(ctx context.Context) error {
+func (s *ServerStore) initSchema(ctx context.Context, driver string) error {
 	// Workspace IDs are generated internally. Unbounded user-supplied keys
 	// need fixed-width indexes, and identity comparisons must be byte-exact.
 	id, text, hash, blob, engine := "VARBINARY(255)", "LONGBLOB", "BINARY(32)", "LONGBLOB", " ENGINE=InnoDB"
@@ -87,7 +88,7 @@ func (s *ServerStore) migrate(ctx context.Context) error {
 	stmts := [...]string{
 		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS workspaces (
 			id %[1]s PRIMARY KEY, operation_key %[3]s NOT NULL UNIQUE,
-			tenant_id %[5]s NOT NULL, owner_id %[5]s NOT NULL, operation_id %[2]s NOT NULL,
+			namespace %[5]s NOT NULL, owner_id %[5]s NOT NULL, operation_id %[2]s NOT NULL,
 			requested_image %[2]s NOT NULL, requested_ttl BIGINT NOT NULL, image %[2]s NOT NULL,
 			provider_id %[5]s NOT NULL, expires_at VARCHAR(40) NOT NULL DEFAULT '',
 			deleted BOOLEAN NOT NULL DEFAULT FALSE)%[4]s`, id, text, hash, engine, blob),
@@ -101,34 +102,20 @@ func (s *ServerStore) migrate(ctx context.Context) error {
 			`ON DUPLICATE KEY UPDATE slot = 1`, `ON CONFLICT (slot) DO NOTHING`,
 		}[s.dialect],
 	}
-	run := func(conn interface {
-		ExecContext(context.Context, string, ...any) (sql.Result, error)
-	}) error {
+	const lockSQL = `SELECT pg_advisory_xact_lock(hashtext('agent-board.workspace.schema'))`
+	return schemainit.InitServer(ctx, s.db, driver, "workspace", lockSQL, func(conn schemainit.Conn) error {
 		for _, stmt := range stmts {
 			if _, err := conn.ExecContext(ctx, stmt); err != nil {
 				return err
 			}
 		}
 		return nil
-	}
-	if s.dialect == mySQL {
-		// InnoDB DDL takes metadata locks and commits each statement.
-		return run(s.db)
-	}
-	return s.transaction(ctx, func(tx *sql.Tx) error {
-		// Concurrent first opens can otherwise race PostgreSQL's catalog inserts
-		// even for CREATE TABLE IF NOT EXISTS. Release on commit or rollback.
-		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext('agent-board.workspace.schema'))`); err != nil {
-			return err
-		}
-		return run(tx)
 	})
 }
 
 var setProviderSQL = serverSQL(`UPDATE workspace_provider SET name = ? WHERE slot = 1`)
 
-// SetProvider pins the provider namespace before a service starts. Reservations
-// in an unmarked database may refer to OpenSandbox even without a bound ID.
+// SetProvider permanently associates a workspace database with its provider.
 func (s *ServerStore) SetProvider(ctx context.Context, provider string) error {
 	if provider == "" {
 		return errors.New("workspace provider name is required")
@@ -141,15 +128,6 @@ func (s *ServerStore) SetProvider(ctx context.Context, provider string) error {
 		if current == provider {
 			return nil
 		}
-		if current == "" && provider != "opensandbox" {
-			var occupied bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM workspaces)`).Scan(&occupied); err != nil {
-				return err
-			}
-			if occupied {
-				current = "opensandbox"
-			}
-		}
 		if current != "" {
 			return fmt.Errorf("workspace database belongs to provider %q, not %q", current, provider)
 		}
@@ -159,10 +137,10 @@ func (s *ServerStore) SetProvider(ctx context.Context, provider string) error {
 }
 
 // Frame the variable-length fields: e.g. ("ab", "c") is not ("a", "bc").
-func operationKey(actor identity.Principal, operationID string) [32]byte {
+func operationKey(actor identity.Actor, operationID string) [32]byte {
 	h := sha256.New()
 	var length [8]byte
-	for _, value := range [...]string{actor.TenantID, actor.SubjectID, operationID} {
+	for _, value := range [...]string{actor.Namespace, actor.SubjectID, operationID} {
 		binary.BigEndian.PutUint64(length[:], uint64(len(value)))
 		h.Write(length[:])
 		h.Write([]byte(value))
@@ -174,11 +152,11 @@ func operationKey(actor identity.Principal, operationID string) [32]byte {
 
 var (
 	findOperationSQL = serverSQL(`SELECT ` + recordColumns + ` FROM workspaces
-		WHERE operation_key = ? AND tenant_id = ? AND owner_id = ? AND operation_id = ?`)
+		WHERE operation_key = ? AND namespace = ? AND owner_id = ? AND operation_id = ?`)
 	findWorkspaceSQL = serverSQL(`SELECT ` + recordColumns + ` FROM workspaces
-		WHERE id = ? AND tenant_id = ? AND owner_id = ?`)
+		WHERE id = ? AND namespace = ? AND owner_id = ?`)
 	reserveSQL = serverInsert(`INSERT INTO workspaces
-		(id, operation_key, tenant_id, owner_id, operation_id, requested_image, requested_ttl, image, provider_id)
+		(id, operation_key, namespace, owner_id, operation_id, requested_image, requested_ttl, image, provider_id)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, '')`, "", ` ON CONFLICT (operation_key) DO NOTHING`)
 	releaseSQL     = serverSQL(`DELETE FROM workspaces WHERE id = ? AND provider_id = '' AND NOT deleted`)
 	lockBindingSQL = serverSQL(`SELECT provider_id, expires_at FROM workspaces WHERE id = ? AND NOT deleted FOR UPDATE`)
@@ -186,13 +164,13 @@ var (
 	deleteSQL      = serverSQL(`UPDATE workspaces SET deleted = TRUE WHERE id = ?`)
 )
 
-func (s *ServerStore) FindOperation(ctx context.Context, actor identity.Principal, operationID string) (Record, error) {
+func (s *ServerStore) FindOperation(ctx context.Context, actor identity.Actor, operationID string) (Record, error) {
 	key := operationKey(actor, operationID)
-	return scanRecord(s.db.QueryRowContext(ctx, findOperationSQL[s.dialect], key[:], []byte(actor.TenantID), []byte(actor.SubjectID), operationID))
+	return scanRecord(s.db.QueryRowContext(ctx, findOperationSQL[s.dialect], key[:], []byte(actor.Namespace), []byte(actor.SubjectID), operationID))
 }
 
-func (s *ServerStore) FindWorkspace(ctx context.Context, actor identity.Principal, id string) (Record, error) {
-	return scanRecord(s.db.QueryRowContext(ctx, findWorkspaceSQL[s.dialect], []byte(id), []byte(actor.TenantID), []byte(actor.SubjectID)))
+func (s *ServerStore) FindWorkspace(ctx context.Context, actor identity.Actor, id string) (Record, error) {
+	return scanRecord(s.db.QueryRowContext(ctx, findWorkspaceSQL[s.dialect], []byte(id), []byte(actor.Namespace), []byte(actor.SubjectID)))
 }
 
 func mysqlDuplicate(err error) bool {
@@ -203,7 +181,7 @@ func mysqlDuplicate(err error) bool {
 func (s *ServerStore) Reserve(ctx context.Context, record Record) (bool, error) {
 	key := operationKey(record.Owner, record.Request.OperationID)
 	id := []byte(record.ID)
-	result, err := s.db.ExecContext(ctx, reserveSQL[s.dialect], id, key[:], []byte(record.Owner.TenantID), []byte(record.Owner.SubjectID),
+	result, err := s.db.ExecContext(ctx, reserveSQL[s.dialect], id, key[:], []byte(record.Owner.Namespace), []byte(record.Owner.SubjectID),
 		record.Request.OperationID, record.Request.Image, record.Request.TTL, record.Image)
 	if mysqlDuplicate(err) {
 		// Do not quietly retry a workspace ID collision as an operation replay.

@@ -6,7 +6,6 @@ import (
 	"time"
 
 	executionv1 "github.com/miinhho/agent-board/gen/go/execution/v1"
-	"github.com/miinhho/agent-board/internal/platform/auth"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -15,17 +14,18 @@ import (
 )
 
 func TestCalendarSchedulePublicContract(t *testing.T) {
-	owner := identity.Principal{TenantID: "calendar", SubjectID: "owner", Kind: identity.User}
+	owner := identity.Actor{Namespace: "calendar", Principal: identity.Principal{SubjectID: "owner", Kind: identity.User}}
 	token := strings.Repeat("t", 32)
-	server := startRole(t, All, serviceSettings{
+	cfg := fixtureAdmission(serviceSettings{
 		DataDir: t.TempDir(), Gateway: &gatewaySettings{}, Inbox: &inboxSettings{}, Execution: &executionSettings{},
-		Workspace:   &workspaceSettings{URL: "http://127.0.0.1:1", AllowLoopbackHTTP: true, DefaultImage: "test:image"},
-		Credentials: []auth.Credential{{Token: token, Principal: owner}},
-	})
+		Workspace: &workspaceSettings{URL: "http://127.0.0.1:1", AllowLoopbackHTTP: true, DefaultImage: "test:image"},
+	}, []fixtureCredential{{Token: token, Principal: owner}})
+	fixtureExecutionWorkload(&cfg, owner, workload{SubjectID: "worker"})
+	server := startRole(t, All, cfg)
 	ctx := outgoingCredential(t.Context(), token)
 	client := executionv1.NewExecutionServiceClient(testConnection(t, server))
 	create := func(key string, schedule *executionv1.Schedule) (*executionv1.CreateTaskResponse, error) {
-		return client.CreateTask(ctx, &executionv1.CreateTaskRequest{OperationId: key, Spec: &executionv1.TaskSpec{
+		return client.CreateTask(ctx, &executionv1.CreateTaskRequest{Namespace: owner.Namespace, OperationId: key, Spec: &executionv1.TaskSpec{
 			WorkspaceId: "workspace", Argv: []string{"program"}, Schedule: schedule,
 		}})
 	}
@@ -55,7 +55,7 @@ func TestCalendarSchedulePublicContract(t *testing.T) {
 	}
 	created, err := create("calendar-task", &executionv1.Schedule{Kind: recurring, Cron: " 0\t0 29 2 * "})
 	mustWork(t, err)
-	got, err := client.GetTask(ctx, &executionv1.GetTaskRequest{TaskId: created.GetTask().GetId()})
+	got, err := client.GetTask(ctx, &executionv1.GetTaskRequest{Namespace: owner.Namespace, TaskId: created.GetTask().GetId()})
 	mustWork(t, err)
 	for _, task := range []*executionv1.Task{created.GetTask(), got.GetTask()} {
 		schedule := task.GetSpec().GetSchedule()
@@ -67,7 +67,7 @@ func TestCalendarSchedulePublicContract(t *testing.T) {
 	interval := &executionv1.Schedule{Kind: recurring, At: timestamppb.New(time.Now().Add(time.Hour)), Every: durationpb.New(time.Minute)}
 	created, err = create("interval-task", interval)
 	mustWork(t, err)
-	got, err = client.GetTask(ctx, &executionv1.GetTaskRequest{TaskId: created.GetTask().GetId()})
+	got, err = client.GetTask(ctx, &executionv1.GetTaskRequest{Namespace: owner.Namespace, TaskId: created.GetTask().GetId()})
 	mustWork(t, err)
 	for _, task := range []*executionv1.Task{created.GetTask(), got.GetTask()} {
 		schedule := task.GetSpec().GetSchedule()

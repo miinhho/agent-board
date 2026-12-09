@@ -79,7 +79,7 @@ func (workspacePeer) GetWorkspace(_ context.Context, req *workspace.GetWorkspace
 func TestGetWorkspaceRequiresResourceOnSuccess(t *testing.T) {
 	server := grpc.NewServer()
 	workspace.RegisterWorkspaceServiceServer(server, workspacePeer{})
-	app := newBoard(t, agentboard.Config{Workspaces: localRole(servePeer(t, server))})
+	app := newBoard(t, agentboard.Config{Namespace: "test", Workspaces: localRole(servePeer(t, server))})
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	got, err := app.Workspaces.Get(ctx, "existing")
@@ -100,7 +100,7 @@ func TestPartialReadCancelsOnlyTheStream(t *testing.T) {
 	server := grpc.NewServer()
 	peer := &runPeer{stopped: make(chan struct{})}
 	execution.RegisterExecutionServiceServer(server, peer)
-	app := newBoard(t, agentboard.Config{Execution: localRole(servePeer(t, server))})
+	app := newBoard(t, agentboard.Config{Namespace: "test", Execution: localRole(servePeer(t, server))})
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	for chunk, err := range app.Execution.Runs.Read(ctx, "run", agentboard.RunInput) {

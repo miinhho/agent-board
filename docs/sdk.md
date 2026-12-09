@@ -1,10 +1,12 @@
 # Agent Board SDKs
 
-Configure `AgentBoard` once at the application boundary. Pass Gateway, Inbox,
-Workspaces, or Execution to code that needs that service. No service is dialed
-until it is used. For independently deployed roles, override the address and
-credentials in the same configuration instead of opening connections in
-business code. Closing `AgentBoard` closes local channels; it does not settle
+Configure one `AgentBoard` client per namespace at the application boundary.
+Pass Gateway, Inbox, Workspaces, or Execution to code that needs that service.
+The client includes its namespace on every resource request. To work in another
+namespace, create another client; you can reuse a credential if its principal
+is admitted there. For split roles, override the address and credentials in
+the client configuration without changing its namespace. No service is dialed
+until it is used. Closing the client closes local channels; it does not settle
 deliveries, delete environments, or cancel Runs.
 
 Use TLS with trusted roots. Supply the issuer's CA for a private deployment.
@@ -14,10 +16,10 @@ follow the [Inbox quickstart](quickstart.md).
 
 ## Language guides
 
-- [Go](../sdk/go/README.md)
-- [Python](../sdk/python/README.md)
-- [TypeScript](../sdk/typescript/README.md)
-- [Rust](../sdk/rust/README.md)
+- [Go](../sdk/go/README.md): `github.com/miinhho/agent-board/sdk/go`
+- [Python](../sdk/python/README.md): install `agent-board`, import `agent_board`
+- [TypeScript](../sdk/typescript/README.md): `@agent-board/sdk`
+- [Rust](../sdk/rust/README.md): add `agent-board-sdk`, import `agent_board_sdk`
 
 Each guide shows how to publish, receive, and acknowledge a message. Acknowledge
 the delivery after processing; settlement applies to its lease, not the message
@@ -35,4 +37,6 @@ operation ID when retrying a start. Page through Run IDs or stream individual
 payloads when the full history is too large. A wait timeout does not cancel
 the Run, and a cancellation response does not prove the process exited.
 
-For direct gRPC calls, see the [protocol definitions](../api/).
+For direct gRPC calls, see the [protocol definitions](../api/). Set the namespace
+on the request message; a bearer token or gRPC metadata does not select it.
+For Inbox, keep the namespace on the lease and the settlement request.

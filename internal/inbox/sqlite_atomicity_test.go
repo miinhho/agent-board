@@ -16,10 +16,10 @@ func TestInboxSQLitePublishRollsBackFailedFanOut(t *testing.T) {
 	now := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
 	clock := func() time.Time { return now }
 	s, store := openTestInbox(t, path, time.Minute, clock)
-	publisher := identity.Principal{TenantID: "tenant", SubjectID: "owner", Kind: identity.User}
-	consumers := []identity.Principal{
-		{TenantID: publisher.TenantID, SubjectID: "first", Kind: identity.Workload},
-		{TenantID: publisher.TenantID, SubjectID: "second", Kind: identity.Workload},
+	publisher := identity.Actor{Namespace: "scope", Principal: identity.Principal{SubjectID: "owner", Kind: identity.User}}
+	consumers := []identity.Actor{
+		{Namespace: publisher.Namespace, Principal: identity.Principal{SubjectID: "first", Kind: identity.Workload}},
+		{Namespace: publisher.Namespace, Principal: identity.Principal{SubjectID: "second", Kind: identity.Workload}},
 	}
 	req := PublishRequest{Topic: "signals", MessageID: "original", Payload: []byte("original payload")}
 	for _, consumer := range consumers {
@@ -50,7 +50,7 @@ END;`)
 	requireInboxError(t, s.Publish(ctx, publisher, req), nil)
 	for _, consumer := range consumers {
 		d := claimTestDelivery(t, s, consumer, consumer.SubjectID)
-		if d.SubscriptionID != consumer.SubjectID || d.Publisher != publisher || d.MessageID != req.MessageID || !bytes.Equal(d.Payload, req.Payload) {
+		if d.SubscriptionID != consumer.SubjectID || d.Publisher != publisher.Principal || d.MessageID != req.MessageID || !bytes.Equal(d.Payload, req.Payload) {
 			t.Fatalf("claim %q did not return its delivery of the original publication: %+v", consumer.SubjectID, d)
 		}
 		requireInboxError(t, s.Ack(ctx, consumer, d.Lease), nil)

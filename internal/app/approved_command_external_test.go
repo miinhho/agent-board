@@ -19,7 +19,6 @@ import (
 	"github.com/miinhho/agent-board/internal/platform/auth"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"go.uber.org/fx"
-	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
@@ -44,79 +43,82 @@ func TestApprovedCommandSchemaReferencesAtStartup(t *testing.T) {
 			case "output":
 				policy.OutputSchema = schema(fileURL)
 			}
-			cfg := serviceSettings{
-				DataDir: t.TempDir(), Credentials: []auth.Credential{{Token: strings.Repeat("u", 32),
-					Principal: identity.Principal{TenantID: "tenant", SubjectID: "owner", Kind: identity.User}}},
+			owner := identity.Actor{Namespace: "tenant", Principal: identity.Principal{SubjectID: "owner", Kind: identity.User}}
+			cfg := fixtureAdmission(serviceSettings{
+				DataDir: t.TempDir(),
 				Workspace: &workspaceSettings{URL: "http://127.0.0.1:1", AllowLoopbackHTTP: true, DefaultImage: "unused", Commands: []workspaceCommandSettings{{
 					Policy: policy, Image: "image@sha256:" + strings.Repeat("a", 64), Argv: []string{"program"},
 				}}},
-			}
+			}, []fixtureCredential{{Token: strings.Repeat("u", 32), Principal: owner}})
 			options, err := configuredOptions(Config{Role: Workspace, Listen: "127.0.0.1:0", ConfigFile: writeTestSettings(t, cfg)})
+			if external != "none" {
+				if err == nil || !strings.Contains(err.Error(), external+" schema") {
+					t.Fatalf("configuration with external %s reference: %v", external, err)
+				}
+				if _, err := os.Stat(cfg.database("workspace")); !os.IsNotExist(err) {
+					t.Fatalf("invalid config opened the Workspace database: %v", err)
+				}
+				return
+			}
 			mustWork(t, err)
 			app := fx.New(options, fx.NopLogger)
-			err = app.Start(t.Context())
-			if err == nil {
-				t.Cleanup(func() { mustWork(t, app.Stop(context.Background())) })
-			}
-			if external == "none" {
-				mustWork(t, err)
-			} else if err == nil || !strings.Contains(err.Error(), external+" schema") {
-				t.Fatalf("startup with external %s reference: %v", external, err)
-			}
+			mustWork(t, app.Start(t.Context()))
+			t.Cleanup(func() { mustWork(t, app.Stop(context.Background())) })
 		})
 	}
 }
 
 func TestRegisteredExternalCommandWithoutWorkspace(t *testing.T) {
-	owner := identity.Principal{TenantID: "tenant", SubjectID: "owner", Kind: identity.User}
-	worker := identity.Principal{TenantID: owner.TenantID, SubjectID: "gateway", Kind: identity.Workload}
+	owner := identity.Actor{Namespace: "tenant", Principal: identity.Principal{SubjectID: "owner", Kind: identity.User}}
+	worker := identity.Actor{Namespace: owner.Namespace, Principal: identity.Principal{SubjectID: "gateway", Kind: identity.Workload}}
 	userToken, workerToken, secret := strings.Repeat("u", 32), strings.Repeat("w", 32), strings.Repeat("s", 32)
 	peer := startApprovedCommandFixture(t, worker, workerToken, secret)
-	policy := exampleCommandPolicy(owner.TenantID)
-	settings := serviceSettings{
-		DataDir: t.TempDir(), CommandDelegation: secret, Credentials: []auth.Credential{{Token: userToken, Principal: owner}},
-		Gateway: &gatewaySettings{Operators: []identity.Principal{owner}, Commands: []remoteCommandSettings{{Policy: policy, Address: peer.address}},
-			CommandWorkloads: map[string]workload{owner.TenantID: {SubjectID: worker.SubjectID, Token: workerToken}}},
+	policy := exampleCommandPolicy(owner.Namespace)
+	settings := fixtureAdmission(serviceSettings{
+		DataDir: t.TempDir(), CommandDelegation: secret,
+		Gateway: &gatewaySettings{Commands: []remoteCommandSettings{{Policy: policy, Address: peer.address}},
+			CommandWorkloads: map[string]workload{owner.Namespace: {SubjectID: worker.SubjectID, Token: workerToken}}},
 		Workspace: &workspaceSettings{URL: "disabled provider must not be initialized"},
-	}
+	}, []fixtureCredential{{Token: userToken, Principal: owner}}, owner)
+	fixtureMember(&settings, worker)
 	conn := testConnection(t, startRole(t, Gateway, settings))
 	client := gatewayv1.NewGatewayServiceClient(conn)
 	ctx := outgoingCredential(t.Context(), userToken)
-	grant := registerApprovedCommandFixture(t, ctx, client, policy)
-	routes, err := client.ListTools(ctx, &gatewayv1.ListToolsRequest{VirtualServerId: "tools"})
+	grant := registerApprovedCommandFixture(t, ctx, client, owner.Namespace, policy)
+	routes, err := client.ListTools(ctx, &gatewayv1.ListToolsRequest{Namespace: owner.Namespace, VirtualServerId: "tools"})
 	mustWork(t, err)
 	if len(routes.GetTools()) != 1 || routes.GetTools()[0].GetAlias() != "increment" {
 		t.Fatalf("registered command absent from tool listing: %v", routes)
 	}
 	unknown := &gatewayv1.Capability{Id: "bad-protocol", Permission: "use.command", Protocol: gatewayv1.Protocol(99),
 		Command: &gatewayv1.CommandTarget{Id: policy.ID, Revision: policy.Revision}}
-	if _, err := client.PutCapability(ctx, &gatewayv1.PutCapabilityRequest{Capability: unknown}); status.Code(err) != codes.InvalidArgument {
+	if _, err := client.PutCapability(ctx, &gatewayv1.PutCapabilityRequest{Namespace: owner.Namespace, Capability: unknown}); status.Code(err) != codes.InvalidArgument {
 		t.Fatalf("unknown command protocol accepted: %v", err)
 	}
 	offline := &gatewayv1.Capability{Id: "offline-cap", Permission: "use.command",
 		Command: &gatewayv1.CommandTarget{Id: policy.ID, Revision: "absent"}}
-	_, err = client.PutCapability(ctx, &gatewayv1.PutCapabilityRequest{Capability: offline})
+	_, err = client.PutCapability(ctx, &gatewayv1.PutCapabilityRequest{Namespace: owner.Namespace, Capability: offline})
 	mustWork(t, err)
-	_, err = client.PutVirtualServer(ctx, &gatewayv1.PutVirtualServerRequest{VirtualServer: &gatewayv1.VirtualServer{
+	_, err = client.PutVirtualServer(ctx, &gatewayv1.PutVirtualServerRequest{Namespace: owner.Namespace, VirtualServer: &gatewayv1.VirtualServer{
 		Id: "offline", Tools: []*gatewayv1.ToolBinding{{Alias: "increment", CapabilityId: offline.GetId()}},
 	}})
 	mustWork(t, err)
-	servers, err := client.ListVirtualServers(ctx, &gatewayv1.ListVirtualServersRequest{})
+	servers, err := client.ListVirtualServers(ctx, &gatewayv1.ListVirtualServersRequest{Namespace: owner.Namespace})
 	mustWork(t, err)
 	if got := servers.GetIds(); len(got) != 1 || got[0] != "tools" {
 		t.Fatalf("discovered unavailable server: %v", got)
 	}
-	unavailable, err := client.ListTools(ctx, &gatewayv1.ListToolsRequest{VirtualServerId: "offline"})
+	unavailable, err := client.ListTools(ctx, &gatewayv1.ListToolsRequest{Namespace: owner.Namespace, VirtualServerId: "offline"})
 	mustWork(t, err)
 	if got := unavailable.GetTools(); len(got) != 0 {
 		t.Fatalf("discovered unavailable tools: %v", got)
 	}
-	listed, err := client.ListCapabilities(ctx, &gatewayv1.ListCapabilitiesRequest{})
+	listed, err := client.ListCapabilities(ctx, &gatewayv1.ListCapabilitiesRequest{Namespace: owner.Namespace})
 	mustWork(t, err)
 	if got := listed.GetCapabilities(); len(got) != 1 || got[0].GetCommand().GetRevision() != policy.Revision {
 		t.Fatalf("listed capabilities = %v", got)
 	}
-	req := &gatewayv1.CallToolRequest{VirtualServerId: "tools", Alias: "increment", ArgumentsJson: []byte(`{"n":40}`)}
+	req := &gatewayv1.CallToolRequest{Namespace: owner.Namespace, VirtualServerId: "tools", Alias: "increment", ArgumentsJson: []byte(`{"n":40}`)}
 	res, err := client.CallTool(ctx, req)
 	mustWork(t, err)
 	var got struct {
@@ -133,7 +135,7 @@ func TestRegisteredExternalCommandWithoutWorkspace(t *testing.T) {
 			t.Fatalf("invalid %s: %v", input, err)
 		}
 	}
-	_, err = client.SetGrant(ctx, &gatewayv1.SetGrantRequest{Grant: grant})
+	_, err = client.SetGrant(ctx, &gatewayv1.SetGrantRequest{Namespace: owner.Namespace, Grant: grant})
 	mustWork(t, err)
 	req.ArgumentsJson = []byte(`{"n":40}`)
 	if _, err := client.CallTool(ctx, req); status.Code(err) != codes.NotFound || peer.invocations.Load() != 1 {
@@ -141,18 +143,18 @@ func TestRegisteredExternalCommandWithoutWorkspace(t *testing.T) {
 	}
 	// The same executable may back a separately versioned, unpublished
 	// public contract; neither describing nor running it bypasses the grant.
-	_, err = client.PutCapability(ctx, &gatewayv1.PutCapabilityRequest{Capability: &gatewayv1.Capability{
+	_, err = client.PutCapability(ctx, &gatewayv1.PutCapabilityRequest{Namespace: owner.Namespace, Capability: &gatewayv1.Capability{
 		Id: "cap", Revision: "public-3", InputSchemaJson: policy.InputSchema, OutputSchemaJson: policy.OutputSchema,
 		Permission: grant.Permission, Command: &gatewayv1.CommandTarget{Id: policy.ID, Revision: policy.Revision},
 	}})
 	mustWork(t, err)
-	request := &gatewayv1.InvokeCapabilityRequest{CapabilityId: "cap", Revision: "public-3", InputJson: req.ArgumentsJson}
+	request := &gatewayv1.InvokeCapabilityRequest{Namespace: owner.Namespace, CapabilityId: "cap", Revision: "public-3", InputJson: req.ArgumentsJson}
 	if _, err := client.InvokeCapability(ctx, request); status.Code(err) != codes.NotFound || peer.invocations.Load() != 1 {
 		t.Fatalf("direct invocation bypassed revoked grant: %v", err)
 	}
-	_, err = client.SetGrant(ctx, &gatewayv1.SetGrantRequest{Grant: grant, Allowed: true})
+	_, err = client.SetGrant(ctx, &gatewayv1.SetGrantRequest{Namespace: owner.Namespace, Grant: grant, Allowed: true})
 	mustWork(t, err)
-	if _, err := client.InvokeCapability(ctx, &gatewayv1.InvokeCapabilityRequest{CapabilityId: offline.Id, InputJson: req.ArgumentsJson}); status.Code(err) != codes.NotFound {
+	if _, err := client.InvokeCapability(ctx, &gatewayv1.InvokeCapabilityRequest{Namespace: owner.Namespace, CapabilityId: offline.Id, InputJson: req.ArgumentsJson}); status.Code(err) != codes.NotFound {
 		t.Fatalf("direct invocation bypassed executable eligibility: %v", err)
 	}
 	direct, err := client.InvokeCapability(ctx, request)
@@ -160,28 +162,29 @@ func TestRegisteredExternalCommandWithoutWorkspace(t *testing.T) {
 	if direct.Failed || string(direct.OutputJson) != `{"result":42}` || peer.invocations.Load() != 2 {
 		t.Fatalf("unexpected neutral executable result: %v (%d processes)", direct, peer.invocations.Load())
 	}
-	if _, err := workspacev1.NewWorkspaceServiceClient(conn).GetWorkspace(ctx, &workspacev1.GetWorkspaceRequest{WorkspaceId: "missing"}); status.Code(err) != codes.Unimplemented {
+	if _, err := workspacev1.NewWorkspaceServiceClient(conn).GetWorkspace(ctx, &workspacev1.GetWorkspaceRequest{Namespace: owner.Namespace, WorkspaceId: "missing"}); status.Code(err) != codes.Unimplemented {
 		t.Fatalf("Gateway-only process exposed Workspace: %v", err)
 	}
 }
 
 func TestRegisteredCommandPeerTimeout(t *testing.T) {
-	owner := identity.Principal{TenantID: "tenant", SubjectID: "owner", Kind: identity.User}
-	worker := identity.Principal{TenantID: owner.TenantID, SubjectID: "gateway", Kind: identity.Workload}
+	owner := identity.Actor{Namespace: "tenant", Principal: identity.Principal{SubjectID: "owner", Kind: identity.User}}
+	worker := identity.Actor{Namespace: owner.Namespace, Principal: identity.Principal{SubjectID: "gateway", Kind: identity.Workload}}
 	userToken, workerToken, secret := strings.Repeat("u", 32), strings.Repeat("w", 32), strings.Repeat("s", 32)
 	peer := startApprovedCommandFixture(t, worker, workerToken, secret)
-	policy := exampleCommandPolicy(owner.TenantID)
-	cfg := serviceSettings{
-		DataDir: t.TempDir(), CommandDelegation: secret, Credentials: []auth.Credential{{Token: userToken, Principal: owner}},
-		Gateway: &gatewaySettings{Operators: []identity.Principal{owner},
+	policy := exampleCommandPolicy(owner.Namespace)
+	cfg := fixtureAdmission(serviceSettings{
+		DataDir: t.TempDir(), CommandDelegation: secret,
+		Gateway: &gatewaySettings{
 			Commands:         []remoteCommandSettings{{Policy: policy, Address: peer.address, Timeout: "250ms"}},
-			CommandWorkloads: map[string]workload{owner.TenantID: {SubjectID: worker.SubjectID, Token: workerToken}}},
-	}
+			CommandWorkloads: map[string]workload{owner.Namespace: {SubjectID: worker.SubjectID, Token: workerToken}}},
+	}, []fixtureCredential{{Token: userToken, Principal: owner}}, owner)
+	fixtureMember(&cfg, worker)
 	client := gatewayv1.NewGatewayServiceClient(testConnection(t, startRole(t, Gateway, cfg)))
 	ctx, cancel := context.WithTimeout(outgoingCredential(t.Context(), userToken), 3*time.Second)
 	defer cancel()
-	registerApprovedCommandFixture(t, ctx, client, policy)
-	result, err := client.CallTool(ctx, &gatewayv1.CallToolRequest{VirtualServerId: "tools", Alias: "increment", ArgumentsJson: []byte(`{"n":-1}`)})
+	registerApprovedCommandFixture(t, ctx, client, owner.Namespace, policy)
+	result, err := client.CallTool(ctx, &gatewayv1.CallToolRequest{Namespace: owner.Namespace, VirtualServerId: "tools", Alias: "increment", ArgumentsJson: []byte(`{"n":-1}`)})
 	mustWork(t, err)
 	if !strings.Contains(string(result.GetResultJson()), "exceeded its deadline") {
 		t.Fatalf("peer timeout did not become a bounded tool failure: %s", result.GetResultJson())
@@ -193,22 +196,22 @@ func TestRegisteredCommandPeerTimeout(t *testing.T) {
 	}
 }
 
-func exampleCommandPolicy(tenant string) approvedCommandPolicy {
-	return approvedCommandPolicy{ID: externalCommandID, Revision: externalCommandRevision, Tenants: []string{tenant},
+func exampleCommandPolicy(namespace string) approvedCommandPolicy {
+	return approvedCommandPolicy{ID: externalCommandID, Revision: externalCommandRevision, Namespaces: []string{namespace},
 		InputSchema:  json.RawMessage(`{"type":"object","properties":{"n":{"type":"integer"}},"required":["n"],"additionalProperties":false}`),
 		OutputSchema: json.RawMessage(`{"type":"object","properties":{"result":{"type":"integer"}},"required":["result"],"additionalProperties":false}`)}
 }
 
-func registerApprovedCommandFixture(t *testing.T, ctx context.Context, c gatewayv1.GatewayServiceClient, policy approvedCommandPolicy) *gatewayv1.Grant {
+func registerApprovedCommandFixture(t *testing.T, ctx context.Context, c gatewayv1.GatewayServiceClient, namespace string, policy approvedCommandPolicy) *gatewayv1.Grant {
 	t.Helper()
-	_, err := c.PutCapability(ctx, &gatewayv1.PutCapabilityRequest{Capability: &gatewayv1.Capability{
+	_, err := c.PutCapability(ctx, &gatewayv1.PutCapabilityRequest{Namespace: namespace, Capability: &gatewayv1.Capability{
 		Id: "cap", Permission: "use.command", Command: &gatewayv1.CommandTarget{Id: policy.ID, Revision: policy.Revision},
 	}})
 	mustWork(t, err)
-	_, err = c.PutVirtualServer(ctx, &gatewayv1.PutVirtualServerRequest{VirtualServer: &gatewayv1.VirtualServer{Id: "tools", Tools: []*gatewayv1.ToolBinding{{Alias: "increment", CapabilityId: "cap"}}}})
+	_, err = c.PutVirtualServer(ctx, &gatewayv1.PutVirtualServerRequest{Namespace: namespace, VirtualServer: &gatewayv1.VirtualServer{Id: "tools", Tools: []*gatewayv1.ToolBinding{{Alias: "increment", CapabilityId: "cap"}}}})
 	mustWork(t, err)
 	grant := &gatewayv1.Grant{PrincipalKind: "user", SubjectId: "owner", Permission: "use.command"}
-	_, err = c.SetGrant(ctx, &gatewayv1.SetGrantRequest{Grant: grant, Allowed: true})
+	_, err = c.SetGrant(ctx, &gatewayv1.SetGrantRequest{Namespace: namespace, Grant: grant, Allowed: true})
 	mustWork(t, err)
 	return grant
 }
@@ -222,18 +225,20 @@ type approvedCommandFixture struct {
 	canceled    chan struct{}
 }
 
-func startApprovedCommandFixture(t *testing.T, worker identity.Principal, token, secret string) *approvedCommandFixture {
+func startApprovedCommandFixture(t *testing.T, worker identity.Actor, token, secret string) *approvedCommandFixture {
 	t.Helper()
 	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	mustWork(t, err)
-	creds, err := auth.NewCredentials([]auth.Credential{{Token: token, Principal: worker}})
+	creds, err := auth.NewCredentials([]auth.Credential{{Token: token, Principal: worker.Principal}})
+	mustWork(t, err)
+	policy, err := identity.NewNamespaces(map[string]identity.Membership{worker.Namespace: {Members: []identity.Principal{worker.Principal}}})
 	mustWork(t, err)
 	delegation, err := auth.NewDelegation(secret)
 	mustWork(t, err)
 	binary, err := os.Executable()
 	mustWork(t, err)
 	peer := &approvedCommandFixture{address: listener.Addr().String(), delegation: delegation, binary: binary, canceled: make(chan struct{}, 1)}
-	server := grpc.NewServer(grpc.UnaryInterceptor(creds.Unary()))
+	server := configuredGRPC(nil, creds, policy)
 	workspacev1.RegisterApprovedCommandServiceServer(server, peer)
 	go func() { _ = server.Serve(listener) }()
 	t.Cleanup(server.Stop)

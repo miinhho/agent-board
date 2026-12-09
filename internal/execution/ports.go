@@ -29,6 +29,7 @@ type Inbox interface {
 
 // Lease identifies a claim; an old token cannot settle a newer claim.
 type Lease struct {
+	Namespace      string
 	SubscriptionID string
 	DeliveryID     string
 	Token          string
@@ -55,5 +56,5 @@ type ProgramRunner interface {
 // ProgramStopper reports confirmation only for the specified attempt. An
 // unavailable stopper leaves the durable request pending for another CancelRun.
 type ProgramStopper interface {
-	StopAttempt(ctx context.Context, owner identity.Principal, workspaceID, attemptID string) (confirmed bool, err error)
+	StopAttempt(ctx context.Context, owner identity.Actor, workspaceID, attemptID string) (confirmed bool, err error)
 }

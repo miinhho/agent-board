@@ -9,7 +9,6 @@ import (
 
 	executionv1 "github.com/miinhho/agent-board/gen/go/execution/v1"
 	workspacev1 "github.com/miinhho/agent-board/gen/go/workspace/v1"
-	"github.com/miinhho/agent-board/internal/platform/auth"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"google.golang.org/protobuf/types/known/durationpb"
 )
@@ -29,18 +28,16 @@ func TestLiveOpenSandboxCancelRunProcess(t *testing.T) {
 
 func verifyLiveSandboxCancellation(t *testing.T, cfg *workspaceSettings, runningState string) {
 	t.Helper()
-	owner := identity.Principal{TenantID: "live-cancel", SubjectID: "owner", Kind: identity.User}
-	worker := identity.Principal{TenantID: owner.TenantID, SubjectID: "worker", Kind: identity.Workload}
+	owner := identity.Actor{Namespace: "live-cancel", Principal: identity.Principal{SubjectID: "owner", Kind: identity.User}}
+	worker := identity.Actor{Namespace: owner.Namespace, Principal: identity.Principal{SubjectID: "worker", Kind: identity.Workload}}
 	ownerToken, workerToken := rand.Text()+rand.Text(), rand.Text()+rand.Text()
-	settings := serviceSettings{
+	settings := fixtureAdmission(serviceSettings{
 		DataDir: t.TempDir(), Inbox: &inboxSettings{},
 		Workspace:           cfg,
 		WorkspaceDelegation: rand.Text() + rand.Text(),
-		Credentials:         []auth.Credential{{Token: ownerToken, Principal: owner}, {Token: workerToken, Principal: worker}},
-		Execution: &executionSettings{Workloads: map[string]map[string]workload{
-			owner.TenantID: {owner.SubjectID: {SubjectID: worker.SubjectID, Token: workerToken}},
-		}},
-	}
+		Execution:           &executionSettings{},
+	}, []fixtureCredential{{Token: ownerToken, Principal: owner}, {Token: workerToken, Principal: worker}})
+	fixtureExecutionWorkload(&settings, owner, workload{SubjectID: worker.SubjectID, Token: workerToken})
 	inboxServer, workspaceServer := startRole(t, Inbox, settings), startRole(t, Workspace, settings)
 	settings.Execution.InboxAddress = inboxServer.listener.Addr().String()
 	settings.Execution.WorkspaceAddress = workspaceServer.listener.Addr().String()
@@ -49,7 +46,7 @@ func verifyLiveSandboxCancellation(t *testing.T, cfg *workspaceSettings, running
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	ownerCtx := outgoingCredential(ctx, ownerToken)
-	created, err := space.CreateWorkspace(ownerCtx, &workspacev1.CreateWorkspaceRequest{OperationId: rand.Text()})
+	created, err := space.CreateWorkspace(ownerCtx, &workspacev1.CreateWorkspaceRequest{Namespace: owner.Namespace, OperationId: rand.Text()})
 	mustWork(t, err)
 	workspaceID := created.GetWorkspace().GetId()
 	if workspaceID == "" {
@@ -58,12 +55,12 @@ func verifyLiveSandboxCancellation(t *testing.T, cfg *workspaceSettings, running
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		if _, err := space.DeleteWorkspace(outgoingCredential(ctx, ownerToken), &workspacev1.DeleteWorkspaceRequest{WorkspaceId: workspaceID}); err != nil {
+		if _, err := space.DeleteWorkspace(outgoingCredential(ctx, ownerToken), &workspacev1.DeleteWorkspaceRequest{Namespace: owner.Namespace, WorkspaceId: workspaceID}); err != nil {
 			t.Error(err)
 		}
 	})
 	awaitLiveSandbox(t, ctx, "cancellation probe Workspace to be running", func() bool {
-		current, err := space.GetWorkspace(ownerCtx, &workspacev1.GetWorkspaceRequest{WorkspaceId: workspaceID})
+		current, err := space.GetWorkspace(ownerCtx, &workspacev1.GetWorkspaceRequest{Namespace: owner.Namespace, WorkspaceId: workspaceID})
 		mustWork(t, err)
 		return current.GetWorkspace().GetState() == runningState
 	})
@@ -83,20 +80,20 @@ printf '%s %s\n%s %s\n' "$$" "$(start_time "$$")" "$child" "$(start_time "$child
 mv "$marker.tmp" "$marker"
 wait "$child"`
 	start := func(marker string) string {
-		task, err := execution.CreateTask(ownerCtx, &executionv1.CreateTaskRequest{OperationId: rand.Text(), Spec: &executionv1.TaskSpec{
+		task, err := execution.CreateTask(ownerCtx, &executionv1.CreateTaskRequest{Namespace: owner.Namespace, OperationId: rand.Text(), Spec: &executionv1.TaskSpec{
 			WorkspaceId: workspaceID, Argv: []string{"/bin/sh", "-c", program, "cancel-probe", marker},
 			Schedule:   &executionv1.Schedule{Kind: executionv1.ScheduleKind_SCHEDULE_KIND_MANUAL},
 			RunTimeout: durationpb.New(120 * time.Second), AttemptTimeout: durationpb.New(120 * time.Second),
 		}})
 		mustWork(t, err)
-		started, err := execution.StartRun(ownerCtx, &executionv1.StartRunRequest{TaskId: task.GetTask().GetId(), OperationId: rand.Text()})
+		started, err := execution.StartRun(ownerCtx, &executionv1.StartRunRequest{Namespace: owner.Namespace, TaskId: task.GetTask().GetId(), OperationId: rand.Text()})
 		mustWork(t, err)
 		return started.GetRun().GetId()
 	}
 	runID := start(marker)
 	unrelated := marker + "-other"
 	start(unrelated)
-	getRun := &executionv1.GetRunRequest{RunId: runID}
+	getRun := &executionv1.GetRunRequest{Namespace: owner.Namespace, RunId: runID}
 	const (
 		markerMissing = 20
 		processAlive  = 21
@@ -105,7 +102,7 @@ wait "$child"`
 	// RunCommand exposes only an exit code; use distinct codes for a verified
 	// process match, a verified exit, and failure to read the evidence.
 	probe := func(ctx context.Context, marker, target, phase string) int32 {
-		result, err := space.RunCommand(ctx, &workspacev1.RunCommandRequest{WorkspaceId: workspaceID, Argv: []string{"/bin/sh", "-c", `
+		result, err := space.RunCommand(ctx, &workspacev1.RunCommandRequest{Namespace: owner.Namespace, WorkspaceId: workspaceID, Argv: []string{"/bin/sh", "-c", `
 if [ ! -f "$1" ]; then exit 20; fi
 {
     read -r shell shell_start && read -r child child_start
@@ -161,7 +158,7 @@ exit 21`, "cancel-observer", marker, target, phase}})
 	observationCtx, stop := context.WithTimeout(outgoingCredential(t.Context(), ownerToken), 12*time.Second)
 	defer stop()
 	requested := time.Now()
-	request := &executionv1.CancelRunRequest{RunId: runID}
+	request := &executionv1.CancelRunRequest{Namespace: owner.Namespace, RunId: runID}
 	awaitLiveSandbox(t, observationCtx, "CancelRun to confirm the command stop", func() bool {
 		canceled, err := execution.CancelRun(observationCtx, request)
 		mustWork(t, err)

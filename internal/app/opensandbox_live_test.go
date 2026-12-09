@@ -9,7 +9,6 @@ import (
 	"time"
 
 	workspacev1 "github.com/miinhho/agent-board/gen/go/workspace/v1"
-	"github.com/miinhho/agent-board/internal/platform/auth"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/miinhho/agent-board/internal/workspace"
 	"github.com/miinhho/agent-board/internal/workspace/opensandbox"
@@ -27,24 +26,23 @@ func TestLiveOpenSandboxLifecycle(t *testing.T) {
 		t.Fatal("live lifecycle test requires AGENT_BOARD_TEST_OPENSANDBOX_URL and AGENT_BOARD_TEST_OPENSANDBOX_KEY")
 	}
 	ownerToken, otherToken := rand.Text()+rand.Text(), rand.Text()+rand.Text()
-	owner := identity.Principal{TenantID: "sandbox-test", SubjectID: "owner", Kind: identity.User}
-	other := identity.Principal{TenantID: owner.TenantID, SubjectID: "other", Kind: identity.User}
-	settings := serviceSettings{
-		DataDir:     t.TempDir(),
-		Workspace:   &workspaceSettings{URL: endpoint, APIKey: key, AllowLoopbackHTTP: liveOpenSandboxLoopbackHTTP(), DefaultImage: image, DefaultTTL: "3m"},
-		Credentials: []auth.Credential{{Token: ownerToken, Principal: owner}, {Token: otherToken, Principal: other}},
-	}
+	owner := identity.Actor{Namespace: "sandbox-test", Principal: identity.Principal{SubjectID: "owner", Kind: identity.User}}
+	other := identity.Actor{Namespace: owner.Namespace, Principal: identity.Principal{SubjectID: "other", Kind: identity.User}}
+	settings := fixtureAdmission(serviceSettings{
+		DataDir:   t.TempDir(),
+		Workspace: &workspaceSettings{URL: endpoint, APIKey: key, AllowLoopbackHTTP: liveOpenSandboxLoopbackHTTP(), DefaultImage: image, DefaultTTL: "3m"},
+	}, []fixtureCredential{{Token: ownerToken, Principal: owner}, {Token: otherToken, Principal: other}})
 	client := workspacev1.NewWorkspaceServiceClient(testConnection(t, startRole(t, Workspace, settings)))
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
 	ownerCtx := outgoingCredential(ctx, ownerToken)
-	created, err := client.CreateWorkspace(ownerCtx, &workspacev1.CreateWorkspaceRequest{OperationId: rand.Text()})
+	created, err := client.CreateWorkspace(ownerCtx, &workspacev1.CreateWorkspaceRequest{Namespace: owner.Namespace, OperationId: rand.Text()})
 	mustWork(t, err)
 	id := created.GetWorkspace().GetId()
 	if id == "" {
 		t.Fatal("CreateWorkspace did not return an ID")
 	}
-	deleteRequest := &workspacev1.DeleteWorkspaceRequest{WorkspaceId: id}
+	deleteRequest := &workspacev1.DeleteWorkspaceRequest{Namespace: owner.Namespace, WorkspaceId: id}
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -53,13 +51,13 @@ func TestLiveOpenSandboxLifecycle(t *testing.T) {
 		}
 	})
 
-	get := &workspacev1.GetWorkspaceRequest{WorkspaceId: id}
+	get := &workspacev1.GetWorkspaceRequest{Namespace: owner.Namespace, WorkspaceId: id}
 	awaitLiveSandbox(t, ctx, "Workspace to be running", func() bool {
 		current, err := client.GetWorkspace(ownerCtx, get)
 		mustWork(t, err)
 		return current.GetWorkspace().GetState() == "Running"
 	})
-	command := &workspacev1.RunCommandRequest{WorkspaceId: id, Argv: []string{"/bin/sh", "-c", "exit 23"}}
+	command := &workspacev1.RunCommandRequest{Namespace: owner.Namespace, WorkspaceId: id, Argv: []string{"/bin/sh", "-c", "exit 23"}}
 	if _, err := client.RunCommand(outgoingCredential(ctx, otherToken), command); status.Code(err) != codes.NotFound {
 		t.Fatalf("non-owner command returned %v, want NotFound", err)
 	}

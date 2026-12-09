@@ -474,6 +474,7 @@ func (x *Grant) GetPermission() string {
 
 type PutUpstreamRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
+	Namespace     string                 `protobuf:"bytes,100,opt,name=namespace,proto3" json:"namespace,omitempty"`
 	Upstream      *Upstream              `protobuf:"bytes,1,opt,name=upstream,proto3" json:"upstream,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -507,6 +508,13 @@ func (x *PutUpstreamRequest) ProtoReflect() protoreflect.Message {
 // Deprecated: Use PutUpstreamRequest.ProtoReflect.Descriptor instead.
 func (*PutUpstreamRequest) Descriptor() ([]byte, []int) {
 	return file_gateway_v1_gateway_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *PutUpstreamRequest) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
+	}
+	return ""
 }
 
 func (x *PutUpstreamRequest) GetUpstream() *Upstream {
@@ -554,6 +562,7 @@ func (*PutUpstreamResponse) Descriptor() ([]byte, []int) {
 
 type PutCapabilityRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
+	Namespace     string                 `protobuf:"bytes,100,opt,name=namespace,proto3" json:"namespace,omitempty"`
 	Capability    *Capability            `protobuf:"bytes,1,opt,name=capability,proto3" json:"capability,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -587,6 +596,13 @@ func (x *PutCapabilityRequest) ProtoReflect() protoreflect.Message {
 // Deprecated: Use PutCapabilityRequest.ProtoReflect.Descriptor instead.
 func (*PutCapabilityRequest) Descriptor() ([]byte, []int) {
 	return file_gateway_v1_gateway_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *PutCapabilityRequest) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
+	}
+	return ""
 }
 
 func (x *PutCapabilityRequest) GetCapability() *Capability {
@@ -634,6 +650,7 @@ func (*PutCapabilityResponse) Descriptor() ([]byte, []int) {
 
 type SetGrantRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
+	Namespace     string                 `protobuf:"bytes,100,opt,name=namespace,proto3" json:"namespace,omitempty"`
 	Grant         *Grant                 `protobuf:"bytes,1,opt,name=grant,proto3" json:"grant,omitempty"`
 	Allowed       bool                   `protobuf:"varint,2,opt,name=allowed,proto3" json:"allowed,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -668,6 +685,13 @@ func (x *SetGrantRequest) ProtoReflect() protoreflect.Message {
 // Deprecated: Use SetGrantRequest.ProtoReflect.Descriptor instead.
 func (*SetGrantRequest) Descriptor() ([]byte, []int) {
 	return file_gateway_v1_gateway_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *SetGrantRequest) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
+	}
+	return ""
 }
 
 func (x *SetGrantRequest) GetGrant() *Grant {
@@ -722,6 +746,7 @@ func (*SetGrantResponse) Descriptor() ([]byte, []int) {
 
 type PutVirtualServerRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
+	Namespace     string                 `protobuf:"bytes,100,opt,name=namespace,proto3" json:"namespace,omitempty"`
 	VirtualServer *VirtualServer         `protobuf:"bytes,1,opt,name=virtual_server,json=virtualServer,proto3" json:"virtual_server,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -755,6 +780,13 @@ func (x *PutVirtualServerRequest) ProtoReflect() protoreflect.Message {
 // Deprecated: Use PutVirtualServerRequest.ProtoReflect.Descriptor instead.
 func (*PutVirtualServerRequest) Descriptor() ([]byte, []int) {
 	return file_gateway_v1_gateway_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *PutVirtualServerRequest) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
+	}
+	return ""
 }
 
 func (x *PutVirtualServerRequest) GetVirtualServer() *VirtualServer {
@@ -802,6 +834,7 @@ func (*PutVirtualServerResponse) Descriptor() ([]byte, []int) {
 
 type ListUpstreamsRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
+	Namespace     string                 `protobuf:"bytes,100,opt,name=namespace,proto3" json:"namespace,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -834,6 +867,13 @@ func (x *ListUpstreamsRequest) ProtoReflect() protoreflect.Message {
 // Deprecated: Use ListUpstreamsRequest.ProtoReflect.Descriptor instead.
 func (*ListUpstreamsRequest) Descriptor() ([]byte, []int) {
 	return file_gateway_v1_gateway_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *ListUpstreamsRequest) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
+	}
+	return ""
 }
 
 type ListUpstreamsResponse struct {
@@ -882,6 +922,7 @@ func (x *ListUpstreamsResponse) GetUpstreams() []*Upstream {
 
 type ListCapabilitiesRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
+	Namespace     string                 `protobuf:"bytes,100,opt,name=namespace,proto3" json:"namespace,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -914,6 +955,13 @@ func (x *ListCapabilitiesRequest) ProtoReflect() protoreflect.Message {
 // Deprecated: Use ListCapabilitiesRequest.ProtoReflect.Descriptor instead.
 func (*ListCapabilitiesRequest) Descriptor() ([]byte, []int) {
 	return file_gateway_v1_gateway_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *ListCapabilitiesRequest) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
+	}
+	return ""
 }
 
 type ListCapabilitiesResponse struct {
@@ -962,6 +1010,7 @@ func (x *ListCapabilitiesResponse) GetCapabilities() []*Capability {
 
 type ListVirtualServersRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
+	Namespace     string                 `protobuf:"bytes,100,opt,name=namespace,proto3" json:"namespace,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -994,6 +1043,13 @@ func (x *ListVirtualServersRequest) ProtoReflect() protoreflect.Message {
 // Deprecated: Use ListVirtualServersRequest.ProtoReflect.Descriptor instead.
 func (*ListVirtualServersRequest) Descriptor() ([]byte, []int) {
 	return file_gateway_v1_gateway_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *ListVirtualServersRequest) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
+	}
+	return ""
 }
 
 type ListVirtualServersResponse struct {
@@ -1042,6 +1098,7 @@ func (x *ListVirtualServersResponse) GetIds() []string {
 
 type ListToolsRequest struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
+	Namespace       string                 `protobuf:"bytes,100,opt,name=namespace,proto3" json:"namespace,omitempty"`
 	VirtualServerId string                 `protobuf:"bytes,1,opt,name=virtual_server_id,json=virtualServerId,proto3" json:"virtual_server_id,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
@@ -1075,6 +1132,13 @@ func (x *ListToolsRequest) ProtoReflect() protoreflect.Message {
 // Deprecated: Use ListToolsRequest.ProtoReflect.Descriptor instead.
 func (*ListToolsRequest) Descriptor() ([]byte, []int) {
 	return file_gateway_v1_gateway_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *ListToolsRequest) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
+	}
+	return ""
 }
 
 func (x *ListToolsRequest) GetVirtualServerId() string {
@@ -1130,6 +1194,7 @@ func (x *ListToolsResponse) GetTools() []*ToolBinding {
 
 type CallToolRequest struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
+	Namespace       string                 `protobuf:"bytes,100,opt,name=namespace,proto3" json:"namespace,omitempty"`
 	VirtualServerId string                 `protobuf:"bytes,1,opt,name=virtual_server_id,json=virtualServerId,proto3" json:"virtual_server_id,omitempty"`
 	Alias           string                 `protobuf:"bytes,2,opt,name=alias,proto3" json:"alias,omitempty"`
 	ArgumentsJson   []byte                 `protobuf:"bytes,3,opt,name=arguments_json,json=argumentsJson,proto3" json:"arguments_json,omitempty"`
@@ -1165,6 +1230,13 @@ func (x *CallToolRequest) ProtoReflect() protoreflect.Message {
 // Deprecated: Use CallToolRequest.ProtoReflect.Descriptor instead.
 func (*CallToolRequest) Descriptor() ([]byte, []int) {
 	return file_gateway_v1_gateway_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *CallToolRequest) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
+	}
+	return ""
 }
 
 func (x *CallToolRequest) GetVirtualServerId() string {
@@ -1234,6 +1306,7 @@ func (x *CallToolResponse) GetResultJson() []byte {
 
 type InvokeCapabilityRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
+	Namespace     string                 `protobuf:"bytes,100,opt,name=namespace,proto3" json:"namespace,omitempty"`
 	CapabilityId  string                 `protobuf:"bytes,1,opt,name=capability_id,json=capabilityId,proto3" json:"capability_id,omitempty"`
 	Revision      string                 `protobuf:"bytes,2,opt,name=revision,proto3" json:"revision,omitempty"`
 	InputJson     []byte                 `protobuf:"bytes,3,opt,name=input_json,json=inputJson,proto3" json:"input_json,omitempty"`
@@ -1269,6 +1342,13 @@ func (x *InvokeCapabilityRequest) ProtoReflect() protoreflect.Message {
 // Deprecated: Use InvokeCapabilityRequest.ProtoReflect.Descriptor instead.
 func (*InvokeCapabilityRequest) Descriptor() ([]byte, []int) {
 	return file_gateway_v1_gateway_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *InvokeCapabilityRequest) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
+	}
+	return ""
 }
 
 func (x *InvokeCapabilityRequest) GetCapabilityId() string {
@@ -1386,43 +1466,53 @@ const file_gateway_v1_gateway_proto_rawDesc = "" +
 	"subject_id\x18\x02 \x01(\tR\tsubjectId\x12\x1e\n" +
 	"\n" +
 	"permission\x18\x03 \x01(\tR\n" +
-	"permission\"F\n" +
-	"\x12PutUpstreamRequest\x120\n" +
+	"permission\"d\n" +
+	"\x12PutUpstreamRequest\x12\x1c\n" +
+	"\tnamespace\x18d \x01(\tR\tnamespace\x120\n" +
 	"\bupstream\x18\x01 \x01(\v2\x14.gateway.v1.UpstreamR\bupstream\"\x15\n" +
-	"\x13PutUpstreamResponse\"N\n" +
-	"\x14PutCapabilityRequest\x126\n" +
+	"\x13PutUpstreamResponse\"l\n" +
+	"\x14PutCapabilityRequest\x12\x1c\n" +
+	"\tnamespace\x18d \x01(\tR\tnamespace\x126\n" +
 	"\n" +
 	"capability\x18\x01 \x01(\v2\x16.gateway.v1.CapabilityR\n" +
 	"capability\"\x17\n" +
-	"\x15PutCapabilityResponse\"T\n" +
-	"\x0fSetGrantRequest\x12'\n" +
+	"\x15PutCapabilityResponse\"r\n" +
+	"\x0fSetGrantRequest\x12\x1c\n" +
+	"\tnamespace\x18d \x01(\tR\tnamespace\x12'\n" +
 	"\x05grant\x18\x01 \x01(\v2\x11.gateway.v1.GrantR\x05grant\x12\x18\n" +
 	"\aallowed\x18\x02 \x01(\bR\aallowed\"\x12\n" +
-	"\x10SetGrantResponse\"[\n" +
-	"\x17PutVirtualServerRequest\x12@\n" +
+	"\x10SetGrantResponse\"y\n" +
+	"\x17PutVirtualServerRequest\x12\x1c\n" +
+	"\tnamespace\x18d \x01(\tR\tnamespace\x12@\n" +
 	"\x0evirtual_server\x18\x01 \x01(\v2\x19.gateway.v1.VirtualServerR\rvirtualServer\"\x1a\n" +
-	"\x18PutVirtualServerResponse\"\x16\n" +
-	"\x14ListUpstreamsRequest\"K\n" +
+	"\x18PutVirtualServerResponse\"4\n" +
+	"\x14ListUpstreamsRequest\x12\x1c\n" +
+	"\tnamespace\x18d \x01(\tR\tnamespace\"K\n" +
 	"\x15ListUpstreamsResponse\x122\n" +
-	"\tupstreams\x18\x01 \x03(\v2\x14.gateway.v1.UpstreamR\tupstreams\"\x19\n" +
-	"\x17ListCapabilitiesRequest\"V\n" +
+	"\tupstreams\x18\x01 \x03(\v2\x14.gateway.v1.UpstreamR\tupstreams\"7\n" +
+	"\x17ListCapabilitiesRequest\x12\x1c\n" +
+	"\tnamespace\x18d \x01(\tR\tnamespace\"V\n" +
 	"\x18ListCapabilitiesResponse\x12:\n" +
-	"\fcapabilities\x18\x01 \x03(\v2\x16.gateway.v1.CapabilityR\fcapabilities\"\x1b\n" +
-	"\x19ListVirtualServersRequest\".\n" +
+	"\fcapabilities\x18\x01 \x03(\v2\x16.gateway.v1.CapabilityR\fcapabilities\"9\n" +
+	"\x19ListVirtualServersRequest\x12\x1c\n" +
+	"\tnamespace\x18d \x01(\tR\tnamespace\".\n" +
 	"\x1aListVirtualServersResponse\x12\x10\n" +
-	"\x03ids\x18\x01 \x03(\tR\x03ids\">\n" +
-	"\x10ListToolsRequest\x12*\n" +
+	"\x03ids\x18\x01 \x03(\tR\x03ids\"\\\n" +
+	"\x10ListToolsRequest\x12\x1c\n" +
+	"\tnamespace\x18d \x01(\tR\tnamespace\x12*\n" +
 	"\x11virtual_server_id\x18\x01 \x01(\tR\x0fvirtualServerId\"B\n" +
 	"\x11ListToolsResponse\x12-\n" +
-	"\x05tools\x18\x01 \x03(\v2\x17.gateway.v1.ToolBindingR\x05tools\"z\n" +
-	"\x0fCallToolRequest\x12*\n" +
+	"\x05tools\x18\x01 \x03(\v2\x17.gateway.v1.ToolBindingR\x05tools\"\x98\x01\n" +
+	"\x0fCallToolRequest\x12\x1c\n" +
+	"\tnamespace\x18d \x01(\tR\tnamespace\x12*\n" +
 	"\x11virtual_server_id\x18\x01 \x01(\tR\x0fvirtualServerId\x12\x14\n" +
 	"\x05alias\x18\x02 \x01(\tR\x05alias\x12%\n" +
 	"\x0earguments_json\x18\x03 \x01(\fR\rargumentsJson\"3\n" +
 	"\x10CallToolResponse\x12\x1f\n" +
 	"\vresult_json\x18\x01 \x01(\fR\n" +
-	"resultJson\"y\n" +
-	"\x17InvokeCapabilityRequest\x12#\n" +
+	"resultJson\"\x97\x01\n" +
+	"\x17InvokeCapabilityRequest\x12\x1c\n" +
+	"\tnamespace\x18d \x01(\tR\tnamespace\x12#\n" +
 	"\rcapability_id\x18\x01 \x01(\tR\fcapabilityId\x12\x1a\n" +
 	"\brevision\x18\x02 \x01(\tR\brevision\x12\x1d\n" +
 	"\n" +

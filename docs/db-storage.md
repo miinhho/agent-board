@@ -1,10 +1,9 @@
 # Choose a component database
 
 Gateway, Workspace, Inbox and Execution each own a database. Omit `database`
-from a role's configuration to keep using `<data_dir>/<role>.sqlite`, including
-on upgrade. To use a server, provision a database and add `database` to that
-role's existing section. These fragments select different engines for Inbox
-and Execution:
+from a role's configuration to use `<data_dir>/<role>.sqlite`. To use a
+server, provision a database and add `database` to that role's existing
+section. These fragments select different engines for Inbox and Execution:
 
 ```json
 {
@@ -41,8 +40,8 @@ existing non-UTF8 database's data, move it to a `UTF8` database before
 pointing the role at it.
 
 Use separate databases and accounts per component and shard. Grant each
-account DDL rights for its schema initialization and upgrades, and read/write
-access for normal operation. It does not need permission to create databases.
+account DDL rights to initialize its schema and read/write access for normal
+operation. It does not need permission to create databases.
 Restrict access to the config file, encode credentials for the driver's DSN
 format, and use a trusted CA and certificate-verified TLS outside local tests.
 Do not put production DSNs in command lines, logs, or issue reports.
@@ -53,10 +52,23 @@ For a server-backed role, start the binary directly, for example:
 agent-board -role inbox -config /config/inbox.json -listen 127.0.0.1:8080
 ```
 
-The [SQLite shard launcher](../scripts/start-shard.sh) checks a local volume
-and holds a local file lock. It rejects a server-backed role because neither
-check protects a remote database. Starting the role directly still uses its
-database transactions, leases and fencing.
+The [binary's SQLite shard guard](operation.md#replace-a-sqlite-shard-process)
+rejects server-backed roles because a local volume marker and writer lock
+cannot protect a remote database. Starting the role directly still uses its
+database transactions, leases, and fencing.
+
+## Databases from before namespace support
+
+Startup refuses incompatible databases, including databases that use the
+old tenant-based schema. It does not migrate or delete their contents. A
+config-only check does not inspect database records, so it cannot detect
+this incompatibility.
+
+Keep the existing database and its backups intact. To start the new version,
+use a fresh database target and configure explicit namespace admission.
+Changing the target starts with empty state; it does not transfer data.
+If the old state is still needed, keep it with the previous compatible
+deployment rather than directing the new binary at it.
 
 ## Cutover and recovery
 
@@ -66,14 +78,14 @@ leases or publications from the old one, and a new Execution database cannot
 resume its Runs. There is no automatic SQLite import, dual write, online
 cross-engine conversion, or replication between shards.
 
-- For a new tenant or an empty deployment, initialize the target database
+- For a new namespace or an empty deployment, initialize the target database
   with the intended role, then check an authenticated write and read through
   its API before routing traffic.
 - To replace a process without losing state, stop the old writer and point
-  the replacement at the same database and Workspace provider. Keep tenant
-  routing, workload identities and delegation configuration consistent. A
-  remote database is not by itself a same-tenant active/active or automatic
-  failover policy.
+  the replacement at the same compatible database and Workspace provider.
+  Keep namespace routing, workload identities, and delegation configuration
+  consistent. A remote database does not by itself provide active/active
+  operation for a namespace or automatic failover.
 - Before changing storage, quiesce producers and workers, allow in-flight
   work to finish, and take restorable backups of all affected components.
   Use the engine's backup/restore tools for a same-engine move. Rehearse

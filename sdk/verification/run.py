@@ -21,7 +21,8 @@ from urllib.parse import parse_qs, urlsplit
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-TENANT, USER, WORKER = "sdk-smoke", "sdk-consumer", "sdk-worker"
+NAMESPACE, USER, WORKER = "sdk-smoke", "sdk-consumer", "sdk-worker"
+SECOND_NAMESPACE = "sdk-other"
 IMAGE = "sdk:fixture"
 
 
@@ -237,8 +238,8 @@ def main(command):
     expiry = dt.datetime(2100, 1, 1, microsecond=123456, tzinfo=dt.timezone.utc)
     expires_at = expiry.isoformat().replace("+00:00", "Z")
     token, worker_token = secrets.token_hex(32), secrets.token_hex(32)
-    user = {"TenantID": TENANT, "SubjectID": USER, "Kind": "user"}
-    worker = {"TenantID": TENANT, "SubjectID": WORKER, "Kind": "workload"}
+    user = {"subject_id": USER, "kind": "user"}
+    worker = {"subject_id": WORKER, "kind": "workload"}
     split_required = os.environ.get("AGENT_BOARD_SDK_REQUIRE_SPLIT", "")
     if split_required not in ("", "1"):
         raise ValueError("AGENT_BOARD_SDK_REQUIRE_SPLIT must be 1 when set")
@@ -257,14 +258,18 @@ def main(command):
             try:
                 base = {"tls": tls_files(directory), "credentials": [
                     {"token": token, "principal": user}, {"token": worker_token, "principal": worker},
-                ], "inbox": {}}
+                ], "namespaces": {
+                    NAMESPACE: {"members": [user, worker], "operators": [user]},
+                    SECOND_NAMESPACE: {"members": [user, worker]},
+                }, "inbox": {}}
                 config, inbox_config = directory / "config.json", directory / "inbox.json"
                 inbox_config.write_text(json.dumps({**base, "data_dir": str(directory / "inbox-data")}), encoding="utf-8")
-                workloads = {TENANT: {USER: {"subject_id": WORKER, "token": worker_token}}}
+                workloads = {NAMESPACE: {USER: {"subject_id": WORKER, "token": worker_token}}}
                 delegation = secrets.token_hex(32)
                 config.write_text(json.dumps({
-                    **base, "data_dir": str(directory / "data"), "gateway": {"operators": [user]},
+                    **base, "data_dir": str(directory / "data"),
                     "workspace_delegation_secret": delegation,
+                    "gateway": {},
                     "workspace": {
                         "url": f"http://127.0.0.1:{sandbox.server_port}", "default_image": IMAGE,
                         "allow_loopback_http": True,

@@ -162,7 +162,7 @@ type lookupMissBarrier struct {
 	proceed <-chan struct{}
 }
 
-func (b lookupMissBarrier) FindOperation(ctx context.Context, actor identity.Principal, id string) (workspace.Record, error) {
+func (b lookupMissBarrier) FindOperation(ctx context.Context, actor identity.Actor, id string) (workspace.Record, error) {
 	record, err := b.Store.FindOperation(ctx, actor, id)
 	if errors.Is(err, workspace.ErrNotFound) {
 		select {
