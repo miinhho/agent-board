@@ -69,16 +69,19 @@ func verifyLiveSandboxCancellation(t *testing.T, cfg *workspaceSettings, running
 	})
 
 	marker := "/tmp/agent-board-cancel-" + rand.Text()
-	// The shell remains the parent of sleep. Record its PID and Linux start time
-	// atomically so the observer can distinguish this process from a reused PID.
+	// Keep the shell as sleep's parent and record both identities together.
 	const program = `set -eu
-IFS= read -r stat < "/proc/$$/stat"
+start_time() {
+    IFS= read -r stat < "/proc/$1/stat"
+    set -- ${stat##*) }
+    printf '%s\n' "${20}"
+}
 marker=$1
-set -- ${stat##*) }
-printf '%s %s\n' "$$" "${20}" > "$marker.tmp"
+sleep 180 &
+child=$!
+printf '%s %s\n%s %s\n' "$$" "$(start_time "$$")" "$child" "$(start_time "$child")" > "$marker.tmp"
 mv "$marker.tmp" "$marker"
-sleep 180
-:`
+wait "$child"`
 	start := func(marker string) string {
 		task, err := execution.CreateTask(ownerCtx, &executionv1.CreateTaskRequest{OperationId: rand.Text(), Spec: &executionv1.TaskSpec{
 			WorkspaceId: workspaceID, Argv: []string{"/bin/sh", "-c", program, "cancel-probe", marker},
@@ -101,11 +104,20 @@ sleep 180
 	)
 	// RunCommand exposes only an exit code; use distinct codes for a verified
 	// process match, a verified exit, and failure to read the evidence.
-	probe := func(ctx context.Context, marker string) int32 {
+	probe := func(ctx context.Context, marker, target, phase string) int32 {
 		result, err := space.RunCommand(ctx, &workspacev1.RunCommandRequest{WorkspaceId: workspaceID, Argv: []string{"/bin/sh", "-c", `
 if [ ! -f "$1" ]; then exit 20; fi
-read -r pid start < "$1" || exit 23
+{
+    read -r shell shell_start && read -r child child_start
+} < "$1" || exit 23
+case "$2" in
+    shell) pid=$shell; start=$shell_start ;;
+    child) pid=$child; start=$child_start ;;
+    *) exit 23 ;;
+esac
 case "$pid" in ''|*[!0-9]*) exit 23;; esac
+check_parent=false
+if [ "$2" = child ] && [ "$3" = initial ]; then check_parent=true; fi
 case "$start" in ''|*[!0-9]*) exit 23;; esac
 test -r /proc/self/stat || exit 23
 if ! stat=$(cat "/proc/$pid/stat" 2>/dev/null); then
@@ -115,57 +127,85 @@ fi
 set -- ${stat##*) }
 if [ "$#" -lt 20 ]; then exit 23; fi
 if [ "${20}" != "$start" ] || [ "$1" = Z ] || [ "$1" = X ]; then exit 22; fi
-exit 21`, "cancel-observer", marker}})
+# Field 4 (parent PID) is the second field after stripping pid and comm.
+if "$check_parent" && [ "$2" != "$shell" ]; then exit 23; fi
+exit 21`, "cancel-observer", marker, target, phase}})
 		mustWork(t, err)
 		return result.GetExitCode()
 	}
-	for _, m := range []string{marker, unrelated} {
-		awaitLiveSandbox(t, ctx, "independent command to match PID and start time for "+m, func() bool {
-			switch code := probe(ownerCtx, m); code {
+	awaitProcess := func(marker, target string) {
+		awaitLiveSandbox(t, ctx, target+" PID and start time before cancellation", func() bool {
+			switch code := probe(ownerCtx, marker, target, "initial"); code {
 			case markerMissing:
 				return false
 			case processAlive:
 				return true
 			default:
-				t.Fatalf("shell %s not observed running before cancellation: probe exit %d", m, code)
+				t.Fatalf("%s %s not observed running before cancellation: probe exit %d", target, marker, code)
 				return false
 			}
 		})
 	}
+	awaitProcess(marker, "shell")
+	awaitProcess(marker, "child")
+	awaitProcess(unrelated, "shell")
 	before, err := execution.GetRun(ownerCtx, getRun)
 	mustWork(t, err)
 	if before.GetRun().GetState() != "running" {
 		t.Fatalf("before cancellation Run %s = %s, want running", runID, before.GetRun().GetState())
 	}
-	t.Logf("Workspace %s Run %s: independent probe matched the live shell PID and start time before cancellation", workspaceID, runID)
+	t.Logf("Workspace %s Run %s: independent probes matched the target shell, its child and an unrelated shell by PID and start time", workspaceID, runID)
 
-	observationCtx, stop := context.WithTimeout(ownerCtx, 8*time.Second)
+	// A stop RPC has a five-second confirmation window. Allow a retry and
+	// independent process probes without waiting for the command's own timeout.
+	observationCtx, stop := context.WithTimeout(outgoingCredential(t.Context(), ownerToken), 12*time.Second)
 	defer stop()
 	requested := time.Now()
-	canceled, err := execution.CancelRun(observationCtx, &executionv1.CancelRunRequest{RunId: runID})
-	mustWork(t, err)
-	if canceled.GetRun().GetState() != "canceled" {
-		t.Fatalf("CancelRun returned %s, want canceled", canceled.GetRun().GetState())
-	}
+	request := &executionv1.CancelRunRequest{RunId: runID}
+	awaitLiveSandbox(t, observationCtx, "CancelRun to confirm the command stop", func() bool {
+		canceled, err := execution.CancelRun(observationCtx, request)
+		mustWork(t, err)
+		run := canceled.GetRun()
+		if run.GetState() != "canceled" {
+			t.Fatalf("CancelRun returned %s, want canceled", run.GetState())
+		}
+		switch run.GetCommandStop() {
+		case "confirmed":
+			return true
+		case "pending":
+			t.Logf("Run %s stop remains pending; retrying CancelRun for the same Run", runID)
+			return false
+		default:
+			t.Fatalf("Run %s cancellation returned unexpected command_stop=%q", runID, run.GetCommandStop())
+			return false
+		}
+	})
 	current, err := execution.GetRun(observationCtx, getRun)
 	mustWork(t, err)
 	if current.GetRun().GetState() != "canceled" || current.GetRun().GetCommandStop() != "confirmed" {
 		t.Fatalf("after cancellation Run %s: state=%s command_stop=%q", runID, current.GetRun().GetState(), current.GetRun().GetCommandStop())
 	}
-	awaitLiveSandbox(t, observationCtx, "target shell to exit", func() bool {
-		switch code := probe(observationCtx, marker); code {
-		case processExited:
-			t.Logf("Run %s canceled: matching shell exited by %s after CancelRun was requested", runID, time.Since(requested))
-			return true
-		case processAlive:
-			return false
-		default:
-			t.Fatalf("could not observe the shell after cancellation: probe exit %d", code)
-			return false
+	var shellExited, childExited bool
+	awaitLiveSandbox(t, observationCtx, "target shell and its observed child to exit", func() bool {
+		observeExit := func(target string, exited *bool) {
+			if *exited {
+				return
+			}
+			switch code := probe(observationCtx, marker, target, "stopped"); code {
+			case processExited:
+				t.Logf("Run %s: observed target %s exit after %s", runID, target, time.Since(requested))
+				*exited = true
+			case processAlive:
+			default:
+				t.Fatalf("could not observe the target %s after cancellation: probe exit %d", target, code)
+			}
 		}
+		observeExit("shell", &shellExited)
+		observeExit("child", &childExited)
+		return shellExited && childExited
 	})
-	if code := probe(observationCtx, unrelated); code != processAlive {
+	if code := probe(observationCtx, unrelated, "shell", "stopped"); code != processAlive {
 		t.Fatalf("unrelated shell did not survive cancellation: probe exit %d", code)
 	}
-	t.Log("independent probe still matches the unrelated shell in the same Workspace")
+	t.Logf("Run %s canceled: target shell and its observed child exited by %s, and the unrelated shell still matches", runID, time.Since(requested))
 }

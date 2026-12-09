@@ -18,9 +18,16 @@ COMMON = {
         "TestServerDatabaseRestartAfterLostAck/{}/restart",
         "TestServerDatabaseWaitpointAcrossRestart/{}/park",
         "TestServerDatabaseWaitpointAcrossRestart/{}/restart",
+        "TestServerDatabaseWaitpointAcrossRestart/{}/redelivery",
     ],
     "execution": [
         "TestServerStore/{}/lease_recovery",
+        "TestServerStore/{}/reservations_and_receipts",
+        "TestServerStore/{}/cron",
+        "TestServerStore/{}/busy_run",
+        "TestServerStore/{}/locked_signal_lease",
+        "TestServerStore/{}/locked_maintenance",
+        "TestServerStore/{}/idle_locked_worker",
         "TestServerStore/{}/locked_signal_deadline",
         "TestServerStore/{}/wait_order",
         "TestServerLeaseClock/{}",
@@ -29,10 +36,23 @@ COMMON = {
     "gateway": ["TestServerRegistry/{}", "TestServerTaskAndPushRecovery/{}"],
     "gateway/a2ahttp": ["TestOpaqueLookupKeys/{}"],
     "inbox": ["TestInboxServer/{}/routing", "TestInboxServer/{}/competing", "TestInboxServer/{}/reopen", "TestInboxServer/{}/rollback"],
-    "workspace": ["TestAmbiguousCreateReconcilesAcrossRestart/{}", "TestCommandStopBeforeHandle/{}"],
+    "platform/dbtest": ["TestIsolatedDatabase/{}"],
+    "workspace": [
+        "TestOwnerLifecycle/{}",
+        "TestRejectedCreateCanRetryAcrossRestart/{}",
+        "TestAmbiguousCreateReconcilesAcrossRestart/{}",
+        "TestConcurrentCreateDoesNotResubmitMutation/{}",
+        "TestCommandStopBeforeHandle/{}",
+        "TestAttemptCommandFenceAndHandleSurviveRestart/{}",
+        "TestApprovedCommandExactResultAndPrivateFreshSandbox/{}",
+        "TestServerStoreConcurrentOpenAndProviderSelection/{}",
+        "TestServerStoreUnmarkedReservationBelongsToOpenSandbox/{}",
+        "TestWorkspaceOpaqueBindings/{}",
+    ],
 }
 MODELS = {
     ("inbox", "TestInboxRapidOracle"),
+    ("inbox", "TestInboxRapidScopedOracle"),
     ("execution", "TestExecutionModel"),
     ("execution", "TestRecurringScheduleModel"),
 }
@@ -42,6 +62,13 @@ def required(engine):
     cases = {(package, test.format(engine)) for package, tests in COMMON.items() for test in tests}
     if engine == "mysql":
         cases.add(("inbox", "TestInboxServerMySQLRepeatedHour"))
+    else:
+        cases.update({
+            ("app", "TestLockedPostgresDatabaseFailsRoleStartupAndAllowsRetry/gateway"),
+            ("app", "TestLockedPostgresDatabaseFailsRoleStartupAndAllowsRetry/workspace"),
+            ("platform/dbtest", "TestPostgresRejectsUnsupportedDatabaseEncodingBeforeMigration"),
+            ("platform/dbtest", "TestPostgresUsesUTF8OnEveryConnection"),
+        })
     return cases
 
 
@@ -62,9 +89,10 @@ def read_report(path):
             yield event
 
 
-def verify(events):
+def verify(events, *, database_only=False):
     suites = {label: required(label) for label in ("mysql", "postgres")}
-    suites["Rapid domain models"] = MODELS
+    if not database_only:
+        suites["Rapid domain models"] = MODELS
     remaining = set.union(*suites.values())
     skipped, failures = set(), set()
     packages = {pkg for pkg, _ in remaining}
@@ -126,14 +154,25 @@ def collect_rapid(events, output, root):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("report", type=Path)
-    parser.add_argument("--collect-rapid", type=Path, metavar="DIRECTORY")
+    parser.add_argument("report", type=Path, nargs="?")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--collect-rapid", type=Path, metavar="DIRECTORY")
+    mode.add_argument("--database-only", action="store_true")
+    mode.add_argument("--database-pattern", action="store_true")
     args = parser.parse_args()
+    if args.database_pattern:
+        if args.report is not None:
+            parser.error("--database-pattern does not take a report")
+        tests = {name.split("/", 1)[0] for _, name in required("mysql") | required("postgres")}
+        print("^(" + "|".join(sorted(tests)) + ")$")
+        return 0
+    if args.report is None:
+        parser.error("report is required")
     try:
         events = read_report(args.report)
         if args.collect_rapid is not None:
             return collect_rapid(events, args.collect_rapid, Path.cwd().resolve())
-        return verify(events)
+        return verify(events, database_only=args.database_only)
     except (OSError, ValueError) as exc:
         parser.exit(1, f"{exc}\n")
 

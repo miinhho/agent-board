@@ -263,8 +263,10 @@ func testDatabaseWaitpoint(t *testing.T, driver string) {
 	var providerCalls atomic.Int64
 	provider := workflowProvider(t, commands, release, &providerCalls)
 	t.Cleanup(provider.Close)
-	f := newDatabaseWorkflow(t, driver, provider.URL, "10s")
-	var taskID, runID, attemptID string
+	f := newDatabaseWorkflow(t, driver, provider.URL, "2s")
+	var taskID, runID, attemptID, resumed string
+	var firstLease *inboxv1.Lease
+	receipt := signalReceipt{waitKey: key, messageID: message, payload: payload}
 	checkParked := func(t *testing.T, c databaseClients, user context.Context) {
 		t.Helper()
 		got, err := c.execution.GetRun(user, &executionv1.GetRunRequest{RunId: runID})
@@ -315,15 +317,15 @@ func testDatabaseWaitpoint(t *testing.T, driver string) {
 	}) {
 		return
 	}
-	t.Run("restart", func(t *testing.T) {
+	receipt.taskID, receipt.runID = taskID, runID
+	if !t.Run("restart", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 		defer cancel()
 		execDB := openWorkflowDatabase(t, ctx, f.settings.Execution.Database)
 		inboxDB := openWorkflowDatabase(t, ctx, f.settings.Inbox.Database)
-		receipt := signalReceipt{taskID: taskID, messageID: message, runID: runID, waitKey: key, payload: payload}
 		observed := make(chan error, 1)
 		ackEntered := make(chan struct{}, 1)
-		c := startDatabaseClients(t, f.settings, false, func(ackCtx context.Context) {
+		c := startDatabaseClients(t, f.settings, true, func(ackCtx context.Context) {
 			select {
 			case ackEntered <- struct{}{}:
 			default:
@@ -363,13 +365,28 @@ func testDatabaseWaitpoint(t *testing.T, driver string) {
 		case <-ctx.Done():
 			t.Fatal("no ACK arrived after releasing the receipt write")
 		}
-		lease := c.awaitAck(t, ctx)
-		checkDatabaseAck(t, ctx, inboxDB, driver, lease.GetDeliveryId(), topic, message)
+		firstLease = c.awaitAck(t, ctx)
+		checkDatabaseDelivery(t, ctx, inboxDB, driver, firstLease.GetDeliveryId(), topic, message, "pending")
 		command := awaitCommand(t, ctx, commands)
-		resumed := command.Env["AGENT_BOARD_ATTEMPT_ID"]
+		resumed = command.Env["AGENT_BOARD_ATTEMPT_ID"]
 		if command.Env["AGENT_BOARD_RUN_ID"] != runID || resumed == "" || resumed == attemptID || !slices.Equal(command.Argv, []string{"program"}) {
 			t.Fatalf("unexpected resumed Workspace command: %+v", command)
 		}
+		awaitResumedRun(t, user, c, receipt, checkpoint, attemptID, resumed)
+	}) {
+		return
+	}
+	t.Run("redelivery", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+		defer cancel()
+		inboxDB := openWorkflowDatabase(t, ctx, f.settings.Inbox.Database)
+		c := startDatabaseClients(t, f.settings, false, nil)
+		user := outgoingCredential(ctx, f.owner.Token)
+		lease := c.awaitAck(t, ctx)
+		if firstLease.GetDeliveryId() != lease.GetDeliveryId() || firstLease.GetToken() == lease.GetToken() {
+			t.Fatal("restart did not acknowledge the original wake under a fresh lease")
+		}
+		checkDatabaseDelivery(t, ctx, inboxDB, driver, lease.GetDeliveryId(), topic, message, "acked")
 		awaitResumedRun(t, user, c, receipt, checkpoint, attemptID, resumed)
 	})
 }

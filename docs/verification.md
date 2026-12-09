@@ -28,11 +28,19 @@ K3s cluster to exercise real guests. It can also be run manually.
 
 ## Replay a domain history
 
-The Inbox and Execution models run against temporary SQLite files. Run one
-model at a time when investigating a failure. For example:
+Use Rapid for properties that depend on the order of operations, not just the
+value of one input. Inbox histories compare deliveries with a publication-log
+model; Execution histories compare Run and Attempt state with an independent
+model. Generate valid preconditions and deliberate rejected operations from
+the model, not from the implementation's state. A fake or controlled clock
+makes failures reproducible; these histories cannot prove process termination
+or recovery across a real network.
+
+Run one model at a time when investigating a failure. For example:
 
 ```sh
 go test ./internal/inbox -run '^TestInboxRapidOracle$' -count=1 -rapid.seed=44
+go test ./internal/inbox -run '^TestInboxRapidScopedOracle$' -count=1 -rapid.seed=44
 go test ./internal/execution -run '^TestExecutionModel$' -count=1 -rapid.seed=44
 go test ./internal/execution -run '^TestRecurringScheduleModel$' -count=1 -rapid.seed=44
 ```
@@ -78,47 +86,40 @@ and `AGENT_BOARD_TEST_OTLP_RELAY_ENDPOINT` to the Collector's OTLP/HTTP receiver
 Configure its traces, logs, and metrics pipelines to forward OTLP/HTTP
 without compression to the test receiver. Use isolated addresses.
 
-## Live OpenSandbox tests
+## Database recovery
 
-Use a disposable OpenSandbox deployment and test credentials. Choose the
-scenario and use its executable test as the checklist for environment variables:
-
-- [Workspace lifecycle](../internal/app/opensandbox_live_test.go)
-- [Run cancellation: target exits and unrelated command survives](../internal/app/opensandbox_cancel_live_test.go)
-- [Waitpoint recovery after process restart](../internal/app/opensandbox_waitpoint_live_test.go)
-
-Run only the scenarios whose prerequisites are set:
+On a Docker host with Compose, Go, Bash, Python 3, GNU `timeout`, and `jq`, run:
 
 ```sh
-go test -count=1 -v -run '^TestLiveOpenSandboxCancelRunProcess$' ./internal/app
+bash scripts/test-databases.sh
 ```
 
-For a running Attempt, `CancelRun` fences its results before requesting a
-command-specific stop. `canceled` alone does not mean the process exited.
-Check the Run's `command_stop`: `confirmed` means the command exited or was
-prevented from starting; `pending` means termination is unconfirmed. Repeating
-`CancelRun` retries that same Attempt, including after service restart.
-`unconfirmed` means the Attempt launched without command tracking (for
-example, before an upgrade). An empty value means no active Attempt was
-targeted by the stop protocol.
+The runner starts disposable MySQL and PostgreSQL instances on loopback and
+removes them afterward. The waitpoint check holds the receipt write to observe
+that Execution cannot ACK before commit. It then drops the first ACK, reopens
+the services, and checks the same delivery under a fresh lease, the original
+Run, and exactly one resume Attempt. This uses a Workspace provider fixture;
+it does not execute a real sandbox program.
 
-### Waitpoint image and TLS
+## Live OpenSandbox tests
 
-Build the CLI and a disposable Linux image containing `grpcurl`. Run
-`buf build --as-file-descriptor-set -o execution.binpb` for the program's RPC
-descriptor. Use the [waitpoint script](../internal/app/testdata/opensandbox/waitpoint.sh)
-as the image input checklist. Load the image into the test cluster; do not
-publish an image containing a test token or copy the server's private key
-into it.
+On a disposable Linux/amd64 host with a local rootful Docker daemon, Go, Bash,
+`curl`, OpenSSL, and `jq`, use the OpenSandbox charts pinned in the
+[workflow](../.github/workflows/opensandbox.yml). From the Agent Board root:
 
-Make the test's control listener reachable from the sandbox, and issue a test
-certificate for both the sandbox-facing name and the host loopback address.
-Use `TestLiveOpenSandboxWaitpointAcrossRestart` with the environment from its
-test file. Remove the image, temporary credentials, and disposable cluster
-after the run.
+```sh
+bash scripts/test-opensandbox.sh /path/to/OpenSandbox/manifests/charts
+```
 
-To exercise the internal links during live recovery, select the `split=true`
-subtest and enable its split TLS option. Run on Linux with the test CA trusted
-by the Execution process, for example via `SSL_CERT_FILE` in an isolated
-container. TLS on the sandbox-to-control connection alone does not verify the
-two internal links.
+The runner provisions one disposable cluster and runs both scenarios:
+
+- [Cancellation](../internal/app/opensandbox_cancel_live_test.go): observe the
+  target command and its child exit while another command in the same
+  Workspace remains alive.
+- [Waitpoint recovery](../internal/app/opensandbox_waitpoint_live_test.go):
+  a shell program saves a checkpoint, the Execution process is killed and
+  restarted, and an Inbox signal resumes the same Run exactly once.
+
+The runner builds the binary and guest image, sets up test TLS and credentials,
+and removes its temporary resources. The database suite above, not the
+OpenSandbox run, forces lease redelivery after a deliberately dropped ACK.
