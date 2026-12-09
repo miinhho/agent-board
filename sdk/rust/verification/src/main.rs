@@ -239,15 +239,9 @@ async fn verify_seeded_history(runs: &Runs) -> Check {
     let task_id = env::var("AGENT_BOARD_SDK_TASK")?;
     let first = env::var("AGENT_BOARD_SDK_FIRST")?;
     let second = env::var("AGENT_BOARD_SDK_SECOND")?;
-    let page = runs.list_ids(&task_id, None, 1).await?;
-    assert_eq!(page.run_ids, [first.as_str()]);
-    let page = runs
-        .list_ids(
-            &task_id,
-            Some(page.next_after_run_id.as_deref().expect("no next page")),
-            1,
-        )
-        .await?;
+    let ids: Vec<String> = runs.ids(&task_id, 1).try_collect().await?;
+    assert_eq!(ids, [first.as_str(), second.as_str()]);
+    let page = runs.list_ids(&task_id, Some(&first), 1).await?;
     assert_eq!(page.run_ids, [second]);
     assert!(page.next_after_run_id.is_none());
     let mut chunks = std::pin::pin!(runs.read(&first, RunPart::Input).await?);
@@ -358,6 +352,7 @@ async fn verify_execution(
     config: &ConnectionOptions,
     workload: &AgentBoard,
     inbox_endpoint: &str,
+    execution_endpoint: &str,
 ) -> Check {
     let execution = app.execution();
     let tasks = execution.tasks();
@@ -372,7 +367,7 @@ async fn verify_execution(
         ..config.clone()
     });
     session_options.workspaces.endpoint = Some(config.endpoint.clone());
-    session_options.execution.endpoint = Some(config.endpoint.clone());
+    session_options.execution.endpoint = Some(execution_endpoint.into());
     let session = AgentBoard::new(session_options)?;
     let workspace = session
         .workspaces()
@@ -554,13 +549,23 @@ async fn main() -> Check {
     );
     config.tls = TlsOptions::custom_ca(std::fs::read(env::var("AGENT_BOARD_SDK_CA")?)?);
     config.timeout = Duration::from_secs(5);
-    let mut options = AgentBoardOptions::from(config.clone());
-    let mut worker_options = AgentBoardOptions::from(ConnectionOptions {
+    let execution_endpoint = match env::var("AGENT_BOARD_SDK_EXECUTION_ENDPOINT") {
+        Ok(endpoint) => format!("https://{endpoint}"),
+        Err(env::VarError::NotPresent) => config.endpoint.clone(),
+        Err(error) => return Err(error.into()),
+    };
+    let with_execution = |config| {
+        let mut options = AgentBoardOptions::from(config);
+        options.execution.endpoint = Some(execution_endpoint.clone());
+        options
+    };
+    let mut options = with_execution(config.clone());
+    let mut worker_options = with_execution(ConnectionOptions {
         credential: Credential::Bearer(env::var("AGENT_BOARD_SDK_WORKLOAD_TOKEN")?),
         ..config.clone()
     });
-    let app = AgentBoard::new(config.clone())?;
-    let workload = AgentBoard::new(worker_options.default.clone())?;
+    let app = AgentBoard::new(with_execution(config.clone()))?;
+    let workload = AgentBoard::new(with_execution(worker_options.default.clone()))?;
     let endpoint = format!("https://{}", env::var("AGENT_BOARD_SDK_INBOX_ENDPOINT")?);
     assert_ne!(endpoint, config.endpoint);
     options.inbox.endpoint = Some(endpoint.clone());
@@ -579,6 +584,6 @@ async fn main() -> Check {
         Some(Code::NotFound)
     );
     verify_workspaces(&split.workspaces(), &config).await?;
-    verify_execution(&app, &config, &workload, &endpoint).await?;
+    verify_execution(&app, &config, &workload, &endpoint, &execution_endpoint).await?;
     Ok(())
 }

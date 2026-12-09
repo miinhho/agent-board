@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use futures_util::{Stream, stream};
+use futures_util::{Stream, TryStreamExt, stream};
 use prost::Message;
 use tokio::time::{Instant, sleep_until};
 use tonic::Code;
@@ -112,22 +112,9 @@ pub struct RunIdPage {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunPart {
-    /// Binary protobuf Run snapshot. Prefer `get_run` or `wait` for a native Run.
-    Full,
     Input,
     Checkpoint,
     SignalPayload,
-}
-
-impl From<RunPart> for wire::RunPart {
-    fn from(value: RunPart) -> Self {
-        match value {
-            RunPart::Full => Self::Full,
-            RunPart::Input => Self::Input,
-            RunPart::Checkpoint => Self::Checkpoint,
-            RunPart::SignalPayload => Self::SignalPayload,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -242,7 +229,7 @@ impl Runs {
         Ok(required(reply.run, "missing Run")?.into())
     }
 
-    /// Lists complete Run snapshots. Use `list_ids` for bounded ID pagination.
+    /// Lists complete Run snapshots. For bounded ID traversal, use [`Self::ids`] instead.
     pub async fn list(&self, task_id: &str) -> Result<Vec<Run>> {
         Ok(self
             .0
@@ -271,13 +258,23 @@ impl Runs {
         after: Option<&str>,
         page_size: i32,
     ) -> Result<RunIdPage> {
+        self.list_ids_after(task_id, after.unwrap_or_default().into(), page_size)
+            .await
+    }
+
+    async fn list_ids_after(
+        &self,
+        task_id: &str,
+        after_run_id: String,
+        page_size: i32,
+    ) -> Result<RunIdPage> {
         let reply = self
             .0
             .call(
                 None,
                 wire::ListRunIdsRequest {
                     task_id: task_id.into(),
-                    after_run_id: after.unwrap_or_default().into(),
+                    after_run_id,
                     page_size,
                 },
                 |channel, request| async move {
@@ -291,6 +288,28 @@ impl Runs {
             run_ids: reply.run_ids,
             next_after_run_id: nonempty(reply.next_after_run_id),
         })
+    }
+
+    /// Streams Run IDs in insertion order, fetching one page at a time on demand.
+    /// No RPC is issued until the stream is polled. Dropping it stops traversal without
+    /// fetching another page. A page error ends traversal; use [`Self::list_ids`] for cursors.
+    pub fn ids<'a>(
+        &'a self,
+        task_id: &'a str,
+        page_size: i32,
+    ) -> impl Stream<Item = Result<String>> + use<'a> {
+        // An empty first cursor selects the first page; None is the end of traversal.
+        stream::try_unfold(Some(String::new()), move |after| async move {
+            let Some(after) = after else {
+                return Ok::<_, Error>(None);
+            };
+            let page = self.list_ids_after(task_id, after, page_size).await?;
+            Ok(Some((
+                stream::iter(page.run_ids.into_iter().map(Ok)),
+                page.next_after_run_id,
+            )))
+        })
+        .try_flatten()
     }
 
     pub async fn list_attempts(&self, run_id: &str) -> Result<Vec<Attempt>> {
@@ -345,13 +364,18 @@ impl Runs {
         id: &str,
         part: RunPart,
     ) -> Result<impl Stream<Item = Result<Vec<u8>>> + use<>> {
+        let part = match part {
+            RunPart::Input => wire::RunPart::Input,
+            RunPart::Checkpoint => wire::RunPart::Checkpoint,
+            RunPart::SignalPayload => wire::RunPart::SignalPayload,
+        };
         self.read_run_before(id, part, None).await
     }
 
     async fn read_run_before(
         &self,
         id: &str,
-        part: RunPart,
+        part: wire::RunPart,
         limit: Option<Instant>,
     ) -> Result<impl Stream<Item = Result<Vec<u8>>> + use<>> {
         let deadline = self.0.deadline(limit);
@@ -361,7 +385,7 @@ impl Runs {
                 deadline,
                 wire::ReadRunRequest {
                     run_id: id.into(),
-                    part: wire::RunPart::from(part) as i32,
+                    part: part as i32,
                 },
                 |channel, request| async move {
                     ExecutionServiceClient::new(channel).read_run(request).await
@@ -411,10 +435,8 @@ impl Runs {
     }
 
     async fn read_snapshot(&self, id: &str, deadline: Instant, limit: usize) -> Result<Run> {
-        use futures_util::TryStreamExt;
-
         let mut chunks = std::pin::pin!(
-            self.read_run_before(id, RunPart::Full, Some(deadline))
+            self.read_run_before(id, wire::RunPart::Full, Some(deadline))
                 .await?
         );
         let mut snapshot = Vec::new();

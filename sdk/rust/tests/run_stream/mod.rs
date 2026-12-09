@@ -11,12 +11,17 @@ use std::{
 use agent_board_sdk::{
     AgentBoard, ConnectionOptions, RunPart, TlsOptions, WaitOptions,
     execution::v1::{
-        GetRunRequest, GetRunResponse, ReadRunRequest, ReadRunResponse, Run, RunPart as WirePart,
+        GetRunRequest, GetRunResponse, ListRunIdsRequest, ListRunIdsResponse, ReadRunRequest,
+        ReadRunResponse, Run, RunPart as WirePart,
     },
 };
 use futures_util::{Stream, TryStreamExt, stream};
 use prost::Message;
-use tokio::{net::TcpListener, sync::oneshot, time::timeout};
+use tokio::{
+    net::TcpListener,
+    sync::{mpsc, oneshot},
+    time::timeout,
+};
 use tokio_stream::wrappers::TcpListenerStream;
 use tonic::{
     Code, Request, Response, Status,
@@ -30,6 +35,7 @@ use tonic::{
 struct ExecutionPeer {
     dropped: Arc<Mutex<Option<oneshot::Sender<()>>>>,
     unexpected_calls: Arc<AtomicUsize>,
+    id_requests: Option<mpsc::UnboundedSender<ListRunIdsRequest>>,
 }
 
 impl NamedService for ExecutionPeer {
@@ -59,6 +65,11 @@ impl Service<http::Request<Body>> for ExecutionPeer {
                         .server_streaming(peer, request)
                         .await
                 }
+                "/execution.v1.ExecutionService/ListRunIds" => {
+                    Grpc::new(tonic_prost::ProstCodec::default())
+                        .unary(peer, request)
+                        .await
+                }
                 _ => {
                     peer.unexpected_calls.fetch_add(1, Ordering::Relaxed);
                     Status::unimplemented("unknown RPC").into_http()
@@ -78,6 +89,31 @@ impl UnaryService<GetRunRequest> for GetRun {
     fn call(&mut self, request: Request<GetRunRequest>) -> Self::Future {
         assert_eq!(request.into_inner().run_id, "interrupted");
         std::future::ready(Err(Status::resource_exhausted("unary snapshot limit")))
+    }
+}
+
+impl UnaryService<ListRunIdsRequest> for ExecutionPeer {
+    type Response = ListRunIdsResponse;
+    type Future = std::future::Ready<Result<Response<ListRunIdsResponse>, Status>>;
+
+    fn call(&mut self, request: Request<ListRunIdsRequest>) -> Self::Future {
+        let request = request.into_inner();
+        let result = match request.after_run_id.as_str() {
+            "" => Ok(ListRunIdsResponse {
+                run_ids: vec!["run-a".into(), "run-b".into()],
+                next_after_run_id: "run-b".into(),
+            }),
+            "run-b" if request.task_id == "fails-later" => {
+                Err(Status::unavailable("next page unavailable"))
+            }
+            "run-b" => Ok(ListRunIdsResponse {
+                run_ids: vec!["run-c".into()],
+                next_after_run_id: String::new(),
+            }),
+            _ => Err(Status::invalid_argument("wrong cursor")),
+        };
+        self.id_requests.as_ref().unwrap().send(request).unwrap();
+        std::future::ready(result.map(Response::new))
     }
 }
 
@@ -179,5 +215,63 @@ async fn interrupted_snapshot_is_an_error_and_dropping_raw_stream_stops_read() {
         .unwrap()
         .unwrap();
     assert_eq!(peer.unexpected_calls.load(Ordering::Relaxed), 0);
+    server.abort();
+}
+
+#[tokio::test]
+async fn run_ids_fetches_pages_on_demand_and_stops_on_drop_or_error() {
+    let socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut config =
+        ConnectionOptions::new(format!("http://{}", socket.local_addr().unwrap()), "test");
+    config.tls = TlsOptions::Plaintext;
+    let (requests, mut observed) = mpsc::unbounded_channel();
+    let peer = ExecutionPeer {
+        id_requests: Some(requests),
+        ..ExecutionPeer::default()
+    };
+    let server = tokio::spawn(
+        Server::builder()
+            .add_service(peer)
+            .serve_with_incoming(TcpListenerStream::new(socket)),
+    );
+    let app = AgentBoard::new(config).unwrap();
+    let runs = app.execution().runs();
+    let request = |task_id: &str, after_run_id: &str| ListRunIdsRequest {
+        task_id: task_id.into(),
+        after_run_id: after_run_id.into(),
+        page_size: 2,
+    };
+
+    drop(runs.ids("never-polled", 2));
+    let mut early = Box::pin(runs.ids("early", 2));
+    assert_eq!(early.try_next().await.unwrap().as_deref(), Some("run-a"));
+    drop(early);
+    assert_eq!(observed.try_recv().unwrap(), request("early", ""));
+
+    let mut all = std::pin::pin!(runs.ids("all", 2));
+    assert_eq!(all.try_next().await.unwrap().as_deref(), Some("run-a"));
+    assert_eq!(all.try_next().await.unwrap().as_deref(), Some("run-b"));
+    assert_eq!(observed.try_recv().unwrap(), request("all", ""));
+    assert_eq!(observed.try_recv(), Err(mpsc::error::TryRecvError::Empty));
+    assert_eq!(all.try_next().await.unwrap().as_deref(), Some("run-c"));
+    assert_eq!(all.try_next().await.unwrap(), None);
+    assert_eq!(observed.try_recv().unwrap(), request("all", "run-b"));
+
+    let mut failing = std::pin::pin!(runs.ids("fails-later", 2));
+    assert_eq!(failing.try_next().await.unwrap().as_deref(), Some("run-a"));
+    assert_eq!(failing.try_next().await.unwrap().as_deref(), Some("run-b"));
+    let error = failing.try_next().await.unwrap_err();
+    assert_eq!(error.code(), Some(Code::Unavailable));
+    assert_eq!(failing.try_next().await.unwrap(), None);
+    assert_eq!(observed.try_recv().unwrap(), request("fails-later", ""));
+    assert_eq!(
+        observed.try_recv().unwrap(),
+        request("fails-later", "run-b")
+    );
+    assert!(
+        timeout(Duration::from_millis(75), observed.recv())
+            .await
+            .is_err()
+    );
     server.abort();
 }
