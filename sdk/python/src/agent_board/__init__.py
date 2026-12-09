@@ -17,12 +17,14 @@ from ._execution import (
     Worker,
 )
 from ._gateway import (
+    AdminCapabilities,
     Capabilities,
     Capability,
     CommandTarget,
     Gateway,
     GatewayAdmin,
     Grant,
+    Grants,
     InvocationResult,
     JSONObject,
     JSONValue,
@@ -31,13 +33,16 @@ from ._gateway import (
     ToolResult,
     Tools,
     Upstream,
+    Upstreams,
     VirtualServer,
+    VirtualServers,
 )
 from ._inbox import Delivery, Inbox, Lease
 from ._transport import Instant, RoleOptions
 from ._workspaces import Command, Workspace, WorkspaceCleanupError, Workspaces
 
 __all__ = [
+    "AdminCapabilities",
     "AgentBoard",
     "Attempt",
     "Capabilities",
@@ -49,6 +54,7 @@ __all__ = [
     "Gateway",
     "GatewayAdmin",
     "Grant",
+    "Grants",
     "Inbox",
     "Instant",
     "InvocationResult",
@@ -71,7 +77,9 @@ __all__ = [
     "ToolResult",
     "Tools",
     "Upstream",
+    "Upstreams",
     "VirtualServer",
+    "VirtualServers",
     "Worker",
     "Workspace",
     "WorkspaceCleanupError",

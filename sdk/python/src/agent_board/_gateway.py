@@ -227,11 +227,11 @@ class Capabilities:
         return InvocationResult(_decode(reply.output_json), reply.failed)
 
 
-class GatewayAdmin:
+class Upstreams:
     def __init__(self, role: _Role[GatewayServiceStub]) -> None:
         self._role = role
 
-    def put_upstream(self, upstream: Upstream) -> None:
+    def put(self, upstream: Upstream) -> None:
         role = self._role
         role.rpc.PutUpstream(
             wire.PutUpstreamRequest(
@@ -245,7 +245,7 @@ class GatewayAdmin:
             timeout=role.timeout,
         )
 
-    def list_upstreams(self) -> tuple[Upstream, ...]:
+    def list(self) -> tuple[Upstream, ...]:
         """List upstreams in the caller's tenant (operator authorization required)."""
         role = self._role
         reply = role.rpc.ListUpstreams(
@@ -256,7 +256,12 @@ class GatewayAdmin:
             for item in reply.upstreams
         )
 
-    def put_capability(self, capability: Capability) -> None:
+
+class AdminCapabilities:
+    def __init__(self, role: _Role[GatewayServiceStub]) -> None:
+        self._role = role
+
+    def put(self, capability: Capability) -> None:
         role = self._role
         role.rpc.PutCapability(
             wire.PutCapabilityRequest(capability=capability._wire()),
@@ -264,7 +269,7 @@ class GatewayAdmin:
             timeout=role.timeout,
         )
 
-    def list_capabilities(self) -> tuple[Capability, ...]:
+    def list(self) -> tuple[Capability, ...]:
         """List only capabilities visible to the caller."""
         role = self._role
         reply = role.rpc.ListCapabilities(
@@ -272,7 +277,12 @@ class GatewayAdmin:
         )
         return tuple(Capability._from_wire(item) for item in reply.capabilities)
 
-    def put_virtual_server(self, server: VirtualServer) -> None:
+
+class VirtualServers:
+    def __init__(self, role: _Role[GatewayServiceStub]) -> None:
+        self._role = role
+
+    def put(self, server: VirtualServer) -> None:
         role = self._role
         role.rpc.PutVirtualServer(
             wire.PutVirtualServerRequest(
@@ -292,7 +302,7 @@ class GatewayAdmin:
             timeout=role.timeout,
         )
 
-    def list_virtual_servers(self) -> tuple[str, ...]:
+    def list(self) -> tuple[str, ...]:
         """Return discoverable IDs, not an operator inventory."""
         role = self._role
         reply = role.rpc.ListVirtualServers(
@@ -301,6 +311,11 @@ class GatewayAdmin:
             timeout=role.timeout,
         )
         return tuple(reply.ids)
+
+
+class Grants:
+    def __init__(self, role: _Role[GatewayServiceStub]) -> None:
+        self._role = role
 
     def _set_grant(self, grant: Grant, allowed: bool) -> None:
         role = self._role
@@ -322,6 +337,14 @@ class GatewayAdmin:
 
     def revoke(self, grant: Grant) -> None:
         self._set_grant(grant, False)
+
+
+class GatewayAdmin:
+    def __init__(self, role: _Role[GatewayServiceStub]) -> None:
+        self.upstreams = Upstreams(role)
+        self.capabilities = AdminCapabilities(role)
+        self.virtual_servers = VirtualServers(role)
+        self.grants = Grants(role)
 
 
 class Gateway:

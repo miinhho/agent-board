@@ -57,23 +57,25 @@ def verify_gateway(agent: AgentBoard, consumer: AgentBoard, prefix: str) -> None
     expect_status(
         grpc.StatusCode.NOT_FOUND, gateway.capabilities.invoke, "missing", "r1", {}
     )
-    assert "sdk-tools" in gateway.admin.list_virtual_servers()
+    assert "sdk-tools" in gateway.admin.virtual_servers.list()
     assert {binding.alias for binding in gateway.tools.list("sdk-tools")} >= {
         "echo",
         "fail",
     }
-    assert {item.id for item in gateway.admin.list_capabilities()} >= {"echo", "fail"}
+    assert {item.id for item in gateway.admin.capabilities.list()} >= {"echo", "fail"}
     upstream = Upstream(
         f"{prefix}-upstream", "https://example.invalid/mcp", Protocol.MCP
     )
     expect_status(
-        grpc.StatusCode.PERMISSION_DENIED, consumer.gateway.admin.put_upstream, upstream
+        grpc.StatusCode.PERMISSION_DENIED,
+        consumer.gateway.admin.upstreams.put,
+        upstream,
     )
     expect_status(
-        grpc.StatusCode.PERMISSION_DENIED, consumer.gateway.admin.list_upstreams
+        grpc.StatusCode.PERMISSION_DENIED, consumer.gateway.admin.upstreams.list
     )
-    gateway.admin.put_upstream(upstream)
-    assert upstream in gateway.admin.list_upstreams()
+    gateway.admin.upstreams.put(upstream)
+    assert upstream in gateway.admin.upstreams.list()
 
 
 def verify_inbox(agent: AgentBoard, consumer: AgentBoard, prefix: str) -> None:
