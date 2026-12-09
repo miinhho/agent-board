@@ -38,40 +38,87 @@ async function activeAttempt(runId: string) {
 
 try {
 	const { gateway } = app;
-	assert.ok((await gateway.listVirtualServers()).includes("sdk-tools"));
+	assert.ok((await gateway.admin.virtualServers.list()).includes("sdk-tools"));
 	assert.deepEqual(
-		(await gateway.listTools("sdk-tools")).map(({ alias }) => alias).sort(),
+		(await gateway.tools.list("sdk-tools")).map(({ alias }) => alias).sort(),
 		["echo", "fail"],
 	);
-	const echoed = await gateway.callTool("sdk-tools", "echo", { text: "ts" });
+	const echoed = await gateway.tools.call("sdk-tools", "echo", { text: "ts" });
 	assert.equal(echoed.isError, false);
 	assert.deepEqual(echoed.structuredContent, { text: "ts" });
 	assert.deepEqual(echoed.content, [{ type: "text", text: "ts" }]);
-	const failed = await gateway.callTool("sdk-tools", "fail", { text: "ts" });
+	const failed = await gateway.tools.call("sdk-tools", "fail", { text: "ts" });
 	assert.equal(failed.isError, true);
 	assert.deepEqual(failed.content, [
 		{ type: "text", text: "fixture tool failure" },
 	]);
-	await assert.rejects(gateway.callTool("sdk-tools", "missing", {}), RpcError);
+	await assert.rejects(
+		gateway.tools.call("sdk-tools", "missing", {}),
+		RpcError,
+	);
 	assert.deepEqual(
-		await gateway.invokeCapability("echo", "r1", { text: "ts" }),
+		await gateway.capabilities.invoke("echo", "r1", { text: "ts" }),
 		{ failed: false, output: { text: "ts" } },
 	);
-	const directFailure = await gateway.invokeCapability("fail", "r1", {
+	const directFailure = await gateway.capabilities.invoke("fail", "r1", {
 		text: "ts",
 	});
 	assert.equal(directFailure.failed, true);
 	assert.notEqual(directFailure.output, null);
-	await assert.rejects(gateway.invokeCapability("missing", "r1", {}), RpcError);
+	await assert.rejects(
+		gateway.capabilities.invoke("missing", "r1", {}),
+		RpcError,
+	);
 	const upstream = {
 		id,
 		endpoint: "http://127.0.0.1:1/mcp",
 		protocol: "mcp",
 	} as const;
-	await gateway.putUpstream(upstream);
+	await gateway.admin.upstreams.put(upstream);
 	assert.deepEqual(
-		(await gateway.listUpstreams()).find((entry) => entry.id === id),
+		(await gateway.admin.upstreams.list()).find((entry) => entry.id === id),
 		upstream,
+	);
+	const schema = { type: "object" };
+	await gateway.admin.capabilities.put({
+		id,
+		permission: id,
+		revision: "r1",
+		upstreamId: "sdk-upstream",
+		upstreamTool: "echo",
+		protocol: "mcp",
+		inputSchema: schema,
+		outputSchema: schema,
+	});
+	await gateway.admin.virtualServers.put({
+		id,
+		tools: [{ alias: "echo", capabilityId: id, revision: "r1" }],
+	});
+	assert.ok(!(await gateway.admin.virtualServers.list()).includes(id));
+	const grant = {
+		principalKind: "user",
+		subjectId: "sdk-consumer",
+		permission: id,
+	};
+	await gateway.admin.grants.allow(grant);
+	try {
+		assert.ok((await gateway.admin.virtualServers.list()).includes(id));
+		const entry = (await gateway.admin.capabilities.list()).find(
+			(entry) => entry.id === id,
+		);
+		assert.deepEqual(entry?.inputSchema, schema);
+		assert.deepEqual(entry?.outputSchema, schema);
+		assert.deepEqual(
+			(await gateway.tools.call(id, "echo", { text: "granted" }))
+				.structuredContent,
+			{ text: "granted" },
+		);
+	} finally {
+		await gateway.admin.grants.revoke(grant);
+	}
+	assert.ok(!(await gateway.admin.virtualServers.list()).includes(id));
+	assert.ok(
+		!(await gateway.admin.capabilities.list()).some((entry) => entry.id === id),
 	);
 
 	const splitAddress = requiredEnv("AGENT_BOARD_SDK_INBOX_ENDPOINT");
@@ -113,7 +160,7 @@ try {
 		await rejected.reject("not accepted");
 		assert.equal(await split.inbox.claim(id), undefined);
 		assert.deepEqual(
-			await split.gateway.invokeCapability("echo", "r1", { text: "split" }),
+			await split.gateway.capabilities.invoke("echo", "r1", { text: "split" }),
 			{ failed: false, output: { text: "split" } },
 		);
 	} finally {

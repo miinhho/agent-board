@@ -45,13 +45,13 @@ test("capability failure resolves with its payload, while a gRPC failure rejects
 	const input = {};
 
 	await expect(
-		client.gateway.invokeCapability("known", "r1", input),
+		client.gateway.capabilities.invoke("known", "r1", input),
 	).resolves.toEqual({
 		failed: true,
 		output: { error: "invalid input" },
 	});
 	await expect(
-		client.gateway.invokeCapability("unknown", "r1", input),
+		client.gateway.capabilities.invoke("unknown", "r1", input),
 	).rejects.toMatchObject({
 		code: status.NOT_FOUND,
 		details: "unknown capability",
@@ -114,16 +114,18 @@ test("Gateway rejects unsafe JSON numbers without sending lossy arguments", asyn
 			reply(null, { resultJson: Buffer.from(response) });
 		},
 	} satisfies Pick<gateway.GatewayServiceServer, "callTool">);
-	const { gateway: tools } = await connectPeer(peer);
+	const {
+		gateway: { tools },
+	} = await connectPeer(peer);
 	await expect(
-		tools.callTool("demo", "ignored", {
+		tools.call("demo", "ignored", {
 			overflow: Number.MAX_SAFE_INTEGER + 1,
 		}),
 	).rejects.toThrow(RangeError);
-	await expect(tools.callTool("demo", "overflow", {})).rejects.toMatchObject({
+	await expect(tools.call("demo", "overflow", {})).rejects.toMatchObject({
 		code: status.DATA_LOSS,
 	});
-	await expect(tools.callTool("demo", "underflow", {})).rejects.toMatchObject({
+	await expect(tools.call("demo", "underflow", {})).rejects.toMatchObject({
 		code: status.DATA_LOSS,
 	});
 });

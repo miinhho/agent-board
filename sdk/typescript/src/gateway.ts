@@ -75,13 +75,26 @@ export interface InvocationResult {
 }
 
 export class Gateway {
+	readonly tools: GatewayTools;
+	readonly capabilities: GatewayCapabilities;
+	readonly admin: GatewayAdmin;
+
+	/** @internal */
+	constructor(rpc: Rpc<wire.GatewayServiceClient>) {
+		this.tools = new GatewayTools(rpc);
+		this.capabilities = new GatewayCapabilities(rpc);
+		this.admin = new GatewayAdmin(rpc);
+	}
+}
+
+export class GatewayTools {
 	readonly #rpc: Rpc<wire.GatewayServiceClient>;
 	/** @internal */
 	constructor(rpc: Rpc<wire.GatewayServiceClient>) {
 		this.#rpc = rpc;
 	}
 
-	async listTools(
+	async list(
 		virtualServerId: string,
 		options?: CallOptions,
 	): Promise<ToolBinding[]> {
@@ -92,7 +105,7 @@ export class Gateway {
 		return response.tools;
 	}
 
-	async callTool(
+	async call(
 		virtualServerId: string,
 		alias: string,
 		args: JsonObject,
@@ -120,8 +133,16 @@ export class Gateway {
 			isError: isError ?? false,
 		};
 	}
+}
 
-	async invokeCapability(
+export class GatewayCapabilities {
+	readonly #rpc: Rpc<wire.GatewayServiceClient>;
+	/** @internal */
+	constructor(rpc: Rpc<wire.GatewayServiceClient>) {
+		this.#rpc = rpc;
+	}
+
+	async invoke(
 		capabilityId: string,
 		revision: string,
 		input: JsonObject,
@@ -135,8 +156,31 @@ export class Gateway {
 		);
 		return { output: decodeJson(response.outputJson), failed: response.failed };
 	}
+}
 
-	async putUpstream(upstream: Upstream, options?: CallOptions): Promise<void> {
+export class GatewayAdmin {
+	readonly upstreams: GatewayUpstreams;
+	readonly capabilities: GatewayCapabilityRegistry;
+	readonly virtualServers: GatewayVirtualServers;
+	readonly grants: GatewayGrants;
+
+	/** @internal */
+	constructor(rpc: Rpc<wire.GatewayServiceClient>) {
+		this.upstreams = new GatewayUpstreams(rpc);
+		this.capabilities = new GatewayCapabilityRegistry(rpc);
+		this.virtualServers = new GatewayVirtualServers(rpc);
+		this.grants = new GatewayGrants(rpc);
+	}
+}
+
+export class GatewayUpstreams {
+	readonly #rpc: Rpc<wire.GatewayServiceClient>;
+	/** @internal */
+	constructor(rpc: Rpc<wire.GatewayServiceClient>) {
+		this.#rpc = rpc;
+	}
+
+	async put(upstream: Upstream, options?: CallOptions): Promise<void> {
 		await this.#rpc.unary(
 			(c, m, o, cb) =>
 				c.putUpstream(
@@ -155,7 +199,7 @@ export class Gateway {
 	}
 
 	/** Operator-only tenant inventory. */
-	async listUpstreams(options?: CallOptions): Promise<Upstream[]> {
+	async list(options?: CallOptions): Promise<Upstream[]> {
 		const { upstreams } = await this.#rpc.unary<wire.ListUpstreamsResponse>(
 			(c, m, o, cb) => c.listUpstreams({}, m, o, cb),
 			options,
@@ -165,11 +209,16 @@ export class Gateway {
 			protocol: protocolFromWire(upstream.protocol),
 		}));
 	}
+}
 
-	async putCapability(
-		capability: Capability,
-		options?: CallOptions,
-	): Promise<void> {
+export class GatewayCapabilityRegistry {
+	readonly #rpc: Rpc<wire.GatewayServiceClient>;
+	/** @internal */
+	constructor(rpc: Rpc<wire.GatewayServiceClient>) {
+		this.#rpc = rpc;
+	}
+
+	async put(capability: Capability, options?: CallOptions): Promise<void> {
 		const { inputSchema, outputSchema, ...spec } = capability;
 		const entry: wire.Capability = {
 			...spec,
@@ -192,7 +241,7 @@ export class Gateway {
 	}
 
 	/** Capabilities visible to the caller, not an operator inventory. */
-	async listCapabilities(options?: CallOptions): Promise<Capability[]> {
+	async list(options?: CallOptions): Promise<Capability[]> {
 		const { capabilities } =
 			await this.#rpc.unary<wire.ListCapabilitiesResponse>(
 				(c, m, o, cb) => c.listCapabilities({}, m, o, cb),
@@ -211,8 +260,16 @@ export class Gateway {
 			}),
 		);
 	}
+}
 
-	async putVirtualServer(
+export class GatewayVirtualServers {
+	readonly #rpc: Rpc<wire.GatewayServiceClient>;
+	/** @internal */
+	constructor(rpc: Rpc<wire.GatewayServiceClient>) {
+		this.#rpc = rpc;
+	}
+
+	async put(
 		virtualServer: VirtualServer,
 		options?: CallOptions,
 	): Promise<void> {
@@ -223,21 +280,32 @@ export class Gateway {
 	}
 
 	/** IDs discoverable by the caller, not an operator inventory. */
-	async listVirtualServers(options?: CallOptions): Promise<string[]> {
+	async list(options?: CallOptions): Promise<string[]> {
 		const { ids } = await this.#rpc.unary<wire.ListVirtualServersResponse>(
 			(c, m, o, cb) => c.listVirtualServers({}, m, o, cb),
 			options,
 		);
 		return ids;
 	}
+}
 
-	async setGrant(
-		grant: Grant,
-		allowed: boolean,
-		options?: CallOptions,
-	): Promise<void> {
+export class GatewayGrants {
+	readonly #rpc: Rpc<wire.GatewayServiceClient>;
+	/** @internal */
+	constructor(rpc: Rpc<wire.GatewayServiceClient>) {
+		this.#rpc = rpc;
+	}
+
+	async allow(grant: Grant, options?: CallOptions): Promise<void> {
 		await this.#rpc.unary(
-			(c, m, o, cb) => c.setGrant({ grant, allowed }, m, o, cb),
+			(c, m, o, cb) => c.setGrant({ grant, allowed: true }, m, o, cb),
+			options,
+		);
+	}
+
+	async revoke(grant: Grant, options?: CallOptions): Promise<void> {
+		await this.#rpc.unary(
+			(c, m, o, cb) => c.setGrant({ grant, allowed: false }, m, o, cb),
 			options,
 		);
 	}
