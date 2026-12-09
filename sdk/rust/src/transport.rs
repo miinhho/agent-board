@@ -280,6 +280,7 @@ impl Transport {
             biased;
             _ = self.channels.closed.cancelled() => Err(Error::Closed),
             result = timeout_at(deadline, future) => match result {
+                Ok(closed @ Err(Error::Closed)) => closed,
                 // Tonic and the local timer can both be ready in the same poll.
                 Ok(result) if Instant::now() < deadline => result,
                 _ => Err(Error::DeadlineExceeded),
@@ -353,5 +354,10 @@ mod tests {
 
         let elapsed = transport.until(Instant::now(), failure()).await;
         assert!(matches!(elapsed, Err(Error::DeadlineExceeded)));
+
+        let closed = transport
+            .until(Instant::now(), async { Err::<(), _>(Error::Closed) })
+            .await;
+        assert!(matches!(closed, Err(Error::Closed)));
     }
 }
