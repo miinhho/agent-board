@@ -363,10 +363,9 @@ async fn verify_execution(
     let tasks = execution.tasks();
     let runs = execution.runs();
     verify_seeded_history(&runs).await?;
+    let (topic, subscription) = ("rust-wake", "rust-wake-subscription");
     let consumer = workload.inbox();
-    consumer
-        .subscribe("rust-wake", "rust-wake-subscription")
-        .await?;
+    consumer.subscribe(topic, subscription).await?;
     // Start from a role-only default address so a forgotten override cannot pass.
     let mut session_options = AgentBoardOptions::from(ConnectionOptions {
         endpoint: inbox_endpoint.into(),
@@ -387,11 +386,6 @@ async fn verify_execution(
             ..Schedule::default()
         }),
         run_timeout: Some(Duration::new(37, 123_000_000)),
-        signal_subscription_id: "rust-wake-subscription".into(),
-        signal_publisher: Some(SignalPublisher {
-            subject_id: "sdk-consumer".into(),
-            kind: "user".into(),
-        }),
         ..TaskSpec::default()
     };
     let definition = tasks.create("rust-task", spec.clone()).await?;
@@ -403,21 +397,31 @@ async fn verify_execution(
         definition.spec.schedule.as_ref().unwrap().kind,
         ScheduleKind::Manual
     );
-    assert_eq!(
-        definition.spec.signal_subscription_id,
-        spec.signal_subscription_id
-    );
-    assert_eq!(definition.spec.signal_publisher, spec.signal_publisher);
     assert_eq!(tasks.get(&definition.id).await?, definition);
+    let worker_spec = TaskSpec {
+        argv: vec!["sdk-wait-once".into()],
+        signal_subscription_id: subscription.into(),
+        signal_publisher: Some(SignalPublisher {
+            subject_id: "sdk-consumer".into(),
+            kind: "user".into(),
+        }),
+        ..spec
+    };
     let worker_task = tasks
-        .create(
-            "rust-worker-task",
-            TaskSpec {
-                argv: vec!["sdk-wait-once".into()],
-                ..spec
-            },
-        )
+        .create("rust-worker-task", worker_spec.clone())
         .await?;
+    assert_eq!(
+        worker_task.spec.signal_subscription_id,
+        worker_spec.signal_subscription_id
+    );
+    assert_eq!(
+        worker_task.spec.signal_publisher,
+        worker_spec.signal_publisher
+    );
+    assert_eq!(
+        tasks.create("rust-worker-task", worker_spec).await?,
+        worker_task
+    );
 
     let input = vec![0xa5; (2 << 20) + 1];
     let checkpoint = vec![0x3b; 2 << 20];
@@ -487,7 +491,7 @@ async fn verify_execution(
     drop(partial);
     app.inbox()
         .publish(
-            "rust-wake",
+            topic,
             "rust-wake-message",
             serde_json::to_vec(&json!({
                 "run_id": run.id, "wait_key": "sdk-wake", "payload": {"ready": true},
