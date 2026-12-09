@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 if not __debug__:
-    raise SystemExit("SDK verification requires assertions; disable Python optimization")
+    raise SystemExit(
+        "SDK verification requires assertions; disable Python optimization"
+    )
 
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
@@ -26,16 +28,23 @@ def wire_reply(expected: bytes, response: bytes) -> grpc.RpcMethodHandler[bytes,
 
 
 def reject_duplicate(request: bytes, context: grpc.ServicerContext) -> bytes:
-    assert request == b"\x0a\x07signals\x12\x09duplicate\x1a\x03\x00\x80\xff", request.hex()
+    assert request == b"\x0a\x07signals\x12\x09duplicate\x1a\x03\x00\x80\xff", (
+        request.hex()
+    )
     context.abort(grpc.StatusCode.ALREADY_EXISTS, "duplicate message")
 
 
 def verify_calls(channel: grpc.Channel) -> None:
     execution = execution_pb2_grpc.ExecutionServiceStub(channel)
     run = assert_type(
-        execution.StartRun(execution_pb2.StartRunRequest(
-            task_id="task", operation_id="op", input=b"\x00\xff\x80",
-        ), timeout=5).run,
+        execution.StartRun(
+            execution_pb2.StartRunRequest(
+                task_id="task",
+                operation_id="op",
+                input=b"\x00\xff\x80",
+            ),
+            timeout=5,
+        ).run,
         execution_pb2.Run,
     )
     assert (run.id, run.task_id, run.input) == ("run", "task", b"\x00\xff\x80")
@@ -43,9 +52,14 @@ def verify_calls(channel: grpc.Channel) -> None:
 
     inbox = inbox_pb2_grpc.InboxServiceStub(channel)
     try:
-        inbox.Publish(inbox_pb2.PublishRequest(
-            topic="signals", message_id="duplicate", payload=b"\x00\x80\xff",
-        ), timeout=5)
+        inbox.Publish(
+            inbox_pb2.PublishRequest(
+                topic="signals",
+                message_id="duplicate",
+                payload=b"\x00\x80\xff",
+            ),
+            timeout=5,
+        )
     except grpc.RpcError as error:
         assert isinstance(error, grpc.Call)
         assert error.code() == grpc.StatusCode.ALREADY_EXISTS
@@ -55,9 +69,14 @@ def verify_calls(channel: grpc.Channel) -> None:
 
     workspace = workspace_pb2_grpc.WorkspaceServiceStub(channel)
     exit_code = assert_type(
-        workspace.RunCommand(workspace_pb2.RunCommandRequest(
-            workspace_id="space", argv=["echo", "x"], env={"TOKEN": "fixed"},
-        ), timeout=5).exit_code,
+        workspace.RunCommand(
+            workspace_pb2.RunCommandRequest(
+                workspace_id="space",
+                argv=["echo", "x"],
+                env={"TOKEN": "fixed"},
+            ),
+            timeout=5,
+        ).exit_code,
         int,
     )
     assert exit_code == 23
@@ -66,10 +85,18 @@ def verify_calls(channel: grpc.Channel) -> None:
 async def verify_gateway(target: str) -> None:
     async with grpc.aio.insecure_channel(target) as channel:
         gateway = gateway_pb2_grpc.GatewayServiceStub(channel)
-        response = await gateway.CallTool(gateway_pb2.CallToolRequest(
-            virtual_server_id="public", alias="tool", arguments_json=b'{"x":1}',
-        ), timeout=5)
-        assert assert_type(response, gateway_pb2.CallToolResponse).result_json == b'{"ok":true}'
+        response = await gateway.CallTool(
+            gateway_pb2.CallToolRequest(
+                virtual_server_id="public",
+                alias="tool",
+                arguments_json=b'{"x":1}',
+            ),
+            timeout=5,
+        )
+        assert (
+            assert_type(response, gateway_pb2.CallToolResponse).result_json
+            == b'{"ok":true}'
+        )
 
 
 def main() -> None:
@@ -80,27 +107,46 @@ def main() -> None:
     # Literal service paths and protobuf frames keep the peer independent of
     # the installed generated client and catch RPC name or field number errors.
     services: tuple[tuple[str, str, grpc.RpcMethodHandler[bytes, bytes]], ...] = (
-        ("execution.v1.ExecutionService", "StartRun", wire_reply(
-            b"\x0a\x04task\x12\x02op\x1a\x03\x00\xff\x80",
-            b"\x0a\x12\x0a\x03run\x12\x04task\x22\x03\x00\xff\x80\x58\x00",
-        )),
-        ("gateway.v1.GatewayService", "CallTool", wire_reply(
-            b'\x0a\x06public\x12\x04tool\x1a\x07{"x":1}', b'\x0a\x0b{"ok":true}',
-        )),
-        ("inbox.v1.InboxService", "Publish", grpc.unary_unary_rpc_method_handler(
-            reject_duplicate,
-        )),
-        ("workspace.v1.WorkspaceService", "RunCommand", wire_reply(
-            b"\x0a\x05space\x12\x04echo\x12\x01x\x1a\x0e\x0a\x05TOKEN\x12\x05fixed",
-            b"\x08\x17",
-        )),
+        (
+            "execution.v1.ExecutionService",
+            "StartRun",
+            wire_reply(
+                b"\x0a\x04task\x12\x02op\x1a\x03\x00\xff\x80",
+                b"\x0a\x12\x0a\x03run\x12\x04task\x22\x03\x00\xff\x80\x58\x00",
+            ),
+        ),
+        (
+            "gateway.v1.GatewayService",
+            "CallTool",
+            wire_reply(
+                b'\x0a\x06public\x12\x04tool\x1a\x07{"x":1}',
+                b'\x0a\x0b{"ok":true}',
+            ),
+        ),
+        (
+            "inbox.v1.InboxService",
+            "Publish",
+            grpc.unary_unary_rpc_method_handler(
+                reject_duplicate,
+            ),
+        ),
+        (
+            "workspace.v1.WorkspaceService",
+            "RunCommand",
+            wire_reply(
+                b"\x0a\x05space\x12\x04echo\x12\x01x\x1a\x0e\x0a\x05TOKEN\x12\x05fixed",
+                b"\x08\x17",
+            ),
+        ),
     )
     with ThreadPoolExecutor(max_workers=1) as workers:
         server = grpc.server(workers)
-        server.add_generic_rpc_handlers(tuple(
-            grpc.method_handlers_generic_handler(service, {method: handler})
-            for service, method, handler in services
-        ))
+        server.add_generic_rpc_handlers(
+            tuple(
+                grpc.method_handlers_generic_handler(service, {method: handler})
+                for service, method, handler in services
+            )
+        )
         port = server.add_insecure_port("127.0.0.1:0")
         server.start()
         try:
