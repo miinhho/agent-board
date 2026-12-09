@@ -65,32 +65,43 @@ func requireVersion(next http.Handler) http.Handler {
 			return
 		}
 
-		// Keep the caller's ID verbatim, including integers beyond float64 precision.
-		var req struct {
-			ID json.RawMessage
-		}
+		// Authenticate already caps the body. Check EOF as well as the envelope
+		// so trailing bytes cannot bypass that cap or JSON-RPC validation.
 		defer func() { _ = r.Body.Close() }()
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			req.ID = nil
+		dec := json.NewDecoder(r.Body)
+		var req struct {
+			JSONRPC string
+			Method  string
+			ID      json.RawMessage
 		}
-		if len(req.ID) == 0 || req.ID[0] == '{' || req.ID[0] == '[' || req.ID[0] == 't' || req.ID[0] == 'f' {
-			req.ID = json.RawMessage("null")
+		code, rpcErr := -32009, a2a.ErrVersionNotSupported
+		if err := dec.Decode(&req); err != nil {
+			var typeErr *json.UnmarshalTypeError
+			if errors.As(err, &typeErr) {
+				code, rpcErr = -32602, a2a.ErrInvalidParams
+			} else {
+				code, rpcErr = -32700, a2a.ErrParseError
+			}
+			req.ID = nil
+		} else if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+			code, rpcErr, req.ID = -32700, a2a.ErrParseError, nil
+		} else if len(req.ID) != 0 && bytes.ContainsRune([]byte("{[tf"), rune(req.ID[0])) {
+			code, rpcErr, req.ID = -32600, a2a.ErrInvalidRequest, nil
+		} else if req.JSONRPC != "2.0" || req.Method == "" {
+			code, rpcErr = -32600, a2a.ErrInvalidRequest
+		}
+
+		// Keep the caller's ID verbatim, including integers beyond float64 precision.
+		type rpcError struct {
+			Code    int    `json:"code"`
+			Message string `json:"message"`
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(struct {
 			JSONRPC string          `json:"jsonrpc"`
 			ID      json.RawMessage `json:"id"`
-			Error   struct {
-				Code    int    `json:"code"`
-				Message string `json:"message"`
-			} `json:"error"`
-		}{
-			JSONRPC: "2.0", ID: req.ID,
-			Error: struct {
-				Code    int    `json:"code"`
-				Message string `json:"message"`
-			}{-32009, a2a.ErrVersionNotSupported.Error()},
-		})
+			Error   rpcError        `json:"error"`
+		}{"2.0", req.ID, rpcError{code, rpcErr.Error()}})
 	})
 }
 
