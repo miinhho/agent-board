@@ -21,6 +21,36 @@ type PushPolicy struct {
 	RelayURL     string            `json:"relay_url"`
 	Destinations []PushDestination `json:"destinations"`
 }
+
+// Validate checks the push policy without constructing a relay or contacting
+// any upstream or callback destination.
+func (p PushPolicy) Validate() error {
+	_, _, err := p.compile()
+	return err
+}
+
+func (p PushPolicy) compile() (string, map[destinationKey]string, error) {
+	if err := gateway.ValidateA2AHTTPS(p.RelayURL); err != nil {
+		return "", nil, err
+	}
+	u, _ := url.Parse(p.RelayURL)
+	if u.Path == "" || len(p.Destinations) == 0 {
+		return "", nil, fmt.Errorf("%w: push requires a callback path and approved destinations", gateway.ErrInvalid)
+	}
+	approved := make(map[destinationKey]string, len(p.Destinations))
+	for _, d := range p.Destinations {
+		if !identity.ValidNamespace(d.Namespace) || gateway.ValidateID(d.Capability) != nil || gateway.ValidateA2AHTTPS(d.Upstream) != nil || gateway.ValidateA2AHTTPS(d.URL) != nil || d.URL == p.RelayURL || !safeHeaderToken(d.Bearer) {
+			return "", nil, fmt.Errorf("%w: invalid push destination policy", gateway.ErrInvalid)
+		}
+		k := destinationKey{d.Namespace, d.Capability, d.Upstream, d.URL}
+		if _, ok := approved[k]; ok {
+			return "", nil, fmt.Errorf("%w: duplicate push destination", gateway.ErrInvalid)
+		}
+		approved[k] = d.Bearer
+	}
+	return u.Path, approved, nil
+}
+
 type PushDestination struct {
 	Namespace  string `json:"namespace"`
 	Capability string `json:"capability"`
@@ -42,25 +72,11 @@ func NewPushRelay(s *gateway.Service, policy PushPolicy, transport http.RoundTri
 	if admit == nil {
 		return nil, fmt.Errorf("%w: push requires namespace admission", gateway.ErrInvalid)
 	}
-	if err := gateway.ValidateA2AHTTPS(policy.RelayURL); err != nil {
+	path, approved, err := policy.compile()
+	if err != nil {
 		return nil, err
 	}
-	u, _ := url.Parse(policy.RelayURL)
-	if u.Path == "" || len(policy.Destinations) == 0 {
-		return nil, fmt.Errorf("%w: push requires a callback path and approved destinations", gateway.ErrInvalid)
-	}
-	r := &PushRelay{s, upstreamhttp.NewClient(transport), policy.RelayURL, u.Path, map[destinationKey]string{}, admit}
-	for _, d := range policy.Destinations {
-		if !identity.ValidNamespace(d.Namespace) || gateway.ValidateID(d.Capability) != nil || gateway.ValidateA2AHTTPS(d.Upstream) != nil || gateway.ValidateA2AHTTPS(d.URL) != nil || d.URL == policy.RelayURL || !safeHeaderToken(d.Bearer) {
-			return nil, fmt.Errorf("%w: invalid push destination policy", gateway.ErrInvalid)
-		}
-		k := destinationKey{d.Namespace, d.Capability, d.Upstream, d.URL}
-		if _, ok := r.approved[k]; ok {
-			return nil, fmt.Errorf("%w: duplicate push destination", gateway.ErrInvalid)
-		}
-		r.approved[k] = d.Bearer
-	}
-	return r, nil
+	return &PushRelay{s, upstreamhttp.NewClient(transport), policy.RelayURL, path, approved, admit}, nil
 }
 
 func safeHeaderToken(s string) bool {
