@@ -45,7 +45,7 @@ def peer():
 def test_temporary_uses_fresh_cleanup_deadline_and_keeps_both_errors():
     with (
         peer() as (service, target),
-        AgentBoard(target, "test", insecure=True, timeout=5) as agent,
+        AgentBoard(target, "test", namespace="test", insecure=True, timeout=5) as agent,
     ):
         primary = ZeroDivisionError("user operation")
         with (
@@ -67,7 +67,9 @@ def test_temporary_uses_fresh_cleanup_deadline_and_keeps_both_errors():
 
 def test_ambiguous_create_does_not_delete_and_close_does_not_manage_workspaces():
     with peer() as (service, target):
-        with AgentBoard(target, "test", insecure=True, timeout=5) as agent:
+        with AgentBoard(
+            target, "test", namespace="test", insecure=True, timeout=5
+        ) as agent:
             with (
                 pytest.raises(grpc.RpcError) as failure,
                 agent.workspaces.temporary("ambiguous"),
@@ -81,5 +83,7 @@ def test_ambiguous_create_does_not_delete_and_close_does_not_manage_workspaces()
             agent.workspaces.delete(space.id)
         with pytest.raises(RuntimeError, match="AgentBoard is closed"):
             agent.inbox.claim("never-used")
-        with AgentBoard(target, "another-token", insecure=True, timeout=5) as another:
+        with AgentBoard(
+            target, "another-token", namespace="test", insecure=True, timeout=5
+        ) as another:
             assert another.workspaces.run(space.id, ["still-there"]) == 42

@@ -16,6 +16,8 @@ export class AgentBoard {
 	readonly execution: Execution;
 
 	constructor(options: AgentBoardOptions) {
+		if (typeof options.namespace !== "string" || !options.namespace)
+			throw new TypeError("Agent Board namespace is required");
 		this.gateway = new Gateway(
 			this.#transports.role(options, "gateway", GatewayServiceClient),
 		);

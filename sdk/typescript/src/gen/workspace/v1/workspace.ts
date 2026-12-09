@@ -29,6 +29,7 @@ export interface InvokeApprovedCommandRequest {
   commandId: string;
   revision: string;
   argumentsJson: Buffer;
+  namespace: string;
 }
 
 export interface InvokeApprovedCommandResponse {
@@ -46,6 +47,7 @@ export interface CreateWorkspaceRequest {
   operationId: string;
   image: string;
   ttl: Duration | undefined;
+  namespace: string;
 }
 
 export interface CreateWorkspaceResponse {
@@ -54,6 +56,7 @@ export interface CreateWorkspaceResponse {
 
 export interface GetWorkspaceRequest {
   workspaceId: string;
+  namespace: string;
 }
 
 export interface GetWorkspaceResponse {
@@ -62,6 +65,7 @@ export interface GetWorkspaceResponse {
 
 export interface DeleteWorkspaceRequest {
   workspaceId: string;
+  namespace: string;
 }
 
 export interface DeleteWorkspaceResponse {
@@ -73,6 +77,7 @@ export interface RunCommandRequest {
   env: { [key: string]: string };
   /** Reserved for delegated Execution commands. */
   attemptId: string;
+  namespace: string;
 }
 
 export interface RunCommandRequest_EnvEntry {
@@ -87,6 +92,7 @@ export interface RunCommandResponse {
 export interface StopAttemptCommandRequest {
   workspaceId: string;
   attemptId: string;
+  namespace: string;
 }
 
 export interface StopAttemptCommandResponse {
@@ -94,7 +100,7 @@ export interface StopAttemptCommandResponse {
 }
 
 function createBaseInvokeApprovedCommandRequest(): InvokeApprovedCommandRequest {
-  return { commandId: "", revision: "", argumentsJson: Buffer.alloc(0) };
+  return { commandId: "", revision: "", argumentsJson: Buffer.alloc(0), namespace: "" };
 }
 
 export const InvokeApprovedCommandRequest: MessageFns<InvokeApprovedCommandRequest> = {
@@ -107,6 +113,9 @@ export const InvokeApprovedCommandRequest: MessageFns<InvokeApprovedCommandReque
     }
     if (message.argumentsJson.length !== 0) {
       writer.uint32(26).bytes(message.argumentsJson);
+    }
+    if (message.namespace !== "") {
+      writer.uint32(802).string(message.namespace);
     }
     return writer;
   },
@@ -148,6 +157,14 @@ export const InvokeApprovedCommandRequest: MessageFns<InvokeApprovedCommandReque
             message.argumentsJson = Buffer.from(reader.bytes());
             continue;
           }
+          case 100: {
+            if (tag !== 802) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -168,6 +185,7 @@ export const InvokeApprovedCommandRequest: MessageFns<InvokeApprovedCommandReque
     message.commandId = object.commandId ?? "";
     message.revision = object.revision ?? "";
     message.argumentsJson = object.argumentsJson ?? Buffer.alloc(0);
+    message.namespace = object.namespace ?? "";
     return message;
   },
 };
@@ -323,7 +341,7 @@ export const Workspace: MessageFns<Workspace> = {
 };
 
 function createBaseCreateWorkspaceRequest(): CreateWorkspaceRequest {
-  return { operationId: "", image: "", ttl: undefined };
+  return { operationId: "", image: "", ttl: undefined, namespace: "" };
 }
 
 export const CreateWorkspaceRequest: MessageFns<CreateWorkspaceRequest> = {
@@ -336,6 +354,9 @@ export const CreateWorkspaceRequest: MessageFns<CreateWorkspaceRequest> = {
     }
     if (message.ttl !== undefined) {
       Duration.encode(message.ttl, writer.uint32(26).fork()).join();
+    }
+    if (message.namespace !== "") {
+      writer.uint32(802).string(message.namespace);
     }
     return writer;
   },
@@ -377,6 +398,14 @@ export const CreateWorkspaceRequest: MessageFns<CreateWorkspaceRequest> = {
             message.ttl = Duration.decode(reader, reader.uint32());
             continue;
           }
+          case 100: {
+            if (tag !== 802) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -397,6 +426,7 @@ export const CreateWorkspaceRequest: MessageFns<CreateWorkspaceRequest> = {
     message.operationId = object.operationId ?? "";
     message.image = object.image ?? "";
     message.ttl = (object.ttl !== undefined && object.ttl !== null) ? Duration.fromPartial(object.ttl) : undefined;
+    message.namespace = object.namespace ?? "";
     return message;
   },
 };
@@ -459,13 +489,16 @@ export const CreateWorkspaceResponse: MessageFns<CreateWorkspaceResponse> = {
 };
 
 function createBaseGetWorkspaceRequest(): GetWorkspaceRequest {
-  return { workspaceId: "" };
+  return { workspaceId: "", namespace: "" };
 }
 
 export const GetWorkspaceRequest: MessageFns<GetWorkspaceRequest> = {
   encode(message: GetWorkspaceRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
     if (message.workspaceId !== "") {
       writer.uint32(10).string(message.workspaceId);
+    }
+    if (message.namespace !== "") {
+      writer.uint32(802).string(message.namespace);
     }
     return writer;
   },
@@ -491,6 +524,14 @@ export const GetWorkspaceRequest: MessageFns<GetWorkspaceRequest> = {
             message.workspaceId = reader.string();
             continue;
           }
+          case 100: {
+            if (tag !== 802) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -509,6 +550,7 @@ export const GetWorkspaceRequest: MessageFns<GetWorkspaceRequest> = {
   fromPartial<I extends Exact<DeepPartial<GetWorkspaceRequest>, I>>(object: I): GetWorkspaceRequest {
     const message = createBaseGetWorkspaceRequest();
     message.workspaceId = object.workspaceId ?? "";
+    message.namespace = object.namespace ?? "";
     return message;
   },
 };
@@ -571,13 +613,16 @@ export const GetWorkspaceResponse: MessageFns<GetWorkspaceResponse> = {
 };
 
 function createBaseDeleteWorkspaceRequest(): DeleteWorkspaceRequest {
-  return { workspaceId: "" };
+  return { workspaceId: "", namespace: "" };
 }
 
 export const DeleteWorkspaceRequest: MessageFns<DeleteWorkspaceRequest> = {
   encode(message: DeleteWorkspaceRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
     if (message.workspaceId !== "") {
       writer.uint32(10).string(message.workspaceId);
+    }
+    if (message.namespace !== "") {
+      writer.uint32(802).string(message.namespace);
     }
     return writer;
   },
@@ -603,6 +648,14 @@ export const DeleteWorkspaceRequest: MessageFns<DeleteWorkspaceRequest> = {
             message.workspaceId = reader.string();
             continue;
           }
+          case 100: {
+            if (tag !== 802) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -621,6 +674,7 @@ export const DeleteWorkspaceRequest: MessageFns<DeleteWorkspaceRequest> = {
   fromPartial<I extends Exact<DeepPartial<DeleteWorkspaceRequest>, I>>(object: I): DeleteWorkspaceRequest {
     const message = createBaseDeleteWorkspaceRequest();
     message.workspaceId = object.workspaceId ?? "";
+    message.namespace = object.namespace ?? "";
     return message;
   },
 };
@@ -669,7 +723,7 @@ export const DeleteWorkspaceResponse: MessageFns<DeleteWorkspaceResponse> = {
 };
 
 function createBaseRunCommandRequest(): RunCommandRequest {
-  return { workspaceId: "", argv: [], env: {}, attemptId: "" };
+  return { workspaceId: "", argv: [], env: {}, attemptId: "", namespace: "" };
 }
 
 export const RunCommandRequest: MessageFns<RunCommandRequest> = {
@@ -685,6 +739,9 @@ export const RunCommandRequest: MessageFns<RunCommandRequest> = {
     });
     if (message.attemptId !== "") {
       writer.uint32(34).string(message.attemptId);
+    }
+    if (message.namespace !== "") {
+      writer.uint32(802).string(message.namespace);
     }
     return writer;
   },
@@ -737,6 +794,14 @@ export const RunCommandRequest: MessageFns<RunCommandRequest> = {
             message.attemptId = reader.string();
             continue;
           }
+          case 100: {
+            if (tag !== 802) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -766,6 +831,7 @@ export const RunCommandRequest: MessageFns<RunCommandRequest> = {
       {},
     );
     message.attemptId = object.attemptId ?? "";
+    message.namespace = object.namespace ?? "";
     return message;
   },
 };
@@ -893,7 +959,7 @@ export const RunCommandResponse: MessageFns<RunCommandResponse> = {
 };
 
 function createBaseStopAttemptCommandRequest(): StopAttemptCommandRequest {
-  return { workspaceId: "", attemptId: "" };
+  return { workspaceId: "", attemptId: "", namespace: "" };
 }
 
 export const StopAttemptCommandRequest: MessageFns<StopAttemptCommandRequest> = {
@@ -903,6 +969,9 @@ export const StopAttemptCommandRequest: MessageFns<StopAttemptCommandRequest> = 
     }
     if (message.attemptId !== "") {
       writer.uint32(18).string(message.attemptId);
+    }
+    if (message.namespace !== "") {
+      writer.uint32(802).string(message.namespace);
     }
     return writer;
   },
@@ -936,6 +1005,14 @@ export const StopAttemptCommandRequest: MessageFns<StopAttemptCommandRequest> = 
             message.attemptId = reader.string();
             continue;
           }
+          case 100: {
+            if (tag !== 802) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -955,6 +1032,7 @@ export const StopAttemptCommandRequest: MessageFns<StopAttemptCommandRequest> = 
     const message = createBaseStopAttemptCommandRequest();
     message.workspaceId = object.workspaceId ?? "";
     message.attemptId = object.attemptId ?? "";
+    message.namespace = object.namespace ?? "";
     return message;
   },
 };

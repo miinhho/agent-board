@@ -99,7 +99,13 @@ export class GatewayTools {
 		options?: CallOptions,
 	): Promise<ToolBinding[]> {
 		const response = await this.#rpc.unary<wire.ListToolsResponse>(
-			(c, m, o, cb) => c.listTools({ virtualServerId }, m, o, cb),
+			(c, m, o, cb) =>
+				c.listTools(
+					{ namespace: this.#rpc.namespace, virtualServerId },
+					m,
+					o,
+					cb,
+				),
 			options,
 		);
 		return response.tools;
@@ -114,7 +120,17 @@ export class GatewayTools {
 		const argumentsJson = encodeObject(args);
 		const response = await this.#rpc.unary<wire.CallToolResponse>(
 			(c, m, o, cb) =>
-				c.callTool({ virtualServerId, alias, argumentsJson }, m, o, cb),
+				c.callTool(
+					{
+						namespace: this.#rpc.namespace,
+						virtualServerId,
+						alias,
+						argumentsJson,
+					},
+					m,
+					o,
+					cb,
+				),
 			options,
 		);
 		const { content, structuredContent, isError } = decodeObject(
@@ -151,7 +167,12 @@ export class GatewayCapabilities {
 		const inputJson = encodeObject(input);
 		const response = await this.#rpc.unary<wire.InvokeCapabilityResponse>(
 			(c, m, o, cb) =>
-				c.invokeCapability({ capabilityId, revision, inputJson }, m, o, cb),
+				c.invokeCapability(
+					{ namespace: this.#rpc.namespace, capabilityId, revision, inputJson },
+					m,
+					o,
+					cb,
+				),
 			options,
 		);
 		return { output: decodeJson(response.outputJson), failed: response.failed };
@@ -185,6 +206,7 @@ export class GatewayUpstreams {
 			(c, m, o, cb) =>
 				c.putUpstream(
 					{
+						namespace: this.#rpc.namespace,
 						upstream: {
 							...upstream,
 							protocol: protocolToWire[upstream.protocol],
@@ -198,10 +220,11 @@ export class GatewayUpstreams {
 		);
 	}
 
-	/** Operator-only tenant inventory. */
+	/** Lists upstreams in the bound namespace. Requires operator access. */
 	async list(options?: CallOptions): Promise<Upstream[]> {
 		const { upstreams } = await this.#rpc.unary<wire.ListUpstreamsResponse>(
-			(c, m, o, cb) => c.listUpstreams({}, m, o, cb),
+			(c, m, o, cb) =>
+				c.listUpstreams({ namespace: this.#rpc.namespace }, m, o, cb),
 			options,
 		);
 		return upstreams.map((upstream) => ({
@@ -235,7 +258,13 @@ export class GatewayCapabilityRegistry {
 				: Buffer.alloc(0),
 		};
 		await this.#rpc.unary(
-			(c, m, o, cb) => c.putCapability({ capability: entry }, m, o, cb),
+			(c, m, o, cb) =>
+				c.putCapability(
+					{ namespace: this.#rpc.namespace, capability: entry },
+					m,
+					o,
+					cb,
+				),
 			options,
 		);
 	}
@@ -244,7 +273,8 @@ export class GatewayCapabilityRegistry {
 	async list(options?: CallOptions): Promise<Capability[]> {
 		const { capabilities } =
 			await this.#rpc.unary<wire.ListCapabilitiesResponse>(
-				(c, m, o, cb) => c.listCapabilities({}, m, o, cb),
+				(c, m, o, cb) =>
+					c.listCapabilities({ namespace: this.#rpc.namespace }, m, o, cb),
 				options,
 			);
 		return capabilities.map(
@@ -274,7 +304,13 @@ export class GatewayVirtualServers {
 		options?: CallOptions,
 	): Promise<void> {
 		await this.#rpc.unary(
-			(c, m, o, cb) => c.putVirtualServer({ virtualServer }, m, o, cb),
+			(c, m, o, cb) =>
+				c.putVirtualServer(
+					{ namespace: this.#rpc.namespace, virtualServer },
+					m,
+					o,
+					cb,
+				),
 			options,
 		);
 	}
@@ -282,7 +318,8 @@ export class GatewayVirtualServers {
 	/** IDs discoverable by the caller, not an operator inventory. */
 	async list(options?: CallOptions): Promise<string[]> {
 		const { ids } = await this.#rpc.unary<wire.ListVirtualServersResponse>(
-			(c, m, o, cb) => c.listVirtualServers({}, m, o, cb),
+			(c, m, o, cb) =>
+				c.listVirtualServers({ namespace: this.#rpc.namespace }, m, o, cb),
 			options,
 		);
 		return ids;
@@ -298,14 +335,26 @@ export class GatewayGrants {
 
 	async allow(grant: Grant, options?: CallOptions): Promise<void> {
 		await this.#rpc.unary(
-			(c, m, o, cb) => c.setGrant({ grant, allowed: true }, m, o, cb),
+			(c, m, o, cb) =>
+				c.setGrant(
+					{ namespace: this.#rpc.namespace, grant, allowed: true },
+					m,
+					o,
+					cb,
+				),
 			options,
 		);
 	}
 
 	async revoke(grant: Grant, options?: CallOptions): Promise<void> {
 		await this.#rpc.unary(
-			(c, m, o, cb) => c.setGrant({ grant, allowed: false }, m, o, cb),
+			(c, m, o, cb) =>
+				c.setGrant(
+					{ namespace: this.#rpc.namespace, grant, allowed: false },
+					m,
+					o,
+					cb,
+				),
 			options,
 		);
 	}

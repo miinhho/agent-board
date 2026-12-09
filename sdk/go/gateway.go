@@ -123,7 +123,7 @@ func decodeJSON(data []byte, dest any) error {
 }
 
 func (g *GatewayTools) List(ctx context.Context, virtualServerID string) ([]ToolBinding, error) {
-	res, err := unary(ctx, *g.role, wire.NewGatewayServiceClient, wire.GatewayServiceClient.ListTools, &wire.ListToolsRequest{VirtualServerId: virtualServerID})
+	res, err := unary(ctx, *g.role, wire.NewGatewayServiceClient, wire.GatewayServiceClient.ListTools, &wire.ListToolsRequest{Namespace: g.role.namespace, VirtualServerId: virtualServerID})
 	if err != nil {
 		return nil, err
 	}
@@ -138,7 +138,7 @@ func (g *GatewayTools) Call(ctx context.Context, virtualServerID, alias string, 
 	if err != nil {
 		return nil, err
 	}
-	res, err := unary(ctx, *g.role, wire.NewGatewayServiceClient, wire.GatewayServiceClient.CallTool, &wire.CallToolRequest{VirtualServerId: virtualServerID, Alias: alias, ArgumentsJson: data})
+	res, err := unary(ctx, *g.role, wire.NewGatewayServiceClient, wire.GatewayServiceClient.CallTool, &wire.CallToolRequest{Namespace: g.role.namespace, VirtualServerId: virtualServerID, Alias: alias, ArgumentsJson: data})
 	if err != nil {
 		return nil, err
 	}
@@ -158,7 +158,7 @@ func (g *GatewayCapabilities) Invoke(ctx context.Context, id, revision string, i
 	if err != nil {
 		return nil, err
 	}
-	res, err := unary(ctx, *g.role, wire.NewGatewayServiceClient, wire.GatewayServiceClient.InvokeCapability, &wire.InvokeCapabilityRequest{CapabilityId: id, Revision: revision, InputJson: data})
+	res, err := unary(ctx, *g.role, wire.NewGatewayServiceClient, wire.GatewayServiceClient.InvokeCapability, &wire.InvokeCapabilityRequest{Namespace: g.role.namespace, CapabilityId: id, Revision: revision, InputJson: data})
 	if err != nil {
 		return nil, err
 	}
@@ -170,13 +170,13 @@ func (g *GatewayCapabilities) Invoke(ctx context.Context, id, revision string, i
 }
 
 func (g *Upstreams) Put(ctx context.Context, upstream Upstream) error {
-	_, err := unary(ctx, *g.role, wire.NewGatewayServiceClient, wire.GatewayServiceClient.PutUpstream, &wire.PutUpstreamRequest{Upstream: &wire.Upstream{Id: upstream.ID, Endpoint: upstream.Endpoint, Protocol: wire.Protocol(upstream.Protocol)}})
+	_, err := unary(ctx, *g.role, wire.NewGatewayServiceClient, wire.GatewayServiceClient.PutUpstream, &wire.PutUpstreamRequest{Namespace: g.role.namespace, Upstream: &wire.Upstream{Id: upstream.ID, Endpoint: upstream.Endpoint, Protocol: wire.Protocol(upstream.Protocol)}})
 	return err
 }
 
-// List lists the tenant's upstreams and requires operator authority.
+// List lists upstreams in the bound namespace and requires operator authority.
 func (g *Upstreams) List(ctx context.Context) ([]Upstream, error) {
-	res, err := unary(ctx, *g.role, wire.NewGatewayServiceClient, wire.GatewayServiceClient.ListUpstreams, &wire.ListUpstreamsRequest{})
+	res, err := unary(ctx, *g.role, wire.NewGatewayServiceClient, wire.GatewayServiceClient.ListUpstreams, &wire.ListUpstreamsRequest{Namespace: g.role.namespace})
 	if err != nil {
 		return nil, err
 	}
@@ -204,13 +204,13 @@ func (g *CapabilityRegistry) Put(ctx context.Context, capability Capability) err
 			return err
 		}
 	}
-	_, err = unary(ctx, *g.role, wire.NewGatewayServiceClient, wire.GatewayServiceClient.PutCapability, &wire.PutCapabilityRequest{Capability: c})
+	_, err = unary(ctx, *g.role, wire.NewGatewayServiceClient, wire.GatewayServiceClient.PutCapability, &wire.PutCapabilityRequest{Namespace: g.role.namespace, Capability: c})
 	return err
 }
 
 // List lists the capabilities visible to the configured principal.
 func (g *CapabilityRegistry) List(ctx context.Context) ([]Capability, error) {
-	res, err := unary(ctx, *g.role, wire.NewGatewayServiceClient, wire.GatewayServiceClient.ListCapabilities, &wire.ListCapabilitiesRequest{})
+	res, err := unary(ctx, *g.role, wire.NewGatewayServiceClient, wire.GatewayServiceClient.ListCapabilities, &wire.ListCapabilitiesRequest{Namespace: g.role.namespace})
 	if err != nil {
 		return nil, err
 	}
@@ -241,13 +241,13 @@ func (g *VirtualServers) Put(ctx context.Context, server VirtualServer) error {
 	tools := mapSlice(server.Tools, func(tool ToolBinding) *wire.ToolBinding {
 		return &wire.ToolBinding{Alias: tool.Alias, CapabilityId: tool.CapabilityID, Revision: tool.Revision}
 	})
-	_, err := unary(ctx, *g.role, wire.NewGatewayServiceClient, wire.GatewayServiceClient.PutVirtualServer, &wire.PutVirtualServerRequest{VirtualServer: &wire.VirtualServer{Id: server.ID, Tools: tools}})
+	_, err := unary(ctx, *g.role, wire.NewGatewayServiceClient, wire.GatewayServiceClient.PutVirtualServer, &wire.PutVirtualServerRequest{Namespace: g.role.namespace, VirtualServer: &wire.VirtualServer{Id: server.ID, Tools: tools}})
 	return err
 }
 
 // List returns discoverable IDs, not an administrative inventory.
 func (g *VirtualServers) List(ctx context.Context) ([]string, error) {
-	res, err := unary(ctx, *g.role, wire.NewGatewayServiceClient, wire.GatewayServiceClient.ListVirtualServers, &wire.ListVirtualServersRequest{})
+	res, err := unary(ctx, *g.role, wire.NewGatewayServiceClient, wire.GatewayServiceClient.ListVirtualServers, &wire.ListVirtualServersRequest{Namespace: g.role.namespace})
 	return res.GetIds(), err
 }
 
@@ -260,7 +260,7 @@ func (g *Grants) Revoke(ctx context.Context, grant Grant) error {
 }
 
 func (g *Grants) set(ctx context.Context, grant Grant, allowed bool) error {
-	_, err := unary(ctx, *g.role, wire.NewGatewayServiceClient, wire.GatewayServiceClient.SetGrant, &wire.SetGrantRequest{Grant: &wire.Grant{PrincipalKind: grant.PrincipalKind, SubjectId: grant.SubjectID, Permission: grant.Permission}, Allowed: allowed})
+	_, err := unary(ctx, *g.role, wire.NewGatewayServiceClient, wire.GatewayServiceClient.SetGrant, &wire.SetGrantRequest{Namespace: g.role.namespace, Grant: &wire.Grant{PrincipalKind: grant.PrincipalKind, SubjectId: grant.SubjectID, Permission: grant.Permission}, Allowed: allowed})
 	return err
 }
 

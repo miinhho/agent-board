@@ -63,6 +63,7 @@ impl Workspaces {
             .call(
                 None,
                 wire::CreateWorkspaceRequest {
+                    namespace: self.0.namespace().to_owned(),
                     operation_id: operation_id.into(),
                     image: image.unwrap_or_default().into(),
                     ttl: ttl.map(encode_duration).transpose()?,
@@ -83,6 +84,7 @@ impl Workspaces {
             .call(
                 None,
                 wire::GetWorkspaceRequest {
+                    namespace: self.0.namespace().to_owned(),
                     workspace_id: id.into(),
                 },
                 |channel, request| async move {
@@ -106,6 +108,7 @@ impl Workspaces {
             .call(
                 None,
                 wire::RunCommandRequest {
+                    namespace: self.0.namespace().to_owned(),
                     workspace_id: id.into(),
                     argv,
                     env,
@@ -131,6 +134,7 @@ impl Workspaces {
             .call(
                 deadline,
                 wire::DeleteWorkspaceRequest {
+                    namespace: self.0.namespace().to_owned(),
                     workspace_id: id.into(),
                 },
                 |channel, request| async move {

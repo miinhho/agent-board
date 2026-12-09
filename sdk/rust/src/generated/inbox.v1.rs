@@ -8,6 +8,8 @@ pub struct PublishRequest {
     pub message_id: ::prost::alloc::string::String,
     #[prost(bytes = "vec", tag = "3")]
     pub payload: ::prost::alloc::vec::Vec<u8>,
+    #[prost(string, tag = "100")]
+    pub namespace: ::prost::alloc::string::String,
 }
 #[allow(clippy::all)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
@@ -19,6 +21,8 @@ pub struct SubscribeRequest {
     pub topic: ::prost::alloc::string::String,
     #[prost(string, tag = "2")]
     pub subscription_id: ::prost::alloc::string::String,
+    #[prost(string, tag = "100")]
+    pub namespace: ::prost::alloc::string::String,
 }
 #[allow(clippy::all)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
@@ -28,6 +32,8 @@ pub struct SubscribeResponse {}
 pub struct ClaimRequest {
     #[prost(string, tag = "1")]
     pub subscription_id: ::prost::alloc::string::String,
+    #[prost(string, tag = "100")]
+    pub namespace: ::prost::alloc::string::String,
 }
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -46,6 +52,8 @@ pub struct Lease {
     pub token: ::prost::alloc::string::String,
     #[prost(message, optional, tag = "4")]
     pub expires_at: ::core::option::Option<::prost_types::Timestamp>,
+    #[prost(string, tag = "5")]
+    pub namespace: ::prost::alloc::string::String,
 }
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -54,8 +62,6 @@ pub struct Delivery {
     pub lease: ::core::option::Option<Lease>,
     #[prost(string, tag = "2")]
     pub message_id: ::prost::alloc::string::String,
-    #[prost(string, tag = "3")]
-    pub publisher_tenant_id: ::prost::alloc::string::String,
     #[prost(string, tag = "4")]
     pub publisher_subject_id: ::prost::alloc::string::String,
     #[prost(string, tag = "5")]
@@ -68,6 +74,8 @@ pub struct Delivery {
 pub struct AckRequest {
     #[prost(message, optional, tag = "1")]
     pub lease: ::core::option::Option<Lease>,
+    #[prost(string, tag = "100")]
+    pub namespace: ::prost::alloc::string::String,
 }
 #[allow(clippy::all)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
@@ -79,6 +87,8 @@ pub struct RejectRequest {
     pub lease: ::core::option::Option<Lease>,
     #[prost(string, tag = "2")]
     pub reason: ::prost::alloc::string::String,
+    #[prost(string, tag = "100")]
+    pub namespace: ::prost::alloc::string::String,
 }
 #[allow(clippy::all)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]

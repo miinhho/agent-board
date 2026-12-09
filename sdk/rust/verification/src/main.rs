@@ -49,10 +49,13 @@ fn wait_for_command_start(url: &str) -> io::Result<()> {
 }
 
 async fn verify_gateway(gateway: Gateway, config: &ConnectionOptions) -> Check {
-    let anonymous = AgentBoard::new(ConnectionOptions {
-        credential: Credential::Anonymous,
-        ..config.clone()
-    })?;
+    let anonymous = AgentBoard::new(
+        "sdk-smoke",
+        ConnectionOptions {
+            credential: Credential::Anonymous,
+            ..config.clone()
+        },
+    )?;
     assert_eq!(
         anonymous
             .gateway()
@@ -64,10 +67,13 @@ async fn verify_gateway(gateway: Gateway, config: &ConnectionOptions) -> Check {
             .code(),
         Some(Code::Unauthenticated)
     );
-    let untrusted = AgentBoard::new(ConnectionOptions {
-        tls: TlsOptions::default(),
-        ..config.clone()
-    })?;
+    let untrusted = AgentBoard::new(
+        "sdk-smoke",
+        ConnectionOptions {
+            tls: TlsOptions::default(),
+            ..config.clone()
+        },
+    )?;
     assert!(
         untrusted
             .gateway()
@@ -201,7 +207,7 @@ async fn verify_inbox(sender: Inbox, consumer: Inbox) -> Check {
         .expect("missing published delivery");
     assert_eq!(delivery.message_id, "rust-ack");
     assert_eq!(delivery.payload, PAYLOAD);
-    assert_eq!(delivery.publisher.tenant_id, "sdk-smoke");
+    assert_eq!(delivery.namespace(), "sdk-smoke");
     assert_eq!(delivery.publisher.subject_id, "sdk-consumer");
     assert_eq!(delivery.publisher.kind, "user");
     assert_eq!(delivery.subscription_id(), subscription);
@@ -311,7 +317,7 @@ async fn verify_workspaces(workspaces: &Workspaces, config: &ConnectionOptions) 
         workspaces.get(&temporary_id).await.unwrap_err().code(),
         Some(Code::NotFound)
     );
-    let closed = AgentBoard::new(config.clone())?;
+    let closed = AgentBoard::new("sdk-smoke", config.clone())?;
     let mut cleanup_id = None;
     let failure = closed
         .workspaces()
@@ -368,7 +374,7 @@ async fn verify_execution(
     });
     session_options.workspaces.endpoint = Some(config.endpoint.clone());
     session_options.execution.endpoint = Some(execution_endpoint.into());
-    let session = AgentBoard::new(session_options)?;
+    let session = AgentBoard::new("sdk-smoke", session_options)?;
     let workspace = session
         .workspaces()
         .create("rust-execution-workspace", None, None)
@@ -565,14 +571,14 @@ async fn main() -> Check {
         credential: Credential::Bearer(env::var("AGENT_BOARD_SDK_WORKLOAD_TOKEN")?),
         ..config.clone()
     });
-    let app = AgentBoard::new(with_execution(config.clone()))?;
-    let workload = AgentBoard::new(with_execution(worker_options.default.clone()))?;
+    let app = AgentBoard::new("sdk-smoke", with_execution(config.clone()))?;
+    let workload = AgentBoard::new("sdk-smoke", with_execution(worker_options.default.clone()))?;
     let endpoint = format!("https://{}", env::var("AGENT_BOARD_SDK_INBOX_ENDPOINT")?);
     assert_ne!(endpoint, config.endpoint);
     options.inbox.endpoint = Some(endpoint.clone());
     worker_options.inbox.endpoint = Some(endpoint.clone());
-    let split = AgentBoard::new(options)?;
-    let split_workload = AgentBoard::new(worker_options)?;
+    let split = AgentBoard::new("sdk-smoke", options)?;
+    let split_workload = AgentBoard::new("sdk-smoke", worker_options)?;
     verify_gateway(split.gateway(), &config).await?;
     verify_inbox(split.inbox(), split_workload.inbox()).await?;
     assert_eq!(

@@ -44,6 +44,8 @@ type EndpointOverride struct {
 }
 
 type Config struct {
+	// Namespace is required and applies to all resource requests.
+	Namespace                             string
 	Endpoint                              Endpoint
 	Gateway, Inbox, Workspaces, Execution EndpointOverride
 }
@@ -59,6 +61,9 @@ type AgentBoard struct {
 
 // New configures the services without connecting to any of them.
 func New(config Config) (*AgentBoard, error) {
+	if config.Namespace == "" {
+		return nil, status.Error(codes.InvalidArgument, "namespace is required")
+	}
 	defaults := config.Endpoint
 	defaultTLS, err := parseTLS(defaults.TLS)
 	if err != nil {
@@ -92,7 +97,7 @@ func New(config Config) (*AgentBoard, error) {
 		if e.Timeout < 0 {
 			return nil, status.Error(codes.InvalidArgument, "negative service timeout")
 		}
-		*service.role = role{&app.pool, e}
+		*service.role = role{pool: &app.pool, endpoint: e, namespace: config.Namespace}
 	}
 	app.Gateway.initFacets()
 	app.Execution.Tasks = Tasks{&app.Execution.role}
@@ -121,8 +126,9 @@ func (app *AgentBoard) Close() error {
 }
 
 type role struct {
-	pool     *channelPool
-	endpoint endpoint
+	pool      *channelPool
+	endpoint  endpoint
+	namespace string
 }
 
 type endpoint struct {

@@ -108,6 +108,7 @@ export interface Attempt {
 export interface CreateTaskRequest {
   operationId: string;
   spec: TaskSpec | undefined;
+  namespace: string;
 }
 
 export interface CreateTaskResponse {
@@ -116,6 +117,7 @@ export interface CreateTaskResponse {
 
 export interface GetTaskRequest {
   taskId: string;
+  namespace: string;
 }
 
 export interface GetTaskResponse {
@@ -126,6 +128,7 @@ export interface StartRunRequest {
   taskId: string;
   operationId: string;
   input: Buffer;
+  namespace: string;
 }
 
 export interface StartRunResponse {
@@ -134,6 +137,7 @@ export interface StartRunResponse {
 
 export interface GetRunRequest {
   runId: string;
+  namespace: string;
 }
 
 export interface GetRunResponse {
@@ -142,6 +146,7 @@ export interface GetRunResponse {
 
 export interface ListRunsRequest {
   taskId: string;
+  namespace: string;
 }
 
 export interface ListRunsResponse {
@@ -151,6 +156,7 @@ export interface ListRunsResponse {
 export interface ReadRunRequest {
   runId: string;
   part: RunPart;
+  namespace: string;
 }
 
 export interface ReadRunResponse {
@@ -167,6 +173,7 @@ export interface ListRunIdsRequest {
   afterRunId: string;
   /** Zero selects the default (100); maximum 1000. */
   pageSize: number;
+  namespace: string;
 }
 
 export interface ListRunIdsResponse {
@@ -178,6 +185,7 @@ export interface ListRunIdsResponse {
 
 export interface ListAttemptsRequest {
   runId: string;
+  namespace: string;
 }
 
 export interface ListAttemptsResponse {
@@ -186,6 +194,7 @@ export interface ListAttemptsResponse {
 
 export interface CancelRunRequest {
   runId: string;
+  namespace: string;
 }
 
 export interface CancelRunResponse {
@@ -196,6 +205,7 @@ export interface SaveCheckpointRequest {
   runId: string;
   attemptId: string;
   checkpoint: Buffer;
+  namespace: string;
 }
 
 export interface SaveCheckpointResponse {
@@ -205,6 +215,7 @@ export interface PrepareWaitRequest {
   runId: string;
   attemptId: string;
   key: string;
+  namespace: string;
 }
 
 export interface PrepareWaitResponse {
@@ -214,6 +225,7 @@ export interface ParkAttemptRequest {
   runId: string;
   attemptId: string;
   key: string;
+  namespace: string;
 }
 
 export interface ParkAttemptResponse {
@@ -941,7 +953,7 @@ export const Attempt: MessageFns<Attempt> = {
 };
 
 function createBaseCreateTaskRequest(): CreateTaskRequest {
-  return { operationId: "", spec: undefined };
+  return { operationId: "", spec: undefined, namespace: "" };
 }
 
 export const CreateTaskRequest: MessageFns<CreateTaskRequest> = {
@@ -951,6 +963,9 @@ export const CreateTaskRequest: MessageFns<CreateTaskRequest> = {
     }
     if (message.spec !== undefined) {
       TaskSpec.encode(message.spec, writer.uint32(18).fork()).join();
+    }
+    if (message.namespace !== "") {
+      writer.uint32(802).string(message.namespace);
     }
     return writer;
   },
@@ -984,6 +999,14 @@ export const CreateTaskRequest: MessageFns<CreateTaskRequest> = {
             message.spec = TaskSpec.decode(reader, reader.uint32());
             continue;
           }
+          case 100: {
+            if (tag !== 802) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -1003,6 +1026,7 @@ export const CreateTaskRequest: MessageFns<CreateTaskRequest> = {
     const message = createBaseCreateTaskRequest();
     message.operationId = object.operationId ?? "";
     message.spec = (object.spec !== undefined && object.spec !== null) ? TaskSpec.fromPartial(object.spec) : undefined;
+    message.namespace = object.namespace ?? "";
     return message;
   },
 };
@@ -1063,13 +1087,16 @@ export const CreateTaskResponse: MessageFns<CreateTaskResponse> = {
 };
 
 function createBaseGetTaskRequest(): GetTaskRequest {
-  return { taskId: "" };
+  return { taskId: "", namespace: "" };
 }
 
 export const GetTaskRequest: MessageFns<GetTaskRequest> = {
   encode(message: GetTaskRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
     if (message.taskId !== "") {
       writer.uint32(10).string(message.taskId);
+    }
+    if (message.namespace !== "") {
+      writer.uint32(802).string(message.namespace);
     }
     return writer;
   },
@@ -1095,6 +1122,14 @@ export const GetTaskRequest: MessageFns<GetTaskRequest> = {
             message.taskId = reader.string();
             continue;
           }
+          case 100: {
+            if (tag !== 802) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -1113,6 +1148,7 @@ export const GetTaskRequest: MessageFns<GetTaskRequest> = {
   fromPartial<I extends Exact<DeepPartial<GetTaskRequest>, I>>(object: I): GetTaskRequest {
     const message = createBaseGetTaskRequest();
     message.taskId = object.taskId ?? "";
+    message.namespace = object.namespace ?? "";
     return message;
   },
 };
@@ -1173,7 +1209,7 @@ export const GetTaskResponse: MessageFns<GetTaskResponse> = {
 };
 
 function createBaseStartRunRequest(): StartRunRequest {
-  return { taskId: "", operationId: "", input: Buffer.alloc(0) };
+  return { taskId: "", operationId: "", input: Buffer.alloc(0), namespace: "" };
 }
 
 export const StartRunRequest: MessageFns<StartRunRequest> = {
@@ -1186,6 +1222,9 @@ export const StartRunRequest: MessageFns<StartRunRequest> = {
     }
     if (message.input.length !== 0) {
       writer.uint32(26).bytes(message.input);
+    }
+    if (message.namespace !== "") {
+      writer.uint32(802).string(message.namespace);
     }
     return writer;
   },
@@ -1227,6 +1266,14 @@ export const StartRunRequest: MessageFns<StartRunRequest> = {
             message.input = Buffer.from(reader.bytes());
             continue;
           }
+          case 100: {
+            if (tag !== 802) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -1247,6 +1294,7 @@ export const StartRunRequest: MessageFns<StartRunRequest> = {
     message.taskId = object.taskId ?? "";
     message.operationId = object.operationId ?? "";
     message.input = object.input ?? Buffer.alloc(0);
+    message.namespace = object.namespace ?? "";
     return message;
   },
 };
@@ -1307,13 +1355,16 @@ export const StartRunResponse: MessageFns<StartRunResponse> = {
 };
 
 function createBaseGetRunRequest(): GetRunRequest {
-  return { runId: "" };
+  return { runId: "", namespace: "" };
 }
 
 export const GetRunRequest: MessageFns<GetRunRequest> = {
   encode(message: GetRunRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
     if (message.runId !== "") {
       writer.uint32(10).string(message.runId);
+    }
+    if (message.namespace !== "") {
+      writer.uint32(802).string(message.namespace);
     }
     return writer;
   },
@@ -1339,6 +1390,14 @@ export const GetRunRequest: MessageFns<GetRunRequest> = {
             message.runId = reader.string();
             continue;
           }
+          case 100: {
+            if (tag !== 802) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -1357,6 +1416,7 @@ export const GetRunRequest: MessageFns<GetRunRequest> = {
   fromPartial<I extends Exact<DeepPartial<GetRunRequest>, I>>(object: I): GetRunRequest {
     const message = createBaseGetRunRequest();
     message.runId = object.runId ?? "";
+    message.namespace = object.namespace ?? "";
     return message;
   },
 };
@@ -1417,13 +1477,16 @@ export const GetRunResponse: MessageFns<GetRunResponse> = {
 };
 
 function createBaseListRunsRequest(): ListRunsRequest {
-  return { taskId: "" };
+  return { taskId: "", namespace: "" };
 }
 
 export const ListRunsRequest: MessageFns<ListRunsRequest> = {
   encode(message: ListRunsRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
     if (message.taskId !== "") {
       writer.uint32(10).string(message.taskId);
+    }
+    if (message.namespace !== "") {
+      writer.uint32(802).string(message.namespace);
     }
     return writer;
   },
@@ -1449,6 +1512,14 @@ export const ListRunsRequest: MessageFns<ListRunsRequest> = {
             message.taskId = reader.string();
             continue;
           }
+          case 100: {
+            if (tag !== 802) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -1467,6 +1538,7 @@ export const ListRunsRequest: MessageFns<ListRunsRequest> = {
   fromPartial<I extends Exact<DeepPartial<ListRunsRequest>, I>>(object: I): ListRunsRequest {
     const message = createBaseListRunsRequest();
     message.taskId = object.taskId ?? "";
+    message.namespace = object.namespace ?? "";
     return message;
   },
 };
@@ -1527,7 +1599,7 @@ export const ListRunsResponse: MessageFns<ListRunsResponse> = {
 };
 
 function createBaseReadRunRequest(): ReadRunRequest {
-  return { runId: "", part: 0 };
+  return { runId: "", part: 0, namespace: "" };
 }
 
 export const ReadRunRequest: MessageFns<ReadRunRequest> = {
@@ -1537,6 +1609,9 @@ export const ReadRunRequest: MessageFns<ReadRunRequest> = {
     }
     if (message.part !== 0) {
       writer.uint32(16).int32(message.part);
+    }
+    if (message.namespace !== "") {
+      writer.uint32(802).string(message.namespace);
     }
     return writer;
   },
@@ -1570,6 +1645,14 @@ export const ReadRunRequest: MessageFns<ReadRunRequest> = {
             message.part = reader.int32() as any;
             continue;
           }
+          case 100: {
+            if (tag !== 802) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -1589,6 +1672,7 @@ export const ReadRunRequest: MessageFns<ReadRunRequest> = {
     const message = createBaseReadRunRequest();
     message.runId = object.runId ?? "";
     message.part = object.part ?? 0;
+    message.namespace = object.namespace ?? "";
     return message;
   },
 };
@@ -1649,7 +1733,7 @@ export const ReadRunResponse: MessageFns<ReadRunResponse> = {
 };
 
 function createBaseListRunIdsRequest(): ListRunIdsRequest {
-  return { taskId: "", afterRunId: "", pageSize: 0 };
+  return { taskId: "", afterRunId: "", pageSize: 0, namespace: "" };
 }
 
 export const ListRunIdsRequest: MessageFns<ListRunIdsRequest> = {
@@ -1662,6 +1746,9 @@ export const ListRunIdsRequest: MessageFns<ListRunIdsRequest> = {
     }
     if (message.pageSize !== 0) {
       writer.uint32(24).int32(message.pageSize);
+    }
+    if (message.namespace !== "") {
+      writer.uint32(802).string(message.namespace);
     }
     return writer;
   },
@@ -1703,6 +1790,14 @@ export const ListRunIdsRequest: MessageFns<ListRunIdsRequest> = {
             message.pageSize = reader.int32();
             continue;
           }
+          case 100: {
+            if (tag !== 802) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -1723,6 +1818,7 @@ export const ListRunIdsRequest: MessageFns<ListRunIdsRequest> = {
     message.taskId = object.taskId ?? "";
     message.afterRunId = object.afterRunId ?? "";
     message.pageSize = object.pageSize ?? 0;
+    message.namespace = object.namespace ?? "";
     return message;
   },
 };
@@ -1795,13 +1891,16 @@ export const ListRunIdsResponse: MessageFns<ListRunIdsResponse> = {
 };
 
 function createBaseListAttemptsRequest(): ListAttemptsRequest {
-  return { runId: "" };
+  return { runId: "", namespace: "" };
 }
 
 export const ListAttemptsRequest: MessageFns<ListAttemptsRequest> = {
   encode(message: ListAttemptsRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
     if (message.runId !== "") {
       writer.uint32(10).string(message.runId);
+    }
+    if (message.namespace !== "") {
+      writer.uint32(802).string(message.namespace);
     }
     return writer;
   },
@@ -1827,6 +1926,14 @@ export const ListAttemptsRequest: MessageFns<ListAttemptsRequest> = {
             message.runId = reader.string();
             continue;
           }
+          case 100: {
+            if (tag !== 802) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -1845,6 +1952,7 @@ export const ListAttemptsRequest: MessageFns<ListAttemptsRequest> = {
   fromPartial<I extends Exact<DeepPartial<ListAttemptsRequest>, I>>(object: I): ListAttemptsRequest {
     const message = createBaseListAttemptsRequest();
     message.runId = object.runId ?? "";
+    message.namespace = object.namespace ?? "";
     return message;
   },
 };
@@ -1905,13 +2013,16 @@ export const ListAttemptsResponse: MessageFns<ListAttemptsResponse> = {
 };
 
 function createBaseCancelRunRequest(): CancelRunRequest {
-  return { runId: "" };
+  return { runId: "", namespace: "" };
 }
 
 export const CancelRunRequest: MessageFns<CancelRunRequest> = {
   encode(message: CancelRunRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
     if (message.runId !== "") {
       writer.uint32(10).string(message.runId);
+    }
+    if (message.namespace !== "") {
+      writer.uint32(802).string(message.namespace);
     }
     return writer;
   },
@@ -1937,6 +2048,14 @@ export const CancelRunRequest: MessageFns<CancelRunRequest> = {
             message.runId = reader.string();
             continue;
           }
+          case 100: {
+            if (tag !== 802) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -1955,6 +2074,7 @@ export const CancelRunRequest: MessageFns<CancelRunRequest> = {
   fromPartial<I extends Exact<DeepPartial<CancelRunRequest>, I>>(object: I): CancelRunRequest {
     const message = createBaseCancelRunRequest();
     message.runId = object.runId ?? "";
+    message.namespace = object.namespace ?? "";
     return message;
   },
 };
@@ -2015,7 +2135,7 @@ export const CancelRunResponse: MessageFns<CancelRunResponse> = {
 };
 
 function createBaseSaveCheckpointRequest(): SaveCheckpointRequest {
-  return { runId: "", attemptId: "", checkpoint: Buffer.alloc(0) };
+  return { runId: "", attemptId: "", checkpoint: Buffer.alloc(0), namespace: "" };
 }
 
 export const SaveCheckpointRequest: MessageFns<SaveCheckpointRequest> = {
@@ -2028,6 +2148,9 @@ export const SaveCheckpointRequest: MessageFns<SaveCheckpointRequest> = {
     }
     if (message.checkpoint.length !== 0) {
       writer.uint32(26).bytes(message.checkpoint);
+    }
+    if (message.namespace !== "") {
+      writer.uint32(802).string(message.namespace);
     }
     return writer;
   },
@@ -2069,6 +2192,14 @@ export const SaveCheckpointRequest: MessageFns<SaveCheckpointRequest> = {
             message.checkpoint = Buffer.from(reader.bytes());
             continue;
           }
+          case 100: {
+            if (tag !== 802) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -2089,6 +2220,7 @@ export const SaveCheckpointRequest: MessageFns<SaveCheckpointRequest> = {
     message.runId = object.runId ?? "";
     message.attemptId = object.attemptId ?? "";
     message.checkpoint = object.checkpoint ?? Buffer.alloc(0);
+    message.namespace = object.namespace ?? "";
     return message;
   },
 };
@@ -2137,7 +2269,7 @@ export const SaveCheckpointResponse: MessageFns<SaveCheckpointResponse> = {
 };
 
 function createBasePrepareWaitRequest(): PrepareWaitRequest {
-  return { runId: "", attemptId: "", key: "" };
+  return { runId: "", attemptId: "", key: "", namespace: "" };
 }
 
 export const PrepareWaitRequest: MessageFns<PrepareWaitRequest> = {
@@ -2150,6 +2282,9 @@ export const PrepareWaitRequest: MessageFns<PrepareWaitRequest> = {
     }
     if (message.key !== "") {
       writer.uint32(26).string(message.key);
+    }
+    if (message.namespace !== "") {
+      writer.uint32(802).string(message.namespace);
     }
     return writer;
   },
@@ -2191,6 +2326,14 @@ export const PrepareWaitRequest: MessageFns<PrepareWaitRequest> = {
             message.key = reader.string();
             continue;
           }
+          case 100: {
+            if (tag !== 802) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -2211,6 +2354,7 @@ export const PrepareWaitRequest: MessageFns<PrepareWaitRequest> = {
     message.runId = object.runId ?? "";
     message.attemptId = object.attemptId ?? "";
     message.key = object.key ?? "";
+    message.namespace = object.namespace ?? "";
     return message;
   },
 };
@@ -2259,7 +2403,7 @@ export const PrepareWaitResponse: MessageFns<PrepareWaitResponse> = {
 };
 
 function createBaseParkAttemptRequest(): ParkAttemptRequest {
-  return { runId: "", attemptId: "", key: "" };
+  return { runId: "", attemptId: "", key: "", namespace: "" };
 }
 
 export const ParkAttemptRequest: MessageFns<ParkAttemptRequest> = {
@@ -2272,6 +2416,9 @@ export const ParkAttemptRequest: MessageFns<ParkAttemptRequest> = {
     }
     if (message.key !== "") {
       writer.uint32(26).string(message.key);
+    }
+    if (message.namespace !== "") {
+      writer.uint32(802).string(message.namespace);
     }
     return writer;
   },
@@ -2313,6 +2460,14 @@ export const ParkAttemptRequest: MessageFns<ParkAttemptRequest> = {
             message.key = reader.string();
             continue;
           }
+          case 100: {
+            if (tag !== 802) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -2333,6 +2488,7 @@ export const ParkAttemptRequest: MessageFns<ParkAttemptRequest> = {
     message.runId = object.runId ?? "";
     message.attemptId = object.attemptId ?? "";
     message.key = object.key ?? "";
+    message.namespace = object.namespace ?? "";
     return message;
   },
 };

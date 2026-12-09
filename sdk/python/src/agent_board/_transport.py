@@ -64,9 +64,14 @@ class _Connection:
 
 
 class _Channels:
-    def __init__(self) -> None:
+    def __init__(self, namespace: str) -> None:
+        self._namespace = namespace
         self._lock = Lock()
         self._channels: dict[_Connection, grpc.Channel] | None = {}
+
+    @property
+    def namespace(self) -> str:
+        return self._namespace
 
     def get(self, connection: _Connection) -> grpc.Channel:
         with self._lock:
@@ -103,6 +108,10 @@ class _Role(Generic[_Stub]):
         self.metadata = (("authorization", f"Bearer {connection.token}"),)
         self.timeout = timeout
         self._bound: _Stub | None = None
+
+    @property
+    def namespace(self) -> str:
+        return self._channels.namespace
 
     def with_token(self, token: str) -> "_Role[_Stub]":
         return _Role(

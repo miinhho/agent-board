@@ -62,6 +62,7 @@ struct Ack;
 
 fn wire_lease() -> Lease {
     Lease {
+        namespace: "test".into(),
         subscription_id: "present".into(),
         delivery_id: "wire-delivery".into(),
         token: "opaque-token".into(),
@@ -82,7 +83,9 @@ impl UnaryService<AckRequest> for Ack {
             request.metadata().get("authorization").unwrap(),
             "Bearer test"
         );
-        assert_eq!(request.into_inner().lease, Some(wire_lease()));
+        let request = request.into_inner();
+        assert_eq!(request.namespace, "test");
+        assert_eq!(request.lease, Some(wire_lease()));
         std::future::ready(Ok(Response::new(AckResponse {})))
     }
 }
@@ -96,7 +99,9 @@ impl UnaryService<ClaimRequest> for Claim {
             request.metadata().get("authorization").unwrap(),
             "Bearer test"
         );
-        let result = if request.into_inner().subscription_id == "present" {
+        let request = request.into_inner();
+        assert_eq!(request.namespace, "test");
+        let result = if request.subscription_id == "present" {
             Ok(Response::new(ClaimResponse {
                 delivery: Some(Delivery {
                     payload: PAYLOAD.to_vec(),
@@ -131,7 +136,7 @@ async fn inbox_claim_preserves_wire_values_and_status() {
     let mut options = AgentBoardOptions::from(defaults);
     options.inbox.endpoint = Some(format!("http://{address}"));
     options.inbox.credential = Some(Credential::Bearer("test".into()));
-    let app = AgentBoard::new(options).unwrap();
+    let app = AgentBoard::new("test", options).unwrap();
     let inbox = app.inbox();
 
     let delivery = inbox.claim("present").await.unwrap().unwrap();

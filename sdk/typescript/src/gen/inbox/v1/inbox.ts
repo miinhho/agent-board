@@ -28,6 +28,7 @@ export interface PublishRequest {
   topic: string;
   messageId: string;
   payload: Buffer;
+  namespace: string;
 }
 
 export interface PublishResponse {
@@ -36,6 +37,7 @@ export interface PublishResponse {
 export interface SubscribeRequest {
   topic: string;
   subscriptionId: string;
+  namespace: string;
 }
 
 export interface SubscribeResponse {
@@ -43,6 +45,7 @@ export interface SubscribeResponse {
 
 export interface ClaimRequest {
   subscriptionId: string;
+  namespace: string;
 }
 
 export interface ClaimResponse {
@@ -54,12 +57,12 @@ export interface Lease {
   deliveryId: string;
   token: string;
   expiresAt: Timestamp | undefined;
+  namespace: string;
 }
 
 export interface Delivery {
   lease: Lease | undefined;
   messageId: string;
-  publisherTenantId: string;
   publisherSubjectId: string;
   publisherKind: string;
   payload: Buffer;
@@ -67,6 +70,7 @@ export interface Delivery {
 
 export interface AckRequest {
   lease: Lease | undefined;
+  namespace: string;
 }
 
 export interface AckResponse {
@@ -75,13 +79,14 @@ export interface AckResponse {
 export interface RejectRequest {
   lease: Lease | undefined;
   reason: string;
+  namespace: string;
 }
 
 export interface RejectResponse {
 }
 
 function createBasePublishRequest(): PublishRequest {
-  return { topic: "", messageId: "", payload: Buffer.alloc(0) };
+  return { topic: "", messageId: "", payload: Buffer.alloc(0), namespace: "" };
 }
 
 export const PublishRequest: MessageFns<PublishRequest> = {
@@ -94,6 +99,9 @@ export const PublishRequest: MessageFns<PublishRequest> = {
     }
     if (message.payload.length !== 0) {
       writer.uint32(26).bytes(message.payload);
+    }
+    if (message.namespace !== "") {
+      writer.uint32(802).string(message.namespace);
     }
     return writer;
   },
@@ -135,6 +143,14 @@ export const PublishRequest: MessageFns<PublishRequest> = {
             message.payload = Buffer.from(reader.bytes());
             continue;
           }
+          case 100: {
+            if (tag !== 802) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -155,6 +171,7 @@ export const PublishRequest: MessageFns<PublishRequest> = {
     message.topic = object.topic ?? "";
     message.messageId = object.messageId ?? "";
     message.payload = object.payload ?? Buffer.alloc(0);
+    message.namespace = object.namespace ?? "";
     return message;
   },
 };
@@ -203,7 +220,7 @@ export const PublishResponse: MessageFns<PublishResponse> = {
 };
 
 function createBaseSubscribeRequest(): SubscribeRequest {
-  return { topic: "", subscriptionId: "" };
+  return { topic: "", subscriptionId: "", namespace: "" };
 }
 
 export const SubscribeRequest: MessageFns<SubscribeRequest> = {
@@ -213,6 +230,9 @@ export const SubscribeRequest: MessageFns<SubscribeRequest> = {
     }
     if (message.subscriptionId !== "") {
       writer.uint32(18).string(message.subscriptionId);
+    }
+    if (message.namespace !== "") {
+      writer.uint32(802).string(message.namespace);
     }
     return writer;
   },
@@ -246,6 +266,14 @@ export const SubscribeRequest: MessageFns<SubscribeRequest> = {
             message.subscriptionId = reader.string();
             continue;
           }
+          case 100: {
+            if (tag !== 802) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -265,6 +293,7 @@ export const SubscribeRequest: MessageFns<SubscribeRequest> = {
     const message = createBaseSubscribeRequest();
     message.topic = object.topic ?? "";
     message.subscriptionId = object.subscriptionId ?? "";
+    message.namespace = object.namespace ?? "";
     return message;
   },
 };
@@ -313,13 +342,16 @@ export const SubscribeResponse: MessageFns<SubscribeResponse> = {
 };
 
 function createBaseClaimRequest(): ClaimRequest {
-  return { subscriptionId: "" };
+  return { subscriptionId: "", namespace: "" };
 }
 
 export const ClaimRequest: MessageFns<ClaimRequest> = {
   encode(message: ClaimRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
     if (message.subscriptionId !== "") {
       writer.uint32(10).string(message.subscriptionId);
+    }
+    if (message.namespace !== "") {
+      writer.uint32(802).string(message.namespace);
     }
     return writer;
   },
@@ -345,6 +377,14 @@ export const ClaimRequest: MessageFns<ClaimRequest> = {
             message.subscriptionId = reader.string();
             continue;
           }
+          case 100: {
+            if (tag !== 802) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -363,6 +403,7 @@ export const ClaimRequest: MessageFns<ClaimRequest> = {
   fromPartial<I extends Exact<DeepPartial<ClaimRequest>, I>>(object: I): ClaimRequest {
     const message = createBaseClaimRequest();
     message.subscriptionId = object.subscriptionId ?? "";
+    message.namespace = object.namespace ?? "";
     return message;
   },
 };
@@ -425,7 +466,7 @@ export const ClaimResponse: MessageFns<ClaimResponse> = {
 };
 
 function createBaseLease(): Lease {
-  return { subscriptionId: "", deliveryId: "", token: "", expiresAt: undefined };
+  return { subscriptionId: "", deliveryId: "", token: "", expiresAt: undefined, namespace: "" };
 }
 
 export const Lease: MessageFns<Lease> = {
@@ -441,6 +482,9 @@ export const Lease: MessageFns<Lease> = {
     }
     if (message.expiresAt !== undefined) {
       Timestamp.encode(message.expiresAt, writer.uint32(34).fork()).join();
+    }
+    if (message.namespace !== "") {
+      writer.uint32(42).string(message.namespace);
     }
     return writer;
   },
@@ -490,6 +534,14 @@ export const Lease: MessageFns<Lease> = {
             message.expiresAt = Timestamp.decode(reader, reader.uint32());
             continue;
           }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -513,19 +565,13 @@ export const Lease: MessageFns<Lease> = {
     message.expiresAt = (object.expiresAt !== undefined && object.expiresAt !== null)
       ? Timestamp.fromPartial(object.expiresAt)
       : undefined;
+    message.namespace = object.namespace ?? "";
     return message;
   },
 };
 
 function createBaseDelivery(): Delivery {
-  return {
-    lease: undefined,
-    messageId: "",
-    publisherTenantId: "",
-    publisherSubjectId: "",
-    publisherKind: "",
-    payload: Buffer.alloc(0),
-  };
+  return { lease: undefined, messageId: "", publisherSubjectId: "", publisherKind: "", payload: Buffer.alloc(0) };
 }
 
 export const Delivery: MessageFns<Delivery> = {
@@ -535,9 +581,6 @@ export const Delivery: MessageFns<Delivery> = {
     }
     if (message.messageId !== "") {
       writer.uint32(18).string(message.messageId);
-    }
-    if (message.publisherTenantId !== "") {
-      writer.uint32(26).string(message.publisherTenantId);
     }
     if (message.publisherSubjectId !== "") {
       writer.uint32(34).string(message.publisherSubjectId);
@@ -578,14 +621,6 @@ export const Delivery: MessageFns<Delivery> = {
             }
 
             message.messageId = reader.string();
-            continue;
-          }
-          case 3: {
-            if (tag !== 26) {
-              break;
-            }
-
-            message.publisherTenantId = reader.string();
             continue;
           }
           case 4: {
@@ -631,7 +666,6 @@ export const Delivery: MessageFns<Delivery> = {
     const message = createBaseDelivery();
     message.lease = (object.lease !== undefined && object.lease !== null) ? Lease.fromPartial(object.lease) : undefined;
     message.messageId = object.messageId ?? "";
-    message.publisherTenantId = object.publisherTenantId ?? "";
     message.publisherSubjectId = object.publisherSubjectId ?? "";
     message.publisherKind = object.publisherKind ?? "";
     message.payload = object.payload ?? Buffer.alloc(0);
@@ -640,13 +674,16 @@ export const Delivery: MessageFns<Delivery> = {
 };
 
 function createBaseAckRequest(): AckRequest {
-  return { lease: undefined };
+  return { lease: undefined, namespace: "" };
 }
 
 export const AckRequest: MessageFns<AckRequest> = {
   encode(message: AckRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
     if (message.lease !== undefined) {
       Lease.encode(message.lease, writer.uint32(10).fork()).join();
+    }
+    if (message.namespace !== "") {
+      writer.uint32(802).string(message.namespace);
     }
     return writer;
   },
@@ -672,6 +709,14 @@ export const AckRequest: MessageFns<AckRequest> = {
             message.lease = Lease.decode(reader, reader.uint32());
             continue;
           }
+          case 100: {
+            if (tag !== 802) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -690,6 +735,7 @@ export const AckRequest: MessageFns<AckRequest> = {
   fromPartial<I extends Exact<DeepPartial<AckRequest>, I>>(object: I): AckRequest {
     const message = createBaseAckRequest();
     message.lease = (object.lease !== undefined && object.lease !== null) ? Lease.fromPartial(object.lease) : undefined;
+    message.namespace = object.namespace ?? "";
     return message;
   },
 };
@@ -738,7 +784,7 @@ export const AckResponse: MessageFns<AckResponse> = {
 };
 
 function createBaseRejectRequest(): RejectRequest {
-  return { lease: undefined, reason: "" };
+  return { lease: undefined, reason: "", namespace: "" };
 }
 
 export const RejectRequest: MessageFns<RejectRequest> = {
@@ -748,6 +794,9 @@ export const RejectRequest: MessageFns<RejectRequest> = {
     }
     if (message.reason !== "") {
       writer.uint32(18).string(message.reason);
+    }
+    if (message.namespace !== "") {
+      writer.uint32(802).string(message.namespace);
     }
     return writer;
   },
@@ -781,6 +830,14 @@ export const RejectRequest: MessageFns<RejectRequest> = {
             message.reason = reader.string();
             continue;
           }
+          case 100: {
+            if (tag !== 802) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -800,6 +857,7 @@ export const RejectRequest: MessageFns<RejectRequest> = {
     const message = createBaseRejectRequest();
     message.lease = (object.lease !== undefined && object.lease !== null) ? Lease.fromPartial(object.lease) : undefined;
     message.reason = object.reason ?? "";
+    message.namespace = object.namespace ?? "";
     return message;
   },
 };

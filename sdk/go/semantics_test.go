@@ -71,7 +71,7 @@ func TestWaitRequiresCompleteSnapshotWithoutCancelingRun(t *testing.T) {
 	server := grpc.NewServer()
 	peer := &overflowingRun{input: bytes.Repeat([]byte{0xff}, (4<<20)+1)}
 	execution.RegisterExecutionServiceServer(server, peer)
-	app := newBoard(t, agentboard.Config{Execution: localRole(servePeer(t, server))})
+	app := newBoard(t, agentboard.Config{Namespace: "test", Execution: localRole(servePeer(t, server))})
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 
@@ -140,7 +140,7 @@ func TestRunIDsFetchesPagesLazilyAndStopsAtEarlyBreak(t *testing.T) {
 	server := grpc.NewServer()
 	peer := &pagedIDs{}
 	execution.RegisterExecutionServiceServer(server, peer)
-	app := newBoard(t, agentboard.Config{Execution: localRole(servePeer(t, server))})
+	app := newBoard(t, agentboard.Config{Namespace: "test", Execution: localRole(servePeer(t, server))})
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 
@@ -211,7 +211,7 @@ func TestTemporaryAttemptsCleanupAfterCancellationAndRetainsBothErrors(t *testin
 	server := grpc.NewServer()
 	peer := &temporaryWorkspace{deletions: make(chan string, 2)}
 	workspace.RegisterWorkspaceServiceServer(server, peer)
-	app := newBoard(t, agentboard.Config{Workspaces: localRole(servePeer(t, server))})
+	app := newBoard(t, agentboard.Config{Namespace: "test", Workspaces: localRole(servePeer(t, server))})
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	primary := errors.New("operation failed")
@@ -258,7 +258,7 @@ func (precisionGateway) CallTool(_ context.Context, req *gateway.CallToolRequest
 func TestGatewayJSONPreservesAnExactNumberAndMCPFailure(t *testing.T) {
 	server := grpc.NewServer()
 	gateway.RegisterGatewayServiceServer(server, precisionGateway{})
-	app := newBoard(t, agentboard.Config{Gateway: localRole(servePeer(t, server))})
+	app := newBoard(t, agentboard.Config{Namespace: "test", Gateway: localRole(servePeer(t, server))})
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	input := agentboard.JSON{"n": json.Number(jsonNumber)}
@@ -286,7 +286,7 @@ func (p *leaseInbox) Claim(ctx context.Context, req *inbox.ClaimRequest) (*inbox
 }
 
 func (p *leaseInbox) Reject(_ context.Context, req *inbox.RejectRequest) (*inbox.RejectResponse, error) {
-	if !proto.Equal(req.GetLease(), p.lease) || req.GetReason() != "reason" {
+	if req.GetNamespace() != "test" || !proto.Equal(req.GetLease(), p.lease) || req.GetReason() != "reason" {
 		return nil, status.Error(codes.FailedPrecondition, "incorrect lease or reason")
 	}
 	p.settlements.Add(1)
@@ -302,11 +302,13 @@ func TestSplitEndpointOverrideAndCloseLeaveDeliveryUnsettled(t *testing.T) {
 	wsServer, inServer := grpc.NewServer(), grpc.NewServer()
 	workspace.RegisterWorkspaceServiceServer(wsServer, workspacePeer{})
 	peer := &leaseInbox{lease: &inbox.Lease{SubscriptionId: "sub", DeliveryId: "delivery", Token: "opaque", ExpiresAt: timestamppb.Now()}}
+	peer.lease.Namespace = "test"
 	inbox.RegisterInboxServiceServer(inServer, peer)
 	timeout := 100 * time.Millisecond
 	config := agentboard.Config{
-		Endpoint: agentboard.Endpoint{Target: servePeer(t, wsServer), Token: "user", TLS: agentboard.TLS{Insecure: true}},
-		Inbox:    agentboard.EndpointOverride{Target: servePeer(t, inServer), Token: "workload", Timeout: &timeout},
+		Namespace: "test",
+		Endpoint:  agentboard.Endpoint{Target: servePeer(t, wsServer), Token: "user", TLS: agentboard.TLS{Insecure: true}},
+		Inbox:     agentboard.EndpointOverride{Target: servePeer(t, inServer), Token: "workload", Timeout: &timeout},
 	}
 	app := newBoard(t, config)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -318,12 +320,17 @@ func TestSplitEndpointOverrideAndCloseLeaveDeliveryUnsettled(t *testing.T) {
 		t.Fatalf("Inbox override did not scope its deadline: %v (parent %v)", err, ctx.Err())
 	}
 	delivery, err := app.Inbox.Claim(ctx, "sub")
-	if err != nil || delivery.ID != "delivery" || !delivery.ExpiresAt.Equal(peer.lease.ExpiresAt.AsTime()) {
+	if err != nil || delivery.ID != "delivery" || delivery.Namespace() != "test" || !delivery.ExpiresAt.Equal(peer.lease.ExpiresAt.AsTime()) {
 		t.Fatalf("Inbox override claim: %+v, %v", delivery, err)
 	}
 	delivery.ID, delivery.SubscriptionID = "modified", "wrong-sub"
 	if err := delivery.Reject(ctx, "reason"); err != nil {
 		t.Fatalf("original opaque lease was lost: %v", err)
+	}
+	config.Namespace = "other"
+	other := newBoard(t, config)
+	if _, err := other.Inbox.Claim(ctx, "sub"); status.Code(err) != codes.DataLoss {
+		t.Fatalf("accepted a foreign lease from a peer: %v", err)
 	}
 	if _, err := app.Inbox.Claim(ctx, "sub"); err != nil {
 		t.Fatal(err)

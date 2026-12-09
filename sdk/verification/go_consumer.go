@@ -32,7 +32,7 @@ func main() {
 	executionTarget := os.Getenv("AGENT_BOARD_SDK_EXECUTION_ENDPOINT")
 	require(executionTarget == "" || executionTarget != endpoint.Target, "split Execution must use a separate endpoint")
 	executionRole := agentboard.EndpointOverride{Target: executionTarget}
-	app := must(agentboard.New(agentboard.Config{Endpoint: endpoint, Execution: executionRole}))
+	app := must(agentboard.New(agentboard.Config{Namespace: "sdk-smoke", Endpoint: endpoint, Execution: executionRole}))
 	defer app.Close()
 	gateway(ctx, app.Gateway, endpoint)
 
@@ -50,7 +50,7 @@ func gateway(ctx context.Context, gateway *agentboard.Gateway, endpoint agentboa
 	unknown := endpoint
 	unknown.Token = "not-a-fixture-token"
 	// Each role can be configured by itself without even choosing a default address.
-	unauthorized := must(agentboard.New(agentboard.Config{Gateway: agentboard.EndpointOverride{
+	unauthorized := must(agentboard.New(agentboard.Config{Namespace: "sdk-smoke", Gateway: agentboard.EndpointOverride{
 		Target: unknown.Target, Token: unknown.Token, TLS: &unknown.TLS,
 	}}))
 	defer unauthorized.Close()
@@ -58,7 +58,7 @@ func gateway(ctx context.Context, gateway *agentboard.Gateway, endpoint agentboa
 	require(status.Code(err) == codes.Unauthenticated, "Gateway unauthenticated status: %v", err)
 	untrusted := endpoint
 	untrusted.RootCAPEM = nil
-	noTrust := must(agentboard.New(agentboard.Config{Endpoint: untrusted}))
+	noTrust := must(agentboard.New(agentboard.Config{Namespace: "sdk-smoke", Endpoint: untrusted}))
 	defer noTrust.Close()
 	_, err = noTrust.Gateway.Admin.Upstreams.List(ctx)
 	require(status.Code(err) == codes.Unavailable, "Gateway accepted an untrusted server: %v", err)
@@ -113,16 +113,16 @@ func inbox(ctx context.Context, endpoint agentboard.Endpoint, inboxTarget, workl
 	require(inboxTarget != "" && inboxTarget != endpoint.Target, "verification requires a separate Inbox-only endpoint")
 	// The reader overrides the default address and identity; the publisher
 	// configures only Inbox, without a common endpoint to fall back to.
-	reader := must(agentboard.New(agentboard.Config{Endpoint: endpoint, Inbox: agentboard.EndpointOverride{Target: inboxTarget, Token: workload}}))
+	reader := must(agentboard.New(agentboard.Config{Namespace: "sdk-smoke", Endpoint: endpoint, Inbox: agentboard.EndpointOverride{Target: inboxTarget, Token: workload}}))
 	defer reader.Close()
-	publisher := must(agentboard.New(agentboard.Config{Inbox: agentboard.EndpointOverride{Target: inboxTarget, Token: endpoint.Token, TLS: &endpoint.TLS}}))
+	publisher := must(agentboard.New(agentboard.Config{Namespace: "sdk-smoke", Inbox: agentboard.EndpointOverride{Target: inboxTarget, Token: endpoint.Token, TLS: &endpoint.TLS}}))
 	defer publisher.Close()
 	payload := []byte{0x00, 0xfe, 0x80, 0x41}
 	check(reader.Inbox.Subscribe(ctx, topic, sub))
 	check(publisher.Inbox.Publish(ctx, topic, message, payload))
 	delivery := must(reader.Inbox.Claim(ctx, sub))
 	require(delivery != nil && delivery.MessageID == message && bytes.Equal(delivery.Payload, payload) &&
-		delivery.PublisherTenantID == "sdk-smoke" && delivery.PublisherSubjectID == "sdk-consumer" &&
+		delivery.Namespace() == "sdk-smoke" && delivery.PublisherSubjectID == "sdk-consumer" &&
 		delivery.PublisherKind == "user" && delivery.SubscriptionID == sub && delivery.ID != "" && !delivery.ExpiresAt.IsZero(),
 		"Inbox returned incorrect claimed delivery: %+v", delivery)
 	check(delivery.Ack(ctx))
@@ -135,10 +135,23 @@ func inbox(ctx context.Context, endpoint agentboard.Endpoint, inboxTarget, workl
 	err = delivery.Reject(ctx, "stale")
 	require(status.Code(err) == codes.FailedPrecondition, "Inbox rejected an already settled lease: %v", err)
 	require(must(reader.Inbox.Claim(ctx, sub)) == nil, "Inbox redelivered a settled message")
-	combined := must(agentboard.New(agentboard.Config{Endpoint: endpoint, Inbox: agentboard.EndpointOverride{Token: workload}}))
+	combined := must(agentboard.New(agentboard.Config{Namespace: "sdk-smoke", Endpoint: endpoint, Inbox: agentboard.EndpointOverride{Token: workload}}))
 	defer combined.Close()
 	_, err = combined.Inbox.Claim(ctx, sub)
 	require(status.Code(err) == codes.NotFound, "Inbox split override leaked the subscription to the default address: %v", err)
+	// Rebind the same credentials and endpoints in another namespace. The same
+	// subscription/message names accept different content and settle independently.
+	otherReader := must(agentboard.New(agentboard.Config{Namespace: "sdk-other", Inbox: agentboard.EndpointOverride{Target: inboxTarget, Token: workload, TLS: &endpoint.TLS}}))
+	defer otherReader.Close()
+	otherPublisher := must(agentboard.New(agentboard.Config{Namespace: "sdk-other", Inbox: agentboard.EndpointOverride{Target: inboxTarget, Token: endpoint.Token, TLS: &endpoint.TLS}}))
+	defer otherPublisher.Close()
+	check(otherReader.Inbox.Subscribe(ctx, topic, sub))
+	otherPayload := []byte("different content")
+	check(otherPublisher.Inbox.Publish(ctx, topic, message, otherPayload))
+	require(must(reader.Inbox.Claim(ctx, sub)) == nil, "other namespace publication entered origin subscription")
+	otherDelivery := must(otherReader.Inbox.Claim(ctx, sub))
+	require(otherDelivery != nil && otherDelivery.Namespace() == "sdk-other" && bytes.Equal(otherDelivery.Payload, otherPayload), "other namespace returned wrong delivery: %+v", otherDelivery)
+	check(otherDelivery.Ack(ctx))
 	log.Println("Inbox: binary delivery, publisher identity and exact lease settlement")
 }
 
@@ -213,7 +226,8 @@ func execution(ctx context.Context, execution *agentboard.Execution, workspaceID
 func worker(ctx context.Context, app *agentboard.AgentBoard, endpoint agentboard.Endpoint, executionRole agentboard.EndpointOverride, workload, workspaceID string) {
 	const topic, sub, key = "go-wake-topic", "go-wake-sub", "sdk-wake"
 	actor := must(agentboard.New(agentboard.Config{
-		Endpoint: endpoint, Execution: executionRole, Inbox: agentboard.EndpointOverride{Token: workload},
+		Namespace: "sdk-smoke",
+		Endpoint:  endpoint, Execution: executionRole, Inbox: agentboard.EndpointOverride{Token: workload},
 	}))
 	check(actor.Inbox.Subscribe(ctx, topic, sub))
 	task := must(actor.Execution.Tasks.Create(ctx, "go-worker-task", agentboard.TaskSpec{

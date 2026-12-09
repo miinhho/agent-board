@@ -37,7 +37,13 @@ export class Workspaces {
 		options?: CallOptions,
 	): Promise<Workspace> {
 		const { workspace } = await this.#rpc.unary<CreateWorkspaceResponse>(
-			(c, m, o, cb) => c.createWorkspace({ operationId, image, ttl }, m, o, cb),
+			(c, m, o, cb) =>
+				c.createWorkspace(
+					{ namespace: this.#rpc.namespace, operationId, image, ttl },
+					m,
+					o,
+					cb,
+				),
 			options,
 		);
 		return required(workspace, "workspace");
@@ -45,7 +51,13 @@ export class Workspaces {
 
 	async get(workspaceId: string, options?: CallOptions): Promise<Workspace> {
 		const { workspace } = await this.#rpc.unary<GetWorkspaceResponse>(
-			(c, m, o, cb) => c.getWorkspace({ workspaceId }, m, o, cb),
+			(c, m, o, cb) =>
+				c.getWorkspace(
+					{ namespace: this.#rpc.namespace, workspaceId },
+					m,
+					o,
+					cb,
+				),
 			options,
 		);
 		return required(workspace, "workspace");
@@ -59,7 +71,13 @@ export class Workspaces {
 		const { exitCode } = await this.#rpc.unary<RunCommandResponse>(
 			(c, m, o, cb) =>
 				c.runCommand(
-					{ workspaceId, argv, env: options?.env ?? {}, attemptId: "" },
+					{
+						namespace: this.#rpc.namespace,
+						workspaceId,
+						argv,
+						env: options?.env ?? {},
+						attemptId: "",
+					},
 					m,
 					o,
 					cb,
@@ -72,7 +90,13 @@ export class Workspaces {
 	/** Deletes the Workspace; the receipt does not prove physical process exit. */
 	async delete(workspaceId: string, options?: CallOptions): Promise<void> {
 		await this.#rpc.unary(
-			(c, m, o, cb) => c.deleteWorkspace({ workspaceId }, m, o, cb),
+			(c, m, o, cb) =>
+				c.deleteWorkspace(
+					{ namespace: this.#rpc.namespace, workspaceId },
+					m,
+					o,
+					cb,
+				),
 			options,
 		);
 	}

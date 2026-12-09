@@ -40,6 +40,7 @@ export interface EndpointOptions {
 
 export type Role = "gateway" | "inbox" | "workspaces" | "execution";
 export interface AgentBoardOptions extends Partial<EndpointOptions> {
+	readonly namespace: string;
 	readonly roles?: Partial<Record<Role, Partial<EndpointOptions>>>;
 }
 
@@ -136,6 +137,7 @@ export class Transports {
 				return client;
 			},
 			token,
+			defaults.namespace,
 			timeoutMs,
 			this.#active,
 		);
@@ -155,6 +157,7 @@ export class Rpc<T> {
 	constructor(
 		private readonly client: () => T,
 		token: string,
+		readonly namespace: string,
 		private readonly timeoutMs: number,
 		private readonly active: Set<() => void>,
 	) {

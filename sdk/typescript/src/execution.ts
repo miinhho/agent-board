@@ -153,6 +153,7 @@ export class Tasks {
 			(c, m, o, cb) =>
 				c.createTask(
 					wire.CreateTaskRequest.create({
+						namespace: this.#rpc.namespace,
 						operationId,
 						spec: {
 							...spec,
@@ -173,7 +174,8 @@ export class Tasks {
 
 	async get(taskId: string, options?: CallOptions): Promise<Task> {
 		const { task } = await this.#rpc.unary<wire.GetTaskResponse>(
-			(c, m, o, cb) => c.getTask({ taskId }, m, o, cb),
+			(c, m, o, cb) =>
+				c.getTask({ namespace: this.#rpc.namespace, taskId }, m, o, cb),
 			options,
 		);
 		return taskFromWire(required(task, "task"));
@@ -194,7 +196,13 @@ export class Runs {
 		options?: CallOptions,
 	): Promise<Run> {
 		const { run } = await this.#rpc.unary<wire.StartRunResponse>(
-			(c, m, o, cb) => c.startRun({ taskId, operationId, input }, m, o, cb),
+			(c, m, o, cb) =>
+				c.startRun(
+					{ namespace: this.#rpc.namespace, taskId, operationId, input },
+					m,
+					o,
+					cb,
+				),
 			options,
 		);
 		return required(run, "run");
@@ -202,7 +210,8 @@ export class Runs {
 
 	async get(runId: string, options?: CallOptions): Promise<Run> {
 		const { run } = await this.#rpc.unary<wire.GetRunResponse>(
-			(c, m, o, cb) => c.getRun({ runId }, m, o, cb),
+			(c, m, o, cb) =>
+				c.getRun({ namespace: this.#rpc.namespace, runId }, m, o, cb),
 			options,
 		);
 		return required(run, "run");
@@ -210,7 +219,8 @@ export class Runs {
 
 	async list(taskId: string, options?: CallOptions): Promise<Run[]> {
 		const { runs } = await this.#rpc.unary<wire.ListRunsResponse>(
-			(c, m, o, cb) => c.listRuns({ taskId }, m, o, cb),
+			(c, m, o, cb) =>
+				c.listRuns({ namespace: this.#rpc.namespace, taskId }, m, o, cb),
 			options,
 		);
 		return runs;
@@ -221,6 +231,7 @@ export class Runs {
 			(c, m, o, cb) =>
 				c.listRunIds(
 					{
+						namespace: this.#rpc.namespace,
 						taskId,
 						afterRunId: options?.afterRunId ?? "",
 						pageSize: options?.pageSize ?? 0,
@@ -263,7 +274,8 @@ export class Runs {
 		options?: CallOptions,
 	): AsyncGenerator<Buffer> {
 		for await (const message of this.#rpc.stream(
-			(c, m, o) => c.readRun({ runId, part }, m, o),
+			(c, m, o) =>
+				c.readRun({ namespace: this.#rpc.namespace, runId, part }, m, o),
 			options,
 		))
 			yield message.data;
@@ -271,7 +283,8 @@ export class Runs {
 
 	async listAttempts(runId: string, options?: CallOptions): Promise<Attempt[]> {
 		const { attempts } = await this.#rpc.unary<wire.ListAttemptsResponse>(
-			(c, m, o, cb) => c.listAttempts({ runId }, m, o, cb),
+			(c, m, o, cb) =>
+				c.listAttempts({ namespace: this.#rpc.namespace, runId }, m, o, cb),
 			options,
 		);
 		return attempts;
@@ -280,7 +293,8 @@ export class Runs {
 	/** On transport failure, query the Run to reconcile whether cancel committed. */
 	async cancel(runId: string, options?: CallOptions): Promise<Run> {
 		const { run } = await this.#rpc.unary<wire.CancelRunResponse>(
-			(c, m, o, cb) => c.cancelRun({ runId }, m, o, cb),
+			(c, m, o, cb) =>
+				c.cancelRun({ namespace: this.#rpc.namespace, runId }, m, o, cb),
 			options,
 		);
 		return required(run, "run");
@@ -354,7 +368,13 @@ export class Worker {
 		options?: CallOptions,
 	): Promise<void> {
 		await this.#rpc.unary(
-			(c, m, o, cb) => c.saveCheckpoint({ ...attempt, checkpoint }, m, o, cb),
+			(c, m, o, cb) =>
+				c.saveCheckpoint(
+					{ ...attempt, checkpoint, namespace: this.#rpc.namespace },
+					m,
+					o,
+					cb,
+				),
 			options,
 		);
 	}
@@ -365,7 +385,13 @@ export class Worker {
 		options?: CallOptions,
 	): Promise<void> {
 		await this.#rpc.unary(
-			(c, m, o, cb) => c.prepareWait({ ...attempt, key }, m, o, cb),
+			(c, m, o, cb) =>
+				c.prepareWait(
+					{ ...attempt, key, namespace: this.#rpc.namespace },
+					m,
+					o,
+					cb,
+				),
 			options,
 		);
 	}
@@ -376,7 +402,13 @@ export class Worker {
 		options?: CallOptions,
 	): Promise<void> {
 		await this.#rpc.unary(
-			(c, m, o, cb) => c.parkAttempt({ ...attempt, key }, m, o, cb),
+			(c, m, o, cb) =>
+				c.parkAttempt(
+					{ ...attempt, key, namespace: this.#rpc.namespace },
+					m,
+					o,
+					cb,
+				),
 			options,
 		);
 	}

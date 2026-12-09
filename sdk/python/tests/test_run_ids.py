@@ -32,7 +32,7 @@ def test_ids_requests_pages_only_when_consumed():
         server.start()
         try:
             with AgentBoard(
-                f"127.0.0.1:{port}", "test", insecure=True, timeout=5
+                f"127.0.0.1:{port}", "test", namespace="test", insecure=True, timeout=5
             ) as agent:
                 runs = agent.execution.runs
                 early = runs.ids("task", page_size=1)

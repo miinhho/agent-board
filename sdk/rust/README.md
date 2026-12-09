@@ -1,9 +1,10 @@
 # Agent Board Rust SDK
 
 Leave the [Inbox quickstart](../../docs/quickstart.md) server running and use
-the same `AGENT_BOARD_TOKEN`. This example publishes, receives, and
-acknowledges one message, then prints `build complete`. Plaintext is enabled
-only for the local demo.
+the same `AGENT_BOARD_TOKEN` and `AGENT_BOARD_NAMESPACE`. This example
+publishes, receives, and acknowledges one message, then prints
+`build complete`. Plaintext is enabled only for the local demo.
+Create a separate client to use the same credential in another namespace.
 
 From the repository root, create a local Cargo project and add the SDK from
 this checkout:
@@ -29,7 +30,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let token = env::var("AGENT_BOARD_TOKEN")?;
     let mut options = ConnectionOptions::new("http://127.0.0.1:8080", token);
     options.tls = TlsOptions::Plaintext;
-    let board = AgentBoard::new(options)?;
+    let board = AgentBoard::new(env::var("AGENT_BOARD_NAMESPACE")?, options)?;
     let inbox = board.inbox();
     inbox.subscribe("rust-jobs", "rust-reader").await?;
     let id = Uuid::new_v4().to_string();

@@ -68,6 +68,7 @@ class Workspaces:
         role = self._role
         reply = role.rpc.CreateWorkspace(
             wire.CreateWorkspaceRequest(
+                namespace=self._role.namespace,
                 operation_id=operation_id,
                 image=image,
                 ttl=_duration(ttl),
@@ -82,7 +83,9 @@ class Workspaces:
     def get(self, workspace_id: str) -> Workspace:
         role = self._role
         reply = role.rpc.GetWorkspace(
-            wire.GetWorkspaceRequest(workspace_id=workspace_id),
+            wire.GetWorkspaceRequest(
+                namespace=self._role.namespace, workspace_id=workspace_id
+            ),
             metadata=role.metadata,
             timeout=role.timeout,
         )
@@ -97,7 +100,9 @@ class Workspaces:
     def _delete(self, workspace_id: str, timeout: float | None) -> None:
         role = self._role
         role.rpc.DeleteWorkspace(
-            wire.DeleteWorkspaceRequest(workspace_id=workspace_id),
+            wire.DeleteWorkspaceRequest(
+                namespace=self._role.namespace, workspace_id=workspace_id
+            ),
             metadata=role.metadata,
             timeout=timeout,
         )
@@ -111,7 +116,12 @@ class Workspaces:
     ) -> int:
         role = self._role
         return role.rpc.RunCommand(
-            wire.RunCommandRequest(workspace_id=workspace_id, argv=argv, env=env),
+            wire.RunCommandRequest(
+                namespace=self._role.namespace,
+                workspace_id=workspace_id,
+                argv=argv,
+                env=env,
+            ),
             metadata=role.metadata,
             timeout=role.timeout,
         ).exit_code
@@ -128,7 +138,12 @@ class Workspaces:
         role = self._role
         command = Command(
             role.rpc.RunCommand.future(
-                wire.RunCommandRequest(workspace_id=workspace_id, argv=argv, env=env),
+                wire.RunCommandRequest(
+                    namespace=self._role.namespace,
+                    workspace_id=workspace_id,
+                    argv=argv,
+                    env=env,
+                ),
                 metadata=role.metadata,
                 timeout=role.timeout,
             )
