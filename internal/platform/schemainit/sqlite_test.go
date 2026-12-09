@@ -62,7 +62,23 @@ func TestSQLiteFailedInstallCanRestart(t *testing.T) {
 const testInboxSchema = `CREATE TABLE inbox_messages (payload TEXT NOT NULL)`
 
 func TestSQLiteConcurrentInitializer(t *testing.T) {
+	testSQLiteConcurrentInitializer(t, false)
+}
+
+func TestSQLiteCanceledInitializerHoldsLock(t *testing.T) {
+	testSQLiteConcurrentInitializer(t, true)
+}
+
+func testSQLiteConcurrentInitializer(t *testing.T, cancelWhilePaused bool) {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "inbox.db")
+	if cancelWhilePaused {
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	firstCtx, cancelFirst := context.WithCancel(t.Context())
+	defer cancelFirst()
 	before := sqliteSnapshot(t, path)
 	ready := make(chan struct{})
 	resume := make(chan struct{})
@@ -78,14 +94,14 @@ func TestSQLiteConcurrentInitializer(t *testing.T) {
 	first := make(chan error, 1)
 	go func() {
 		defer close(done)
-		db, err := openSQLite(t.Context(), path, "inbox", func(tx *sql.Tx) error {
-			if _, err := tx.ExecContext(t.Context(), testInboxSchema+`; INSERT INTO inbox_messages VALUES ('first initializer')`); err != nil {
+		db, err := openSQLite(firstCtx, path, "inbox", func(tx *sql.Tx) error {
+			if _, err := tx.ExecContext(firstCtx, testInboxSchema+`; INSERT INTO inbox_messages VALUES ('first initializer')`); err != nil {
 				return err
 			}
 			close(ready)
 			select {
 			case <-resume:
-				return nil
+				return firstCtx.Err()
 			case <-t.Context().Done():
 				return t.Context().Err()
 			}
@@ -103,6 +119,9 @@ func TestSQLiteConcurrentInitializer(t *testing.T) {
 	if after := sqliteSnapshot(t, path); !reflect.DeepEqual(after, before) {
 		t.Fatal("paused staging wrote to the target or its SQLite sidecars")
 	}
+	if cancelWhilePaused {
+		cancelFirst()
+	}
 
 	// Observe contention while the first install is definitely paused. A
 	// premature legacy refusal or a second successful publish is not contention.
@@ -115,13 +134,53 @@ func TestSQLiteConcurrentInitializer(t *testing.T) {
 	if err == nil || !errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, ErrIncompatible) {
 		t.Fatalf("second opener returned %v while the first held the lock (context: %v)", err, ctx.Err())
 	}
+	if after := sqliteSnapshot(t, path); !reflect.DeepEqual(after, before) {
+		t.Fatal("contender published before the first initializer stopped")
+	}
 
 	close(resume)
-	if err := <-first; err != nil {
+	err = <-first
+	if cancelWhilePaused {
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("canceled initializer returned %v", err)
+		}
+		second := openTestSQLite(t, path, "inbox", testInboxSchema)
+		execTestSQL(t, second, `INSERT INTO inbox_messages VALUES ('retry initializer')`)
+		assertPayload(t, second, `SELECT payload FROM inbox_messages`, "retry initializer")
+	} else {
+		if err != nil {
+			t.Fatal(err)
+		}
+		second := openTestSQLite(t, path, "inbox", testInboxSchema)
+		assertPayload(t, second, `SELECT payload FROM inbox_messages`, "first initializer")
+	}
+}
+
+func TestSQLitePreflightRechecksLockAfterPublish(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "inbox.db")
+	f, err := namespaceFormat("inbox")
+	if err != nil {
 		t.Fatal(err)
 	}
+	err = preflightBeforeSQLiteLock(path+sqliteInitSuffix, func() error {
+		// A preflight has seen no lock and no baseline. Publish another
+		// opener's complete database before the first checks the journals.
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("expected an absent baseline: %v", err)
+		}
+		first := openTestSQLite(t, path, "inbox", testInboxSchema)
+		execTestSQL(t, first, `INSERT INTO inbox_messages VALUES ('published')`)
+		err := f.preflightSQLiteJournals(path)
+		if !errors.Is(err, ErrIncompatible) {
+			t.Fatalf("stale unlocked journal check returned %v", err)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatalf("stale preflight prevented locked inspection: %v", err)
+	}
 	second := openTestSQLite(t, path, "inbox", testInboxSchema)
-	assertPayload(t, second, `SELECT payload FROM inbox_messages`, "first initializer")
+	assertPayload(t, second, `SELECT payload FROM inbox_messages`, "published")
 }
 
 func TestSQLiteInterruptedInitializer(t *testing.T) {

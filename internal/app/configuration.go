@@ -203,7 +203,7 @@ func (r *resolvedSettings) resolve(listen, dir string) error {
 	if (r.serves(Workspace) || r.serves(Execution)) && r.WorkspaceDelegation != "" {
 		r.workspaceDelegation, err = auth.NewDelegation(r.WorkspaceDelegation)
 		if err != nil {
-			return fmt.Errorf("Workspace delegation: %w", err)
+			return fmt.Errorf("workspace delegation: %w", err)
 		}
 	}
 	if (r.serves(Gateway) || r.serves(Workspace)) && r.CommandDelegation != "" {
@@ -464,8 +464,7 @@ func listenConflict(first, second string) bool {
 		return false
 	}
 	a, b := net.ParseIP(firstHost), net.ParseIP(secondHost)
-	return firstHost == "" || secondHost == "" || a.IsUnspecified() || b.IsUnspecified() ||
-		strings.EqualFold(firstHost, secondHost) || (a != nil && a.Equal(b))
+	return a == nil || b == nil || a.IsUnspecified() || b.IsUnspecified() || a.Equal(b)
 }
 
 func validTCPAddress(address string, listen bool) bool {

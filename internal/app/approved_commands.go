@@ -221,7 +221,7 @@ func newCommandRouter(in commandRouterInputs, settings resolvedSettings) (*comma
 		local: in.Local, delegation: settings.commandDelegation, workloads: cfg.CommandWorkloads, policy: settings.identity,
 		backends: make(map[gateway.CommandTarget]commandBackend, len(settings.remoteCommands)+len(settings.runtimes)),
 	}
-	if err := r.registerRuntimes(in, settings.runtimes, cfg.RuntimeCredentials); err != nil {
+	if err := r.registerRuntimes(in, settings.runtimes); err != nil {
 		return nil, err
 	}
 	connections := make(map[string]workspacev1.ApprovedCommandServiceClient)

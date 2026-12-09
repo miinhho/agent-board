@@ -13,9 +13,9 @@ agent-board -role inbox -listen 127.0.0.1:8080 -config /config/inbox.json
 ```
 
 The check validates the configuration without opening databases, binding
-listeners, or dialing peers or providers. It can read configuration files
-and local inputs such as TLS certificates and keys. A successful check does
-not verify credentials on a peer, storage compatibility, or connectivity.
+listeners, or dialing peers or providers. It reads local inputs such as TLS
+files and verifies configured runtime artifact digests. A successful check
+does not verify peer credentials, connectivity, or storage compatibility.
 After startup, make an authenticated request through each route in a test
 namespace before admitting traffic.
 
@@ -36,11 +36,11 @@ namespace: each gRPC resource request names its namespace, and each public
 Gateway MCP or A2A route fixes its namespace in configuration. A token that
 works in one namespace does not confer access to another.
 
-Grant operator rights only to users who administer resources in that
-namespace. Configure Gateway card registration with an operator from the card's
-namespace. Command tool policies and registered runtime bindings are also
-namespace-scoped; configure an admitted command workload for each namespace
-that invokes Workspace commands through Gateway.
+Grant operator rights only to admitted principals that administer resources
+in that namespace. Configure Gateway card registration with an operator from
+the card's namespace. Command tool policies and registered runtime bindings
+are also namespace-scoped; configure an admitted command workload for each
+namespace that invokes Workspace commands through Gateway.
 
 For Execution, map each Run owner to a distinct admitted worker within the
 namespace, even when roles share a process. Where Execution calls a separate
@@ -51,10 +51,11 @@ peer addresses unset for co-located roles.
 ## Secure split roles
 
 The service binds `-listen` for gRPC. Gateway uses a separate HTTP listener,
-`gateway.http_listen`, for MCP and A2A routes. The `execution.inbox_address`
-and `execution.workspace_address` settings are outbound destinations from
-Execution to separate peers, not bind addresses. Use `tls://host:port` for
-TLS peers; plaintext peer addresses must be on literal loopback.
+`gateway.http_listen`, for MCP and A2A routes. Use distinct fixed ports if
+either listener is configured with a hostname instead of a literal IP.
+The `execution.inbox_address` and `execution.workspace_address` settings are
+outbound destinations from Execution to separate peers, not bind addresses.
+Use `tls://host:port` for TLS peers; plaintext peer addresses must be on literal loopback.
 `execution.control_address` advertises the Execution gRPC host and port
 that sandbox programs can reach for callbacks. It does not open a listener.
 
@@ -86,7 +87,8 @@ Route each namespace consistently to one endpoint per role. Keep that
 assignment across publishers, subscribers, workers, and callbacks. Do not
 round-robin requests for the same namespace across independent SQLite stores.
 
-Use a local filesystem per role and shard; keep SQLite and its WAL together.
+Use a local filesystem with SQLite byte-range locking and hard-link support
+for initialization. Keep the database and its WAL together.
 On Linux, mount a read-only service config and put a unique identity in a
 regular `.agent-board-shard` file next to the expected database.
 Start one SQLite role with the binary's shard guard:

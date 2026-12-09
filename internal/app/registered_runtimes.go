@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"time"
 
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/toolruntime"
@@ -23,14 +22,12 @@ func runtimeBinding(namespace string, b gateway.CommandBinding) toolruntime.Bind
 
 type resolvedRuntime struct {
 	*commandPolicy
-	binding  toolruntime.Binding
-	artifact toolruntime.Artifact
-	timeout  time.Duration
+	prepared *toolruntime.Registration
 }
 
-func (r *commandRouter) registerRuntimes(in commandRouterInputs, runtimes []resolvedRuntime, grants map[string]toolruntime.Grant) error {
+func (r *commandRouter) registerRuntimes(in commandRouterInputs, runtimes []resolvedRuntime) error {
 	for _, item := range runtimes {
-		program, err := toolruntime.Register(context.Background(), item.binding, item.artifact, grants, item.timeout, maxCommandInput, maxCommandOutput)
+		program, err := item.prepared.Activate(context.Background())
 		if err != nil {
 			return err
 		}

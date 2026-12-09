@@ -49,50 +49,61 @@ type Program struct {
 	maxInput, maxOutput int
 }
 
-func ValidateRegistration(binding Binding, a Artifact, grants map[string]Grant, timeout time.Duration, maxInput, maxOutput int) error {
+// Registration retains digest-verified bytes until startup compiles them.
+type Registration struct {
+	program Program
+	source  []byte
+}
+
+func PrepareRegistration(binding Binding, a Artifact, grants map[string]Grant, timeout time.Duration, maxInput, maxOutput int) (*Registration, error) {
 	var expected [sha256.Size]byte
 	if a.Path == "" || len(a.SHA256) != sha256.Size*2 || a.SHA256 != strings.ToLower(a.SHA256) {
-		return errors.New("registered runtime requires a path and a lowercase SHA-256 digest")
+		return nil, errors.New("registered runtime requires a path and a lowercase SHA-256 digest")
 	}
 	if _, err := hex.Decode(expected[:], []byte(a.SHA256)); err != nil {
-		return errors.New("registered runtime requires a valid SHA-256 digest")
+		return nil, errors.New("registered runtime requires a valid SHA-256 digest")
 	}
 	if !identity.ValidNamespace(binding.Namespace) || binding.CommandRevision != a.Revision() || !validName(binding.CommandID) || !validName(binding.CapabilityID) || !validName(binding.CapabilityRevision) || !validName(a.Handler) || (a.Credential != "" && !validName(a.Credential)) {
-		return errors.New("invalid registered runtime binding or revision")
+		return nil, errors.New("invalid registered runtime binding or revision")
 	}
 	if a.Runtime != HandlerRuntime && a.Runtime != CLIRuntime || a.Runtime == CLIRuntime && a.Handler != "_start" {
-		return errors.New("unsupported registered runtime or handler")
+		return nil, errors.New("unsupported registered runtime or handler")
 	}
 	if timeout <= 0 || timeout > 5*time.Minute || maxInput <= 0 || maxInput > 64<<10 || maxOutput <= 0 || maxOutput > 256<<10 {
-		return errors.New("invalid registered runtime limits")
+		return nil, errors.New("invalid registered runtime limits")
 	}
+	var grant *Grant
 	if a.Credential != "" {
 		g, exists := grants[a.Credential]
 		if !exists || g.validate(binding) != nil {
-			return ErrDenied
+			return nil, ErrDenied
 		}
-	}
-	return nil
-}
-
-func Register(ctx context.Context, binding Binding, a Artifact, grants map[string]Grant, timeout time.Duration, maxInput, maxOutput int) (*Program, error) {
-	if err := ValidateRegistration(binding, a, grants, timeout, maxInput, maxOutput); err != nil {
-		return nil, err
-	}
-	p := &Program{binding: binding, runtime: a.Runtime, handler: a.Handler, timeout: timeout, maxInput: maxInput, maxOutput: maxOutput}
-	if a.Credential != "" {
-		g := grants[a.Credential]
-		g.readSlot = make(chan struct{}, 1)
-		p.grant = &g
+		grant = &g
 	}
 	source, err := readLimitedFile(a.Path, 16<<20)
-	if err != nil {
-		return nil, errors.New("cannot read registered artifact")
+	if err != nil || len(source) == 0 {
+		return nil, errors.New("registered runtime requires a readable nonempty regular artifact file")
 	}
-	hash := sha256.Sum256(source)
-	if hex.EncodeToString(hash[:]) != a.SHA256 {
+	if sha256.Sum256(source) != expected {
 		return nil, errors.New("registered artifact digest mismatch")
 	}
+	return &Registration{program: Program{
+		binding: binding, runtime: a.Runtime, handler: a.Handler, grant: grant,
+		timeout: timeout, maxInput: maxInput, maxOutput: maxOutput,
+	}, source: source}, nil
+}
+
+func (r *Registration) Activate(ctx context.Context) (*Program, error) {
+	source := r.source
+	if source == nil {
+		return nil, errors.New("registered runtime was already activated")
+	}
+	r.source = nil
+	p := &r.program
+	if p.grant != nil {
+		p.grant.readSlot = make(chan struct{}, 1)
+	}
+	var err error
 	p.engine = wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfigInterpreter().WithMemoryLimitPages(512).WithCloseOnContextDone(true))
 	ready := false
 	defer func() {
@@ -100,7 +111,7 @@ func Register(ctx context.Context, binding Binding, a Artifact, grants map[strin
 			_ = p.Close(context.Background())
 		}
 	}()
-	if a.Runtime == CLIRuntime {
+	if p.runtime == CLIRuntime {
 		if _, err = wasi_snapshot_preview1.Instantiate(ctx, p.engine); err != nil {
 			return nil, err
 		}
@@ -116,11 +127,11 @@ func Register(ctx context.Context, binding Binding, a Artifact, grants map[strin
 	if _, ok := p.code.ExportedMemories()["memory"]; !ok {
 		return nil, errors.New("registered artifact must export memory")
 	}
-	if a.Runtime == HandlerRuntime {
-		if !signature(funcs[a.Handler], []byte{api.ValueTypeI32, api.ValueTypeI32}, []byte{api.ValueTypeI64}) || !signature(funcs["alloc"], []byte{api.ValueTypeI32}, []byte{api.ValueTypeI32}) {
+	if p.runtime == HandlerRuntime {
+		if !signature(funcs[p.handler], []byte{api.ValueTypeI32, api.ValueTypeI32}, []byte{api.ValueTypeI64}) || !signature(funcs["alloc"], []byte{api.ValueTypeI32}, []byte{api.ValueTypeI32}) {
 			return nil, errors.New("invalid registered handler or allocator signature")
 		}
-	} else if !signature(funcs[a.Handler], nil, nil) {
+	} else if !signature(funcs[p.handler], nil, nil) {
 		return nil, errors.New("invalid registered WASI command entry point")
 	}
 	for _, f := range p.code.ImportedFunctions() {

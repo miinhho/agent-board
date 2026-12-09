@@ -130,7 +130,7 @@ func (cfg *executionSettings) validateWorkloads(policy identity.Namespaces, spli
 		for subject, worker := range owners {
 			owner := identity.Actor{Namespace: namespace, Principal: identity.Principal{Kind: identity.User, SubjectID: subject}}
 			if _, err := admittedWorker(policy, owner, worker); err != nil || used[worker.SubjectID] {
-				return errors.New("Execution requires an admitted owner and a distinct admitted workload per owner in each namespace")
+				return errors.New("execution requires an admitted owner and a distinct admitted workload per owner in each namespace")
 			}
 			if split {
 				if err := auth.ValidateBearerToken(worker.Token); err != nil {
@@ -185,7 +185,7 @@ func dialService(address string, options ...grpc.DialOption) (*grpc.ClientConn, 
 	if err != nil {
 		return nil, err
 	}
-	var transport credentials.TransportCredentials = insecure.NewCredentials()
+	transport := insecure.NewCredentials()
 	if secure {
 		transport = credentials.NewTLS(nil)
 	}

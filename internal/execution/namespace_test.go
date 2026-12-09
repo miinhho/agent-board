@@ -71,7 +71,7 @@ func TestNamespaceWakeIsolation(t *testing.T) {
 				check(t, s.PrepareWait(ctx, owner, run.ID, attempt.Attempt.ID, "same-wait"))
 				waits[i] = waiting{task: task, attempt: attempt,
 					binding: InboxBinding{TaskID: task.ID, Owner: owner, Subscription: request.SignalSubscriptionID},
-					signal: Signal{RunID: run.ID, WaitKey: "same-wait", Payload: []byte("payload-" + namespace)},
+					signal:  Signal{RunID: run.ID, WaitKey: "same-wait", Payload: []byte("payload-" + namespace)},
 				}
 			}
 			a, b := waits[0], waits[1]

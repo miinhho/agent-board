@@ -41,30 +41,34 @@ func openSQLite(ctx context.Context, path, role string, init func(*sql.Tx) error
 		return nil, err
 	}
 
-	// Don't leave an initialization lock next to an incompatible database.
-	// Once the lock exists, inspect only after acquiring it.
 	lockPath := path + sqliteInitSuffix
-	if file, err := os.Lstat(lockPath); errors.Is(err, os.ErrNotExist) {
-		if _, err := f.preflightSQLite(ctx, path); err != nil {
-			return nil, fmt.Errorf("inspect %s SQLite schema: %w", role, err)
-		}
-	} else if err != nil {
-		return nil, err
-	} else if !file.Mode().IsRegular() || file.Size() != 0 {
-		return nil, errors.New("SQLite initialization lock is not an empty regular file")
+	if err := preflightBeforeSQLiteLock(lockPath, func() error {
+		_, err := f.preflightSQLite(ctx, path)
+		return err
+	}); err != nil {
+		return nil, fmt.Errorf("inspect %s SQLite schema: %w", role, err)
 	}
-	lockDB, err := openSQLitePool(sqliteURI(lockPath, "_pragma=busy_timeout(5000)&_txlock=immediate"))
+	lockDB, err := openSQLitePool(sqliteURI(lockPath, "_pragma=busy_timeout(5000)"))
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = lockDB.Close() }()
-	// The lock file has no schema or durable state. Keep the inode so that
-	// concurrent processes never hold locks on different files for one path.
-	lock, err := lockDB.BeginTx(ctx, nil)
+	lock, err := lockDB.Conn(ctx)
 	if err != nil {
+		return nil, fmt.Errorf("open %s SQLite initialization lock: %w", role, err)
+	}
+	defer func() { _ = lock.Close() }()
+	// Keep the stable inode for all openers, and keep the lock past context
+	// cancellation until this opener can no longer publish. BeginTx would
+	// roll back asynchronously when the context is canceled.
+	if _, err := lock.ExecContext(ctx, `BEGIN IMMEDIATE`); err != nil {
 		return nil, fmt.Errorf("lock %s SQLite initialization: %w", role, err)
 	}
-	defer func() { _ = lock.Rollback() }()
+	defer func() {
+		if _, err := lock.ExecContext(context.WithoutCancel(ctx), `ROLLBACK`); err != nil {
+			discard(lock)
+		}
+	}()
 
 	target, err := f.preflightSQLite(ctx, path)
 	if err != nil {
@@ -85,6 +89,37 @@ func openSQLite(ctx context.Context, path, role string, init func(*sql.Tx) error
 		}
 	}
 	return f.openSQLiteWAL(ctx, sqliteURI(path, pragmas))
+}
+
+func preflightBeforeSQLiteLock(lockPath string, inspect func() error) error {
+	present, err := sqliteInitLockExists(lockPath)
+	if err != nil || present {
+		return err
+	}
+	// Avoid leaving a lock next to a legacy database. If a concurrent
+	// initializer published while we probed, let the locked inspection decide.
+	err = inspect()
+	if !errors.Is(err, ErrIncompatible) {
+		return err
+	}
+	if present, lockErr := sqliteInitLockExists(lockPath); present || lockErr != nil {
+		return lockErr
+	}
+	return err
+}
+
+func sqliteInitLockExists(path string) (bool, error) {
+	file, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !file.Mode().IsRegular() || file.Size() != 0 {
+		return false, errors.New("SQLite initialization lock is not an empty regular file")
+	}
+	return true, nil
 }
 
 func sqlitePhysicalPath(path string) (string, error) {
@@ -149,19 +184,22 @@ func (f format) preflightSQLite(ctx context.Context, path string) (sqliteTarget,
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return sqliteTarget{}, err
 	}
+	return sqliteTarget{file: file}, f.preflightSQLiteJournals(path)
+}
 
+func (f format) preflightSQLiteJournals(path string) error {
 	// Without a marker in the baseline, outstanding journal content could
 	// hide legacy tables from immutable inspection. Do not recover it.
 	for _, suffix := range []string{"-wal", "-journal"} {
 		info, err := os.Stat(path + suffix)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return sqliteTarget{}, err
+			return err
 		}
 		if err == nil && info.Size() > 0 {
-			return sqliteTarget{}, fmt.Errorf("SQLite %s without a baseline %s schema marker: %w", suffix, f.role, ErrIncompatible)
+			return fmt.Errorf("SQLite %s without a baseline %s schema marker: %w", suffix, f.role, ErrIncompatible)
 		}
 	}
-	return sqliteTarget{file: file}, nil
+	return nil
 }
 
 func (f format) inspectSQLiteMain(ctx context.Context, path string) (bool, error) {

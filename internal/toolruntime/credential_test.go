@@ -29,7 +29,11 @@ func credentialProgram(t *testing.T, handler, path, destination string) (*Progra
 	a := Artifact{Path: artifactPath, SHA256: fmt.Sprintf("%x", sha256.Sum256(b)), Runtime: HandlerRuntime, Handler: handler, Credential: "read"}
 	binding := Binding{Namespace: actor.Namespace, CapabilityID: "catalog", CapabilityRevision: "v1", CommandID: "reader", CommandRevision: a.Revision()}
 	g := Grant{Binding: binding, Subjects: []Subject{{User: actor.SubjectID}}, Destination: destination, TokenFile: path}
-	program, err := Register(t.Context(), binding, a, map[string]Grant{"read": g}, time.Second, 4096, 4096)
+	prepared, err := PrepareRegistration(binding, a, map[string]Grant{"read": g}, time.Second, 4096, 4096)
+	if err != nil {
+		t.Fatal(err)
+	}
+	program, err := prepared.Activate(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

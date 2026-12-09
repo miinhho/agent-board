@@ -134,5 +134,5 @@ func validWorkload(actor identity.Actor) bool {
 }
 
 func validActor(actor identity.Actor) bool {
-	return actor.Namespace != "" && actor.Principal.Valid()
+	return actor.Namespace != "" && actor.Valid()
 }

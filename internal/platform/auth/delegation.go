@@ -76,7 +76,7 @@ func (d *Delegation) IssueCommand(user identity.Actor, executor, commandID, revi
 }
 
 func (d *Delegation) issue(user identity.Actor, executor, workspace, revision, tokenIssuer, tokenAudience, tokenScope string, now time.Time) (string, error) {
-	if user.Kind != identity.User || !user.Principal.Valid() || !identity.ValidNamespace(user.Namespace) || executor == "" || workspace == "" {
+	if user.Kind != identity.User || !user.Valid() || !identity.ValidNamespace(user.Namespace) || executor == "" || workspace == "" {
 		return "", ErrDelegation
 	}
 	claims := delegationClaims{
@@ -101,7 +101,7 @@ func (d *Delegation) VerifyCommand(raw string, workload identity.Actor, commandI
 }
 
 func (d *Delegation) verify(raw string, workload identity.Actor, workspace, revision, tokenIssuer, tokenAudience, tokenScope string, now time.Time) (identity.Actor, error) {
-	if workload.Kind != identity.Workload || !workload.Principal.Valid() || !identity.ValidNamespace(workload.Namespace) || workspace == "" {
+	if workload.Kind != identity.Workload || !workload.Valid() || !identity.ValidNamespace(workload.Namespace) || workspace == "" {
 		return identity.Actor{}, ErrDelegation
 	}
 	claims := new(delegationClaims)

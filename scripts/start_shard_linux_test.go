@@ -178,7 +178,7 @@ func TestSQLiteShardGuard(t *testing.T) {
 		}
 		conn, err := remote.Accept()
 		if err == nil {
-			conn.Close()
+			_ = conn.Close()
 			t.Fatal("config check connected to a configured endpoint")
 		}
 		if !errors.Is(err, os.ErrDeadlineExceeded) {
