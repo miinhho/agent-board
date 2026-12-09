@@ -58,6 +58,7 @@ MODELS = {
     ("inbox", "TestInboxRapidOracle"),
     ("inbox", "TestInboxRapidScopedOracle"),
     ("execution", "TestExecutionModel"),
+    ("execution", "TestExecutionModelReclaimsBufferedWait"),
     ("execution", "TestRecurringScheduleModel"),
     ("execution", "TestNamespaceReservationModel"),
 }
