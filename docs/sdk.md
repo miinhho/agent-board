@@ -131,27 +131,47 @@ go test ./sdk/go
 python sdk/verification/run.py
 ```
 
-**Python** — build and install a wheel in a fresh virtual environment. On
-Windows use its `Scripts` directory in place of `bin`.
+**Python** — for everyday SDK changes, use a virtual environment and run Ruff
+and pytest against the checkout. On Windows, the virtual environment uses
+`Scripts` instead of `bin`.
 
 ```sh
 (cd sdk/python &&
   python -m venv .venv && . .venv/bin/activate &&
-  python -m pip wheel --no-deps --wheel-dir dist . &&
-  wheel=$(echo dist/agent_board-*.whl) &&
-  python -m pip install -c requirements-codegen.txt "${wheel}[dev,typing]" &&
-  ruff format &&
-  ruff check &&
-  python -m unittest test_client &&
-  python -I verify_installed.py &&
-  python ../verification/run.py python -I verify_live.py)
+  python -m pip install -e '.[dev]' &&
+  ruff format --check && ruff check && python -m pytest)
 ```
 
-**TypeScript** — the test installs the npm tarball in a temporary consumer,
-compiles its TypeScript with strict checking, and runs it under Node.
+To verify the distribution rather than the source tree, install a freshly
+built wheel into a separate environment and run its isolated client checks:
 
 ```sh
-(cd sdk/typescript && npm ci && npm run format && npm run lint && npm test)
+(cd sdk/python &&
+  scratch=$(mktemp -d) &&
+  trap 'rm -rf "$scratch"' EXIT &&
+  python -m venv "$scratch/consumer" && . "$scratch/consumer/bin/activate" &&
+  python -m pip wheel --no-deps --wheel-dir "$scratch" . &&
+  set -- "$scratch"/agent_board-*.whl &&
+  python -m pip install -c requirements-codegen.txt "$1[typing]" &&
+  python -I verification/verify_installed.py &&
+  python ../verification/run.py python -I verification/verify_live.py)
+```
+
+**TypeScript** — check handwritten source and tests with Biome, type-check with
+TypeScript, and run the automatically discovered Vitest suite:
+
+```sh
+(cd sdk/typescript && npm ci && npm run format:check && npm run lint &&
+  npm run typecheck && npm test)
+```
+
+Use `npm run format` to apply formatting. Separately, `test:pack` compiles
+and exercises an installed npm tarball in a temporary consumer. `test:live`
+runs the same packaged checks and also exercises that package against the
+TLS service fixture:
+
+```sh
+(cd sdk/typescript && npm run test:pack)
 (cd sdk/typescript && npm run test:live)
 ```
 

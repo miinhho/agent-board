@@ -144,7 +144,21 @@ func TestInvalidWorkspacePolicyLeavesUnusedStoreAvailable(t *testing.T) {
 	if err := fx.New(configured, fx.NopLogger).Err(); !errors.Is(err, workspace.ErrInvalidArgument) {
 		t.Fatalf("starting Workspace with a 30-second TTL: got %v, want invalid argument", err)
 	}
-	settings.Workspace.Provider = "cubesandbox"
-	settings.Workspace.DefaultTTL = "1m"
-	startRole(t, Workspace, settings)
+	store, err := settings.openWorkspaceStore(t.Context())
+	mustWork(t, err)
+	t.Cleanup(func() { mustWork(t, store.Close()) })
+	mustWork(t, store.SetProvider(t.Context(), "cubesandbox"))
+}
+
+func TestRemovedWorkspaceProviderDoesNotFallBackToOpenSandbox(t *testing.T) {
+	settings := serviceSettings{
+		DataDir:     t.TempDir(),
+		Workspace:   &workspaceSettings{Provider: "cubesandbox", URL: "http://127.0.0.1:1", DefaultImage: "template", DefaultTTL: "1m"},
+		Credentials: []auth.Credential{{Token: strings.Repeat("t", 32), Principal: identity.Principal{Kind: identity.User, TenantID: "tenant", SubjectID: "user"}}},
+	}
+	configured, err := configuredOptions(Config{Role: Workspace, Listen: "127.0.0.1:0", ConfigFile: writeTestSettings(t, settings)})
+	mustWork(t, err)
+	if err := fx.New(configured, fx.NopLogger).Err(); !errors.Is(err, workspace.ErrInvalidArgument) || !strings.Contains(err.Error(), "unsupported workspace provider") {
+		t.Fatalf("removed workspace provider was not rejected: %v", err)
+	}
 }

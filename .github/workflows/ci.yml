@@ -19,7 +19,6 @@ jobs:
     outputs:
       core: ${{ steps.select.outputs.core }}
       sdk: ${{ steps.select.outputs.sdk }}
-      cube: ${{ steps.select.outputs.cube }}
       opensandbox: ${{ steps.select.outputs.opensandbox }}
       languages: ${{ steps.select.outputs.languages }}
     steps:
@@ -107,11 +106,6 @@ jobs:
     with:
       languages: ${{ needs.scope.outputs.languages }}
 
-  cube:
-    needs: scope
-    if: needs.scope.outputs.cube == 'true'
-    uses: ./.github/workflows/cubesandbox.yml
-
   opensandbox:
     needs: scope
     if: needs.scope.outputs.opensandbox == 'true'
@@ -119,7 +113,7 @@ jobs:
 
   acceptance:
     name: integrated-acceptance
-    needs: [scope, core, sdk, cube, opensandbox]
+    needs: [scope, core, sdk, opensandbox]
     if: always()
     runs-on: ubuntu-24.04
     steps:
