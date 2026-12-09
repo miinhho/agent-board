@@ -6,125 +6,153 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
-	"crypto/x509"
+	"encoding/json"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
+	"reflect"
 	"slices"
 	"strconv"
 	"time"
 
-	executionv1 "github.com/miinhho/agent-board/gen/go/execution/v1"
-	gatewayv1 "github.com/miinhho/agent-board/gen/go/gateway/v1"
-	workspacev1 "github.com/miinhho/agent-board/gen/go/workspace/v1"
 	agentboard "github.com/miinhho/agent-board/sdk/go"
-	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/credentials"
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
-	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/types/known/durationpb"
 )
 
 func main() {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
-	roots := x509.NewCertPool()
-	require(roots.AppendCertsFromPEM(must(os.ReadFile(os.Getenv("AGENT_BOARD_SDK_CA")))), "invalid fixture CA")
-	transport := &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
-	endpoint := os.Getenv("AGENT_BOARD_SDK_ENDPOINT")
-	client := must(agentboard.Connect(endpoint, os.Getenv("AGENT_BOARD_SDK_TOKEN"), transport))
-	defer client.Close()
-	reply := must(client.InvokeCapability(ctx, "echo", "r1", []byte(`{"text":"go"}`)))
-	require(!reply.Failed && string(reply.OutputJson) == `{"text":"go"}`, "wrong invocation: %v", reply)
-	taskID, first, second := os.Getenv("AGENT_BOARD_SDK_TASK"), os.Getenv("AGENT_BOARD_SDK_FIRST"), os.Getenv("AGENT_BOARD_SDK_SECOND")
-	page := must(client.ListRunIDs(ctx, taskID, "", 1))
-	require(slices.Equal(page.RunIds, []string{first}) && page.NextAfterRunId != "", "wrong first page: %v", page)
-	page = must(client.ListRunIDs(ctx, taskID, page.NextAfterRunId, 1))
-	require(slices.Equal(page.RunIds, []string{second}) && page.NextAfterRunId == "", "wrong last page: %v", page)
-	var input bytes.Buffer
-	for chunk, err := range client.ReadRun(ctx, first, agentboard.RunInput) {
-		if err != nil {
-			log.Fatal(err)
-		}
-		input.Write(chunk)
+	endpoint := agentboard.Endpoint{
+		Target: os.Getenv("AGENT_BOARD_SDK_ENDPOINT"), Token: os.Getenv("AGENT_BOARD_SDK_TOKEN"),
+		TLS: agentboard.TLS{RootCAPEM: must(os.ReadFile(os.Getenv("AGENT_BOARD_SDK_CA")))},
 	}
-	require(bytes.Equal(input.Bytes(), bytes.Repeat([]byte{0, 255, 128, 65}, 65537)), "incomplete run input")
-	conn := must(grpc.NewClient(endpoint, grpc.WithTransportCredentials(credentials.NewTLS(transport))))
-	defer conn.Close()
-	user := metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+os.Getenv("AGENT_BOARD_SDK_TOKEN"))
-	consumer := must(agentboard.Connect(endpoint, os.Getenv("AGENT_BOARD_SDK_WORKLOAD_TOKEN"), transport))
-	defer consumer.Close()
+	workload := os.Getenv("AGENT_BOARD_SDK_WORKLOAD_TOKEN")
+	app := must(agentboard.New(agentboard.Config{Endpoint: endpoint}))
+	defer app.Close()
+	gateway(ctx, app.Gateway, endpoint)
 
-	gateway := gatewayv1.NewGatewayServiceClient(conn)
-	_, err := gateway.ListUpstreams(ctx, &gatewayv1.ListUpstreamsRequest{})
+	inbox(ctx, endpoint, os.Getenv("AGENT_BOARD_SDK_INBOX_ENDPOINT"), workload)
+
+	space := workspace(ctx, app.Workspaces)
+	execution(ctx, app.Execution, space.ID)
+	worker(ctx, app, endpoint, workload, space.ID)
+	check(app.Workspaces.Delete(ctx, space.ID))
+	_, err := app.Workspaces.Get(ctx, space.ID)
+	require(status.Code(err) == codes.NotFound, "Workspace deleted resource status: %v", err)
+}
+
+func gateway(ctx context.Context, gateway *agentboard.Gateway, endpoint agentboard.Endpoint) {
+	unknown := endpoint
+	unknown.Token = "not-a-fixture-token"
+	// Each role can be configured by itself without even choosing a default address.
+	unauthorized := must(agentboard.New(agentboard.Config{Gateway: agentboard.EndpointOverride{
+		Target: unknown.Target, Token: unknown.Token, TLS: &unknown.TLS,
+	}}))
+	defer unauthorized.Close()
+	_, err := unauthorized.Gateway.ListUpstreams(ctx)
 	require(status.Code(err) == codes.Unauthenticated, "Gateway unauthenticated status: %v", err)
-	upstream := &gatewayv1.Upstream{Id: "go-consumer", Endpoint: "https://example.invalid/mcp", Protocol: gatewayv1.Protocol_PROTOCOL_MCP}
-	must(gateway.PutUpstream(user, &gatewayv1.PutUpstreamRequest{Upstream: upstream}))
-	items := must(gateway.ListUpstreams(user, &gatewayv1.ListUpstreamsRequest{})).GetUpstreams()
-	require(slices.ContainsFunc(items, func(got *gatewayv1.Upstream) bool { return proto.Equal(upstream, got) }),
-		"Gateway did not persist upstream: %v", items)
-	log.Println("Gateway: authenticated upstream round-trip and Unauthenticated status")
+	untrusted := endpoint
+	untrusted.RootCAPEM = nil
+	noTrust := must(agentboard.New(agentboard.Config{Endpoint: untrusted}))
+	defer noTrust.Close()
+	_, err = noTrust.Gateway.ListUpstreams(ctx)
+	require(status.Code(err) == codes.Unavailable, "Gateway accepted an untrusted server: %v", err)
 
+	input := agentboard.JSON{"text": "go"}
+	reply := must(gateway.InvokeCapability(ctx, "echo", "r1", input))
+	require(!reply.Failed && reflect.DeepEqual(reply.Output, input), "wrong direct invocation: %+v", reply)
+	failure := must(gateway.InvokeCapability(ctx, "fail", "r1", input))
+	require(failure.Failed && failure.Output != nil, "tool failure lost: %+v", failure)
+	direct, err := gateway.InvokeCapability(ctx, "does-not-exist", "r1", input)
+	require(direct == nil && status.Code(err) == codes.NotFound, "direct RPC failure was not NotFound: %v, %v", direct, err)
+
+	aliases := must(gateway.ListTools(ctx, "sdk-tools"))
+	require(slices.Contains(aliases, agentboard.ToolBinding{Alias: "echo", CapabilityID: "echo", Revision: "r1"}) &&
+		slices.Contains(aliases, agentboard.ToolBinding{Alias: "fail", CapabilityID: "fail", Revision: "r1"}), "alias discovery did not return fixture bindings: %v", aliases)
+	alias := must(gateway.CallTool(ctx, "sdk-tools", "echo", input))
+	require(!alias.IsError && len(alias.Content) != 0 && reflect.DeepEqual(alias.StructuredContent, input), "wrong alias invocation: %+v", alias)
+	alias = must(gateway.CallTool(ctx, "sdk-tools", "fail", input))
+	require(alias.IsError && len(alias.Content) != 0, "alias tool failure lost: %+v", alias)
+	alias, err = gateway.CallTool(ctx, "sdk-tools", "does-not-exist", input)
+	require(alias == nil && status.Code(err) == codes.NotFound, "alias RPC failure was not NotFound: %v, %v", alias, err)
+	require(slices.Contains(must(gateway.ListVirtualServers(ctx)), "sdk-tools"), "Gateway omitted the discoverable virtual server")
+	require(slices.ContainsFunc(must(gateway.ListCapabilities(ctx)), func(c agentboard.Capability) bool {
+		return c.ID == "echo" && c.Revision == "r1" && c.InputSchema["type"] == "object"
+	}), "Gateway omitted an authorized capability or its schema")
+	upstream := agentboard.Upstream{ID: "go-consumer", Endpoint: "https://example.invalid/mcp", Protocol: agentboard.ProtocolMCP}
+	check(gateway.PutUpstream(ctx, upstream))
+	require(slices.Contains(must(gateway.ListUpstreams(ctx)), upstream), "Gateway did not persist upstream")
+
+	const name = "go-registered"
+	toolSchema := agentboard.JSON{"type": "object"}
+	check(gateway.PutCapability(ctx, agentboard.Capability{
+		ID: name, Revision: "r1", UpstreamID: "sdk-upstream", UpstreamTool: "echo", Protocol: agentboard.ProtocolMCP,
+		Permission: name, Description: "Go registered echo", InputSchema: toolSchema, OutputSchema: toolSchema,
+	}))
+	check(gateway.PutVirtualServer(ctx, agentboard.VirtualServer{ID: name, Tools: []agentboard.ToolBinding{
+		{Alias: "echo", CapabilityID: name, Revision: "r1"},
+	}}))
+	grant := agentboard.Grant{PrincipalKind: "user", SubjectID: "sdk-consumer", Permission: name}
+	require(!slices.Contains(must(gateway.ListVirtualServers(ctx)), name), "ungranted virtual server was visible")
+	check(gateway.SetGrant(ctx, grant, true))
+	require(slices.Contains(must(gateway.ListVirtualServers(ctx)), name), "grant did not expose the virtual server")
+	alias = must(gateway.CallTool(ctx, name, "echo", input))
+	require(!alias.IsError && reflect.DeepEqual(alias.StructuredContent, input), "registered binding did not invoke: %+v", alias)
+	check(gateway.SetGrant(ctx, grant, false))
+	require(!slices.Contains(must(gateway.ListVirtualServers(ctx)), name), "revoked virtual server remained visible")
+	log.Println("Gateway: native discovery and invocation results, registry update and TLS/authentication failures")
+}
+
+func inbox(ctx context.Context, endpoint agentboard.Endpoint, inboxTarget, workload string) {
 	const topic, sub, message = "go-topic", "go-subscription", "go-message"
+	require(inboxTarget != "" && inboxTarget != endpoint.Target, "verification requires a separate Inbox-only endpoint")
+	// The reader overrides the default address and identity; the publisher
+	// configures only Inbox, without a common endpoint to fall back to.
+	reader := must(agentboard.New(agentboard.Config{Endpoint: endpoint, Inbox: agentboard.EndpointOverride{Target: inboxTarget, Token: workload}}))
+	defer reader.Close()
+	publisher := must(agentboard.New(agentboard.Config{Inbox: agentboard.EndpointOverride{Target: inboxTarget, Token: endpoint.Token, TLS: &endpoint.TLS}}))
+	defer publisher.Close()
 	payload := []byte{0x00, 0xfe, 0x80, 0x41}
-	if err := consumer.Subscribe(ctx, topic, sub); err != nil {
-		log.Fatal(err)
-	}
-	if err := client.Publish(ctx, topic, message, payload); err != nil {
-		log.Fatal(err)
-	}
-	delivery := must(consumer.Claim(ctx, sub))
-	lease := delivery.GetLease()
-	require(delivery.GetMessageId() == message && bytes.Equal(delivery.GetPayload(), payload) &&
-		delivery.GetPublisherTenantId() == "sdk-smoke" && delivery.GetPublisherSubjectId() == "sdk-consumer" &&
-		delivery.GetPublisherKind() == "user" && lease.GetSubscriptionId() == sub && lease.GetToken() != "",
-		"Inbox returned incorrect claimed delivery: %v", delivery)
-	if err := consumer.Ack(ctx, lease); err != nil {
-		log.Fatal(err)
-	}
-	err = consumer.Ack(ctx, lease)
-	require(status.Code(err) == codes.FailedPrecondition, "Inbox accepted a settled lease or returned the wrong status: %v", err)
-	require(must(consumer.Claim(ctx, sub)) == nil,
-		"Inbox redelivered after acknowledging")
-	log.Println("Inbox: raw bytes, publisher, and lease round-trip")
+	check(reader.Inbox.Subscribe(ctx, topic, sub))
+	check(publisher.Inbox.Publish(ctx, topic, message, payload))
+	delivery := must(reader.Inbox.Claim(ctx, sub))
+	require(delivery != nil && delivery.MessageID == message && bytes.Equal(delivery.Payload, payload) &&
+		delivery.PublisherTenantID == "sdk-smoke" && delivery.PublisherSubjectID == "sdk-consumer" &&
+		delivery.PublisherKind == "user" && delivery.SubscriptionID == sub && delivery.ID != "" && !delivery.ExpiresAt.IsZero(),
+		"Inbox returned incorrect claimed delivery: %+v", delivery)
+	check(delivery.Ack(ctx))
+	err := delivery.Ack(ctx)
+	require(status.Code(err) == codes.FailedPrecondition, "Inbox acknowledged an already settled lease: %v", err)
+	check(publisher.Inbox.Publish(ctx, topic, message+"-reject", payload))
+	delivery = must(reader.Inbox.Claim(ctx, sub))
+	require(delivery != nil && delivery.MessageID == message+"-reject", "Inbox returned wrong second delivery")
+	check(delivery.Reject(ctx, "not accepted"))
+	err = delivery.Reject(ctx, "stale")
+	require(status.Code(err) == codes.FailedPrecondition, "Inbox rejected an already settled lease: %v", err)
+	require(must(reader.Inbox.Claim(ctx, sub)) == nil, "Inbox redelivered a settled message")
+	combined := must(agentboard.New(agentboard.Config{Endpoint: endpoint, Inbox: agentboard.EndpointOverride{Token: workload}}))
+	defer combined.Close()
+	_, err = combined.Inbox.Claim(ctx, sub)
+	require(status.Code(err) == codes.NotFound, "Inbox split override leaked the subscription to the default address: %v", err)
+	log.Println("Inbox: binary delivery, publisher identity and exact lease settlement")
+}
 
-	workspace := workspacev1.NewWorkspaceServiceClient(conn)
-	space := must(workspace.CreateWorkspace(user, &workspacev1.CreateWorkspaceRequest{OperationId: "go-workspace"})).GetWorkspace()
-	gotSpace := must(client.GetWorkspace(ctx, space.GetId()))
+func workspace(ctx context.Context, workspaces *agentboard.Workspaces) *agentboard.Workspace {
+	space := must(workspaces.Create(ctx, "go-workspace", agentboard.WorkspaceOptions{}))
+	got := must(workspaces.Get(ctx, space.ID))
 	seconds := must(strconv.ParseInt(os.Getenv("AGENT_BOARD_SDK_EXPIRY_SECONDS"), 10, 64))
 	nanos := must(strconv.ParseInt(os.Getenv("AGENT_BOARD_SDK_EXPIRY_NANOS"), 10, 32))
-	require(space.GetId() != "" && proto.Equal(space, gotSpace) && space.GetImage() == "sdk:fixture" &&
-		space.GetState() == "Running" && space.GetExpiresAt().GetSeconds() == seconds && space.GetExpiresAt().GetNanos() == int32(nanos),
-		"Workspace returned incorrect image, state, or timestamp: create=%v get=%v", space, gotSpace)
-	log.Printf("Workspace: fixture-backed create/get, expiry seconds=%d nanos=%d", seconds, nanos)
+	require(space.ID != "" && *space == *got && space.Image == "sdk:fixture" && space.State == "Running" &&
+		space.ExpiresAt.Equal(time.Unix(seconds, nanos)), "Workspace returned incorrect image, state, or timestamp: create=%+v get=%+v", space, got)
+	require(must(workspaces.Run(ctx, space.ID, []string{"sdk-finish"}, nil)) == 0, "Workspace returned a nonzero fixture exit code")
 
-	execution := executionv1.NewExecutionServiceClient(conn)
-	argv := []string{"sdk-program", "argument with spaces"}
-	timeout := durationpb.New(37*time.Second + 123*time.Millisecond)
-	task := must(execution.CreateTask(user, &executionv1.CreateTaskRequest{OperationId: "go-task", Spec: &executionv1.TaskSpec{
-		WorkspaceId: space.GetId(), Argv: argv, RunTimeout: timeout,
-		Schedule: &executionv1.Schedule{Kind: executionv1.ScheduleKind_SCHEDULE_KIND_MANUAL},
-	}})).GetTask()
-	gotTask := must(execution.GetTask(user, &executionv1.GetTaskRequest{TaskId: task.GetId()})).GetTask()
-	require(task.GetId() != "" && proto.Equal(task, gotTask) && task.GetSpec().GetWorkspaceId() == space.GetId() &&
-		slices.Equal(task.GetSpec().GetArgv(), argv) && proto.Equal(task.GetSpec().GetRunTimeout(), timeout) &&
-		task.GetSpec().GetSchedule().GetKind() == executionv1.ScheduleKind_SCHEDULE_KIND_MANUAL && task.GetInitialRunId() == "",
-		"Execution returned incorrect manual task: create=%v get=%v", task, gotTask)
-	_, err = execution.GetTask(user, &executionv1.GetTaskRequest{TaskId: "no-such-sdk-task"})
-	require(status.Code(err) == codes.NotFound, "Execution unknown task status: %v", err)
-	log.Println("Execution: manual task round-trip and NotFound status")
-
-	commandCtx, cancelCommand := context.WithCancel(user)
+	commandCtx, cancelCommand := context.WithCancel(ctx)
 	defer cancelCommand()
 	commandResult := make(chan error, 1)
 	go func() {
-		_, err := workspace.RunCommand(commandCtx, &workspacev1.RunCommandRequest{
-			WorkspaceId: space.GetId(),
-			Argv:        []string{"sdk-cancel"},
-		})
+		_, err := workspaces.Run(commandCtx, space.ID, []string{"sdk-cancel"}, nil)
 		commandResult <- err
 	}()
 	startedClient := &http.Client{Timeout: 5 * time.Second}
@@ -132,14 +160,110 @@ func main() {
 	started.Body.Close()
 	require(started.StatusCode == http.StatusNoContent, "Workspace command did not start: %s", started.Status)
 	cancelCommand()
-	err = <-commandResult
-	require(status.Code(err) == codes.Canceled, "Workspace RunCommand cancellation status: %v", err)
-	log.Println("Workspace: in-flight RunCommand returned Canceled")
+	err := <-commandResult
+	require(status.Code(err) == codes.Canceled, "Workspace Run cancellation status: %v", err)
+	log.Println("Workspace: timed fixture create/get, reported exit code, and in-flight stream cancellation")
+	return space
+}
 
-	must(workspace.DeleteWorkspace(user, &workspacev1.DeleteWorkspaceRequest{WorkspaceId: space.GetId()}))
-	_, err = workspace.GetWorkspace(user, &workspacev1.GetWorkspaceRequest{WorkspaceId: space.GetId()})
-	require(status.Code(err) == codes.NotFound, "Workspace deleted resource status: %v", err)
-	log.Println("Workspace: deletion and NotFound status")
+func execution(ctx context.Context, execution *agentboard.Execution, workspaceID string) {
+	taskID, first, second := os.Getenv("AGENT_BOARD_SDK_TASK"), os.Getenv("AGENT_BOARD_SDK_FIRST"), os.Getenv("AGENT_BOARD_SDK_SECOND")
+	page := must(execution.ListRunIDs(ctx, taskID, "", 1))
+	require(slices.Equal(page.IDs, []string{first}) && page.NextAfterRunID != "", "wrong first page: %+v", page)
+	page = must(execution.ListRunIDs(ctx, taskID, page.NextAfterRunID, 1))
+	require(slices.Equal(page.IDs, []string{second}) && page.NextAfterRunID == "", "wrong last page: %+v", page)
+	var input bytes.Buffer
+	for chunk, err := range execution.ReadRun(ctx, first, agentboard.RunInput) {
+		check(err)
+		input.Write(chunk)
+	}
+	require(bytes.Equal(input.Bytes(), bytes.Repeat([]byte{0, 255, 128, 65}, 65537)), "incomplete run input")
+	argv := []string{"sdk-cancel"}
+	timeout := 37*time.Second + 123*time.Millisecond
+	task := must(execution.CreateTask(ctx, "go-task", agentboard.TaskSpec{
+		WorkspaceID: workspaceID, Argv: argv, RunTimeout: timeout,
+		Schedule: agentboard.Schedule{Kind: agentboard.ScheduleManual},
+	}))
+	gotTask := must(execution.GetTask(ctx, task.ID))
+	require(task.ID != "" && reflect.DeepEqual(task, gotTask) && task.Spec.WorkspaceID == workspaceID &&
+		slices.Equal(task.Spec.Argv, argv) && task.Spec.RunTimeout == timeout &&
+		task.Spec.Schedule.Kind == agentboard.ScheduleManual && task.InitialRunID == "",
+		"Execution returned incorrect manual task: create=%+v get=%+v", task, gotTask)
+	_, err := execution.GetTask(ctx, "no-such-sdk-task")
+	require(status.Code(err) == codes.NotFound, "Execution unknown task status: %v", err)
+	start := must(execution.StartRun(ctx, task.ID, "go-run", []byte{0, 0xff, 0x80}))
+	get := must(execution.GetRun(ctx, start.ID))
+	require(get.ID == start.ID && get.TaskID == task.ID && bytes.Equal(get.Input, []byte{0, 0xff, 0x80}), "wrong run: %+v", get)
+	runs := must(execution.ListRuns(ctx, task.ID))
+	require(len(runs) == 1 && runs[0].ID == start.ID, "wrong Run list: %+v", runs)
+	canceled := must(execution.CancelRun(ctx, start.ID))
+	require(canceled.ID == start.ID && canceled.State == "canceled" && !canceled.FinishedAt.IsZero(), "Execution did not record cancel: %+v", canceled)
+	log.Println("Execution: task policy, paginated Run IDs, binary stream and explicit cancel")
+}
+
+func worker(ctx context.Context, app *agentboard.AgentBoard, endpoint agentboard.Endpoint, workload, workspaceID string) {
+	const topic, sub, key = "go-wake-topic", "go-wake-sub", "sdk-wake"
+	actor := must(agentboard.New(agentboard.Config{Endpoint: endpoint, Inbox: agentboard.EndpointOverride{Token: workload}}))
+	check(actor.Inbox.Subscribe(ctx, topic, sub))
+	task := must(actor.Execution.CreateTask(ctx, "go-worker-task", agentboard.TaskSpec{
+		WorkspaceID: workspaceID, Argv: []string{"sdk-wait-once"},
+		Schedule: agentboard.Schedule{Kind: agentboard.ScheduleManual}, RunTimeout: 40 * time.Second,
+		SignalSubscriptionID: sub, SignalPublisher: &agentboard.Publisher{Kind: "user", SubjectID: "sdk-consumer"},
+	}))
+	input := bytes.Repeat([]byte{0xfe}, (2<<20)+1)
+	checkpoint := bytes.Repeat([]byte{0x80}, 2<<20)
+	start := must(actor.Execution.StartRun(ctx, task.ID, "go-worker-run", input))
+	var active *agentboard.Run
+	for {
+		active = must(actor.Execution.GetRun(ctx, start.ID))
+		if active.ActiveAttemptID != "" {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	query := url.Values{"run_id": {start.ID}, "attempt_id": {active.ActiveAttemptID}}
+	started := must((&http.Client{Timeout: 5 * time.Second}).Get(os.Getenv("AGENT_BOARD_SDK_WORKER_STARTED_URL") + "?" + query.Encode()))
+	started.Body.Close()
+	require(started.StatusCode == http.StatusNoContent, "worker attempt did not reach the sandbox: %s", started.Status)
+	program := actor.Execution.Worker(endpoint.Token, start.ID, active.ActiveAttemptID)
+	wrong := actor.Execution.Worker(workload, start.ID, active.ActiveAttemptID)
+	err := wrong.Checkpoint(ctx, []byte("not owner"))
+	require(status.Code(err) == codes.PermissionDenied, "worker accepted wrong principal: %v", err)
+	check(program.Checkpoint(ctx, checkpoint))
+	check(program.PrepareWait(ctx, key))
+	check(program.Park(ctx, key))
+
+	noSnapshot, err := actor.Execution.GetRun(ctx, start.ID)
+	require(noSnapshot == nil && status.Code(err) == codes.ResourceExhausted, "oversized Run unexpectedly fit unary Get: %v", err)
+	bounded, err := actor.Execution.Wait(ctx, start.ID, agentboard.WaitOptions{MaxSnapshotBytes: 128 << 10})
+	require(bounded == nil && status.Code(err) == codes.ResourceExhausted, "Wait returned a partial snapshot or wrong error: %v", err)
+	short, stop := context.WithTimeout(ctx, 300*time.Millisecond)
+	timed, err := actor.Execution.Wait(short, start.ID, agentboard.WaitOptions{})
+	stop()
+	require(timed == nil && status.Code(err) == codes.DeadlineExceeded, "Wait did not time out locally: %v", err)
+	check(actor.Close())
+	_, err = actor.Execution.GetRun(ctx, start.ID)
+	require(status.Code(err) == codes.FailedPrecondition, "closed AgentBoard still accepts operations: %v", err)
+	require(must(app.Workspaces.Get(ctx, workspaceID)).ID == workspaceID, "Close deleted the workspace")
+	signal := must(json.Marshal(agentboard.JSON{"run_id": start.ID, "wait_key": key, "payload": agentboard.JSON{"ready": true}}))
+	check(app.Inbox.Publish(ctx, topic, "go-wake-message", signal))
+	finished := must(app.Execution.Wait(ctx, start.ID, agentboard.WaitOptions{}))
+	require(finished.ID == start.ID && finished.State == "succeeded" && finished.ExitCode != nil && *finished.ExitCode == 0 &&
+		bytes.Equal(finished.Input, input) && bytes.Equal(finished.Checkpoint, checkpoint) && string(finished.SignalPayload) == `{"ready":true}`,
+		"Wait lost original Run identity, exit status, or bytes after wake: state=%s", finished.State)
+	attempts := must(app.Execution.ListAttempts(ctx, start.ID))
+	require(len(attempts) == 2 && attempts[0].ID == active.ActiveAttemptID && attempts[0].State == "waiting" &&
+		attempts[1].ID != attempts[0].ID && attempts[1].State == "succeeded", "Run did not resume in a second attempt: %+v", attempts)
+	stale := app.Execution.Worker(endpoint.Token, start.ID, active.ActiveAttemptID)
+	err = stale.PrepareWait(ctx, "stale-key")
+	require(status.Code(err) == codes.FailedPrecondition, "worker accepted a stale attempt: %v", err)
+	log.Println("Worker: owner checkpoint, prepare, park, bounded Wait fallback, and Inbox wake of the same Run")
+}
+
+func check(err error) {
+	if err != nil {
+		log.Fatal(err)
+	}
 }
 
 func must[T any](value T, err error) T {
