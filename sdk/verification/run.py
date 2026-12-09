@@ -46,7 +46,7 @@ def sandbox_fixture(expiry, started, disconnected):
             request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             argv = request.get("argv")
             watched = argv == ["sdk-cancel"]
-            finish = argv == ["sdk-finish"]
+            exit_code = 0 if argv == ["sdk-finish"] else None
             if argv == ["sdk-wait-once"]:
                 env = request.get("envs", {})
                 run_id, attempt_id = env.get("AGENT_BOARD_RUN_ID"), env.get("AGENT_BOARD_ATTEMPT_ID")
@@ -57,15 +57,22 @@ def sandbox_fixture(expiry, started, disconnected):
                     attempts = worker_attempts.setdefault(run_id, set())
                     attempts.add(attempt_id)
                     worker_ready.notify_all()
-                    finish = len(attempts) > 1
-            elif not (watched or finish):
+                    if len(attempts) > 1:
+                        exit_code = 0
+            elif argv == ["sdk-check-env"]:
+                if request.get("envs") != {"SDK_TEST": "yes"}:
+                    self.send_error(400, "unexpected test command environment")
+                    return
+                exit_code = 23
+            elif not watched and exit_code is None:
                 self.send_error(400, "unexpected test command")
                 return
-            if finish:
+            if exit_code is not None:
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
                 self.end_headers()
-                self.wfile.write(b'data: {"type":"execution_complete","exit_code":0}\n\n')
+                event = {"type": "execution_complete", "exit_code": exit_code}
+                self.wfile.write(f"data: {json.dumps(event)}\n\n".encode())
                 return
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
