@@ -103,7 +103,11 @@ func (s *Service) runLoop(ctx context.Context) {
 				break
 			}
 			id := input.Attempt.ID
-			attemptCtx, cancel := context.WithDeadline(ctx, input.Attempt.Deadline)
+			deadline := input.localDeadline
+			if deadline.IsZero() {
+				deadline = input.Attempt.Deadline
+			}
+			attemptCtx, cancel := context.WithDeadline(ctx, deadline)
 			cancels[id] = cancel
 			inFlight++
 			workers.Go(func() {
@@ -118,13 +122,12 @@ func (s *Service) runLoop(ctx context.Context) {
 		var scheduled time.Time
 		var ready <-chan time.Time
 		for {
-			next, err := s.store.NextWake(ctx, s.config.MaxConcurrent, inFlight < callLimit, backoff)
+			next, delay, err := s.nextWake(ctx, inFlight < callLimit, backoff)
 			if err != nil && ctx.Err() == nil {
 				s.config.Logger.Error("find next execution wake time", "error", err)
 			}
 			if !next.IsZero() && (scheduled.IsZero() || next.Before(scheduled)) {
 				scheduled = next
-				delay := next.Sub(s.now())
 				if readyTimer == nil {
 					readyTimer = time.NewTimer(delay)
 				} else {
@@ -149,6 +152,22 @@ func (s *Service) runLoop(ctx context.Context) {
 			readyTimer.Stop()
 		}
 	}
+}
+
+// Keep database due dates absolute in Store.NextWake, but arm process timers
+// using elapsed time from a local monotonic reading, not the host wall clock.
+func (s *Service) nextWake(ctx context.Context, canClaim bool, backoff WakeBackoff) (time.Time, time.Duration, error) {
+	if store, ok := s.store.(*sqlStore); ok && store.now == nil {
+		start := time.Now()
+		due, sampled, err := store.nextWake(ctx, s.config.MaxConcurrent, canClaim, backoff)
+		if due.IsZero() {
+			return due, 0, err
+		}
+		delay := due.Sub(sampled)
+		return start.Add(delay), delay - time.Since(start), err
+	}
+	due, err := s.store.NextWake(ctx, s.config.MaxConcurrent, canClaim, backoff)
+	return due, due.Sub(s.now()), err
 }
 
 func (s *Service) runProgram(ctx context.Context, input AttemptInput) {
