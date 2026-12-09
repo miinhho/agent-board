@@ -2,24 +2,26 @@ name: SDK consumers
 
 on:
   workflow_dispatch:
-  workflow_call:
-    inputs:
-      languages:
-        type: string
-        default: '["go","python","typescript","rust"]'
+  pull_request:
+  push:
+    branches: [main]
 
 permissions:
   contents: read
 
+concurrency:
+  group: sdk-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   consumer:
-    name: Packaged consumer (${{ matrix.language }})
+    name: sdk (${{ matrix.language }})
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        language: ${{ fromJSON(inputs.languages || '["go","python","typescript","rust"]') }}
+        language: [go, python, typescript, rust]
     env:
       GOTOOLCHAIN: local
       AGENT_BOARD_SDK_REQUIRE_SPLIT: '1'
@@ -38,7 +40,7 @@ jobs:
         run: |
           test -z "$(gofmt -l sdk/go/*.go sdk/verification/*.go)"
           go vet ./sdk/go
-          go test -count=1 ./sdk/go
+          go test -race -count=1 ./sdk/go
           python sdk/verification/run.py
 
       - name: Check Python SDK source and behavior

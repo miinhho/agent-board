@@ -1,4 +1,4 @@
-name: CI
+name: Core
 
 on:
   workflow_dispatch:
@@ -14,37 +14,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  scope:
-    runs-on: ubuntu-24.04
-    outputs:
-      core: ${{ steps.select.outputs.core }}
-      sdk: ${{ steps.select.outputs.sdk }}
-      opensandbox: ${{ steps.select.outputs.opensandbox }}
-      languages: ${{ steps.select.outputs.languages }}
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Check scope and Go report helpers
-        run: python3 -m unittest discover -s scripts/tests
-      - id: select
-        env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        shell: bash
-        run: |
-          if [[ -z "$BASE" || "$BASE" =~ ^0+$ ]]; then
-            python3 scripts/ci-scope.py --all >> "$GITHUB_OUTPUT"
-          else
-            paths="$RUNNER_TEMP/ci-changed-paths"
-            git diff --no-renames --name-only -z "$BASE" HEAD > "$paths"
-            python3 scripts/ci-scope.py --paths "$paths" >> "$GITHUB_OUTPUT"
-          fi
-
   core:
-    needs: scope
-    if: needs.scope.outputs.core == 'true'
-    name: pr-gate
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -54,6 +24,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Check Go report helper
+        run: python3 -m unittest discover -s scripts/tests
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version: '1.26.10'
@@ -66,21 +38,8 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           buf lint
-          if [ -n "$BASE_SHA" ] && git cat-file -e "$BASE_SHA:buf.yaml"; then
-            # Namespace is a prerelease cutover. Permit only the intentional
-            # removal of the publisher's old tenant field, not other breaks.
-            compatibility=$(mktemp)
-            if buf breaking --error-format=json --against ".git#ref=$BASE_SHA" > "$compatibility"; then
-              :
-            elif [ "$?" -ne 100 ] || ! jq -es '
-              length == 1 and
-              .[0].path == "api/inbox/v1/inbox.proto" and
-              .[0].type == "FIELD_NO_DELETE" and
-              .[0].message == "Previously present field \"3\" with name \"publisher_tenant_id\" on message \"Delivery\" was deleted."
-            ' "$compatibility" > /dev/null; then
-              cat "$compatibility"
-              exit 1
-            fi
+          if [ -n "$BASE_SHA" ]; then
+            buf breaking --against ".git#ref=$BASE_SHA"
           fi
           go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12
           go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.6.2
@@ -94,10 +53,13 @@ jobs:
         run: go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run
       - name: Start disposable MySQL and PostgreSQL
         run: docker compose -f scripts/db-test.compose.yml up -d --wait --wait-timeout 150
-      - name: Run race tests against SQLite, MySQL and PostgreSQL
+      - name: Run core race tests against SQLite, MySQL and PostgreSQL
+        shell: bash
         run: |
           report="$RUNNER_TEMP/go-tests.jsonl"
-          if ! bash scripts/db-test-env.sh go test -race -count=1 -json ./... > "$report"; then
+          core_packages=$(go list ./... | grep -v '/sdk/go$')
+          mapfile -t packages <<< "$core_packages"
+          if ! bash scripts/db-test-env.sh go test -race -count=1 -json "${packages[@]}" > "$report"; then
             jq -jr 'select(.Action == "output" or .Action == "build-output") | .Output' "$report"
             exit 1
           fi
@@ -128,44 +90,3 @@ jobs:
       - name: Remove disposable databases
         if: always()
         run: docker compose -f scripts/db-test.compose.yml down -v
-
-  sdk:
-    needs: scope
-    if: needs.scope.outputs.sdk == 'true'
-    uses: ./.github/workflows/sdk.yml
-    with:
-      languages: ${{ needs.scope.outputs.languages }}
-
-  opensandbox:
-    needs: scope
-    if: needs.scope.outputs.opensandbox == 'true'
-    uses: ./.github/workflows/opensandbox.yml
-
-  acceptance:
-    name: integrated-acceptance
-    needs: [scope, core, sdk, opensandbox]
-    if: always()
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Require every applicable job to succeed
-        env:
-          JOBS: ${{ toJSON(needs) }}
-        shell: python
-        run: |
-          import json, os
-          jobs = json.loads(os.environ["JOBS"])
-          scope = jobs.pop("scope")
-          if scope["result"] != "success":
-              raise SystemExit("CI scope could not be determined")
-          failures = []
-          for job, details in jobs.items():
-              selected = scope["outputs"][job]
-              if selected not in ("true", "false"):
-                  raise SystemExit(f"Missing scope for {job}")
-              expected = "success" if selected == "true" else "skipped"
-              actual = details["result"]
-              print(f"{job}: {actual} (expected {expected})")
-              if actual != expected:
-                  failures.append(job)
-          if failures:
-              raise SystemExit("Acceptance failed: " + ", ".join(failures))

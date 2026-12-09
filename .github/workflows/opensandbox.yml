@@ -1,4 +1,4 @@
-name: OpenSandbox
+name: End-to-end
 
 on:
   workflow_dispatch:
@@ -7,19 +7,19 @@ on:
         description: Prove two independent cancellations on one runner
         type: boolean
         default: false
-  workflow_call:
-    inputs:
-      concurrent:
-        description: Prove two independent cancellations on one runner
-        type: boolean
-        default: false
+  pull_request:
+  push:
+    branches: [main]
 
 permissions:
   contents: read
 
+concurrency:
+  group: e2e-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  cancel-process:
-    name: OpenSandbox process cancellation
+  e2e:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     env:
@@ -40,7 +40,7 @@ jobs:
           sparse-checkout: manifests/charts
           path: .ci-opensandbox
           persist-credentials: false
-      - name: Verify the canceled process exits and its neighbor survives
+      - name: Verify process cancellation and checkpoint recovery in real OpenSandbox
         if: ${{ ! inputs.concurrent }}
         run: bash scripts/test-opensandbox.sh .ci-opensandbox/manifests/charts
       - name: Verify two concurrent cancellations and no leftover resources

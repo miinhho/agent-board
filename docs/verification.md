@@ -1,8 +1,9 @@
 # Verification
 
-Follow the [CI workflow](../.github/workflows/ci.yml) for the required checks and
-tool versions. To reproduce a regression locally, select the affected packages
-and tests. For example:
+Reproduce a failure using the [core](../.github/workflows/ci.yml),
+[SDK](../.github/workflows/sdk.yml), or [end-to-end](../.github/workflows/opensandbox.yml)
+workflow for the affected check and tool versions. For a Go regression,
+select the affected packages and tests. For example:
 
 ```sh
 go test -count=1 -run '^TestExecutionWaitpointAcrossBindings$' ./internal/app
@@ -11,20 +12,19 @@ go test -count=1 -run '^TestExecutionWaitpointAcrossBindings$' ./internal/app
 The app workflow uses a sandbox fixture. Use the live scenarios below for
 claims about a real OpenSandbox deployment.
 
-`pr-gate` runs the Go race suite once with both server databases available.
-It checks the Go JSON test report for passing recovery, lease, ownership
-and model cases; a missing DSN or skipped parent test is not proof.
-To run the backend cases locally, see [database storage](db-storage.md).
+`core` runs the Go race suite with both server databases available and checks
+the JSON report for passing recovery, lease, ownership, and model cases. A
+missing DSN or skipped parent test is not proof. The Go SDK race tests run in
+the Go SDK job. To run the backend cases locally, see [database storage](db-storage.md).
 When a Rapid model diagnoses a replay file in a failed run, download that run's
 `rapid-histories` artifact. It contains only files named by those failures,
 preserving their paths relative to the repository; unrelated failures do not
 produce a replay artifact.
 
-`integrated-acceptance` checks the result of each applicable job. A docs-only
-change skips service tests; a change to one SDK runs that language's packaged
-consumer; shared service changes run the database and sandbox contracts too.
-The [OpenSandbox job](../.github/workflows/opensandbox.yml) uses a disposable
-K3s cluster to exercise real guests. It can also be run manually.
+Every pull request and push to `main` runs six checks: `core`, one packaged
+consumer per SDK, and `e2e`. If a required check fails, fix that job before
+merging. The end-to-end workflow can also be run manually; it provisions a
+disposable K3s cluster for real OpenSandbox cancellation and restart.
 
 ## Replay a domain history
 
