@@ -1,10 +1,12 @@
 package mcphttp_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -33,7 +35,7 @@ func TestIncompleteUpstreamToolCallIsNotContinued(t *testing.T) {
 	svc, actor, endpoint := gatewayMCPFixture(t, upstream,
 		[]gateway.Capability{{ID: "read", UpstreamTool: "read"}},
 		[]gateway.ToolBinding{{Alias: "published", CapabilityID: "read"}})
-	session := connectMCPFixture(t, endpoint, modernProtocol)
+	session := connectMCPFixture(t, endpoint, modernProtocol, nil)
 	result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "published"})
 	var wire *jsonrpc.Error
 	if result != nil || !errors.As(err, &wire) || wire.Code != jsonrpc.CodeInternalError || calls.Load() != 1 {
@@ -84,7 +86,8 @@ func TestToolOutputUsesNegotiatedMCPVersion(t *testing.T) {
 
 	for _, version := range []string{legacyProtocol, modernProtocol} {
 		t.Run(version, func(t *testing.T) {
-			session := connectMCPFixture(t, endpoint, version)
+			var wireCalls atomic.Int32
+			session := connectMCPFixture(t, endpoint, version, validateResultWire(version, &wireCalls))
 			listed, err := session.ListTools(t.Context(), nil)
 			must(t, err)
 			schemas := make(map[string]any, len(listed.Tools))
@@ -93,18 +96,22 @@ func TestToolOutputUsesNegotiatedMCPVersion(t *testing.T) {
 			}
 			for _, tc := range cases {
 				t.Run(tc.name, func(t *testing.T) {
+					outputSchema, listed := schemas[tc.name]
+					if !listed {
+						t.Fatalf("alias %q was not listed for %s", tc.name, version)
+					}
 					result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: tc.name})
 					must(t, err)
 					wantBlocks := blocks
 					if version == legacyProtocol && tc.kind != "object" {
-						if result.StructuredContent != nil || schemas[tc.name] != nil {
+						if result.StructuredContent != nil || outputSchema != nil {
 							t.Fatalf("old protocol received structured %s or its schema: %+v", tc.kind, result)
 						}
 						wantBlocks = append(append([]mcp.Content(nil), blocks...), &mcp.TextContent{Text: tc.output})
 					} else {
 						got, err := json.Marshal(result.StructuredContent)
 						must(t, err)
-						schema, ok := schemas[tc.name].(map[string]any)
+						schema, ok := outputSchema.(map[string]any)
 						if string(got) != tc.output || !ok || schema["type"] != tc.kind {
 							t.Fatalf("structured content = %s, schema = %v, want %s with type %s", got, schema, tc.output, tc.kind)
 						}
@@ -118,6 +125,9 @@ func TestToolOutputUsesNegotiatedMCPVersion(t *testing.T) {
 			var wire *jsonrpc.Error
 			if !errors.As(err, &wire) || wire.Code != jsonrpc.CodeInternalError {
 				t.Fatalf("published object schema accepted non-object output: %v", err)
+			}
+			if got := wireCalls.Load(); got != int32(len(cases)) {
+				t.Fatalf("validated %d successful result envelopes, want %d", got, len(cases))
 			}
 		})
 	}
@@ -154,40 +164,64 @@ func gatewayMCPFixture(t *testing.T, upstream *mcp.Server, capabilities []gatewa
 	return svc, actor, server.URL
 }
 
-func connectMCPFixture(t *testing.T, endpoint, version string) *mcp.ClientSession {
+func connectMCPFixture(t *testing.T, endpoint, version string, transport http.RoundTripper) *mcp.ClientSession {
 	t.Helper()
 	client := mcp.NewClient(&mcp.Implementation{Name: "fixture-client"}, nil)
-	if version == legacyProtocol {
-		// The installed SDK decodes any JSON value. Enforce the old client's
-		// object-only wire types before passing the result to the caller.
-		client.AddSendingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
-			return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
-				res, err := next(ctx, method, req)
-				if err != nil {
-					return nil, err
-				}
-				switch r := res.(type) {
-				case *mcp.CallToolResult:
-					if _, ok := r.StructuredContent.(map[string]any); r.StructuredContent != nil && !ok {
-						return nil, fmt.Errorf("legacy client rejected structured content of type %T", r.StructuredContent)
-					}
-				case *mcp.ListToolsResult:
-					for _, tool := range r.Tools {
-						schema, _ := tool.OutputSchema.(map[string]any)
-						if tool.OutputSchema != nil && schema["type"] != "object" {
-							return nil, fmt.Errorf("legacy client rejected output schema for %s", tool.Name)
-						}
-					}
-				}
-				return res, nil
-			}
-		})
-	}
-	session, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: endpoint, DisableStandaloneSSE: true}, &mcp.ClientSessionOptions{ProtocolVersion: version})
+	session, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{
+		Endpoint: endpoint, DisableStandaloneSSE: true, HTTPClient: &http.Client{Transport: transport},
+	}, &mcp.ClientSessionOptions{ProtocolVersion: version})
 	must(t, err)
 	t.Cleanup(func() { must(t, session.Close()) })
 	if got := session.InitializeResult().ProtocolVersion; got != version {
 		t.Fatalf("negotiated protocol version = %q, want %s", got, version)
 	}
 	return session
+}
+
+// Validate the actual JSON response, not the installed SDK's version-tolerant
+// decoded result. Return an error for a result the negotiated client cannot use.
+func validateResultWire(version string, calls *atomic.Int32) http.RoundTripper {
+	return roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		resp, err := http.DefaultTransport.RoundTrip(req)
+		if err != nil || resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "application/json" {
+			return resp, err
+		}
+		raw, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil {
+			return nil, err
+		}
+		var wire struct {
+			Result struct {
+				Content, StructuredContent, ResultType json.RawMessage
+				Tools                                  []struct {
+					Name         string
+					OutputSchema *struct{ Type string }
+				}
+			}
+		}
+		if err := json.Unmarshal(raw, &wire); err != nil {
+			return nil, err
+		}
+		if result := wire.Result; len(result.Content) != 0 {
+			calls.Add(1)
+			switch {
+			case version == legacyProtocol && len(result.ResultType) != 0:
+				return nil, fmt.Errorf("legacy result carried resultType %s", result.ResultType)
+			case version == modernProtocol && string(result.ResultType) != `"complete"`:
+				return nil, fmt.Errorf("modern result carried resultType %s, want complete", result.ResultType)
+			case version == legacyProtocol && len(result.StructuredContent) > 0 && result.StructuredContent[0] != '{':
+				return nil, fmt.Errorf("legacy client rejected non-object structured content %s", result.StructuredContent)
+			}
+		}
+		if version == legacyProtocol {
+			for _, tool := range wire.Result.Tools {
+				if tool.OutputSchema != nil && tool.OutputSchema.Type != "object" {
+					return nil, fmt.Errorf("legacy client rejected output schema for %s", tool.Name)
+				}
+			}
+		}
+		resp.Body = io.NopCloser(bytes.NewReader(raw))
+		return resp, nil
+	})
 }

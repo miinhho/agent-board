@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"sync"
 
@@ -179,14 +180,13 @@ func (a Adapter) ListTools(ctx context.Context, svc *gateway.Service, p identity
 			}
 		} else if route.Revision == "" {
 			definition = byEndpoint[route.Endpoint][route.UpstreamTool]
-			stripParameterHeaders(definition.InputSchema)
 		}
 		if route.Revision != "" {
 			definition = &mcp.Tool{Description: route.Description, InputSchema: json.RawMessage(route.InputSchema), OutputSchema: json.RawMessage(route.OutputSchema)}
 		}
 		tools = append(tools, &mcp.Tool{
 			Name: route.Alias, Title: definition.Title, Description: definition.Description,
-			Annotations: definition.Annotations, InputSchema: definition.InputSchema, OutputSchema: definition.OutputSchema,
+			Annotations: definition.Annotations, InputSchema: projectInputSchema(definition.InputSchema), OutputSchema: definition.OutputSchema,
 		})
 	}
 	return tools, nil
@@ -224,17 +224,48 @@ func (a Adapter) fetchUpstreamDefinitions(ctx context.Context, byEndpoint map[st
 	return nil
 }
 
-func stripParameterHeaders(schema any) {
-	node, ok := schema.(map[string]any)
-	if !ok {
-		return
+func projectInputSchema(schema any) any {
+	node, _ := schema.(map[string]any)
+	if raw, ok := schema.(json.RawMessage); ok {
+		decoder := json.NewDecoder(bytes.NewReader(raw))
+		decoder.UseNumber()
+		if err := decoder.Decode(&node); err != nil {
+			return schema
+		}
 	}
-	delete(node, "x-mcp-header")
-	// MCP parameter-header annotations are only meaningful under properties.
+	if projected := withoutParameterHeaders(node); projected != nil {
+		return projected
+	}
+	return schema
+}
+
+// Dynamic aliases do not participate in SDK parameter-header validation. Copy
+// only the schema nodes we change so these annotations stay on their sources.
+func withoutParameterHeaders(node map[string]any) map[string]any {
+	var projected map[string]any
+	if _, ok := node["x-mcp-header"]; ok {
+		projected = maps.Clone(node)
+		delete(projected, "x-mcp-header")
+	}
+	// Only properties reachable from the root declare mirrored arguments.
 	properties, _ := node["properties"].(map[string]any)
-	for _, property := range properties {
-		stripParameterHeaders(property)
+	var cleanProperties map[string]any
+	for name, property := range properties {
+		child, _ := property.(map[string]any)
+		if cleanChild := withoutParameterHeaders(child); cleanChild != nil {
+			if cleanProperties == nil {
+				cleanProperties = maps.Clone(properties)
+			}
+			cleanProperties[name] = cleanChild
+		}
 	}
+	if cleanProperties != nil {
+		if projected == nil {
+			projected = maps.Clone(node)
+		}
+		projected["properties"] = cleanProperties
+	}
+	return projected
 }
 
 func (a Adapter) fetchDefinitions(ctx context.Context, endpoint string, wanted map[string]*mcp.Tool) error {
