@@ -5,7 +5,7 @@ import sys
 
 
 LANGUAGES = ("go", "python", "rust", "typescript")
-JOBS = {"core", "sdk", "cube", "opensandbox"}
+JOBS = {"core", "sdk", "opensandbox"}
 
 
 def affected(path):
@@ -15,8 +15,6 @@ def affected(path):
         return jobs, {language} if language in LANGUAGES else set(LANGUAGES)
     if path in (".github/workflows/sdk.yml", "LICENSE"):
         return {"sdk"}, set(LANGUAGES)
-    if path == ".github/workflows/cubesandbox.yml":
-        return {"cube"}, set()
     if path in (".github/workflows/opensandbox.yml", "scripts/test-opensandbox.sh"):
         return {"opensandbox"}, set()
     if path.startswith("docs/") or path.endswith(".md") or path.startswith(".github/ISSUE_TEMPLATE/"):
@@ -26,7 +24,7 @@ def affected(path):
     if path.startswith("scripts/db-test") or path in ("scripts/verify-go-contracts.py", "scripts/start-shard.sh", ".golangci.yml"):
         return {"core"}, set()
     # Shared service, Inbox, toolchain, API, planner or unrecognized changes:
-    # run everything, including the two physical sandbox implementations.
+    # run everything, including the physical OpenSandbox deployment.
     return JOBS, set(LANGUAGES)
 
 
