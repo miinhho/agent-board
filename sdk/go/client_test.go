@@ -25,7 +25,7 @@ func (p *runPeer) ReadRun(req *execution.ReadRunRequest, stream grpc.ServerStrea
 	if len(auth) != 1 || auth[0] != "Bearer local-test" {
 		return status.Error(codes.Unauthenticated, "wrong caller")
 	}
-	if req.GetPart() != agentboard.RunInput || req.GetRunId() != "run" {
+	if req.GetPart() != execution.RunPart_RUN_PART_INPUT || req.GetRunId() != "run" {
 		return status.Error(codes.NotFound, "unknown input")
 	}
 	if err := stream.Send(&execution.ReadRunResponse{Data: []byte("first")}); err != nil {
@@ -36,7 +36,7 @@ func (p *runPeer) ReadRun(req *execution.ReadRunRequest, stream grpc.ServerStrea
 	return stream.Context().Err()
 }
 
-func connectPeer(t *testing.T, server *grpc.Server) *agentboard.Client {
+func servePeer(t *testing.T, server *grpc.Server) string {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -44,7 +44,12 @@ func connectPeer(t *testing.T, server *grpc.Server) *agentboard.Client {
 	}
 	go func() { _ = server.Serve(listener) }()
 	t.Cleanup(server.Stop)
-	client, err := agentboard.ConnectInsecure(listener.Addr().String(), "local-test")
+	return listener.Addr().String()
+}
+
+func newBoard(t *testing.T, config agentboard.Config) *agentboard.AgentBoard {
+	t.Helper()
+	client, err := agentboard.New(config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,18 +79,18 @@ func (workspacePeer) GetWorkspace(_ context.Context, req *workspace.GetWorkspace
 func TestGetWorkspaceRequiresResourceOnSuccess(t *testing.T) {
 	server := grpc.NewServer()
 	workspace.RegisterWorkspaceServiceServer(server, workspacePeer{})
-	client := connectPeer(t, server)
+	app := newBoard(t, agentboard.Config{Workspaces: localRole(servePeer(t, server))})
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	got, err := client.GetWorkspace(ctx, "existing")
-	if err != nil || got.GetId() != "existing" || got.GetImage() != "sample" {
+	got, err := app.Workspaces.Get(ctx, "existing")
+	if err != nil || got.ID != "existing" || got.Image != "sample" {
 		t.Fatalf("existing workspace = %v, %v", got, err)
 	}
-	got, err = client.GetWorkspace(ctx, "malformed")
+	got, err = app.Workspaces.Get(ctx, "malformed")
 	if got != nil || status.Code(err) != codes.Internal {
 		t.Fatalf("missing response field = %v, %v; want Internal", got, err)
 	}
-	got, err = client.GetWorkspace(ctx, "absent")
+	got, err = app.Workspaces.Get(ctx, "absent")
 	if got != nil || status.Code(err) != codes.NotFound || status.Convert(err).Message() != "workspace does not exist" {
 		t.Fatalf("missing resource = %v, %v; want upstream NotFound", got, err)
 	}
@@ -95,10 +100,10 @@ func TestPartialReadCancelsOnlyTheStream(t *testing.T) {
 	server := grpc.NewServer()
 	peer := &runPeer{stopped: make(chan struct{})}
 	execution.RegisterExecutionServiceServer(server, peer)
-	client := connectPeer(t, server)
+	app := newBoard(t, agentboard.Config{Execution: localRole(servePeer(t, server))})
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	for chunk, err := range client.ReadRun(ctx, "run", agentboard.RunInput) {
+	for chunk, err := range app.Execution.Runs.Read(ctx, "run", agentboard.RunInput) {
 		if err != nil || string(chunk) != "first" {
 			t.Fatalf("first chunk: %q, %v", chunk, err)
 		}
@@ -109,11 +114,15 @@ func TestPartialReadCancelsOnlyTheStream(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("server did not observe partial-read cancellation")
 	}
-	for _, err := range client.ReadRun(ctx, "missing", agentboard.RunInput) {
+	for _, err := range app.Execution.Runs.Read(ctx, "missing", agentboard.RunInput) {
 		if status.Code(err) != codes.NotFound {
 			t.Fatalf("read error = %v, want NotFound", err)
 		}
 		return
 	}
 	t.Fatal("missing run silently ended stream")
+}
+
+func localRole(target string) agentboard.EndpointOverride {
+	return agentboard.EndpointOverride{Target: target, Token: "local-test", TLS: &agentboard.TLS{Insecure: true}}
 }
