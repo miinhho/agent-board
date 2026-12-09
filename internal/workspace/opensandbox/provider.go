@@ -130,13 +130,19 @@ func (p *Provider) Delete(ctx context.Context, providerID string) error {
 }
 
 func (p *Provider) Run(ctx context.Context, providerID string, command workspace.Command) (workspace.RunResult, error) {
-	return p.RunAttempt(ctx, providerID, command, nil)
+	return p.RunAttempt(ctx, providerID, command, nil, nil)
 }
 
-func (p *Provider) RunAttempt(ctx context.Context, providerID string, command workspace.Command, started func(string) error) (workspace.RunResult, error) {
+func (p *Provider) RunAttempt(ctx context.Context, providerID string, command workspace.Command, beforeSubmit func() error, started func(string) error) (workspace.RunResult, error) {
+	// Without readiness options, ConnectSandbox only resolves the execd endpoint.
 	sandbox, err := sdk.ConnectSandbox(ctx, p.connection, providerID)
 	if err != nil {
 		return workspace.RunResult{}, classify("connect OpenSandbox sandbox", err)
+	}
+	if beforeSubmit != nil {
+		if err := beforeSubmit(); err != nil {
+			return workspace.RunResult{}, err
+		}
 	}
 	handlers := &sdk.ExecutionHandlers{SkipAccumulation: true}
 	request := sdk.RunCommandRequest{Argv: command.Argv, Envs: command.Env}

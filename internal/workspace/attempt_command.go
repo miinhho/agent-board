@@ -9,10 +9,12 @@ import (
 	"github.com/miinhho/agent-board/internal/platform/identity"
 )
 
+// RunAttempt must call beforeSubmit once, after any read-only preparation
+// and immediately before submission, and submit only if it succeeds.
 // A handle is assigned by the provider, never supplied by a caller. A
 // successful StopCommand must establish that this specific command has exited.
 type attemptProvider interface {
-	RunAttempt(ctx context.Context, providerID string, command Command, started func(handle string) error) (RunResult, error)
+	RunAttempt(ctx context.Context, providerID string, command Command, beforeSubmit func() error, started func(handle string) error) (RunResult, error)
 	StopCommand(ctx context.Context, providerID, handle string) (bool, error)
 }
 
@@ -20,14 +22,6 @@ const stopTimeout = 4 * time.Second
 
 func (s *Service) runAttempt(ctx context.Context, record Record, command Command) (RunResult, error) {
 	id := command.AttemptID
-	reserved, err := s.store.ReserveCommand(ctx, record.ID, id)
-	if err != nil {
-		return RunResult{}, err
-	}
-	if !reserved {
-		return RunResult{}, errors.New("workspace attempt already submitted or stopped")
-	}
-
 	// Workspace owns the foreground observation. If the RPC goes away before
 	// init, the provider may already have started the command. Keep its stream
 	// until we can save its handle, observe its exit, or reach the earlier of
@@ -71,14 +65,27 @@ func (s *Service) runAttempt(ctx context.Context, record Record, command Command
 }
 
 func (s *Service) observeCommand(stream, caller context.Context, cancel context.CancelFunc, record Record, command Command) (RunResult, error) {
+	beforeSubmit := func() error {
+		reserved, err := s.store.ReserveCommand(caller, record.ID, command.AttemptID)
+		if err != nil {
+			return err
+		}
+		if !reserved {
+			return errors.New("workspace attempt already submitted or stopped")
+		}
+		return nil
+	}
 	provider, ok := s.provider.(attemptProvider)
 	if !ok {
 		stop := context.AfterFunc(caller, cancel)
 		defer stop()
+		if err := beforeSubmit(); err != nil {
+			return RunResult{}, err
+		}
 		return s.provider.Run(stream, record.ProviderID, command)
 	}
 	var stopOnDisconnect func() bool
-	result, err := provider.RunAttempt(stream, record.ProviderID, command, func(handle string) error {
+	result, err := provider.RunAttempt(stream, record.ProviderID, command, beforeSubmit, func(handle string) error {
 		// A missing handle is not a program failure. Returning an error here
 		// would abort the SDK stream before it reports the foreground outcome.
 		if handle == "" || stopOnDisconnect != nil {
