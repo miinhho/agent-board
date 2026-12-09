@@ -186,7 +186,7 @@ func TestLiveOpenSandboxWaitpointAcrossRestart(t *testing.T) {
 			reopenedAttempts, err := execution.ListAttempts(ownerCtx, attempts)
 			mustWork(t, err)
 			if !proto.Equal(parked, reopened.GetRun()) || !proto.Equal(before, reopenedAttempts) {
-				t.Fatalf("CLI restart changed the parked Run or attempts: %v; %v", reopened.GetRun(), reopenedAttempts)
+				t.Fatalf("service restart changed the parked Run or attempts: %v; %v", reopened.GetRun(), reopenedAttempts)
 			}
 
 			payload := fmt.Sprintf(`{"approved":true,"run_id":%q}`, run.GetRunId())
@@ -242,7 +242,7 @@ func TestLiveOpenSandboxWaitpointAcrossRestart(t *testing.T) {
 			if proof.GetExitCode() != 0 {
 				t.Fatalf("Workspace probe did not match Run %s and its resumed attempt %s", run.GetRunId(), resume.GetId())
 			}
-			t.Logf("Run %s woke after CLI restart: guest verified checkpoint and signal over control TLS; matching attempt marker and successful exit observed", run.GetRunId())
+			t.Logf("Run %s resumed after service restart: guest verified checkpoint and signal over control TLS; matching attempt marker and successful exit observed", run.GetRunId())
 			if split {
 				t.Log("Split recovery also required Execution's distinct TLS links to Inbox (signal claim and ACK) and Workspace (guest dispatch); combined mode uses local calls")
 			}

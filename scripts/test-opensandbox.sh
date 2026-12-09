@@ -44,7 +44,6 @@ cleanup_failed() {
   local status=$1
   shift
   printf 'OpenSandbox cleanup: %s (exit %s)\n' "$*" "$status" >&2
-  cleanup_error=1
   if (( result == 0 )); then result=$status; fi
 }
 
@@ -67,7 +66,7 @@ stop_child() {
 }
 
 cleanup() {
-  local result=$? cleanup_error=0
+  local result=$?
   trap '' HUP INT TERM
   if [[ -n "$active" ]]; then stop_child "$active"; fi
   local pid
@@ -76,10 +75,6 @@ cleanup() {
   local -a children
   mapfile -t children < <(jobs -pr)
   for pid in "${children[@]}"; do stop_child "$pid"; done
-  # TERM may arrive while run_interruptibly has stdout redirected to Go's JSON report.
-  if (( cleanup_error == 0 )); then
-    printf 'OpenSandbox deployment stopped: run=%s\n' "$run" >&2
-  fi
   exit "$result"
 }
 trap cleanup EXIT
@@ -263,26 +258,6 @@ export AGENT_BOARD_TEST_OPENSANDBOX_URL="http://$forward_address"
 # Only this isolated live test opts in to plaintext on the literal loopback.
 export AGENT_BOARD_TEST_OPENSANDBOX_ALLOW_LOOPBACK_HTTP=true
 run_interruptibly curl --noproxy '*' -fsS --max-time 5 "$AGENT_BOARD_TEST_OPENSANDBOX_URL/health" > /dev/null
-
-# The manual isolation job holds both runs here so it can observe their
-# distinct live endpoints before releasing them into the same scenarios.
-if [[ -n ${AGENT_BOARD_OPENSANDBOX_READY_FILE:-} ]]; then
-  jq -n --arg run "$run" --arg bridge "${OPEN_SANDBOX_NETWORK_ID:?}" \
-    --arg gateway "$control_address" --arg api "${OPEN_SANDBOX_API:?}" \
-    --arg ingress "$ingress_address" --arg server "$forward_address" --arg scratch "$scratch" \
-    '{$run,$bridge,$gateway,$api,$ingress,$server,$scratch}' > "$scratch/ready.json"
-  mv -- "$scratch/ready.json" "$AGENT_BOARD_OPENSANDBOX_READY_FILE"
-fi
-if [[ -n ${AGENT_BOARD_OPENSANDBOX_RELEASE_FILE:-} ]]; then
-  deadline=$((SECONDS + 240))
-  until [[ -f "$AGENT_BOARD_OPENSANDBOX_RELEASE_FILE" ]]; do
-    if (( SECONDS >= deadline )); then
-      printf 'OpenSandbox: timed out waiting for concurrent release\n' >&2
-      exit 1
-    fi
-    sleep 0.2
-  done
-fi
 cancel_case=TestLiveOpenSandboxCancelRunProcess
 waitpoint_case=TestLiveOpenSandboxWaitpointAcrossRestart
 test_status=0
