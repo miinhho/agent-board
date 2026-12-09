@@ -66,6 +66,20 @@ func (i Invoker) invoke(ctx context.Context, p identity.Actor, input json.RawMes
 	if err != nil {
 		return nil, err
 	}
+	var binding CommandBinding
+	if route.Command != nil {
+		if i.Commands == nil {
+			return nil, ErrNotFound
+		}
+		binding = route.CommandBinding()
+		definition, err := i.Commands.Describe(ctx, p, binding)
+		if err != nil {
+			return nil, err
+		}
+		if definition == nil || len(definition.InputSchema) == 0 {
+			return nil, fmt.Errorf("%w: missing command definition", ErrUpstream)
+		}
+	}
 	if len(input) == 0 {
 		input = json.RawMessage(`{}`)
 	}
@@ -88,17 +102,6 @@ func (i Invoker) invoke(ctx context.Context, p identity.Actor, input json.RawMes
 	}
 	var result *InvocationResult
 	if route.Command != nil {
-		if i.Commands == nil {
-			return nil, ErrNotFound
-		}
-		binding := route.CommandBinding()
-		definition, err := i.Commands.Describe(ctx, p, binding)
-		if err != nil {
-			return nil, err
-		}
-		if definition == nil || len(definition.InputSchema) == 0 {
-			return nil, fmt.Errorf("%w: missing command definition", ErrUpstream)
-		}
 		if err := beforeDispatch(); err != nil {
 			return nil, err
 		}
