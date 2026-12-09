@@ -47,7 +47,7 @@ def sandbox_fixture(expiry, started, disconnected):
             watched = argv == ["sdk-cancel"]
             finish = argv == ["sdk-finish"]
             if argv == ["sdk-wait-once"]:
-                env = request.get("env", {})
+                env = request.get("envs", {})
                 run_id, attempt_id = env.get("AGENT_BOARD_RUN_ID"), env.get("AGENT_BOARD_ATTEMPT_ID")
                 if not run_id or not attempt_id:
                     self.send_error(400, "worker fixture requires the Run and Attempt identity")

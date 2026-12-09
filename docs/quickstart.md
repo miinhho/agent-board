@@ -38,16 +38,17 @@ uv run --isolated --no-project --with ./sdk/python python - <<'PY'
 import json
 from pathlib import Path
 from uuid import uuid4
-from agent_board import Client
+from agent_board import AgentBoard
 
 config = json.loads((Path.home() / ".agent-board-inbox-demo/config.json").read_text(encoding="utf-8"))
 token = config["credentials"][0]["token"]
-with Client("127.0.0.1:8080", token, insecure=True, timeout=5) as inbox:
+with AgentBoard("127.0.0.1:8080", token, insecure=True, timeout=5) as board:
+    inbox = board.inbox
     inbox.subscribe("jobs", "reader")
     inbox.publish("jobs", uuid4().hex, b"build complete")
     delivery = inbox.claim("reader")
     print(delivery.payload.decode())
-    inbox.ack(delivery.lease)
+    delivery.ack()
     print("queue empty:", inbox.claim("reader") is None)
 PY
 ```
