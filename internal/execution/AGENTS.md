@@ -1,8 +1,9 @@
 # Execution
 
 - Execution owns the Inbox and program-runner interfaces it consumes. Inbox attests the publisher and owns the lease; Execution authorizes the signal and commits it before ACK.
+- If the ACK is lost after commit, redelivery must not create another resume Attempt. Keep the lost-ACK check in [Database recovery](../../docs/verification.md#database-recovery) when changing signal settlement.
 - Keep Run state separate from Attempt and River job state. A stale Attempt must not write to the Run. Preserve the first buffered wake across a reclaim and retain the exact tracked stop target across restart.
-- Do not treat a canceled runner call as confirmed process exit. When changing cancellation across the runner boundary, read the [Workspace guide](../workspace/AGENTS.md).
+- At the deadline, preserve the Run's deadline outcome and retry the exact pending command stop. Do not treat a canceled runner call as confirmed process exit. Read the [Workspace guide](../workspace/AGENTS.md) when changing this boundary.
 
 ## Verify changes
 

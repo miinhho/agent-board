@@ -2,7 +2,7 @@
 
 - Keep shared authentication, identity, database, schema initialization, and trace helpers independent of domain components. Helpers enforce their own invariants; domain components decide whether a caller may access a resource.
 - Schema initialization must preserve existing data on refusal. Do not silently fall back to a different database after a connection, lock, or schema failure.
-- Changes to identity or delegation must preserve the distinction between an authenticated workload and an authorized end user.
+- Scope delegation to its intended principal, namespace, resource, and operation. A grant for an approved command must not authorize a raw Workspace command; see `TestCommandDelegationCannotAuthorizeRawWorkspaceCommand` in `auth`.
 
 ## Verify changes
 

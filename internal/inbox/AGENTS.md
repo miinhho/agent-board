@@ -2,6 +2,7 @@
 
 - Attest the publisher from the authenticated caller, not from message input. Topic, subscription, and delivery access must remain namespace-scoped.
 - Claim assigns a lease; ACK and Reject settle that lease, not the message ID. Preserve lease ownership and expiry across redelivery and restart. Consumers decide when their own work is safe to acknowledge.
+- When changing lease expiry or settlement, prove an expired token stays stale after clock rollback and cannot settle a redelivery. Start with `TestInboxExpiredTokenStaysStaleAfterClockRollback`.
 
 ## Verify changes
 

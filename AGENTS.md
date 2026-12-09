@@ -25,7 +25,9 @@ areas. Local guides add to these repository-wide rules.
   component and every affected consumer, including the SDK guide for public
   changes. Edit the schema first; regenerate bindings with the repository
   tooling rather than patching generated files. Follow the compatibility and
-  generation checks in [Core CI](.github/workflows/ci.yml).
+  generation checks in [Core CI](.github/workflows/ci.yml). Core checks the
+  Go bindings; use the [SDK guide](sdk/AGENTS.md#verify-changes) to regenerate
+  affected SDK bindings and verify their installed consumers.
 - Authenticate callers before creating an identity principal. Keep end-user
   delegation verifiable at the receiving service. A workload credential
   alone cannot act as a user. Enforce namespace and resource access in both
