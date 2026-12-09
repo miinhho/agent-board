@@ -29,7 +29,10 @@ func main() {
 		TLS: agentboard.TLS{RootCAPEM: must(os.ReadFile(os.Getenv("AGENT_BOARD_SDK_CA")))},
 	}
 	workload := os.Getenv("AGENT_BOARD_SDK_WORKLOAD_TOKEN")
-	app := must(agentboard.New(agentboard.Config{Endpoint: endpoint}))
+	executionTarget := os.Getenv("AGENT_BOARD_SDK_EXECUTION_ENDPOINT")
+	require(executionTarget == "" || executionTarget != endpoint.Target, "split Execution must use a separate endpoint")
+	executionRole := agentboard.EndpointOverride{Target: executionTarget}
+	app := must(agentboard.New(agentboard.Config{Endpoint: endpoint, Execution: executionRole}))
 	defer app.Close()
 	gateway(ctx, app.Gateway, endpoint)
 
@@ -37,7 +40,7 @@ func main() {
 
 	space := workspace(ctx, app.Workspaces)
 	execution(ctx, app.Execution, space.ID)
-	worker(ctx, app, endpoint, workload, space.ID)
+	worker(ctx, app, endpoint, executionRole, workload, space.ID)
 	check(app.Workspaces.Delete(ctx, space.ID))
 	_, err := app.Workspaces.Get(ctx, space.ID)
 	require(status.Code(err) == codes.NotFound, "Workspace deleted resource status: %v", err)
@@ -172,6 +175,12 @@ func execution(ctx context.Context, execution *agentboard.Execution, workspaceID
 	require(slices.Equal(page.IDs, []string{first}) && page.NextAfterRunID != "", "wrong first page: %+v", page)
 	page = must(execution.Runs.ListIDs(ctx, taskID, page.NextAfterRunID, 1))
 	require(slices.Equal(page.IDs, []string{second}) && page.NextAfterRunID == "", "wrong last page: %+v", page)
+	var ids []string
+	for id, err := range execution.Runs.IDs(ctx, taskID, 1) {
+		check(err)
+		ids = append(ids, id)
+	}
+	require(slices.Equal(ids, []string{first, second}), "wrong lazy Run ID traversal: %v", ids)
 	var input bytes.Buffer
 	for chunk, err := range execution.Runs.Read(ctx, first, agentboard.RunInput) {
 		check(err)
@@ -201,9 +210,11 @@ func execution(ctx context.Context, execution *agentboard.Execution, workspaceID
 	log.Println("Execution: task policy, paginated Run IDs, binary stream and explicit cancel")
 }
 
-func worker(ctx context.Context, app *agentboard.AgentBoard, endpoint agentboard.Endpoint, workload, workspaceID string) {
+func worker(ctx context.Context, app *agentboard.AgentBoard, endpoint agentboard.Endpoint, executionRole agentboard.EndpointOverride, workload, workspaceID string) {
 	const topic, sub, key = "go-wake-topic", "go-wake-sub", "sdk-wake"
-	actor := must(agentboard.New(agentboard.Config{Endpoint: endpoint, Inbox: agentboard.EndpointOverride{Token: workload}}))
+	actor := must(agentboard.New(agentboard.Config{
+		Endpoint: endpoint, Execution: executionRole, Inbox: agentboard.EndpointOverride{Token: workload},
+	}))
 	check(actor.Inbox.Subscribe(ctx, topic, sub))
 	task := must(actor.Execution.Tasks.Create(ctx, "go-worker-task", agentboard.TaskSpec{
 		WorkspaceID: workspaceID, Argv: []string{"sdk-wait-once"},

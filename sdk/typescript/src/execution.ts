@@ -112,7 +112,6 @@ export interface AttemptRef {
 }
 
 const parts = {
-	full: wire.RunPart.RUN_PART_FULL,
 	input: wire.RunPart.RUN_PART_INPUT,
 	checkpoint: wire.RunPart.RUN_PART_CHECKPOINT,
 	signalPayload: wire.RunPart.RUN_PART_SIGNAL_PAYLOAD,
@@ -234,13 +233,37 @@ export class Runs {
 		);
 	}
 
-	async *read(
+	/** Iterate IDs on demand, using one deadline for the traversal. */
+	async *ids(taskId: string, options?: RunIdOptions): AsyncGenerator<string> {
+		const budget = this.#rpc.budget(options);
+		const pageSize = options?.pageSize;
+		let afterRunId = options?.afterRunId;
+		do {
+			const page = await this.listIds(taskId, {
+				...budget,
+				afterRunId,
+				pageSize,
+			});
+			for (const id of page.runIds) yield id;
+			afterRunId = page.nextAfterRunId;
+		} while (afterRunId);
+	}
+
+	read(
 		runId: string,
 		part: RunPart,
 		options?: CallOptions,
 	): AsyncGenerator<Buffer> {
+		return this.#read(runId, parts[part], options);
+	}
+
+	async *#read(
+		runId: string,
+		part: wire.RunPart,
+		options?: CallOptions,
+	): AsyncGenerator<Buffer> {
 		for await (const message of this.#rpc.stream(
-			(c, m, o) => c.readRun({ runId, part: parts[part] }, m, o),
+			(c, m, o) => c.readRun({ runId, part }, m, o),
 			options,
 		))
 			yield message.data;
@@ -283,7 +306,11 @@ export class Runs {
 					throw error;
 				const chunks: Buffer[] = [];
 				let size = 0;
-				for await (const chunk of this.read(runId, "full", budget)) {
+				for await (const chunk of this.#read(
+					runId,
+					wire.RunPart.RUN_PART_FULL,
+					budget,
+				)) {
 					if (chunk.length > limit - size)
 						throw new RpcError(
 							RpcStatus.RESOURCE_EXHAUSTED,

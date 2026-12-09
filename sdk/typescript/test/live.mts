@@ -16,11 +16,18 @@ function requiredEnv(name: string): string {
 }
 
 const address = requiredEnv("AGENT_BOARD_SDK_ENDPOINT");
+const executionAddress = process.env.AGENT_BOARD_SDK_EXECUTION_ENDPOINT;
 const token = requiredEnv("AGENT_BOARD_SDK_TOKEN");
 const workloadToken = requiredEnv("AGENT_BOARD_SDK_WORKLOAD_TOKEN");
 const tls = readFileSync(requiredEnv("AGENT_BOARD_SDK_CA"));
 assert.notEqual(token, workloadToken);
-const options = { address, token, tls, timeoutMs: 8000 };
+const options = {
+	address,
+	token,
+	tls,
+	timeoutMs: 8000,
+	roles: { execution: { address: executionAddress } },
+};
 const app = new AgentBoard(options);
 const workload = new AgentBoard({ ...options, token: workloadToken });
 const id = `ts-sdk-${randomUUID()}`;
@@ -181,6 +188,10 @@ try {
 		}),
 		{ runIds: [second], nextAfterRunId: "" },
 	);
+	const traversed = [];
+	for await (const runId of runs.ids(seededTask, { pageSize: 1 }))
+		traversed.push(runId);
+	assert.deepEqual(traversed, [first, second]);
 	const chunks: Buffer[] = [];
 	for await (const chunk of runs.read(first, "input")) chunks.push(chunk);
 	assert.deepEqual(

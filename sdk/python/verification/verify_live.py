@@ -136,6 +136,7 @@ def verify_execution(
     assert page.run_ids == (first,) and page.next_after_run_id
     page = runs.list_ids(task_id, after=page.next_after_run_id, page_size=1)
     assert page.run_ids == (second,) and not page.next_after_run_id
+    assert tuple(runs.ids(task_id, page_size=1)) == (first, second)
     with runs.read(first, RunPart.INPUT) as chunks:
         assert b"".join(chunks) == bytes([0, 255, 128, 65]) * 65537
 
@@ -234,7 +235,15 @@ def main() -> None:
     prefix = f"python-{uuid4().hex}"
     roots = Path(os.environ["AGENT_BOARD_SDK_CA"]).read_bytes()
     with (
-        AgentBoard(endpoint, user_token, root_certificates=roots, timeout=5) as agent,
+        AgentBoard(
+            endpoint,
+            user_token,
+            root_certificates=roots,
+            timeout=5,
+            execution=RoleOptions(
+                target=os.environ.get("AGENT_BOARD_SDK_EXECUTION_ENDPOINT")
+            ),
+        ) as agent,
         AgentBoard(
             endpoint, workload_token, root_certificates=roots, timeout=5
         ) as consumer,
