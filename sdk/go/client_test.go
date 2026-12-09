@@ -103,7 +103,7 @@ func TestPartialReadCancelsOnlyTheStream(t *testing.T) {
 	app := newBoard(t, agentboard.Config{Execution: localRole(servePeer(t, server))})
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	for chunk, err := range app.Execution.ReadRun(ctx, "run", agentboard.RunInput) {
+	for chunk, err := range app.Execution.Runs.Read(ctx, "run", agentboard.RunInput) {
 		if err != nil || string(chunk) != "first" {
 			t.Fatalf("first chunk: %q, %v", chunk, err)
 		}
@@ -114,7 +114,7 @@ func TestPartialReadCancelsOnlyTheStream(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("server did not observe partial-read cancellation")
 	}
-	for _, err := range app.Execution.ReadRun(ctx, "missing", agentboard.RunInput) {
+	for _, err := range app.Execution.Runs.Read(ctx, "missing", agentboard.RunInput) {
 		if status.Code(err) != codes.NotFound {
 			t.Fatalf("read error = %v, want NotFound", err)
 		}

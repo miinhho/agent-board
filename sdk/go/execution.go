@@ -14,7 +14,17 @@ import (
 )
 
 // Execution creates tasks, observes Runs and controls their lifecycle.
-type Execution struct{ role role }
+type Execution struct {
+	Tasks Tasks
+	Runs  Runs
+	role  role
+}
+
+// Tasks defines and retrieves tasks and their policies.
+type Tasks struct{ role *role }
+
+// Runs starts, observes and controls Runs of existing tasks.
+type Runs struct{ role *role }
 
 type ScheduleKind int32
 
@@ -71,7 +81,7 @@ type RunIDPage struct {
 	NextAfterRunID string
 }
 
-// RunPart selects the bytes returned by ReadRun. RunFull is a wire-encoded
+// RunPart selects the bytes returned by Runs.Read. RunFull is a wire-encoded
 // snapshot; the other parts yield raw bytes. Wait decodes full snapshots.
 type RunPart int32
 
@@ -82,40 +92,40 @@ const (
 	RunSignalPayload RunPart = 4
 )
 
-func (e *Execution) CreateTask(ctx context.Context, operationID string, spec TaskSpec) (*Task, error) {
-	res, err := unary(ctx, e.role, wire.NewExecutionServiceClient, wire.ExecutionServiceClient.CreateTask, &wire.CreateTaskRequest{OperationId: operationID, Spec: taskSpecWire(spec)})
+func (e *Tasks) Create(ctx context.Context, operationID string, spec TaskSpec) (*Task, error) {
+	res, err := unary(ctx, *e.role, wire.NewExecutionServiceClient, wire.ExecutionServiceClient.CreateTask, &wire.CreateTaskRequest{OperationId: operationID, Spec: taskSpecWire(spec)})
 	if err != nil {
 		return nil, err
 	}
 	return taskValue(res.GetTask())
 }
 
-func (e *Execution) GetTask(ctx context.Context, id string) (*Task, error) {
-	res, err := unary(ctx, e.role, wire.NewExecutionServiceClient, wire.ExecutionServiceClient.GetTask, &wire.GetTaskRequest{TaskId: id})
+func (e *Tasks) Get(ctx context.Context, id string) (*Task, error) {
+	res, err := unary(ctx, *e.role, wire.NewExecutionServiceClient, wire.ExecutionServiceClient.GetTask, &wire.GetTaskRequest{TaskId: id})
 	if err != nil {
 		return nil, err
 	}
 	return taskValue(res.GetTask())
 }
 
-func (e *Execution) StartRun(ctx context.Context, taskID, operationID string, input []byte) (*Run, error) {
-	res, err := unary(ctx, e.role, wire.NewExecutionServiceClient, wire.ExecutionServiceClient.StartRun, &wire.StartRunRequest{TaskId: taskID, OperationId: operationID, Input: input})
+func (e *Runs) Start(ctx context.Context, taskID, operationID string, input []byte) (*Run, error) {
+	res, err := unary(ctx, *e.role, wire.NewExecutionServiceClient, wire.ExecutionServiceClient.StartRun, &wire.StartRunRequest{TaskId: taskID, OperationId: operationID, Input: input})
 	if err != nil {
 		return nil, err
 	}
 	return runValue(res.GetRun())
 }
 
-func (e *Execution) GetRun(ctx context.Context, id string) (*Run, error) {
-	res, err := unary(ctx, e.role, wire.NewExecutionServiceClient, wire.ExecutionServiceClient.GetRun, &wire.GetRunRequest{RunId: id})
+func (e *Runs) Get(ctx context.Context, id string) (*Run, error) {
+	res, err := unary(ctx, *e.role, wire.NewExecutionServiceClient, wire.ExecutionServiceClient.GetRun, &wire.GetRunRequest{RunId: id})
 	if err != nil {
 		return nil, err
 	}
 	return runValue(res.GetRun())
 }
 
-func (e *Execution) ListRuns(ctx context.Context, taskID string) ([]Run, error) {
-	res, err := unary(ctx, e.role, wire.NewExecutionServiceClient, wire.ExecutionServiceClient.ListRuns, &wire.ListRunsRequest{TaskId: taskID})
+func (e *Runs) List(ctx context.Context, taskID string) ([]Run, error) {
+	res, err := unary(ctx, *e.role, wire.NewExecutionServiceClient, wire.ExecutionServiceClient.ListRuns, &wire.ListRunsRequest{TaskId: taskID})
 	if err != nil {
 		return nil, err
 	}
@@ -130,15 +140,15 @@ func (e *Execution) ListRuns(ctx context.Context, taskID string) ([]Run, error) 
 	return runs, nil
 }
 
-// ListRunIDs fetches a page in insertion order. Pass NextAfterRunID as the
+// ListIDs fetches a page in insertion order. Pass NextAfterRunID as the
 // next cursor; an empty cursor in the response means this is the last page.
-func (e *Execution) ListRunIDs(ctx context.Context, taskID, after string, size int32) (RunIDPage, error) {
-	res, err := unary(ctx, e.role, wire.NewExecutionServiceClient, wire.ExecutionServiceClient.ListRunIds, &wire.ListRunIdsRequest{TaskId: taskID, AfterRunId: after, PageSize: size})
+func (e *Runs) ListIDs(ctx context.Context, taskID, after string, size int32) (RunIDPage, error) {
+	res, err := unary(ctx, *e.role, wire.NewExecutionServiceClient, wire.ExecutionServiceClient.ListRunIds, &wire.ListRunIdsRequest{TaskId: taskID, AfterRunId: after, PageSize: size})
 	return RunIDPage{IDs: res.GetRunIds(), NextAfterRunID: res.GetNextAfterRunId()}, err
 }
 
-func (e *Execution) ListAttempts(ctx context.Context, id string) ([]Attempt, error) {
-	res, err := unary(ctx, e.role, wire.NewExecutionServiceClient, wire.ExecutionServiceClient.ListAttempts, &wire.ListAttemptsRequest{RunId: id})
+func (e *Runs) ListAttempts(ctx context.Context, id string) ([]Attempt, error) {
+	res, err := unary(ctx, *e.role, wire.NewExecutionServiceClient, wire.ExecutionServiceClient.ListAttempts, &wire.ListAttemptsRequest{RunId: id})
 	if err != nil {
 		return nil, err
 	}
@@ -147,19 +157,19 @@ func (e *Execution) ListAttempts(ctx context.Context, id string) ([]Attempt, err
 	}), nil
 }
 
-// CancelRun records a cancellation request. After a transport error, use
-// GetRun to reconcile; failure to receive the reply does not undo cancellation.
-func (e *Execution) CancelRun(ctx context.Context, id string) (*Run, error) {
-	res, err := unary(ctx, e.role, wire.NewExecutionServiceClient, wire.ExecutionServiceClient.CancelRun, &wire.CancelRunRequest{RunId: id})
+// Cancel records a cancellation request. After a transport error, use
+// Get to reconcile; failure to receive the reply does not undo cancellation.
+func (e *Runs) Cancel(ctx context.Context, id string) (*Run, error) {
+	res, err := unary(ctx, *e.role, wire.NewExecutionServiceClient, wire.ExecutionServiceClient.CancelRun, &wire.CancelRunRequest{RunId: id})
 	if err != nil {
 		return nil, err
 	}
 	return runValue(res.GetRun())
 }
 
-// ReadRun yields one chunk at a time. An error means the read is incomplete;
+// Read yields one chunk at a time. An error means the read is incomplete;
 // breaking iteration early cancels the stream, not the Run.
-func (e *Execution) ReadRun(ctx context.Context, id string, part RunPart) iter.Seq2[[]byte, error] {
+func (e *Runs) Read(ctx context.Context, id string, part RunPart) iter.Seq2[[]byte, error] {
 	return func(yield func([]byte, error) bool) {
 		ctx, cancel := e.role.scope(ctx)
 		defer cancel()
@@ -198,7 +208,7 @@ type WaitOptions struct {
 
 // Wait observes a terminal Run. A timeout stops observation without requesting
 // cancellation; terminal lifecycle state is not proof of physical process exit.
-func (e *Execution) Wait(ctx context.Context, id string, options WaitOptions) (*Run, error) {
+func (e *Runs) Wait(ctx context.Context, id string, options WaitOptions) (*Run, error) {
 	interval, maximum := options.PollInterval, options.MaxSnapshotBytes
 	if interval < 0 || maximum < 0 {
 		return nil, status.Error(codes.InvalidArgument, "negative wait option")
@@ -212,7 +222,7 @@ func (e *Execution) Wait(ctx context.Context, id string, options WaitOptions) (*
 	ctx, cancel := e.role.scope(ctx)
 	defer cancel()
 	for {
-		run, err := e.GetRun(ctx, id)
+		run, err := e.Get(ctx, id)
 		if status.Code(err) == codes.ResourceExhausted {
 			run, err = e.readSnapshot(ctx, id, maximum)
 		}
@@ -233,9 +243,9 @@ func (e *Execution) Wait(ctx context.Context, id string, options WaitOptions) (*
 	}
 }
 
-func (e *Execution) readSnapshot(ctx context.Context, id string, maximum int) (*Run, error) {
+func (e *Runs) readSnapshot(ctx context.Context, id string, maximum int) (*Run, error) {
 	var data []byte
-	for chunk, err := range e.ReadRun(ctx, id, RunFull) {
+	for chunk, err := range e.Read(ctx, id, RunFull) {
 		if err != nil {
 			return nil, err
 		}

@@ -94,6 +94,9 @@ func New(config Config) (*AgentBoard, error) {
 		}
 		*service.role = role{&app.pool, e}
 	}
+	app.Gateway.initFacets()
+	app.Execution.Tasks = Tasks{&app.Execution.role}
+	app.Execution.Runs = Runs{&app.Execution.role}
 	return app, nil
 }
 

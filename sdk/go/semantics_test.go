@@ -74,7 +74,7 @@ func TestWaitRequiresCompleteSnapshotWithoutCancelingRun(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 
-	result, err := app.Execution.Wait(ctx, "complete", agentboard.WaitOptions{})
+	result, err := app.Execution.Runs.Wait(ctx, "complete", agentboard.WaitOptions{})
 	if err != nil || result.ID != "complete" || result.ExitCode == nil || *result.ExitCode != 0 || !bytes.Equal(result.Input, peer.input) {
 		t.Fatalf("Wait did not return the complete oversize snapshot: %v", err)
 	}
@@ -87,14 +87,14 @@ func TestWaitRequiresCompleteSnapshotWithoutCancelingRun(t *testing.T) {
 		{"failed-stream", 0, codes.DataLoss},
 		{"missing", 0, codes.NotFound},
 	} {
-		got, err := app.Execution.Wait(ctx, tc.id, agentboard.WaitOptions{MaxSnapshotBytes: tc.limit})
+		got, err := app.Execution.Runs.Wait(ctx, tc.id, agentboard.WaitOptions{MaxSnapshotBytes: tc.limit})
 		if got != nil || status.Code(err) != tc.code {
 			t.Fatalf("Wait(%q, %d) returned non-nil snapshot=%t, %v; want %v", tc.id, tc.limit, got != nil, err, tc.code)
 		}
 	}
 	short, stop := context.WithTimeout(ctx, 80*time.Millisecond)
 	defer stop()
-	got, err := app.Execution.Wait(short, "waiting", agentboard.WaitOptions{})
+	got, err := app.Execution.Runs.Wait(short, "waiting", agentboard.WaitOptions{})
 	if got != nil || status.Code(err) != codes.DeadlineExceeded || peer.cancels.Load() != 0 {
 		t.Fatalf("local deadline: non-nil snapshot=%t, %v, remote cancels=%d", got != nil, err, peer.cancels.Load())
 	}
@@ -172,7 +172,7 @@ func TestGatewayJSONPreservesAnExactNumberAndMCPFailure(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	input := agentboard.JSON{"n": json.Number(jsonNumber)}
-	got, err := app.Gateway.CallTool(ctx, "server", "tool", input)
+	got, err := app.Gateway.Tools.Call(ctx, "server", "tool", input)
 	if err != nil || !got.IsError || !reflect.DeepEqual(got.StructuredContent, input) || len(got.Content) != 1 || got.Content[0]["text"] != "failed" {
 		t.Fatalf("MCP result was rounded, flattened, or lost: %+v, %v", got, err)
 	}
@@ -244,7 +244,7 @@ func TestSplitEndpointOverrideAndCloseLeaveDeliveryUnsettled(t *testing.T) {
 	if n := peer.settlements.Load(); n != 1 {
 		t.Fatalf("close settled outstanding delivery; got %d settlements", n)
 	}
-	if _, err := app.Gateway.ListUpstreams(ctx); status.Code(err) != codes.FailedPrecondition {
+	if _, err := app.Gateway.Admin.Upstreams.List(ctx); status.Code(err) != codes.FailedPrecondition {
 		t.Fatalf("unused Gateway opened after close: %v", err)
 	}
 }

@@ -51,57 +51,57 @@ func gateway(ctx context.Context, gateway *agentboard.Gateway, endpoint agentboa
 		Target: unknown.Target, Token: unknown.Token, TLS: &unknown.TLS,
 	}}))
 	defer unauthorized.Close()
-	_, err := unauthorized.Gateway.ListUpstreams(ctx)
+	_, err := unauthorized.Gateway.Admin.Upstreams.List(ctx)
 	require(status.Code(err) == codes.Unauthenticated, "Gateway unauthenticated status: %v", err)
 	untrusted := endpoint
 	untrusted.RootCAPEM = nil
 	noTrust := must(agentboard.New(agentboard.Config{Endpoint: untrusted}))
 	defer noTrust.Close()
-	_, err = noTrust.Gateway.ListUpstreams(ctx)
+	_, err = noTrust.Gateway.Admin.Upstreams.List(ctx)
 	require(status.Code(err) == codes.Unavailable, "Gateway accepted an untrusted server: %v", err)
 
 	input := agentboard.JSON{"text": "go"}
-	reply := must(gateway.InvokeCapability(ctx, "echo", "r1", input))
+	reply := must(gateway.Capabilities.Invoke(ctx, "echo", "r1", input))
 	require(!reply.Failed && reflect.DeepEqual(reply.Output, input), "wrong direct invocation: %+v", reply)
-	failure := must(gateway.InvokeCapability(ctx, "fail", "r1", input))
+	failure := must(gateway.Capabilities.Invoke(ctx, "fail", "r1", input))
 	require(failure.Failed && failure.Output != nil, "tool failure lost: %+v", failure)
-	direct, err := gateway.InvokeCapability(ctx, "does-not-exist", "r1", input)
+	direct, err := gateway.Capabilities.Invoke(ctx, "does-not-exist", "r1", input)
 	require(direct == nil && status.Code(err) == codes.NotFound, "direct RPC failure was not NotFound: %v, %v", direct, err)
 
-	aliases := must(gateway.ListTools(ctx, "sdk-tools"))
+	aliases := must(gateway.Tools.List(ctx, "sdk-tools"))
 	require(slices.Contains(aliases, agentboard.ToolBinding{Alias: "echo", CapabilityID: "echo", Revision: "r1"}) &&
 		slices.Contains(aliases, agentboard.ToolBinding{Alias: "fail", CapabilityID: "fail", Revision: "r1"}), "alias discovery did not return fixture bindings: %v", aliases)
-	alias := must(gateway.CallTool(ctx, "sdk-tools", "echo", input))
+	alias := must(gateway.Tools.Call(ctx, "sdk-tools", "echo", input))
 	require(!alias.IsError && len(alias.Content) != 0 && reflect.DeepEqual(alias.StructuredContent, input), "wrong alias invocation: %+v", alias)
-	alias = must(gateway.CallTool(ctx, "sdk-tools", "fail", input))
+	alias = must(gateway.Tools.Call(ctx, "sdk-tools", "fail", input))
 	require(alias.IsError && len(alias.Content) != 0, "alias tool failure lost: %+v", alias)
-	alias, err = gateway.CallTool(ctx, "sdk-tools", "does-not-exist", input)
+	alias, err = gateway.Tools.Call(ctx, "sdk-tools", "does-not-exist", input)
 	require(alias == nil && status.Code(err) == codes.NotFound, "alias RPC failure was not NotFound: %v, %v", alias, err)
-	require(slices.Contains(must(gateway.ListVirtualServers(ctx)), "sdk-tools"), "Gateway omitted the discoverable virtual server")
-	require(slices.ContainsFunc(must(gateway.ListCapabilities(ctx)), func(c agentboard.Capability) bool {
+	require(slices.Contains(must(gateway.Admin.VirtualServers.List(ctx)), "sdk-tools"), "Gateway omitted the discoverable virtual server")
+	require(slices.ContainsFunc(must(gateway.Admin.Capabilities.List(ctx)), func(c agentboard.Capability) bool {
 		return c.ID == "echo" && c.Revision == "r1" && c.InputSchema["type"] == "object"
 	}), "Gateway omitted an authorized capability or its schema")
 	upstream := agentboard.Upstream{ID: "go-consumer", Endpoint: "https://example.invalid/mcp", Protocol: agentboard.ProtocolMCP}
-	check(gateway.PutUpstream(ctx, upstream))
-	require(slices.Contains(must(gateway.ListUpstreams(ctx)), upstream), "Gateway did not persist upstream")
+	check(gateway.Admin.Upstreams.Put(ctx, upstream))
+	require(slices.Contains(must(gateway.Admin.Upstreams.List(ctx)), upstream), "Gateway did not persist upstream")
 
 	const name = "go-registered"
 	toolSchema := agentboard.JSON{"type": "object"}
-	check(gateway.PutCapability(ctx, agentboard.Capability{
+	check(gateway.Admin.Capabilities.Put(ctx, agentboard.Capability{
 		ID: name, Revision: "r1", UpstreamID: "sdk-upstream", UpstreamTool: "echo", Protocol: agentboard.ProtocolMCP,
 		Permission: name, Description: "Go registered echo", InputSchema: toolSchema, OutputSchema: toolSchema,
 	}))
-	check(gateway.PutVirtualServer(ctx, agentboard.VirtualServer{ID: name, Tools: []agentboard.ToolBinding{
+	check(gateway.Admin.VirtualServers.Put(ctx, agentboard.VirtualServer{ID: name, Tools: []agentboard.ToolBinding{
 		{Alias: "echo", CapabilityID: name, Revision: "r1"},
 	}}))
 	grant := agentboard.Grant{PrincipalKind: "user", SubjectID: "sdk-consumer", Permission: name}
-	require(!slices.Contains(must(gateway.ListVirtualServers(ctx)), name), "ungranted virtual server was visible")
-	check(gateway.SetGrant(ctx, grant, true))
-	require(slices.Contains(must(gateway.ListVirtualServers(ctx)), name), "grant did not expose the virtual server")
-	alias = must(gateway.CallTool(ctx, name, "echo", input))
+	require(!slices.Contains(must(gateway.Admin.VirtualServers.List(ctx)), name), "ungranted virtual server was visible")
+	check(gateway.Admin.Grants.Allow(ctx, grant))
+	require(slices.Contains(must(gateway.Admin.VirtualServers.List(ctx)), name), "grant did not expose the virtual server")
+	alias = must(gateway.Tools.Call(ctx, name, "echo", input))
 	require(!alias.IsError && reflect.DeepEqual(alias.StructuredContent, input), "registered binding did not invoke: %+v", alias)
-	check(gateway.SetGrant(ctx, grant, false))
-	require(!slices.Contains(must(gateway.ListVirtualServers(ctx)), name), "revoked virtual server remained visible")
+	check(gateway.Admin.Grants.Revoke(ctx, grant))
+	require(!slices.Contains(must(gateway.Admin.VirtualServers.List(ctx)), name), "revoked virtual server remained visible")
 	log.Println("Gateway: native discovery and invocation results, registry update and TLS/authentication failures")
 }
 
@@ -168,35 +168,35 @@ func workspace(ctx context.Context, workspaces *agentboard.Workspaces) *agentboa
 
 func execution(ctx context.Context, execution *agentboard.Execution, workspaceID string) {
 	taskID, first, second := os.Getenv("AGENT_BOARD_SDK_TASK"), os.Getenv("AGENT_BOARD_SDK_FIRST"), os.Getenv("AGENT_BOARD_SDK_SECOND")
-	page := must(execution.ListRunIDs(ctx, taskID, "", 1))
+	page := must(execution.Runs.ListIDs(ctx, taskID, "", 1))
 	require(slices.Equal(page.IDs, []string{first}) && page.NextAfterRunID != "", "wrong first page: %+v", page)
-	page = must(execution.ListRunIDs(ctx, taskID, page.NextAfterRunID, 1))
+	page = must(execution.Runs.ListIDs(ctx, taskID, page.NextAfterRunID, 1))
 	require(slices.Equal(page.IDs, []string{second}) && page.NextAfterRunID == "", "wrong last page: %+v", page)
 	var input bytes.Buffer
-	for chunk, err := range execution.ReadRun(ctx, first, agentboard.RunInput) {
+	for chunk, err := range execution.Runs.Read(ctx, first, agentboard.RunInput) {
 		check(err)
 		input.Write(chunk)
 	}
 	require(bytes.Equal(input.Bytes(), bytes.Repeat([]byte{0, 255, 128, 65}, 65537)), "incomplete run input")
 	argv := []string{"sdk-cancel"}
 	timeout := 37*time.Second + 123*time.Millisecond
-	task := must(execution.CreateTask(ctx, "go-task", agentboard.TaskSpec{
+	task := must(execution.Tasks.Create(ctx, "go-task", agentboard.TaskSpec{
 		WorkspaceID: workspaceID, Argv: argv, RunTimeout: timeout,
 		Schedule: agentboard.Schedule{Kind: agentboard.ScheduleManual},
 	}))
-	gotTask := must(execution.GetTask(ctx, task.ID))
+	gotTask := must(execution.Tasks.Get(ctx, task.ID))
 	require(task.ID != "" && reflect.DeepEqual(task, gotTask) && task.Spec.WorkspaceID == workspaceID &&
 		slices.Equal(task.Spec.Argv, argv) && task.Spec.RunTimeout == timeout &&
 		task.Spec.Schedule.Kind == agentboard.ScheduleManual && task.InitialRunID == "",
 		"Execution returned incorrect manual task: create=%+v get=%+v", task, gotTask)
-	_, err := execution.GetTask(ctx, "no-such-sdk-task")
+	_, err := execution.Tasks.Get(ctx, "no-such-sdk-task")
 	require(status.Code(err) == codes.NotFound, "Execution unknown task status: %v", err)
-	start := must(execution.StartRun(ctx, task.ID, "go-run", []byte{0, 0xff, 0x80}))
-	get := must(execution.GetRun(ctx, start.ID))
+	start := must(execution.Runs.Start(ctx, task.ID, "go-run", []byte{0, 0xff, 0x80}))
+	get := must(execution.Runs.Get(ctx, start.ID))
 	require(get.ID == start.ID && get.TaskID == task.ID && bytes.Equal(get.Input, []byte{0, 0xff, 0x80}), "wrong run: %+v", get)
-	runs := must(execution.ListRuns(ctx, task.ID))
+	runs := must(execution.Runs.List(ctx, task.ID))
 	require(len(runs) == 1 && runs[0].ID == start.ID, "wrong Run list: %+v", runs)
-	canceled := must(execution.CancelRun(ctx, start.ID))
+	canceled := must(execution.Runs.Cancel(ctx, start.ID))
 	require(canceled.ID == start.ID && canceled.State == "canceled" && !canceled.FinishedAt.IsZero(), "Execution did not record cancel: %+v", canceled)
 	log.Println("Execution: task policy, paginated Run IDs, binary stream and explicit cancel")
 }
@@ -205,17 +205,17 @@ func worker(ctx context.Context, app *agentboard.AgentBoard, endpoint agentboard
 	const topic, sub, key = "go-wake-topic", "go-wake-sub", "sdk-wake"
 	actor := must(agentboard.New(agentboard.Config{Endpoint: endpoint, Inbox: agentboard.EndpointOverride{Token: workload}}))
 	check(actor.Inbox.Subscribe(ctx, topic, sub))
-	task := must(actor.Execution.CreateTask(ctx, "go-worker-task", agentboard.TaskSpec{
+	task := must(actor.Execution.Tasks.Create(ctx, "go-worker-task", agentboard.TaskSpec{
 		WorkspaceID: workspaceID, Argv: []string{"sdk-wait-once"},
 		Schedule: agentboard.Schedule{Kind: agentboard.ScheduleManual}, RunTimeout: 40 * time.Second,
 		SignalSubscriptionID: sub, SignalPublisher: &agentboard.Publisher{Kind: "user", SubjectID: "sdk-consumer"},
 	}))
 	input := bytes.Repeat([]byte{0xfe}, (2<<20)+1)
 	checkpoint := bytes.Repeat([]byte{0x80}, 2<<20)
-	start := must(actor.Execution.StartRun(ctx, task.ID, "go-worker-run", input))
+	start := must(actor.Execution.Runs.Start(ctx, task.ID, "go-worker-run", input))
 	var active *agentboard.Run
 	for {
-		active = must(actor.Execution.GetRun(ctx, start.ID))
+		active = must(actor.Execution.Runs.Get(ctx, start.ID))
 		if active.ActiveAttemptID != "" {
 			break
 		}
@@ -233,25 +233,25 @@ func worker(ctx context.Context, app *agentboard.AgentBoard, endpoint agentboard
 	check(program.PrepareWait(ctx, key))
 	check(program.Park(ctx, key))
 
-	noSnapshot, err := actor.Execution.GetRun(ctx, start.ID)
+	noSnapshot, err := actor.Execution.Runs.Get(ctx, start.ID)
 	require(noSnapshot == nil && status.Code(err) == codes.ResourceExhausted, "oversized Run unexpectedly fit unary Get: %v", err)
-	bounded, err := actor.Execution.Wait(ctx, start.ID, agentboard.WaitOptions{MaxSnapshotBytes: 128 << 10})
+	bounded, err := actor.Execution.Runs.Wait(ctx, start.ID, agentboard.WaitOptions{MaxSnapshotBytes: 128 << 10})
 	require(bounded == nil && status.Code(err) == codes.ResourceExhausted, "Wait returned a partial snapshot or wrong error: %v", err)
 	short, stop := context.WithTimeout(ctx, 300*time.Millisecond)
-	timed, err := actor.Execution.Wait(short, start.ID, agentboard.WaitOptions{})
+	timed, err := actor.Execution.Runs.Wait(short, start.ID, agentboard.WaitOptions{})
 	stop()
 	require(timed == nil && status.Code(err) == codes.DeadlineExceeded, "Wait did not time out locally: %v", err)
 	check(actor.Close())
-	_, err = actor.Execution.GetRun(ctx, start.ID)
+	_, err = actor.Execution.Runs.Get(ctx, start.ID)
 	require(status.Code(err) == codes.FailedPrecondition, "closed AgentBoard still accepts operations: %v", err)
 	require(must(app.Workspaces.Get(ctx, workspaceID)).ID == workspaceID, "Close deleted the workspace")
 	signal := must(json.Marshal(agentboard.JSON{"run_id": start.ID, "wait_key": key, "payload": agentboard.JSON{"ready": true}}))
 	check(app.Inbox.Publish(ctx, topic, "go-wake-message", signal))
-	finished := must(app.Execution.Wait(ctx, start.ID, agentboard.WaitOptions{}))
+	finished := must(app.Execution.Runs.Wait(ctx, start.ID, agentboard.WaitOptions{}))
 	require(finished.ID == start.ID && finished.State == "succeeded" && finished.ExitCode != nil && *finished.ExitCode == 0 &&
 		bytes.Equal(finished.Input, input) && bytes.Equal(finished.Checkpoint, checkpoint) && string(finished.SignalPayload) == `{"ready":true}`,
 		"Wait lost original Run identity, exit status, or bytes after wake: state=%s", finished.State)
-	attempts := must(app.Execution.ListAttempts(ctx, start.ID))
+	attempts := must(app.Execution.Runs.ListAttempts(ctx, start.ID))
 	require(len(attempts) == 2 && attempts[0].ID == active.ActiveAttemptID && attempts[0].State == "waiting" &&
 		attempts[1].ID != attempts[0].ID && attempts[1].State == "succeeded", "Run did not resume in a second attempt: %+v", attempts)
 	stale := app.Execution.Worker(endpoint.Token, start.ID, active.ActiveAttemptID)
