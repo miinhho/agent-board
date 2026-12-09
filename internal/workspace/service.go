@@ -75,6 +75,22 @@ type Config struct {
 	MaxTTL        time.Duration
 }
 
+// Validate checks the policy without opening a store or contacting a provider.
+func (cfg Config) Validate() error {
+	if cfg.DefaultImage == "" || !safeText(cfg.DefaultImage) {
+		return fmt.Errorf("%w: a default image is required", ErrInvalidArgument)
+	}
+	if cfg.DefaultTTL < time.Minute || cfg.DefaultTTL%time.Second != 0 || cfg.MaxTTL%time.Second != 0 || cfg.MaxTTL < cfg.DefaultTTL {
+		return fmt.Errorf("%w: configure whole-second TTLs with default at least 60 seconds and at most maximum", ErrInvalidArgument)
+	}
+	for _, image := range cfg.AllowedImages {
+		if image == "" || !safeText(image) {
+			return fmt.Errorf("%w: allowed images must be nonempty", ErrInvalidArgument)
+		}
+	}
+	return nil
+}
+
 // CreateRequest identifies one operation scoped to the current namespace and user.
 // An empty Image or zero TTL selects the respective configured default.
 type CreateRequest struct {
@@ -116,18 +132,12 @@ type Service struct {
 }
 
 func NewService(store Store, provider Provider, cfg Config) (*Service, error) {
-	if cfg.DefaultImage == "" || !safeText(cfg.DefaultImage) {
-		return nil, fmt.Errorf("%w: a default image is required", ErrInvalidArgument)
-	}
-	if cfg.DefaultTTL < time.Minute || cfg.DefaultTTL%time.Second != 0 || cfg.MaxTTL%time.Second != 0 || cfg.MaxTTL < cfg.DefaultTTL {
-		return nil, fmt.Errorf("%w: configure whole-second TTLs with default at least 60 seconds and at most maximum", ErrInvalidArgument)
+	if err := cfg.Validate(); err != nil {
+		return nil, err
 	}
 	images := make(map[string]struct{}, len(cfg.AllowedImages)+1)
 	images[cfg.DefaultImage] = struct{}{}
 	for _, image := range cfg.AllowedImages {
-		if image == "" || !safeText(image) {
-			return nil, fmt.Errorf("%w: allowed images must be nonempty", ErrInvalidArgument)
-		}
 		images[image] = struct{}{}
 	}
 	life, stop := context.WithCancel(context.Background())
