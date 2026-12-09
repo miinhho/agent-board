@@ -11,8 +11,8 @@ import (
 	"github.com/miinhho/agent-board/internal/platform/identity"
 )
 
-var testOwner = identity.Actor{Namespace: "tenant", Principal: identity.Principal{Kind: identity.User, SubjectID: "operator"}}
-var testPublisher = identity.Actor{Namespace: "tenant", Principal: identity.Principal{Kind: identity.Workload, SubjectID: "publisher"}}
+var testOwner = identity.Actor{Namespace: "primary", Principal: identity.Principal{Kind: identity.User, SubjectID: "operator"}}
+var testPublisher = identity.Principal{Kind: identity.Workload, SubjectID: "publisher"}
 
 type programFunc func(context.Context, AttemptInput) (Outcome, error)
 
@@ -134,7 +134,7 @@ func claimRun(t *testing.T, s *Service, runID string) AttemptInput {
 }
 
 func event(task Task, id string) Delivery {
-	return Delivery{Lease: Lease{SubscriptionID: task.Spec.SignalSubscriptionID, DeliveryID: "delivery-" + id, Token: "token-" + id},
+	return Delivery{Lease: Lease{Namespace: task.Owner.Namespace, SubscriptionID: task.Spec.SignalSubscriptionID, DeliveryID: "delivery-" + id, Token: "token-" + id},
 		MessageID: id, Publisher: task.Spec.SignalPublisher}
 }
 
@@ -317,16 +317,19 @@ func TestOwnerAndPublisherScopes(t *testing.T) {
 	wantError(t, err, ErrConflict)
 	check(t, s.PrepareWait(t.Context(), testOwner, r.ID, in.Attempt.ID, "valid"))
 	wake := Signal{RunID: r.ID, WaitKey: "valid", Payload: []byte("authorized")}
-	for _, publisher := range []identity.Actor{
-		{Namespace: testPublisher.Namespace, Principal: identity.Principal{Kind: identity.User, SubjectID: testPublisher.SubjectID}},
-		{Namespace: testPublisher.Namespace, Principal: identity.Principal{Kind: identity.Workload, SubjectID: "someone else"}},
-		{Namespace: "outside", Principal: identity.Principal{Kind: identity.Workload, SubjectID: testPublisher.SubjectID}},
+	for _, publisher := range []identity.Principal{
+		{Kind: identity.User, SubjectID: testPublisher.SubjectID},
+		{Kind: identity.Workload, SubjectID: "someone else"},
 	} {
 		bad := event(task, "wrong-publisher")
 		bad.Publisher = publisher
 		_, err := s.acceptSignal(t.Context(), task, bad, wake)
 		wantError(t, err, ErrInvalidSignal)
 	}
+	foreign := event(task, "wrong-namespace")
+	foreign.Namespace = "outside"
+	_, err = s.acceptSignal(t.Context(), task, foreign, wake)
+	wantError(t, err, ErrInvalidSignal)
 	bad := event(task, "wrong-subscription")
 	bad.SubscriptionID = "another"
 	_, err = s.acceptSignal(t.Context(), task, bad, wake)

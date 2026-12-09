@@ -8,14 +8,11 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"net/url"
-	"path/filepath"
 	"time"
 
 	"github.com/miinhho/agent-board/internal/platform/identity"
+	"github.com/miinhho/agent-board/internal/platform/schemainit"
 	"github.com/robfig/cron/v3"
-	_ "modernc.org/sqlite"
 )
 
 //go:embed schema.sql
@@ -40,59 +37,16 @@ func Open(ctx context.Context, config Config) (*Service, error) {
 	return s, nil
 }
 
-// OpenSQLiteStore opens or migrates a file without starting consumers.
+// OpenSQLiteStore opens or initializes the current Execution schema.
 func OpenSQLiteStore(ctx context.Context, path string) (Store, error) {
 	if path == "" || path == ":memory:" {
 		return nil, ErrInvalid
 	}
-	path, err := filepath.Abs(path)
+	db, err := schemainit.OpenSQLite(ctx, path, "execution", schema)
 	if err != nil {
 		return nil, err
 	}
-	uri := (&url.URL{Path: filepath.ToSlash(path)}).EscapedPath()
-	db, err := sql.Open("sqlite", "file:"+uri+"?_pragma=busy_timeout(1000)&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_txlock=immediate")
-	if err != nil {
-		return nil, err
-	}
-	s := &sqlStore{queries: queries{conn: db}, db: db, now: time.Now}
-	db.SetMaxOpenConns(1)
-	if err := s.write(ctx, func(tx queries) error {
-		var legacy bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pragma_table_info('execution_runs') WHERE name = 'dispatch_until')`).Scan(&legacy); err != nil {
-			return err
-		}
-		if legacy {
-			// A queued Run is the durable dispatch, regardless of whether River
-			// had acknowledged its handoff. Running Attempts retain their leases.
-			if _, err := tx.ExecContext(ctx, `DROP INDEX IF EXISTS execution_runs_dispatch;
-       DROP INDEX IF EXISTS execution_runs_ready;
-       ALTER TABLE execution_runs DROP COLUMN dispatch_id;
-       ALTER TABLE execution_runs DROP COLUMN dispatch_until;`); err != nil {
-				return err
-			}
-		}
-		if _, err := tx.ExecContext(ctx, schema); err != nil {
-			return err
-		}
-		for _, column := range []struct{ table, name, definition string }{
-			{"execution_runs", "trace_context", "TEXT NOT NULL DEFAULT ''"},
-			{"execution_attempts", "command_tracked", "INTEGER NOT NULL DEFAULT 0"},
-		} {
-			var exists bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pragma_table_info(?) WHERE name = ?)`, column.table, column.name).Scan(&exists); err != nil {
-				return err
-			}
-			if !exists {
-				if _, err := tx.ExecContext(ctx, "ALTER TABLE "+column.table+" ADD COLUMN "+column.name+" "+column.definition); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
-	}); err != nil {
-		return nil, errors.Join(fmt.Errorf("migrate execution: %w", err), db.Close())
-	}
-	return s, nil
+	return &sqlStore{queries: queries{conn: db}, db: db, now: time.Now}, nil
 }
 
 func (s *sqlStore) Close() error { return s.db.Close() }
@@ -148,7 +102,7 @@ func (s *sqlStore) currentTime(ctx context.Context, q queries) (time.Time, error
 
 type scanner interface{ Scan(...any) error }
 
-const taskColumns = `id, tenant, owner, spec, created_at, initial_run_id`
+const taskColumns = `id, namespace, owner, spec, created_at, initial_run_id`
 
 func scanTask(row scanner) (Task, error) {
 	var task Task
@@ -171,7 +125,7 @@ func asNotFound(err error) error {
 
 // Lock only the authorized aggregate, never a different owner's task with the same supplied ID.
 func (q queries) taskRow(ctx context.Context, actor identity.Actor, id, columns string, forUpdate bool) *sql.Row {
-	stmt := "SELECT " + columns + " FROM execution_tasks WHERE id = ? AND tenant = ? AND owner = ?"
+	stmt := "SELECT " + columns + " FROM execution_tasks WHERE id = ? AND namespace = ? AND owner = ?"
 	if forUpdate {
 		stmt += q.lock("", false)
 	}
@@ -185,7 +139,7 @@ func ownerTask(ctx context.Context, db queries, actor identity.Actor, id string)
 func replayTask(ctx context.Context, db queries, key string, raw []byte, task Task) (Task, error) {
 	var prior []byte
 	var created int64
-	err := db.QueryRowContext(ctx, `SELECT id, spec, created_at, initial_run_id FROM execution_tasks WHERE tenant = ? AND owner = ? AND request_key = ?`,
+	err := db.QueryRowContext(ctx, `SELECT id, spec, created_at, initial_run_id FROM execution_tasks WHERE namespace = ? AND owner = ? AND request_key = ?`,
 		db.value(task.Owner.Namespace), db.value(task.Owner.SubjectID), db.key(key)).Scan(&task.ID, &prior, &created, &task.InitialRunID)
 	if err != nil {
 		return Task{}, asNotFound(err)
@@ -232,7 +186,7 @@ func (s *sqlStore) CreateTask(ctx context.Context, actor identity.Actor, key str
 				next = micros(nextCalendarSlot(calendar, now, lastCalendarStart(spec.RunTimeout)))
 			}
 		}
-		inserted, err := tx.insertUnique(ctx, `INSERT INTO execution_tasks (id, tenant, owner, request_key, spec, created_at, subscription, next_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		inserted, err := tx.insertUnique(ctx, `INSERT INTO execution_tasks (id, namespace, owner, request_key, spec, created_at, subscription, next_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 			tx.value(task.ID), tx.value(actor.Namespace), tx.value(actor.SubjectID), tx.key(key), raw, micros(now), tx.value(spec.SignalSubscriptionID), next)
 		if err != nil {
 			return err
@@ -273,7 +227,7 @@ func (s *sqlStore) GetTask(ctx context.Context, actor identity.Actor, id string)
 	return ownerTask(ctx, s.queries, actor, id)
 }
 
-const runView = `SELECT r.id, r.task_id, t.tenant, t.owner, r.status, r.created_at, r.ready_at, r.deadline, r.finished_at,
+const runView = `SELECT r.id, r.task_id, t.namespace, t.owner, r.status, r.created_at, r.ready_at, r.deadline, r.finished_at,
   r.active_attempt, r.attempt_count, r.failures, r.wait_key, r.input, r.checkpoint, r."signal", r.exit_code, r.error, r.attempt_ends, r.trace_context, COALESCE(cs.state, '')
   FROM execution_runs r JOIN execution_tasks t ON t.id = r.task_id LEFT JOIN execution_command_stops cs ON cs.run_id = r.id`
 
@@ -302,7 +256,7 @@ func lockedRun(ctx context.Context, tx queries, actor identity.Actor, id string)
 	if tx.driver != "" {
 		var locked string
 		if err := tx.QueryRowContext(ctx, `SELECT r.id FROM execution_runs r JOIN execution_tasks t ON t.id = r.task_id
-			WHERE r.id = ? AND t.tenant = ? AND t.owner = ? FOR UPDATE OF r`, tx.value(id), tx.value(actor.Namespace), tx.value(actor.SubjectID)).Scan(&locked); err != nil {
+			WHERE r.id = ? AND t.namespace = ? AND t.owner = ? FOR UPDATE OF r`, tx.value(id), tx.value(actor.Namespace), tx.value(actor.SubjectID)).Scan(&locked); err != nil {
 			return storedRun{}, asNotFound(err)
 		}
 	}
@@ -310,7 +264,7 @@ func lockedRun(ctx context.Context, tx queries, actor identity.Actor, id string)
 }
 
 func ownerRun(ctx context.Context, db queries, actor identity.Actor, id string) (storedRun, error) {
-	return scanRun(db.QueryRowContext(ctx, runView+` WHERE r.id = ? AND t.tenant = ? AND t.owner = ?`, db.value(id), db.value(actor.Namespace), db.value(actor.SubjectID)))
+	return scanRun(db.QueryRowContext(ctx, runView+` WHERE r.id = ? AND t.namespace = ? AND t.owner = ?`, db.value(id), db.value(actor.Namespace), db.value(actor.SubjectID)))
 }
 
 func (s *sqlStore) GetRun(ctx context.Context, actor identity.Actor, id string) (Run, error) {
@@ -327,7 +281,7 @@ func (s *sqlStore) GetRunPayload(ctx context.Context, actor identity.Actor, id s
 	var data []byte
 	err := s.QueryRowContext(ctx, `SELECT r."`+string(field)+`"
 		FROM execution_runs r JOIN execution_tasks t ON t.id = r.task_id
-		WHERE r.id = ? AND t.tenant = ? AND t.owner = ?`, s.value(id), s.value(actor.Namespace), s.value(actor.SubjectID)).Scan(&data)
+		WHERE r.id = ? AND t.namespace = ? AND t.owner = ?`, s.value(id), s.value(actor.Namespace), s.value(actor.SubjectID)).Scan(&data)
 	return data, asNotFound(err)
 }
 
@@ -449,7 +403,7 @@ func scanAttempt(row scanner) (Attempt, error) {
 
 func (s *sqlStore) ListAttempts(ctx context.Context, actor identity.Actor, runID string) ([]Attempt, error) {
 	var found int
-	err := s.QueryRowContext(ctx, `SELECT 1 FROM execution_runs r JOIN execution_tasks t ON t.id = r.task_id WHERE r.id = ? AND t.tenant = ? AND t.owner = ?`, s.value(runID), s.value(actor.Namespace), s.value(actor.SubjectID)).Scan(&found)
+	err := s.QueryRowContext(ctx, `SELECT 1 FROM execution_runs r JOIN execution_tasks t ON t.id = r.task_id WHERE r.id = ? AND t.namespace = ? AND t.owner = ?`, s.value(runID), s.value(actor.Namespace), s.value(actor.SubjectID)).Scan(&found)
 	if err != nil {
 		return nil, asNotFound(err)
 	}

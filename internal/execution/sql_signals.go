@@ -122,8 +122,8 @@ func (s *sqlStore) acceptWake(ctx context.Context, tx queries, task Task, messag
 }
 
 func (s *sqlStore) InboxBindings(ctx context.Context) ([]InboxBinding, error) {
-	rows, err := s.QueryContext(ctx, `SELECT id, tenant, owner, subscription FROM execution_tasks
-		WHERE subscription <> '' ORDER BY tenant, owner, subscription`)
+	rows, err := s.QueryContext(ctx, `SELECT id, namespace, owner, subscription FROM execution_tasks
+		WHERE subscription <> '' ORDER BY namespace, owner, subscription`)
 	if err != nil {
 		return nil, err
 	}

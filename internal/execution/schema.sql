@@ -1,6 +1,6 @@
 CREATE TABLE IF NOT EXISTS execution_tasks (
     id TEXT PRIMARY KEY,
-    tenant TEXT NOT NULL,
+    namespace TEXT NOT NULL,
     owner TEXT NOT NULL,
     request_key TEXT NOT NULL,
     spec BLOB NOT NULL,
@@ -8,9 +8,9 @@ CREATE TABLE IF NOT EXISTS execution_tasks (
     initial_run_id TEXT NOT NULL DEFAULT '',
     subscription TEXT NOT NULL,
     next_at INTEGER NOT NULL DEFAULT 0,
-    UNIQUE (tenant, owner, request_key)
+    UNIQUE (namespace, owner, request_key)
 );
-CREATE UNIQUE INDEX IF NOT EXISTS execution_tasks_subscription ON execution_tasks (tenant, owner, subscription) WHERE subscription <> '';
+CREATE UNIQUE INDEX IF NOT EXISTS execution_tasks_subscription ON execution_tasks (namespace, owner, subscription) WHERE subscription <> '';
 CREATE INDEX IF NOT EXISTS execution_tasks_due ON execution_tasks (next_at) WHERE next_at <> 0;
 
 CREATE TABLE IF NOT EXISTS execution_runs (

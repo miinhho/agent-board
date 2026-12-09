@@ -29,6 +29,7 @@ type Inbox interface {
 
 // Lease identifies a claim; an old token cannot settle a newer claim.
 type Lease struct {
+	Namespace      string
 	SubscriptionID string
 	DeliveryID     string
 	Token          string
@@ -40,7 +41,7 @@ type Lease struct {
 type Delivery struct {
 	Lease
 	MessageID            string
-	Publisher            identity.Actor
+	Publisher            identity.Principal
 	Payload              []byte
 	PublisherTraceparent string // Optional correlation metadata, never publisher authority.
 }

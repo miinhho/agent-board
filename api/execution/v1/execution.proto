@@ -83,12 +83,14 @@ message Attempt {
 message CreateTaskRequest {
   string operation_id = 1;
   TaskSpec spec = 2;
+  string namespace = 100;
 }
 message CreateTaskResponse {
   Task task = 1;
 }
 message GetTaskRequest {
   string task_id = 1;
+  string namespace = 100;
 }
 message GetTaskResponse {
   Task task = 1;
@@ -97,18 +99,21 @@ message StartRunRequest {
   string task_id = 1;
   string operation_id = 2;
   bytes input = 3;
+  string namespace = 100;
 }
 message StartRunResponse {
   Run run = 1;
 }
 message GetRunRequest {
   string run_id = 1;
+  string namespace = 100;
 }
 message GetRunResponse {
   Run run = 1;
 }
 message ListRunsRequest {
   string task_id = 1;
+  string namespace = 100;
 }
 message ListRunsResponse {
   repeated Run runs = 1;
@@ -123,6 +128,7 @@ enum RunPart {
 message ReadRunRequest {
   string run_id = 1;
   RunPart part = 2;
+  string namespace = 100;
 }
 message ReadRunResponse {
   // Concatenate in stream order. FULL is one binary protobuf Run; other
@@ -135,6 +141,7 @@ message ListRunIdsRequest {
   string after_run_id = 2;
   // Zero selects the default (100); maximum 1000.
   int32 page_size = 3;
+  string namespace = 100;
 }
 message ListRunIdsResponse {
   // In insertion order. Later insertions may appear on subsequent pages.
@@ -144,12 +151,14 @@ message ListRunIdsResponse {
 }
 message ListAttemptsRequest {
   string run_id = 1;
+  string namespace = 100;
 }
 message ListAttemptsResponse {
   repeated Attempt attempts = 1;
 }
 message CancelRunRequest {
   string run_id = 1;
+  string namespace = 100;
 }
 message CancelRunResponse {
   Run run = 1;
@@ -158,17 +167,20 @@ message SaveCheckpointRequest {
   string run_id = 1;
   string attempt_id = 2;
   bytes checkpoint = 3;
+  string namespace = 100;
 }
 message SaveCheckpointResponse {}
 message PrepareWaitRequest {
   string run_id = 1;
   string attempt_id = 2;
   string key = 3;
+  string namespace = 100;
 }
 message PrepareWaitResponse {}
 message ParkAttemptRequest {
   string run_id = 1;
   string attempt_id = 2;
   string key = 3;
+  string namespace = 100;
 }
 message ParkAttemptResponse {}

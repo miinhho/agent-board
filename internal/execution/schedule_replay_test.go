@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-func TestLegacyScheduleReservationReplay(t *testing.T) {
+func TestStoredScheduleReservationReplay(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		schedule Schedule
@@ -16,15 +16,15 @@ func TestLegacyScheduleReservationReplay(t *testing.T) {
 	}{
 		{
 			"fractional interval", Schedule{Kind: ScheduleRecurring, At: time.Date(2030, 1, 7, 9, 0, 0, 0, time.UTC), Every: 1500 * time.Nanosecond}, time.Minute,
-			`{"WorkspaceID":"workspace","Argv":["program"],"Schedule":{"Kind":"recurring","At":"2030-01-07T09:00:00Z","Every":1500},"SignalSubscriptionID":"","SignalPublisher":{"TenantID":"","SubjectID":"","Kind":""},"RunTimeout":60000000000,"AttemptTimeout":60000000000,"RetryDelay":0,"MaxFailures":3}`,
+			`{"WorkspaceID":"workspace","Argv":["program"],"Schedule":{"Kind":"recurring","At":"2030-01-07T09:00:00Z","Every":1500},"SignalSubscriptionID":"","SignalPublisher":{"SubjectID":"","Kind":""},"RunTimeout":60000000000,"AttemptTimeout":60000000000,"RetryDelay":0,"MaxFailures":3}`,
 		},
 		{
 			"overflow deadline", Schedule{Kind: ScheduleOnce, At: time.Date(9999, 12, 31, 23, 59, 59, 999998000, time.UTC)}, 2 * time.Microsecond,
-			`{"WorkspaceID":"workspace","Argv":["program"],"Schedule":{"Kind":"once","At":"9999-12-31T23:59:59.999998Z","Every":0},"SignalSubscriptionID":"","SignalPublisher":{"TenantID":"","SubjectID":"","Kind":""},"RunTimeout":2000,"AttemptTimeout":2000,"RetryDelay":0,"MaxFailures":3}`,
+			`{"WorkspaceID":"workspace","Argv":["program"],"Schedule":{"Kind":"once","At":"9999-12-31T23:59:59.999998Z","Every":0},"SignalSubscriptionID":"","SignalPublisher":{"SubjectID":"","Kind":""},"RunTimeout":2000,"AttemptTimeout":2000,"RetryDelay":0,"MaxFailures":3}`,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "legacy.sqlite")
+			path := filepath.Join(t.TempDir(), "stored.sqlite")
 			s := testOpen(t, path)
 			request := TaskSpec{WorkspaceID: "workspace", Argv: []string{"program"}, Schedule: tc.schedule, RunTimeout: tc.timeout}
 			valid := request
@@ -63,7 +63,7 @@ func TestLegacyScheduleReservationReplay(t *testing.T) {
 			_, err = s.CreateTask(t.Context(), other, "original", request)
 			wantError(t, err, ErrInvalid)
 			other = testOwner
-			other.Namespace = "other-tenant"
+			other.Namespace = "other-namespace"
 			_, err = s.CreateTask(t.Context(), other, "original", request)
 			wantError(t, err, ErrInvalid)
 			changed := request

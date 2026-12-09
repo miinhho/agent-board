@@ -92,11 +92,7 @@ func verifiedUser(actor identity.Actor) bool {
 	return actor.Kind == identity.User && actor.Namespace != "" && actor.SubjectID != ""
 }
 
-func validPublisher(actor identity.Actor) bool {
-	return actor.Namespace != "" && actor.SubjectID != "" && (actor.Kind == identity.User || actor.Kind == identity.Workload)
-}
-
-func normalizeSpec(actor identity.Actor, spec TaskSpec) (TaskSpec, error) {
+func normalizeSpec(spec TaskSpec) (TaskSpec, error) {
 	if spec.WorkspaceID == "" || len(spec.Argv) == 0 || spec.Argv[0] == "" || spec.RunTimeout < 0 || spec.AttemptTimeout < 0 || spec.RetryDelay < 0 || spec.MaxFailures < 0 {
 		return TaskSpec{}, ErrInvalid
 	}
@@ -118,10 +114,10 @@ func normalizeSpec(actor identity.Actor, spec TaskSpec) (TaskSpec, error) {
 		return TaskSpec{}, ErrInvalid
 	}
 	if spec.SignalSubscriptionID == "" {
-		if spec.SignalPublisher != (identity.Actor{}) {
+		if spec.SignalPublisher != (identity.Principal{}) {
 			return TaskSpec{}, ErrInvalid
 		}
-	} else if !validPublisher(spec.SignalPublisher) || spec.SignalPublisher.Namespace != actor.Namespace {
+	} else if !spec.SignalPublisher.Valid() {
 		return TaskSpec{}, ErrInvalid
 	}
 	if spec.Schedule.Kind == "" {
@@ -165,7 +161,7 @@ func (s *Service) CreateTask(ctx context.Context, actor identity.Actor, key stri
 	if !verifiedUser(actor) {
 		return Task{}, ErrUnauthorized
 	}
-	spec, err := normalizeSpec(actor, spec)
+	spec, err := normalizeSpec(spec)
 	if err != nil || key == "" {
 		return Task{}, ErrInvalid
 	}

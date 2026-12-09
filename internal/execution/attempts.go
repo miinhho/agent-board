@@ -186,7 +186,7 @@ func (s *sqlStore) CancelRun(ctx context.Context, actor identity.Actor, id strin
 func (s *sqlStore) ConfirmCommandStop(ctx context.Context, actor identity.Actor, runID, attemptID string) error {
 	const target = ` WHERE run_id = ? AND attempt_id = ?
 		AND EXISTS (SELECT 1 FROM execution_runs r JOIN execution_tasks t ON t.id = r.task_id
-		WHERE r.id = execution_command_stops.run_id AND t.tenant = ? AND t.owner = ?)`
+		WHERE r.id = execution_command_stops.run_id AND t.namespace = ? AND t.owner = ?)`
 	args := []any{s.value(runID), s.value(attemptID), s.value(actor.Namespace), s.value(actor.SubjectID)}
 	res, err := s.ExecContext(ctx, `UPDATE execution_command_stops SET state = 'confirmed'`+target+` AND state = 'pending'`, args...)
 	if err != nil {

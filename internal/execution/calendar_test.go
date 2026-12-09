@@ -100,16 +100,16 @@ func TestCalendarExhaustionPreservesTaskReplay(t *testing.T) {
 	wantError(t, err, ErrInvalid)
 }
 
-func TestCalendarDoesNotInvalidateLegacyIntervalReplay(t *testing.T) {
+func TestCalendarReplaysStoredInterval(t *testing.T) {
 	s := testOpen(t, "")
 	anchor := time.Date(2030, 1, 7, 9, 0, 0, 0, time.UTC)
-	const legacy = `{"WorkspaceID":"workspace","Argv":["program","argument"],"Schedule":{"Kind":"recurring","At":"2030-01-07T09:00:00Z","Every":60000000000},"SignalSubscriptionID":"","SignalPublisher":{"TenantID":"","SubjectID":"","Kind":""},"RunTimeout":60000000000,"AttemptTimeout":10000000000,"RetryDelay":0,"MaxFailures":3}`
-	_, err := s.store.(*sqlStore).db.ExecContext(t.Context(), `INSERT INTO execution_tasks (id, tenant, owner, request_key, spec, created_at, subscription, next_at) VALUES (?, ?, ?, ?, ?, ?, '', ?)`,
-		"legacy-task", testOwner.Namespace, testOwner.SubjectID, "calendar-upgrade", []byte(legacy), micros(anchor), micros(anchor))
+	const stored = `{"WorkspaceID":"workspace","Argv":["program","argument"],"Schedule":{"Kind":"recurring","At":"2030-01-07T09:00:00Z","Every":60000000000},"SignalSubscriptionID":"","SignalPublisher":{"SubjectID":"","Kind":""},"RunTimeout":60000000000,"AttemptTimeout":10000000000,"RetryDelay":0,"MaxFailures":3}`
+	_, err := s.store.(*sqlStore).db.ExecContext(t.Context(), `INSERT INTO execution_tasks (id, namespace, owner, request_key, spec, created_at, subscription, next_at) VALUES (?, ?, ?, ?, ?, ?, '', ?)`,
+		"stored-task", testOwner.Namespace, testOwner.SubjectID, "calendar", []byte(stored), micros(anchor), micros(anchor))
 	check(t, err)
 	request := spec()
 	request.Schedule = Schedule{Kind: ScheduleRecurring, At: anchor, Every: time.Minute}
-	if got := makeTask(t, s, "calendar-upgrade", request); got.ID != "legacy-task" {
+	if got := makeTask(t, s, "calendar", request); got.ID != "stored-task" {
 		t.Fatalf("interval replay changed the persisted Task: %+v", got)
 	}
 }

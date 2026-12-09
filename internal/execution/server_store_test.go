@@ -84,11 +84,10 @@ func serverReplay(t *testing.T, f *serverFixture) {
 	ctx, stores := t.Context(), &f.stores
 	owner := testOwner
 	prefix := strings.Repeat("opaque", 1000)
-	owner.Namespace = prefix + "tenant\x00"
+	owner.Namespace = prefix + "namespace\x00"
 	requestKey := prefix + "\xff\x00 key "
 	owner.SubjectID = "operator\x00é\\x00 "
 	request := signalSpec()
-	request.SignalPublisher.Namespace = owner.Namespace
 	request.SignalSubscriptionID = prefix + "\x00sub "
 	request.Schedule.Kind = ScheduleEvent
 	tasks := compete(t, func(i int) (Task, error) { return stores[i].CreateTask(ctx, owner, requestKey, request, nil) })
@@ -208,7 +207,7 @@ func serverLeaseRecovery(t *testing.T, f *serverFixture) {
 	ctx, stores := t.Context(), &f.stores
 	owner := testOwner
 	other := owner
-	other.Namespace = "another-tenant"
+	other.Namespace = "another-namespace"
 	raw := []byte(binaryPayload)
 	request := signalSpec()
 	request.Schedule.Kind = ScheduleImmediate
