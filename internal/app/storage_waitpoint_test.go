@@ -120,7 +120,7 @@ func awaitReceiptBlocked(t *testing.T, ctx context.Context, blocked func() bool,
 	}
 }
 
-func checkDatabaseAck(t *testing.T, ctx context.Context, db *sql.DB, driver, deliveryID, subscription, message string) {
+func checkDatabaseDelivery(t *testing.T, ctx context.Context, db *sql.DB, driver, deliveryID, subscription, message, wantState string) {
 	t.Helper()
 	filter := `d.id = ?`
 	if driver == "postgres" {
@@ -131,8 +131,8 @@ func checkDatabaseAck(t *testing.T, ctx context.Context, db *sql.DB, driver, del
 		JOIN inbox_subscriptions s ON s.id = d.subscription_id
 		JOIN inbox_messages m ON m.seq = d.message_seq WHERE `+filter, []byte(deliveryID)).Scan(&state, &name, &id)
 	mustWork(t, err)
-	if state != "acked" || name != subscription || id != message {
-		t.Fatalf("unexpected Inbox settlement: state=%q subscription=%q message=%q", state, name, id)
+	if state != wantState || name != subscription || id != message {
+		t.Fatalf("Inbox delivery state=%q subscription=%q message=%q; want state=%q subscription=%q message=%q", state, name, id, wantState, subscription, message)
 	}
 }
 

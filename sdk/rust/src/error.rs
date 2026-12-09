@@ -60,6 +60,15 @@ impl From<serde_json::Error> for Error {
 
 impl From<Status> for Error {
     fn from(status: Status) -> Self {
+        // Tonic reports its local deadline as Cancelled, with a typed cause.
+        // Do not reinterpret a remote Cancelled status, which has no cause.
+        let mut source = error::Error::source(&status);
+        while let Some(cause) = source {
+            if cause.is::<tonic::TimeoutExpired>() {
+                return Self::DeadlineExceeded;
+            }
+            source = cause.source();
+        }
         Self::Rpc(Box::new(status))
     }
 }
@@ -82,4 +91,22 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 
 pub(crate) fn required<T>(value: Option<T>, field: &'static str) -> Result<T> {
     value.ok_or(Error::Protocol(field))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typed_transport_deadline_does_not_mask_remote_cancelled() {
+        let timeout = tonic::TimeoutExpired(());
+        let expected_message = timeout.to_string();
+        assert!(matches!(
+            Error::from(Status::from_error(Box::new(timeout))),
+            Error::DeadlineExceeded
+        ));
+        let remote = Error::from(Status::cancelled(&expected_message));
+        assert_eq!(remote.code(), Some(Code::Cancelled));
+        assert_eq!(remote.status().unwrap().message(), expected_message);
+    }
 }

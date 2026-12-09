@@ -16,7 +16,11 @@ import unittest
 import urllib.request
 
 
-TEST_NAME = "TestLiveOpenSandboxCancelRunProcess"
+CANCEL_CASE = "TestLiveOpenSandboxCancelRunProcess"
+WAITPOINT_CASE = "TestLiveOpenSandboxWaitpointAcrossRestart"
+COMBINED_CASE = f"{WAITPOINT_CASE}/split=false"
+SPLIT_CASE = f"{WAITPOINT_CASE}/split=true"
+CONTROL_IP = "127.0.0.2"
 SERVER = "opensandbox-server"
 INGRESS = "opensandbox-ingress-gateway"
 
@@ -28,6 +32,9 @@ def stub(tool, args):
     cluster = state / "cluster"
     network = state / "network"
     volume = state / "volume"
+    image = state / "guest-image"
+    node_archive = state / "node-archive"
+    imported = state / "guest-imported"
 
     def fetch(url):
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -39,6 +46,23 @@ def stub(tool, args):
 
     def connected():
         assert kubeconfig.read_text() == os.environ["FIXTURE_API_URL"], "Kubernetes API URL points to the wrong run"
+
+    def guest_tag():
+        return f"agent-board-opensandbox-waitpoint:{(state / 'cluster-name').read_text()}"
+
+    def server_node():
+        return f"k3d-{cluster.read_text()}-server-0"
+
+    def verify_tls(purpose, address):
+        ca, cert, key = (Path(os.environ[f"AGENT_BOARD_TEST_{purpose}_{field}"]) for field in ("CA", "CERT", "KEY"))
+        assert key.stat().st_mode & 0o077 == 0
+        subprocess.run(["openssl", "verify", "-CAfile", ca, "-verify_ip", address, cert], check=True, stdout=subprocess.DEVNULL)
+        other = os.environ[f"AGENT_BOARD_TEST_{'INTERNAL' if purpose == 'CONTROL' else 'CONTROL'}_CA"]
+        rejected = subprocess.run(["openssl", "verify", "-CAfile", other, cert], capture_output=True)
+        assert rejected.returncode != 0, "control and internal TLS trust must be distinct"
+
+    def test_result(name, action):
+        print(json.dumps({"Test": name, "Action": action, "Output": f"fixture result: {action} {name}\n"}))
 
     match tool, args:
         case "curl", _ if "-o" in args:
@@ -59,6 +83,9 @@ def stub(tool, args):
         case "docker", ["network", "create", "--label", label, name]:
             assert name == "k3d-" + (state / "cluster-name").read_text()
             network.write_text(f"{name}\n{label}")
+        case "docker", ["network", "inspect", "--format", _, name]:
+            assert name == network.read_text().splitlines()[0]
+            print(CONTROL_IP)
         case "docker", ["network", "ls", "-q", "--filter", name, "--filter", label]:
             expected_name, expected_label = network.read_text().splitlines()
             assert name == f"name=^{expected_name}$" and label == f"label={expected_label}"
@@ -78,10 +105,57 @@ def stub(tool, args):
             assert name == volume.read_text()
             volume.unlink()
         case "docker", ["port", node, "6443/tcp"]:
-            assert node == f"k3d-{cluster.read_text()}-server-0"
+            assert node == server_node()
             print(os.environ["FIXTURE_API_URL"].removeprefix("https://"))
         case "docker", ["exec", node, "crictl", "pull", _]:
-            assert node == f"k3d-{cluster.read_text()}-server-0"
+            assert node == server_node()
+        case "docker", ["buildx", "build", "--load", "--platform", "linux/amd64", "--build-arg", base, "--label", label, "--tag", tag, directory]:
+            assert base == "BASE_IMAGE=" + os.environ["AGENT_BOARD_TEST_CANCEL_IMAGE"]
+            assert label == f"agent-board.opensandbox-test={(state / 'cluster-name').read_text()}"
+            assert tag == guest_tag()
+            assert not cluster.exists(), "guest preparation should not create a cluster"
+            build_context = Path(directory)
+            assert {item.name for item in build_context.iterdir()} == {
+                "Dockerfile", "control-ca.pem", "execution.binpb", "grpcurl", "waitpoint.sh"
+            }, "guest Docker build context contains credentials or missing inputs"
+            assert (build_context / "control-ca.pem").read_bytes() == Path(os.environ["AGENT_BOARD_TEST_CONTROL_CA"]).read_bytes()
+            image.write_text(tag)
+            if mode == "build-fails":
+                return 46
+        case "docker", ["image", "ls", "-q", "--filter", reference, *filters]:
+            assert reference == f"reference={guest_tag()}"
+            if filters:
+                assert filters == ["--filter", f"label=agent-board.opensandbox-test={(state / 'cluster-name').read_text()}"]
+            elif mode == "existing-image":
+                image.write_text(guest_tag())
+            if image.exists():
+                print("synthetic-image-id")
+        case "docker", ["image", "rm", tag]:
+            assert tag == guest_tag() == image.read_text()
+            image.unlink()
+        case "docker", ["image", "save", "--output", archive, tag]:
+            connected()
+            assert tag == guest_tag() == image.read_text()
+            assert Path(archive).parent == kubeconfig.parent
+            Path(archive).write_text(tag)
+        case "docker", ["cp", archive, destination]:
+            assert destination == f"{server_node()}:/tmp/agent-board-waitpoint-image.tar"
+            node_archive.write_text(Path(archive).read_text())
+        case "docker", ["exec", node, "ctr", "--namespace", "k8s.io", "images", "import", archive]:
+            assert node == server_node() and archive == "/tmp/agent-board-waitpoint-image.tar"
+            imported.write_text("docker.io/library/" + node_archive.read_text())
+        case "docker", ["exec", node, "rm", archive]:
+            assert node == server_node() and archive == "/tmp/agent-board-waitpoint-image.tar"
+            node_archive.unlink()
+        case "docker", ["exec", node, "crictl", "inspecti", tag]:
+            assert node == server_node() and tag == imported.read_text()
+            if mode == "missing-cri-image":
+                return 48
+            transient = state / "guest-delayed"
+            if mode == "delayed-cri-image" and not transient.exists():
+                transient.touch()
+                return 48
+            (state / "guest-available").touch()
         case "k3d", ["cluster", "create", name, *flags]:
             assert flags[flags.index("--api-port") + 1] == "127.0.0.1:0"
             assert flags[flags.index("--network") + 1] == network.read_text().splitlines()[0]
@@ -96,6 +170,7 @@ def stub(tool, args):
             if mode in {"fail-both", "fail-delete"}:
                 return 42
             cluster.unlink(missing_ok=True)
+            node_archive.unlink(missing_ok=True)
             if mode != "partial-create":
                 volume.unlink()
         case "k3d", ["kubeconfig", "get", name]:
@@ -144,7 +219,7 @@ def stub(tool, args):
         case "kubectl", _:
             connected()
             if args[2:3] == ["create"]:
-                sys.stdin.read()
+                assert sys.stdin.read() == os.environ["AGENT_BOARD_TEST_OPENSANDBOX_KEY"]
         case "helm", ["-n", _, "install", "server", *flags]:
             connected()
             host, = [arg.split("=", 1)[1] for arg in flags if arg.startswith("server.gateway.host=")]
@@ -153,8 +228,24 @@ def stub(tool, args):
             (state / "ingress-advertised").write_text(host)
         case "helm", _:
             connected()
+        case "go", ["build", "-o", binary, "./cmd/agent-board"]:
+            assert binary == os.environ["AGENT_BOARD_TEST_BINARY"]
+            Path(binary).touch(mode=0o700)
+        case "go", ["run", "internal/app/testdata/opensandbox/descriptor.go"]:
+            print("synthetic descriptor")
+        case "go", ["install", "github.com/fullstorydev/grpcurl/cmd/grpcurl@v1.9.3"]:
+            assert os.environ["GOOS"] == "linux" and os.environ["GOARCH"] == "amd64" and os.environ["CGO_ENABLED"] == "0"
+            (Path(os.environ["GOBIN"]) / "grpcurl").touch(mode=0o700)
         case "go", ["test", *flags]:
-            assert f"^{TEST_NAME}$" in flags and "-json" in flags
+            assert f"^({CANCEL_CASE}|{WAITPOINT_CASE})$" in flags and "-json" in flags
+            assert (state / "guest-available").is_file()
+            assert os.environ["AGENT_BOARD_TEST_WAITPOINT_IMAGE"] == "docker.io/library/" + guest_tag()
+            assert os.access(os.environ["AGENT_BOARD_TEST_BINARY"], os.X_OK)
+            assert os.environ["AGENT_BOARD_TEST_CONTROL_HOST"] == os.environ["AGENT_BOARD_TEST_CONTROL_BIND_HOST"] == CONTROL_IP
+            assert len(os.environ["AGENT_BOARD_TEST_PROGRAM_TOKEN"]) == 64
+            assert os.environ["AGENT_BOARD_TEST_PROGRAM_TOKEN"] != os.environ["AGENT_BOARD_TEST_OPENSANDBOX_KEY"]
+            verify_tls("CONTROL", CONTROL_IP)
+            verify_tls("INTERNAL", "127.0.0.1")
             assert os.environ["AGENT_BOARD_TEST_OPENSANDBOX_ALLOW_LOOPBACK_HTTP"] == "true"
             url = os.environ["AGENT_BOARD_TEST_OPENSANDBOX_URL"]
             assert url == "http://" + (state / SERVER).read_text()
@@ -172,9 +263,13 @@ def stub(tool, args):
                 wait_for(state / "release")
             if mode == "signal":
                 signal.pause()
-            action = {"fail-both": "fail", "skip": "skip"}.get(mode, "pass")
-            print(json.dumps({"Test": TEST_NAME, "Action": action, "Output": f"fixture result: {action}\n"}))
-            return 31 if action == "fail" else 0
+            cancel_action = {"fail-both": "fail", "skip": "skip"}.get(mode, "pass")
+            test_result(CANCEL_CASE, cancel_action)
+            test_result(COMBINED_CASE, "pass")
+            if mode != "absent-split":
+                test_result(SPLIT_CASE, "skip" if mode == "skip-split" else "pass")
+            test_result(WAITPOINT_CASE, "pass")
+            return 31 if cancel_action == "fail" else 0
         case _:
             raise AssertionError(f"unexpected command: {tool} {args}")
     return 0
@@ -212,7 +307,8 @@ class HarnessTest(unittest.TestCase):
         api.listen()
         api_port = api.getsockname()[1]
         process = subprocess.Popen(
-            ["bash", Path(__file__).with_name("test-opensandbox.sh"), self.root / "charts"],
+            ["bash", Path(__file__).resolve().with_name("test-opensandbox.sh"), self.root / "charts"],
+            cwd=Path(__file__).resolve().parents[1],
             env={**os.environ, "FIXTURE_STATE": str(state), "FIXTURE_MODE": mode, "TMPDIR": str(scratch),
                  "PATH": f"{self.bin}:{os.environ['PATH']}", "FIXTURE_API_URL": f"https://127.0.0.1:{api_port}"},
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True,
@@ -232,13 +328,14 @@ class HarnessTest(unittest.TestCase):
         else:
             process.stdout.close()
 
-    def check_result(self, state, process, status, cluster_removed=True, network_removed=True):
+    def check_result(self, state, process, status, cluster_removed=True, network_removed=True, image_removed=True):
         output, _ = process.communicate(timeout=12)
         self.assertEqual(process.returncode, status, output)
         self.assertEqual(list((state / "scratch").iterdir()), [], output)
         self.assertEqual((state / "cluster").exists(), not cluster_removed, output)
         self.assertEqual((state / "network").exists(), not network_removed, output)
         self.assertFalse((state / "volume").exists(), output)
+        self.assertEqual((state / "guest-image").exists(), not image_removed, output)
         for service in (SERVER, INGRESS):
             endpoint = state / service
             if endpoint.exists():
@@ -305,7 +402,45 @@ class HarnessTest(unittest.TestCase):
     def test_skipped_physical_check_is_not_success(self):
         state, process, _ = self.launch("skipped", "skip")
         output = self.check_result(state, process, 1)
-        self.assertIn(f"{TEST_NAME} did not pass", output)
+        self.assertIn(f"{CANCEL_CASE} did not pass", output)
+
+    def test_skipped_split_leaf_is_not_hidden_by_passing_waitpoint_parent(self):
+        state, process, _ = self.launch("skip-split", "skip-split")
+        output = self.check_result(state, process, 1)
+        self.assertIn(f"fixture result: pass {WAITPOINT_CASE}\n", output)
+        self.assertIn(f"{SPLIT_CASE} did not pass", output)
+
+    def test_absent_split_leaf_is_not_hidden_by_passing_waitpoint_parent(self):
+        state, process, _ = self.launch("absent-split", "absent-split")
+        output = self.check_result(state, process, 1)
+        self.assertIn(f"fixture result: pass {WAITPOINT_CASE}\n", output)
+        self.assertIn(f"{SPLIT_CASE} did not pass", output)
+
+    def test_guest_build_failure_cleans_image_and_network_without_starting_cluster(self):
+        state, process, _ = self.launch("build", "build-fails")
+        self.check_result(state, process, 46)
+        self.assertFalse((state / "cluster-delete-attempted").exists())
+        self.assertTrue((state / "network-delete-attempted").exists())
+
+    def test_existing_guest_image_is_not_deleted(self):
+        state, process, _ = self.launch("existing-image", "existing-image")
+        output = self.check_result(state, process, 1, image_removed=False)
+        self.assertIn("refusing to replace existing guest tag", output)
+
+    def test_successful_import_without_guest_image_in_cri_fails_before_scenarios(self):
+        state, process, _ = self.launch("missing-cri-image", "missing-cri-image")
+        output = self.check_result(state, process, 48)
+        self.assertIn("through CRI after import", output)
+        self.assertTrue((state / "guest-imported").exists())
+        self.assertFalse((state / "node-archive").exists())
+        self.assertFalse((state / "ingress-available").exists())
+        self.assertFalse((state / "test-ready").exists())
+
+    def test_guest_import_waits_for_delayed_cri_visibility(self):
+        state, process, _ = self.launch("delayed-cri-image", "delayed-cri-image")
+        self.check_result(state, process, 0)
+        self.assertTrue((state / "guest-delayed").exists())
+        self.assertTrue((state / "test-ready").exists())
 
 
 if __name__ == "__main__":

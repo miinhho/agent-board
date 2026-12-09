@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
-# Run on a disposable Linux/amd64 Docker host, with release-1.3.0 charts.
+# Run from the repo root on a disposable Linux/amd64 host with local Docker.
 set -euo pipefail
 umask 077
 charts=$(realpath "${1:?path to manifests/charts}")
+fixtures=internal/app/testdata/opensandbox
 scratch=$(mktemp -d)
 export PATH="$scratch:$PATH" KUBECONFIG="$scratch/kubeconfig" TMPDIR="$scratch"
 forwards=()
 network_name=
-network_label=agent-board.opensandbox-test
+resource_label=agent-board.opensandbox-test
+guest_image=
 create_attempted=false
 active=
 
@@ -53,7 +55,18 @@ cleanup() {
     remove_owned volume "k3d-$cluster-images" "k3d.cluster=$cluster"
   fi
   if [[ -n "$network_name" ]]; then
-    remove_owned network "$network_name" "$network_label=$cluster"
+    remove_owned network "$network_name" "$resource_label=$cluster"
+  fi
+  if [[ -n "$guest_image" ]]; then
+    local tagged
+    if tagged=$(timeout -k 5s 10s docker image ls -q --filter "reference=$guest_image" --filter "label=$resource_label=$cluster"); then
+      if [[ -n "$tagged" ]]; then
+        timeout -k 5s 20s docker image rm "$guest_image" ||
+          cleanup_failed "$?" "could not remove guest image $guest_image"
+      fi
+    else
+      cleanup_failed "$?" "could not find owned guest image $guest_image"
+    fi
   fi
   rm -rf -- "$scratch" || cleanup_failed "$?" "could not remove scratch directory $scratch"
   exit "$result"
@@ -118,6 +131,31 @@ fetch helm.tgz https://get.helm.sh/helm-v3.19.4-linux-amd64.tar.gz 759c656fbd9c1
 tar xzf "$scratch/helm.tgz" -C "$scratch" --strip-components=1 linux-amd64/helm
 chmod +x "$scratch"/{k3d,kubectl}
 
+certificates() {
+  local purpose=$1 address=$2 dir="$scratch/$1"
+  mkdir "$dir"
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 -sha256 \
+    -subj "/CN=OpenSandbox test $purpose CA" -addext 'basicConstraints=critical,CA:TRUE' \
+    -addext 'keyUsage=critical,keyCertSign' -keyout "$dir/ca.key" -out "$dir/ca.pem"
+  openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+    -subj "/CN=OpenSandbox test $purpose" -keyout "$dir/server.key" -out "$dir/server.csr"
+  printf 'basicConstraints=critical,CA:FALSE\nextendedKeyUsage=serverAuth\nsubjectAltName=IP:%s\n' "$address" > "$dir/server.ext"
+  openssl x509 -req -days 1 -sha256 -in "$dir/server.csr" -CA "$dir/ca.pem" -CAkey "$dir/ca.key" \
+    -CAcreateserial -extfile "$dir/server.ext" -out "$dir/server.pem"
+}
+
+build_guest() {
+  local context="$scratch/guest"
+  mkdir "$context"
+  cp "$fixtures"/{Dockerfile,waitpoint.sh} "$context"
+  cp "$AGENT_BOARD_TEST_CONTROL_CA" "$context/control-ca.pem"
+  run_interruptibly go run "$fixtures/descriptor.go" > "$context/execution.binpb"
+  run_interruptibly env GOBIN="$context" GOOS=linux GOARCH=amd64 CGO_ENABLED=0 \
+    go install github.com/fullstorydev/grpcurl/cmd/grpcurl@v1.9.3
+  run_interruptibly docker buildx build --load --platform linux/amd64 --build-arg "BASE_IMAGE=$AGENT_BOARD_TEST_CANCEL_IMAGE" \
+    --label "$resource_label=$cluster" --tag "$guest_image" "$context"
+}
+
 # Use a separately owned network so even a create failure before k3d records
 # any nodes cannot strand it. Do not let k3d reuse a pre-existing cluster.
 existing=$(docker ps -aq --filter "label=k3d.cluster=$cluster")
@@ -125,22 +163,74 @@ if [[ -n "$existing" ]]; then
   printf 'OpenSandbox: refusing to use existing cluster %s\n' "$cluster" >&2
   exit 1
 fi
+image_tag="agent-board-opensandbox-waitpoint:$cluster"
+existing=$(docker image ls -q --filter "reference=$image_tag")
+if [[ -n "$existing" ]]; then
+  printf 'OpenSandbox: refusing to replace existing guest tag %s\n' "$image_tag" >&2
+  exit 1
+fi
 network_name="k3d-$cluster"
-docker network create --label "$network_label=$cluster" "$network_name" > /dev/null
+docker network create --label "$resource_label=$cluster" "$network_name" > /dev/null
+# k3s pods can reach the host's dedicated Docker bridge address. Do not bind
+# the program's TLS listener to a wildcard or rely on host DNS in the pod.
+control_address=$(docker network inspect --format '{{(index .IPAM.Config 0).Gateway}}' "$network_name")
+if [[ ! "$control_address" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
+  printf 'OpenSandbox: expected an IPv4 Docker bridge gateway, got %q\n' "$control_address" >&2
+  exit 1
+fi
+export AGENT_BOARD_TEST_CONTROL_HOST="$control_address" AGENT_BOARD_TEST_CONTROL_BIND_HOST="$control_address"
+certificates control "$control_address"
+certificates internal 127.0.0.1
+export AGENT_BOARD_TEST_CONTROL_CA="$scratch/control/ca.pem" AGENT_BOARD_TEST_CONTROL_CERT="$scratch/control/server.pem" \
+  AGENT_BOARD_TEST_CONTROL_KEY="$scratch/control/server.key"
+export AGENT_BOARD_TEST_INTERNAL_CA="$scratch/internal/ca.pem" AGENT_BOARD_TEST_INTERNAL_CERT="$scratch/internal/server.pem" \
+  AGENT_BOARD_TEST_INTERNAL_KEY="$scratch/internal/server.key"
+export AGENT_BOARD_TEST_BINARY="$scratch/agent-board" AGENT_BOARD_TEST_PROGRAM_TOKEN
+AGENT_BOARD_TEST_PROGRAM_TOKEN=$(openssl rand -hex 32)
+run_interruptibly go build -o "$AGENT_BOARD_TEST_BINARY" ./cmd/agent-board
+export AGENT_BOARD_TEST_CANCEL_IMAGE='docker.io/library/ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391'
+guest_image="$image_tag"
+export AGENT_BOARD_TEST_WAITPOINT_IMAGE="docker.io/library/$guest_image"
+build_guest
 create_attempted=true
 run_interruptibly k3d cluster create "$cluster" --image rancher/k3s:v1.34.3-k3s1 \
   --servers 1 --agents 0 --no-lb --network "$network_name" \
   --api-port 127.0.0.1:0 --k3s-arg '--disable=traefik,servicelb,metrics-server@server:*' \
   --kubeconfig-update-default=false --kubeconfig-switch-context=false --wait --timeout 2m
+server_node="k3d-$cluster-server-0"
 # Docker publishes the API port atomically; k3d 5.8.3 writes the requested
 # port (0) to its kubeconfig. Change only the URL, retaining k3d's TLS settings.
-api_address=$(docker port "k3d-$cluster-server-0" 6443/tcp)
+api_address=$(docker port "$server_node" 6443/tcp)
 if [[ ! "$api_address" =~ ^127\.0\.0\.1:[1-9][0-9]{0,4}$ ]]; then
   printf 'OpenSandbox: expected one loopback API address for %s, got %q\n' "$cluster" "$api_address" >&2
   exit 1
 fi
 k3d kubeconfig get "$cluster" > "$KUBECONFIG"
 kubectl config set-cluster "k3d-$cluster" --server="https://$api_address"
+# Copy directly to the node that runs the guest. k3d's shared-volume
+# importer can return success even when the node cannot see its archive.
+guest_archive="$scratch/waitpoint-image.tar"
+node_archive=/tmp/agent-board-waitpoint-image.tar
+run_interruptibly docker image save --output "$guest_archive" "$guest_image"
+run_interruptibly docker cp "$guest_archive" "$server_node:$node_archive"
+run_interruptibly docker exec "$server_node" ctr --namespace k8s.io images import "$node_archive"
+run_interruptibly docker exec "$server_node" rm "$node_archive"
+rm -- "$guest_archive"
+# Containerd's CRI image cache is updated asynchronously after ctr returns.
+status=1
+for attempt in {1..10}; do
+  if run_interruptibly timeout -k 1s 2s docker exec "$server_node" crictl inspecti "$AGENT_BOARD_TEST_WAITPOINT_IMAGE" > /dev/null 2>&1; then
+    status=0
+    break
+  else
+    status=$?
+  fi
+  sleep 0.2
+done
+if (( status != 0 )); then
+  printf 'OpenSandbox: %s cannot see guest image %s through CRI after import\n' "$server_node" "$AGENT_BOARD_TEST_WAITPOINT_IMAGE" >&2
+  exit "$status"
+fi
 ns=opensandbox-system
 helm install base "$charts/base"
 kubectl create namespace opensandbox
@@ -160,6 +250,7 @@ execd_image = "$execd"
 namespace = "opensandbox"
 workload_provider = "batchsandbox"
 batchsandbox_template_file = "/etc/opensandbox/example.batchsandbox-template.yaml"
+image_pull_policy = "IfNotPresent"
 [egress]
 image = "opensandbox/egress:release-1.3.0@sha256:754647d1dd87a177b53e724bfab15ca1d631251489b44283f3296e5423bcb67d"
 mode = "dns"
@@ -178,9 +269,8 @@ helm -n "$ns" install server "$charts/server" --set server.image.repository=open
   --set server.gateway.enabled=true --set-string "server.gateway.host=$forward_address" \
   --set-file "configToml=$scratch/server.toml" --set-string 'server.env[0].name=OPENSANDBOX_SERVER_API_KEY' \
   --set-string 'server.env[0].valueFrom.secretKeyRef.name=opensandbox-api-key,server.env[0].valueFrom.secretKeyRef.key=api-key'
-export AGENT_BOARD_TEST_CANCEL_IMAGE='docker.io/library/ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391'
 for image in "$AGENT_BOARD_TEST_CANCEL_IMAGE" "docker.io/$execd"; do
-  run_interruptibly docker exec "k3d-$cluster-server-0" crictl pull "$image"
+  run_interruptibly docker exec "$server_node" crictl pull "$image"
 done
 wait_for_deployment --all
 start_forward opensandbox-server
@@ -188,16 +278,22 @@ export AGENT_BOARD_TEST_OPENSANDBOX_URL="http://$forward_address"
 # Only this isolated live test opts in to plaintext on the literal loopback.
 export AGENT_BOARD_TEST_OPENSANDBOX_ALLOW_LOOPBACK_HTTP=true
 curl --noproxy '*' -fsS --max-time 5 "$AGENT_BOARD_TEST_OPENSANDBOX_URL/health" > /dev/null
-name=TestLiveOpenSandboxCancelRunProcess
+cancel_case=TestLiveOpenSandboxCancelRunProcess
+waitpoint_case=TestLiveOpenSandboxWaitpointAcrossRestart
 test_status=0
-run_interruptibly go test -json -count=1 -timeout 90s -run "^${name}$" ./internal/app \
-  > "$scratch/result.jsonl" || test_status=$?
+run_interruptibly env NO_PROXY='*' no_proxy='*' go test -json -count=1 -timeout 5m \
+  -run "^(${cancel_case}|${waitpoint_case})$" ./internal/app > "$scratch/result.jsonl" || test_status=$?
 output_status=0
 jq -jr 'select(.Output) | .Output' "$scratch/result.jsonl" || output_status=$?
 if (( test_status != 0 )); then exit "$test_status"; fi
 if (( output_status != 0 )); then exit "$output_status"; fi
-# go test alone exits zero for a skipped or absent test.
-if ! jq -se --arg name "$name" 'any(.[]; .Test == $name and .Action == "pass")' "$scratch/result.jsonl" > /dev/null; then
-  printf 'OpenSandbox: %s did not pass (skipped or absent)\n' "$name" >&2
-  exit 1
-fi
+# Go can pass the parent when a required subtest is skipped, or report
+# success matching nothing. Require one passing terminal event for each leaf.
+for name in "$cancel_case" "$waitpoint_case/split=false" "$waitpoint_case/split=true"; do
+  if ! jq -se --arg name "$name" \
+    '[.[] | select(.Test == $name and (.Action == "pass" or .Action == "skip" or .Action == "fail")) | .Action] == ["pass"]' \
+    "$scratch/result.jsonl" > /dev/null; then
+    printf 'OpenSandbox: %s did not pass (skipped or absent)\n' "$name" >&2
+    exit 1
+  fi
+done

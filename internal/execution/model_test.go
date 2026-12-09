@@ -2,8 +2,10 @@ package execution
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -13,6 +15,8 @@ import (
 const (
 	modelRunLimit     = 23
 	modelAttemptLimit = 5
+	modelCapacity     = 2
+	modelRunCount     = 3
 )
 
 type modelExit struct {
@@ -24,272 +28,471 @@ func (want modelExit) check(t *rapid.T, subject string, got *int) {
 	t.Helper()
 	switch {
 	case got == nil && want.observed:
-		t.Fatalf("%s exit code is absent; want %d", subject, want.code)
+		t.Logf("%s exit code is absent; want %d", subject, want.code)
+		t.Fatal("observed exit code is missing")
 	case got != nil && !want.observed:
-		t.Fatalf("%s exit code is %d; want no observed exit", subject, *got)
+		t.Logf("%s exit code is %d; want no observed exit", subject, *got)
+		t.Fatal("unobserved exit code is present")
 	case got != nil && *got != want.code:
-		t.Fatalf("%s exit code is %d; want %d", subject, *got, want.code)
+		t.Logf("%s exit code is %d; want %d", subject, *got, want.code)
+		t.Fatal("exit code differs from model")
 	}
 }
 
 type attemptOracle struct {
-	status AttemptStatus
-	exit   modelExit
+	input                       AttemptInput // only used to address subsequent operations
+	status                      AttemptStatus
+	started, deadline, finished int
+	waitKey                     string
+	buffered                    string
+	exit                        modelExit
 }
 
 type runOracle struct {
-	status           RunStatus
-	now, ready       int
-	leaseUntil       int
-	finished         int
-	failures, budget int
-	retryDelay       int
-	attempts         []attemptOracle
-	exit             modelExit
-	prepared         bool
-	earlySignal      bool
-	checkpoint       string
-	waitKey, signal  string
+	id, key, input  string
+	status          RunStatus
+	ready, finished int
+	failures        int
+	attempts        []attemptOracle
+	exit            modelExit
+	checkpoint      string
+	waitKey, signal string
 }
 
-func (m *runOracle) fail() {
-	m.failures++
-	if m.failures == m.budget {
-		m.status, m.finished = RunFailed, m.now
-		return
-	}
-	m.status, m.ready = RunQueued, min(m.now+m.retryDelay, modelRunLimit)
+func (r *runOracle) lastAttempt() *attemptOracle {
+	return &r.attempts[len(r.attempts)-1]
 }
 
-func (m *runOracle) expire() {
-	switch m.status {
-	case RunRunning, RunQueued, RunWaiting:
+func (r *runOracle) unfinished() bool {
+	return r.status == RunQueued || r.status == RunRunning || r.status == RunWaiting
+}
+
+func (r *runOracle) listeningKey() string {
+	switch r.status {
+	case RunRunning:
+		return r.lastAttempt().waitKey
+	case RunWaiting:
+		return r.waitKey
 	default:
-		return
-	}
-	if m.now >= modelRunLimit {
-		if m.status == RunRunning {
-			m.attempts[len(m.attempts)-1].status = AttemptExpired
-		}
-		m.status, m.finished = RunDeadlineExceeded, m.now
-		m.exit = modelExit{}
-	} else if m.status == RunRunning && m.now >= m.leaseUntil {
-		m.attempts[len(m.attempts)-1].status = AttemptExpired
-		m.fail()
+		return ""
 	}
 }
 
-func (m *runOracle) wake() {
-	m.status, m.ready = RunQueued, m.now
-	m.signal = "signal for " + m.waitKey
+func (r *runOracle) wake(now int, payload string) {
+	r.status, r.ready, r.signal = RunQueued, now, payload
+}
+
+type wakeReceiptOracle struct {
+	run                   int
+	message, key, payload string
+}
+
+type executionOracle struct {
+	now, budget, retryDelay int
+	runs                    [modelRunCount]runOracle
+	receipts                []wakeReceiptOracle
+	deliveries              int
+}
+
+func (m *executionOracle) fail(r *runOracle) {
+	r.failures++
+	if r.failures == m.budget {
+		r.status, r.finished = RunFailed, m.now
+	} else {
+		r.status, r.ready = RunQueued, min(m.now+m.retryDelay, modelRunLimit)
+	}
+}
+
+func (m *executionOracle) reconcile() {
+	for i := range m.runs {
+		r := &m.runs[i]
+		if !r.unfinished() {
+			continue
+		}
+		if m.now >= modelRunLimit {
+			if r.status == RunRunning {
+				a := r.lastAttempt()
+				a.status, a.finished = AttemptExpired, m.now
+			}
+			r.status, r.finished, r.exit = RunDeadlineExceeded, m.now, modelExit{}
+		} else if r.status == RunRunning && r.lastAttempt().deadline <= m.now {
+			a := r.lastAttempt()
+			a.status, a.finished = AttemptExpired, m.now
+			m.fail(r)
+		}
+	}
+}
+
+func modelTime(seconds int) time.Time {
+	return time.Date(2025, 7, 1, 12, 0, 0, 0, time.UTC).Add(time.Duration(seconds) * time.Second)
+}
+
+func checkModelError(t *rapid.T, got, want error) {
+	t.Helper()
+	if !errors.Is(got, want) {
+		t.Logf("error = %v; want %v", got, want)
+		t.Fatal("operation returned an unexpected error")
+	}
 }
 
 func openModelService(t *rapid.T, path string) *Service {
 	s, err := Open(t.Context(), Config{Path: path,
 		Runner: programFunc(func(context.Context, AttemptInput) (Outcome, error) { return Outcome{}, nil })})
-	check(t, err)
+	checkModelError(t, err, nil)
 	return s
 }
 
 func TestExecutionModel(t *testing.T) {
-	ctx := t.Context()
 	rapid.Check(t, func(rt *rapid.T) {
-		budget := rapid.IntRange(1, 4).Draw(rt, "failure budget")
-		delay := rapid.IntRange(0, 4).Draw(rt, "retry delay")
+		ctx := rt.Context()
+		m := executionOracle{
+			budget:     rapid.IntRange(1, 4).Draw(rt, "failure budget"),
+			retryDelay: rapid.IntRange(0, 4).Draw(rt, "retry delay"),
+		}
 		s := openModelService(rt, filepath.Join(t.TempDir(), "rapid.sqlite"))
-		defer func() { check(rt, s.Close()) }()
-		base := time.Date(2025, 7, 1, 12, 0, 0, 0, time.UTC)
-		at := func(seconds int) time.Time { return base.Add(time.Duration(seconds) * time.Second) }
-		m := runOracle{status: RunQueued, budget: budget, retryDelay: delay}
-		s.setTestClock(func() time.Time { return at(m.now) })
+		defer func() { checkModelError(rt, s.Close(), nil) }()
+		s.config.MaxConcurrent = modelCapacity
+		s.setTestClock(func() time.Time { return modelTime(m.now) })
 		spec := signalSpec()
 		spec.RunTimeout, spec.AttemptTimeout = modelRunLimit*time.Second, modelAttemptLimit*time.Second
-		spec.MaxFailures, spec.RetryDelay = budget, time.Duration(delay)*time.Second
+		spec.MaxFailures, spec.RetryDelay = m.budget, time.Duration(m.retryDelay)*time.Second
 		task, err := s.CreateTask(ctx, testOwner, "task", spec)
-		check(rt, err)
-		run, err := s.StartRun(ctx, testOwner, task.ID, "run", []byte("original input"))
-		check(rt, err)
-		var attempts []AttemptInput
-		var received []string // wait keys whose immutable message was accepted
+		checkModelError(rt, err, nil)
+		// Pin fixture IDs, inserting them in reverse ID order so the
+		// tied claim always distinguishes ID order from insertion order.
+		db := s.store.(*sqlStore).db
+		for i := len(m.runs) - 1; i >= 0; i-- {
+			r := &m.runs[i]
+			r.key, r.input = fmt.Sprintf("run-%d", i), fmt.Sprintf("input-%d", i)
+			r.status = RunQueued
+			run, err := s.StartRun(ctx, testOwner, task.ID, r.key, []byte(r.input))
+			checkModelError(rt, err, nil)
+			r.id = run.ID
+			r.checkRun(rt, task, run)
+			r.id = r.key
+			_, err = db.ExecContext(ctx, `UPDATE execution_runs SET id = ? WHERE id = ?`, r.id, run.ID)
+			checkModelError(rt, err, nil)
+		}
+		m.checkState(rt, s, task)
 
-		for step, n := 0, rapid.IntRange(12, 35).Draw(rt, "steps"); step < n; step++ {
-			choices := []string{"advance", "replay", "claim"}
-			if len(received) > 0 {
-				choices = append(choices, "redeliver", "conflict")
-			}
-			switch m.status {
-			case RunQueued:
-				choices = append(choices, "cancel")
-			case RunRunning:
-				choices = append(choices, "checkpoint", "finish", "fail", "cancel")
-				if m.prepared {
-					choices = append(choices, "park", "park", "signal")
-				} else {
-					choices = append(choices, "prepare", "prepare")
-				}
-			case RunWaiting:
-				choices = append(choices, "signal", "signal", "cancel")
-			default:
-				choices = append(choices, "cancel terminal")
-				if m.prepared {
-					choices = append(choices, "late signal")
-				}
-			}
-			if len(attempts) > 0 && (m.status != RunRunning || len(attempts) > 1) {
-				choices = append(choices, "stale")
-			}
-			id, key := "", fmt.Sprintf("wait-%d", len(attempts))
-			if len(attempts) != 0 {
-				id = attempts[len(attempts)-1].Attempt.ID
-			}
-			action := rapid.SampledFrom(choices).Draw(rt, "action")
-			switch action {
-			case "advance":
-				m.now += rapid.IntRange(1, 7).Draw(rt, "seconds")
-				m.expire()
-				check(rt, s.store.Reconcile(ctx))
-			case "replay":
-				replay, err := s.StartRun(ctx, testOwner, task.ID, "run", []byte("original input"))
-				check(rt, err)
-				if replay.ID != run.ID {
-					rt.Fatal("replay created a second Run")
-				}
-			case "claim":
-				input, err := s.claim(ctx)
-				check(rt, err)
-				if m.status != RunQueued || m.now < m.ready || m.ready >= modelRunLimit {
-					if input.Attempt.ID != "" {
-						rt.Fatalf("claimed ineligible Run: status %s, tick %d, ready %d", m.status, m.now, m.ready)
-					}
-					break
-				}
-				m.leaseUntil = min(m.now+modelAttemptLimit, modelRunLimit)
-				if input.Attempt.ID == "" || input.Run.ID != run.ID || !input.Attempt.Deadline.Equal(at(m.leaseUntil)) || !input.Attempt.StartedAt.Equal(at(m.now)) {
-					rt.Logf("claim = %+v; want a live attempt until %v", input, at(m.leaseUntil))
-					rt.Fatal("claim assigned the wrong Run or Attempt lifetime")
-				}
-				attempts = append(attempts, input.AttemptInput)
-				m.attempts = append(m.attempts, attemptOracle{status: AttemptRunning})
-				m.exit = modelExit{}
-				m.status, m.prepared, m.earlySignal = RunRunning, false, false
-			case "checkpoint":
-				m.checkpoint = fmt.Sprintf("checkpoint-%d", step)
-				check(rt, s.CheckpointAttempt(ctx, testOwner, run.ID, id, []byte(m.checkpoint)))
-			case "prepare":
-				check(rt, s.PrepareWait(ctx, testOwner, run.ID, id, key))
-				m.prepared = true
-			case "signal":
-				msg := event(task, key)
-				msg.Token = fmt.Sprintf("lease-for-step-%d", step)
-				_, err := s.acceptSignal(ctx, task, msg, Signal{RunID: run.ID, WaitKey: key, Payload: []byte("signal for " + key)})
-				check(rt, err)
-				if !m.earlySignal {
-					received = append(received, key)
-				}
-				if m.status == RunWaiting {
-					m.wake()
-				} else {
-					m.earlySignal = true
-				}
-			case "redeliver", "conflict":
-				prior := rapid.SampledFrom(received).Draw(rt, "accepted wait")
-				msg := event(task, prior)
-				msg.Token = fmt.Sprintf("redelivery-%d", step)
-				signal := Signal{RunID: run.ID, WaitKey: prior, Payload: []byte("signal for " + prior)}
-				if action == "conflict" {
-					signal.Payload = []byte("different payload")
-				}
-				got, err := s.acceptSignal(ctx, task, msg, signal)
-				if action == "conflict" {
-					wantError(rt, err, ErrInvalidSignal)
-				} else {
-					if got != run.ID {
-						rt.Fatal("redelivery did not return the Run that accepted the message")
-					}
-				}
-			case "park":
-				check(rt, s.ParkAttempt(ctx, testOwner, run.ID, id, key))
-				m.attempts[len(m.attempts)-1].status = AttemptWaiting
-				m.status, m.waitKey, m.signal = RunWaiting, key, ""
-				if m.earlySignal {
-					m.wake()
-				}
-			case "finish", "fail":
-				code := 0
-				if action == "fail" {
-					code = 41
-				}
-				check(rt, s.finishProgram(ctx, attempts[len(attempts)-1], Outcome{ExitCode: code}, nil))
-				m.exit = modelExit{code: code, observed: true}
-				attempt := &m.attempts[len(m.attempts)-1]
-				attempt.exit = m.exit
-				if code == 0 {
-					attempt.status = AttemptSucceeded
-					m.status, m.finished = RunSucceeded, m.now
-				} else {
-					attempt.status = AttemptFailed
-					m.fail()
-				}
-			case "cancel":
-				_, err := s.CancelRun(ctx, testOwner, run.ID)
-				check(rt, err)
-				if m.status == RunRunning {
-					m.attempts[len(m.attempts)-1].status = AttemptCanceled
-				}
-				m.status, m.finished = RunCanceled, m.now
-				m.exit = modelExit{}
-			case "cancel terminal":
-				got, err := s.CancelRun(ctx, testOwner, run.ID)
-				check(rt, err)
-				if got.Status != m.status || !got.FinishedAt.Equal(at(m.finished)) {
-					rt.Fatalf("cancel changed terminal %s at %ds: got %s at %s", m.status, m.finished, got.Status, got.FinishedAt)
-				}
-			case "late signal":
-				msg := event(task, fmt.Sprintf("late-%d", step))
-				_, err := s.acceptSignal(ctx, task, msg, Signal{RunID: run.ID, WaitKey: key, Payload: []byte("too late")})
-				wantError(rt, err, ErrInvalidSignal)
-			case "stale":
-				old := attempts[0]
-				wantError(rt, s.CheckpointAttempt(ctx, testOwner, run.ID, old.Attempt.ID, []byte("stale")), ErrStaleAttempt)
-				wantError(rt, s.finishProgram(ctx, old, Outcome{}, nil), ErrStaleAttempt)
-			}
-
-			rt.Logf("step %d: %s at %ds: %s (%d failures)", step, action, m.now, m.status, m.failures)
-			got, err := s.GetRun(ctx, testOwner, run.ID)
-			check(rt, err)
-			active := ""
-			if m.status == RunRunning {
-				active = attempts[len(attempts)-1].Attempt.ID
-			}
-			var finished time.Time
-			if m.status != RunQueued && m.status != RunRunning && m.status != RunWaiting {
-				finished = at(m.finished)
-			}
-			commandStop := ""
-			if len(m.attempts) > 0 && m.attempts[len(m.attempts)-1].status == AttemptCanceled {
-				commandStop = "unconfirmed" // this runner has no process-stop capability
-			}
-			if got.Status != m.status || got.ActiveAttemptID != active || got.Failures != m.failures || got.AttemptCount != len(attempts) ||
-				got.CommandStop != commandStop || got.Owner != testOwner || got.TaskID != task.ID || string(got.Input) != "original input" || string(got.Checkpoint) != m.checkpoint ||
-				got.WaitKey != m.waitKey || string(got.Signal) != m.signal || !got.ReadyAt.Equal(at(m.ready)) ||
-				!got.Deadline.Equal(at(modelRunLimit)) || !got.FinishedAt.Equal(finished) {
-				rt.Logf("got %+v\nwant %+v, command stop %q", got, m, commandStop)
-				rt.Fatal("Run differs from model")
-			}
-			m.exit.check(rt, "Run", got.ExitCode)
-			history, err := s.ListAttempts(ctx, testOwner, run.ID)
-			check(rt, err)
-			if len(history) != len(m.attempts) {
-				rt.Fatalf("got %d attempts; want %d", len(history), len(m.attempts))
-			}
-			for i, a := range history {
-				want := m.attempts[i]
-				if a.Status != want.status || a.ID != attempts[i].Attempt.ID || a.Number != i+1 || a.FinishedAt.IsZero() != (a.Status == AttemptRunning) {
-					rt.Logf("attempt %d = %+v; want status %s", i+1, a, want.status)
-					rt.Fatal("Attempt differs from model")
-				}
-				want.exit.check(rt, "Attempt", a.ExitCode)
-			}
+		for step, n := 0, rapid.IntRange(1, 45).Draw(rt, "steps"); step < n; step++ {
+			action := rapid.SampledFrom(m.actions()).Draw(rt, "action")
+			rt.Logf("step %d at %ds: %s (Run slot %d)", step, m.now, action.name, action.run)
+			m.apply(rt, s, task, step, action)
+			m.checkState(rt, s, task)
 		}
 	})
+}
+
+type executionModelAction struct {
+	name       string
+	run, other int
+}
+
+func (m *executionOracle) actions() []executionModelAction {
+	actions := []executionModelAction{{name: "advance"}, {name: "claim"}, {name: "claim"}}
+	if len(m.receipts) != 0 {
+		actions = append(actions, executionModelAction{name: "repeat receipt"})
+	}
+	for i := range m.runs {
+		r := &m.runs[i]
+		add := func(name string) {
+			actions = append(actions, executionModelAction{name: name, run: i})
+		}
+		add("replay start")
+		add("cancel")
+		switch r.status {
+		case RunRunning:
+			add("checkpoint")
+			add("finish")
+			add("fail")
+			add("expire lease")
+			if r.listeningKey() == "" {
+				add("prepare")
+			} else {
+				add("park")
+				add("buffer wake")
+			}
+		case RunWaiting:
+			add("wake")
+			for j := range m.runs {
+				if i != j && m.runs[j].listeningKey() != r.waitKey {
+					actions = append(actions, executionModelAction{name: "misdirect wake", run: i, other: j})
+				}
+			}
+		}
+		if r.staleCount() > 0 {
+			add("stale attempt")
+		}
+		if len(r.attempts) > 0 {
+			if key := r.lastAttempt().waitKey; key != "" && key != r.listeningKey() {
+				add("late wake")
+			}
+		}
+	}
+	return actions
+}
+
+func (r *runOracle) staleCount() int {
+	if r.status == RunRunning {
+		return len(r.attempts) - 1
+	}
+	return len(r.attempts)
+}
+
+func (m *executionOracle) apply(t *rapid.T, s *Service, task Task, step int, action executionModelAction) {
+	ctx := t.Context()
+	r := &m.runs[action.run]
+	switch action.name {
+	case "advance":
+		m.now += rapid.IntRange(1, 7).Draw(t, "seconds")
+		m.reconcile()
+		checkModelError(t, s.store.Reconcile(ctx), nil)
+	case "expire lease":
+		m.now = r.lastAttempt().deadline
+		// A lease must fence writes at its deadline, even before a poll
+		// updates the stored status or lets a retry claim the Run.
+		m.rejectAttempt(t, s, task, r, r.lastAttempt())
+		m.reconcile()
+		checkModelError(t, s.store.Reconcile(ctx), nil)
+	case "replay start":
+		got, err := s.StartRun(ctx, testOwner, task.ID, r.key, []byte(r.input))
+		checkModelError(t, err, nil)
+		r.checkRun(t, task, got)
+	case "claim":
+		m.claim(t, s, task)
+	case "checkpoint":
+		r.checkpoint = fmt.Sprintf("checkpoint-%d", step)
+		checkModelError(t, s.CheckpointAttempt(ctx, testOwner, r.id, r.lastAttempt().input.Attempt.ID, []byte(r.checkpoint)), nil)
+	case "prepare":
+		a := r.lastAttempt()
+		// Different Runs may share a key. This Run uses a new key on
+		// each Attempt, leaving buffered-wake reuse after expiry (#92) out.
+		a.waitKey = fmt.Sprintf("wait-%d", len(r.attempts))
+		checkModelError(t, s.PrepareWait(ctx, testOwner, r.id, a.input.Attempt.ID, a.waitKey), nil)
+	case "buffer wake":
+		a := r.lastAttempt()
+		receipt := m.recordWake(t, s, task, step, action.run, a.waitKey)
+		if a.buffered == "" {
+			a.buffered = receipt.payload
+		}
+	case "park":
+		a := r.lastAttempt()
+		checkModelError(t, s.ParkAttempt(ctx, testOwner, r.id, a.input.Attempt.ID, a.waitKey), nil)
+		a.status, a.finished = AttemptWaiting, m.now
+		r.status, r.waitKey, r.signal = RunWaiting, a.waitKey, ""
+		if a.buffered != "" {
+			r.wake(m.now, a.buffered)
+		}
+	case "wake", "misdirect wake":
+		if action.name == "misdirect wake" {
+			wrong := m.newReceipt(step, action.other, r.waitKey)
+			t.Logf("trying wait %q on wrong Run slot %d", wrong.key, wrong.run)
+			m.deliver(t, s, task, wrong, ErrInvalidSignal)
+			m.checkState(t, s, task)
+		}
+		receipt := m.recordWake(t, s, task, step, action.run, r.waitKey)
+		r.wake(m.now, receipt.payload)
+	case "late wake":
+		m.deliver(t, s, task, m.newReceipt(step, action.run, r.lastAttempt().waitKey), ErrInvalidSignal)
+	case "repeat receipt":
+		m.repeatReceipt(t, s, task)
+	case "finish", "fail":
+		code := 0
+		if action.name == "fail" {
+			code = rapid.IntRange(1, 255).Draw(t, "exit code")
+		}
+		a := r.lastAttempt()
+		checkModelError(t, s.finishProgram(ctx, a.input, Outcome{ExitCode: code}, nil), nil)
+		r.exit = modelExit{code: code, observed: true}
+		a.exit, a.finished = r.exit, m.now
+		if code == 0 {
+			a.status = AttemptSucceeded
+			r.status, r.finished = RunSucceeded, m.now
+		} else {
+			a.status = AttemptFailed
+			m.fail(r)
+		}
+	case "cancel":
+		got, err := s.CancelRun(ctx, testOwner, r.id)
+		checkModelError(t, err, nil)
+		if r.unfinished() {
+			if r.status == RunRunning {
+				a := r.lastAttempt()
+				a.status, a.finished = AttemptCanceled, m.now
+			}
+			r.status, r.finished, r.exit = RunCanceled, m.now, modelExit{}
+		}
+		r.checkRun(t, task, got)
+	case "stale attempt":
+		a := &r.attempts[rapid.IntRange(0, r.staleCount()-1).Draw(t, "old attempt")]
+		m.rejectAttempt(t, s, task, r, a)
+	}
+}
+
+func (m *executionOracle) claim(t *rapid.T, s *Service, task Task) {
+	active, next := 0, -1
+	for i := range m.runs {
+		r := &m.runs[i]
+		if r.status == RunRunning {
+			active++
+		}
+		if r.status == RunQueued && m.now < modelRunLimit && r.ready <= m.now &&
+			(next == -1 || r.ready < m.runs[next].ready) {
+			next = i
+		}
+	}
+	got, err := s.claim(t.Context())
+	checkModelError(t, err, nil)
+	if next == -1 || active == modelCapacity {
+		if got.Attempt.ID != "" || got.Run.ID != "" {
+			t.Logf("claim with %d active Attempts and eligible slot %d: %+v", active, next, got)
+			t.Fatal("claim returned a Run without an eligible slot")
+		}
+		return
+	}
+	r := &m.runs[next]
+	if got.Attempt.ID == "" || got.Run.ID != r.id {
+		t.Logf("claim = %+v; want an Attempt for Run slot %d (%q)", got, next, r.id)
+		t.Fatal("claim did not return an Attempt for the first eligible Run")
+	}
+	for i := range m.runs {
+		for j := range m.runs[i].attempts {
+			prior := &m.runs[i].attempts[j]
+			if prior.input.Attempt.ID == got.Attempt.ID {
+				t.Logf("claim for Run slot %d reused Attempt %q from Run slot %d", next, got.Attempt.ID, i)
+				t.Fatal("claim reused an Attempt ID")
+			}
+		}
+	}
+	r.attempts = append(r.attempts, attemptOracle{
+		input: got.AttemptInput, status: AttemptRunning, started: m.now, deadline: min(m.now+modelAttemptLimit, modelRunLimit),
+	})
+	r.status, r.exit = RunRunning, modelExit{}
+	r.checkRun(t, task, got.Run)
+	r.checkAttempt(t, len(r.attempts)-1, got.Attempt)
+}
+
+func (m *executionOracle) rejectAttempt(t *rapid.T, s *Service, task Task, r *runOracle, a *attemptOracle) {
+	ctx := t.Context()
+	t.Logf("checking stale writes from Attempt %d while Run is %s", a.input.Attempt.Number, r.status)
+	checkModelError(t, s.CheckpointAttempt(ctx, testOwner, r.id, a.input.Attempt.ID, []byte("stale checkpoint")), ErrStaleAttempt)
+	m.checkState(t, s, task)
+	checkModelError(t, s.finishProgram(ctx, a.input, Outcome{Checkpoint: []byte("stale completion")}, nil), ErrStaleAttempt)
+	m.checkState(t, s, task)
+}
+
+func (m *executionOracle) newReceipt(step, run int, key string) wakeReceiptOracle {
+	return wakeReceiptOracle{
+		run: run, key: key,
+		message: fmt.Sprintf("message-%d-%d", step, len(m.receipts)),
+		payload: fmt.Sprintf("payload-%d-%d", step, len(m.receipts)),
+	}
+}
+
+func (m *executionOracle) deliver(t *rapid.T, s *Service, task Task, receipt wakeReceiptOracle, wantErr error) {
+	delivery := event(task, receipt.message)
+	m.deliveries++
+	delivery.Token = fmt.Sprintf("lease-%d", m.deliveries)
+	runID := m.runs[receipt.run].id
+	got, err := s.acceptSignal(t.Context(), task, delivery, Signal{RunID: runID, WaitKey: receipt.key, Payload: []byte(receipt.payload)})
+	checkModelError(t, err, wantErr)
+	if wantErr == nil && got != runID {
+		t.Logf("message %q resolved to %q; want Run slot %d (%q)", receipt.message, got, receipt.run, runID)
+		t.Fatal("receipt did not resolve to the intended Run")
+	}
+}
+
+func (m *executionOracle) recordWake(t *rapid.T, s *Service, task Task, step, run int, key string) wakeReceiptOracle {
+	receipt := m.newReceipt(step, run, key)
+	m.deliver(t, s, task, receipt, nil)
+	m.receipts = append(m.receipts, receipt)
+	return receipt
+}
+
+func (m *executionOracle) repeatReceipt(t *rapid.T, s *Service, task Task) {
+	receipt := rapid.SampledFrom(m.receipts).Draw(t, "prior receipt")
+	t.Logf("repeating message %q from Run slot %d", receipt.message, receipt.run)
+	wantErr := ErrInvalidSignal
+	switch rapid.SampledFrom([]string{"exact", "changed payload", "changed Run", "changed key"}).Draw(t, "receipt variant") {
+	case "exact":
+		wantErr = nil
+	case "changed payload":
+		receipt.payload += "-different"
+	case "changed Run":
+		receipt.run = (receipt.run + rapid.IntRange(1, modelRunCount-1).Draw(t, "other Run offset")) % modelRunCount
+	case "changed key":
+		receipt.key += "-different"
+	}
+	m.deliver(t, s, task, receipt, wantErr)
+}
+
+func (m *executionOracle) checkState(t *rapid.T, s *Service, task Task) {
+	t.Helper()
+	ctx := t.Context()
+	runs, err := s.ListRuns(ctx, testOwner, task.ID)
+	checkModelError(t, err, nil)
+	if len(runs) != len(m.runs) {
+		t.Logf("task has %d Runs; want %d", len(runs), len(m.runs))
+		t.Fatal("wrong Run count in task history")
+	}
+	for i := range m.runs {
+		r := &m.runs[i]
+		if !slices.ContainsFunc(runs, func(got Run) bool { return got.ID == r.id }) {
+			t.Logf("Run slot %d (%q) is missing from %+v", i, r.id, runs)
+			t.Fatal("expected Run missing from task history")
+		}
+		got, err := s.GetRun(ctx, testOwner, r.id)
+		checkModelError(t, err, nil)
+		r.checkRun(t, task, got)
+		attempts, err := s.ListAttempts(ctx, testOwner, r.id)
+		checkModelError(t, err, nil)
+		if len(attempts) != len(r.attempts) {
+			t.Logf("Run slot %d has %d Attempts; want %d", i, len(attempts), len(r.attempts))
+			t.Fatal("wrong Attempt count in Run history")
+		}
+		for j, got := range attempts {
+			r.checkAttempt(t, j, got)
+		}
+	}
+}
+
+func (r *runOracle) checkRun(t *rapid.T, task Task, got Run) {
+	t.Helper()
+	var active, stop string
+	if r.status == RunRunning {
+		active = r.lastAttempt().input.Attempt.ID
+	}
+	if r.status == RunCanceled && len(r.attempts) > 0 && r.lastAttempt().status == AttemptCanceled {
+		stop = "unconfirmed" // the runner cannot stop a launched process
+	}
+	var finished time.Time
+	if !r.unfinished() {
+		finished = modelTime(r.finished)
+	}
+	if got.ID == "" || got.ID != r.id || got.TaskID != task.ID || got.Owner != testOwner || got.Status != r.status ||
+		got.ActiveAttemptID != active || got.Failures != r.failures || got.AttemptCount != len(r.attempts) || got.CommandStop != stop ||
+		string(got.Input) != r.input || string(got.Checkpoint) != r.checkpoint || got.WaitKey != r.waitKey || string(got.Signal) != r.signal ||
+		!got.CreatedAt.Equal(modelTime(0)) || !got.ReadyAt.Equal(modelTime(r.ready)) || !got.Deadline.Equal(modelTime(modelRunLimit)) ||
+		!got.FinishedAt.Equal(finished) {
+		t.Logf("%s:\ngot  %+v\nwant %+v (active %q, command stop %q)", r.key, got, r, active, stop)
+		t.Fatal("Run differs from model")
+	}
+	r.exit.check(t, "Run", got.ExitCode)
+}
+
+func (r *runOracle) checkAttempt(t *rapid.T, index int, got Attempt) {
+	t.Helper()
+	want := &r.attempts[index]
+	var finished time.Time
+	if want.status != AttemptRunning {
+		finished = modelTime(want.finished)
+	}
+	if got.ID != want.input.Attempt.ID || got.RunID != r.id || got.Number != index+1 || got.Status != want.status ||
+		!got.StartedAt.Equal(modelTime(want.started)) || !got.Deadline.Equal(modelTime(want.deadline)) || !got.FinishedAt.Equal(finished) {
+		t.Logf("%s Attempt %d:\ngot  %+v\nwant %s, started %ds, deadline %ds, finished %v",
+			r.key, index+1, got, want.status, want.started, want.deadline, finished)
+		t.Fatal("Attempt differs from model")
+	}
+	want.exit.check(t, "Attempt", got.ExitCode)
 }
