@@ -189,7 +189,7 @@ func (r role) connection(ctx context.Context) (*grpc.ClientConn, error) {
 	}
 	for _, ch := range p.channels {
 		existing := ch.endpoint
-		if existing.Target == e.Target && existing.Token == e.Token && existing.tlsPolicy.equal(e.tlsPolicy) {
+		if existing.Target == e.Target && existing.Token == e.Token && existing.equal(e.tlsPolicy) {
 			return ch.conn, nil
 		}
 	}
