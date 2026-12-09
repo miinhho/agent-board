@@ -101,7 +101,7 @@ func TestLockedPostgresDatabaseFailsRoleStartupAndAllowsRetry(t *testing.T) {
 			defer cancel()
 			lock, err := db.BeginTx(guard, nil)
 			mustWork(t, err)
-			defer lock.Rollback()
+			defer func() { _ = lock.Rollback() }()
 			_, err = lock.ExecContext(guard, tc.lockSQL)
 			mustWork(t, err)
 
