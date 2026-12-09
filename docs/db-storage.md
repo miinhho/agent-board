@@ -30,6 +30,13 @@ credentials and split-role addresses. Only enabled SQLite roles require
 a DSN. A connection or schema error prevents the role from starting. It never
 falls back to another store.
 
+Provision PostgreSQL databases with `UTF8` database encoding so they can
+store all valid text, including Workspace operation IDs. A role rejects
+other database encodings before initializing its schema. Changing the client
+encoding does not change the database encoding. To use an existing
+non-UTF8 database's data, move it to a `UTF8` database before pointing the
+role at it.
+
 Use separate databases and accounts per component and shard. Grant each
 account DDL rights for its schema initialization and upgrades, and read/write
 access for normal operation. It does not need permission to create databases.
