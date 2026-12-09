@@ -378,13 +378,16 @@ func serverWaitOrder(t *testing.T, f *serverFixture) {
 		accept, err := stores[1].CommitSignal(ctx, task, name, first, nil)
 		check(t, err)
 		want := "wake_ready"
+		second := Signal{RunID: run.ID, WaitKey: first.WaitKey, Payload: []byte("later")}
+		secondID := name + "-second"
 		if early {
 			want = "wake_buffered"
 			// A second eligible message is receipted, but cannot replace the first.
-			second := first
-			second.Payload = []byte("later")
-			_, err := stores[1].CommitSignal(ctx, task, name+"-second", second, nil)
+			buffered, err := stores[1].CommitSignal(ctx, task, secondID, second, nil)
 			check(t, err)
+			if buffered != (SignalCommit{RunID: run.ID}) {
+				t.Fatalf("second buffered signal: %+v", buffered)
+			}
 			f.reopen(t)
 			park()
 		}
@@ -399,6 +402,24 @@ func serverWaitOrder(t *testing.T, f *serverFixture) {
 		}
 		_, err = stores[1].CompleteAttempt(ctx, resumed.AttemptInput, Outcome{}, nil)
 		check(t, err)
+		if early {
+			f.reopen(t)
+			replayed, err := stores[1].CommitSignal(ctx, task, secondID, second, nil)
+			check(t, err)
+			if replayed != (SignalCommit{RunID: run.ID}) {
+				t.Fatalf("second buffered receipt did not replay to the original Run: %+v", replayed)
+			}
+			after, err := stores[0].GetRun(ctx, testOwner, run.ID)
+			check(t, err)
+			extra, err := stores[0].Claim(ctx, 1, false)
+			check(t, err)
+			attempts, err := stores[0].ListAttempts(ctx, testOwner, run.ID)
+			check(t, err)
+			if after.Status != RunSucceeded || !bytes.Equal(after.Signal, first.Payload) || extra.Attempt.ID != "" ||
+				len(attempts) != 2 || attempts[0].ID != a.Attempt.ID || attempts[1].ID != resumed.Attempt.ID {
+				t.Fatalf("second receipt replay changed the wake or attempts: run=%+v attempts=%+v extra=%+v", after, attempts, extra)
+			}
+		}
 	}
 }
 
