@@ -19,6 +19,11 @@ import (
 // CREATE/DROP DATABASE; the application does not.
 func DSN(t testing.TB, driver string) string {
 	t.Helper()
+	return createDatabase(t, driver, "")
+}
+
+func createDatabase(t testing.TB, driver, options string) string {
+	t.Helper()
 	var key string
 	switch driver {
 	case "mysql":
@@ -63,7 +68,7 @@ func DSN(t testing.TB, driver string) string {
 			t.Error(err)
 		}
 	})
-	if _, err := admin.ExecContext(t.Context(), "CREATE DATABASE "+name); err != nil {
+	if _, err := admin.ExecContext(t.Context(), "CREATE DATABASE "+name+options); err != nil {
 		t.Fatalf("create %s fixture: %v", driver, err)
 	}
 	t.Cleanup(func() {
