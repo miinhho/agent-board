@@ -35,7 +35,7 @@ func TestRunHistoryDefaultSDKAcrossRestart(t *testing.T) {
 	defer provider.Close()
 	cfg := serviceSettings{
 		DataDir: t.TempDir(), Gateway: &gatewaySettings{}, Inbox: &inboxSettings{},
-		Workspace: &workspaceSettings{URL: provider.URL, DefaultImage: "test:image"},
+		Workspace: &workspaceSettings{URL: provider.URL, AllowLoopbackHTTP: true, DefaultImage: "test:image"},
 		Execution: &executionSettings{Workloads: map[string]map[string]workload{
 			owner.TenantID: {owner.SubjectID: {SubjectID: worker.SubjectID, Token: workerToken}},
 		}},

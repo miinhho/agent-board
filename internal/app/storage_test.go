@@ -160,7 +160,7 @@ func newDatabaseWorkflow(t *testing.T, driver, providerURL, lease string) databa
 	f.settings = serviceSettings{
 		Credentials: []auth.Credential{f.owner, f.worker},
 		Gateway:     &gatewaySettings{Database: newDB(), Operators: []identity.Principal{owner}},
-		Workspace:   &workspaceSettings{Database: newDB(), URL: providerURL, DefaultImage: "test:image"},
+		Workspace:   &workspaceSettings{Database: newDB(), URL: providerURL, AllowLoopbackHTTP: true, DefaultImage: "test:image"},
 		Inbox:       &inboxSettings{Database: newDB(), LeaseDuration: lease},
 		Execution: &executionSettings{Database: newDB(), Workloads: map[string]map[string]workload{
 			owner.TenantID: {owner.SubjectID: {SubjectID: worker.SubjectID, Token: f.worker.Token}},

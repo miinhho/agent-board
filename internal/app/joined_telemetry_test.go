@@ -56,7 +56,7 @@ func TestGatewayInboxOTLP(t *testing.T) {
 		DataDir: t.TempDir(), Inbox: &inboxSettings{},
 		Credentials: []auth.Credential{{Token: userToken, Principal: user}, {Token: workerToken, Principal: worker}},
 		Gateway:     &gatewaySettings{HTTPListen: "127.0.0.1:0", Operators: []identity.Principal{user}, MCP: map[string]string{"/mcp": "mcp-tools"}, A2A: map[string]string{"/a2a": "a2a-cap"}},
-		Workspace:   &workspaceSettings{URL: provider.URL, DefaultImage: "test:image"},
+		Workspace:   &workspaceSettings{URL: provider.URL, AllowLoopbackHTTP: true, DefaultImage: "test:image"},
 		Execution:   &executionSettings{Workloads: map[string]map[string]workload{user.TenantID: {user.SubjectID: {SubjectID: worker.SubjectID, Token: workerToken}}}},
 	}
 	var web *gatewayHTTP
