@@ -215,14 +215,11 @@ type resolvedRemoteCommand struct {
 	timeout time.Duration
 }
 
-func newCommandRouter(in commandRouterInputs, settings resolvedSettings) (*commandRouter, error) {
+func newCommandRouter(in commandRouterInputs, settings resolvedSettings, programs runtimePrograms) (*commandRouter, error) {
 	cfg := settings.Gateway
 	r := &commandRouter{
 		local: in.Local, delegation: settings.commandDelegation, workloads: cfg.CommandWorkloads, policy: settings.identity,
-		backends: make(map[gateway.CommandTarget]commandBackend, len(settings.remoteCommands)+len(settings.runtimes)),
-	}
-	if err := r.registerRuntimes(in, settings.runtimes); err != nil {
-		return nil, err
+		backends: programs,
 	}
 	connections := make(map[string]workspacev1.ApprovedCommandServiceClient)
 	for _, item := range settings.remoteCommands {

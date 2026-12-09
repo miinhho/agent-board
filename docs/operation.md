@@ -14,7 +14,7 @@ agent-board -role inbox -listen 127.0.0.1:8080 -config /config/inbox.json
 
 The check validates the configuration without opening databases, binding
 listeners, or dialing peers or providers. It reads local inputs such as TLS
-files and verifies configured runtime artifact digests. A successful check
+files and verifies configured runtime artifacts and handlers. A successful check
 does not verify peer credentials, connectivity, or storage compatibility.
 After startup, make an authenticated request through each route in a test
 namespace before admitting traffic.
@@ -55,7 +55,7 @@ The service binds `-listen` for gRPC. Gateway uses a separate HTTP listener,
 either listener is configured with a hostname instead of a literal IP.
 The `execution.inbox_address` and `execution.workspace_address` settings are
 outbound destinations from Execution to separate peers, not bind addresses.
-Use `tls://host:port` for TLS peers; plaintext peer addresses must be on literal loopback.
+Use `tls://host:port` for TLS peers; plaintext peers must be on literal loopback.
 `execution.control_address` advertises the Execution gRPC host and port
 that sandbox programs can reach for callbacks. It does not open a listener.
 

@@ -36,13 +36,17 @@ func configuredOptions(cfg Config) (fx.Option, error) {
 	if err != nil {
 		return nil, err
 	}
-	return resolvedOptions(cfg, settings)
+	programs, err := compileRuntimePrograms(context.Background(), settings.runtimes, len(settings.remoteCommands))
+	if err != nil {
+		return nil, err
+	}
+	return resolvedOptions(cfg, settings, programs)
 }
 
-func resolvedOptions(cfg Config, settings resolvedSettings) (fx.Option, error) {
+func resolvedOptions(cfg Config, settings resolvedSettings, programs runtimePrograms) (fx.Option, error) {
 	modules := make(map[Role]fx.Option, len(settings.roles))
 	if settings.serves(Gateway) {
-		modules[Gateway] = gatewayModule(settings)
+		modules[Gateway] = gatewayModule(settings, programs)
 	}
 	if settings.serves(Workspace) {
 		modules[Workspace] = workspaceModule(settings)
@@ -55,9 +59,12 @@ func resolvedOptions(cfg Config, settings resolvedSettings) (fx.Option, error) {
 	}
 	base, err := options(cfg, modules)
 	if err != nil {
-		return nil, err
+		return nil, errors.Join(err, programs.close(context.Background()))
 	}
 	resources := &buildResources{}
+	if len(programs) != 0 {
+		resources.pending = append(resources.pending, programs.close)
+	}
 	return fx.Options(
 		base,
 		fx.Supply(resources),
@@ -84,9 +91,15 @@ func registerReadiness(lifecycle fx.Lifecycle, transport *transport) {
 	})
 }
 
-func gatewayModule(settings resolvedSettings) fx.Option {
+func gatewayModule(settings resolvedSettings, programs runtimePrograms) fx.Option {
 	return fx.Module("gateway",
-		fx.Provide(func(lifecycle fx.Lifecycle, resources *buildResources, timeout databaseStartupTimeout) (*gateway.Service, error) {
+		fx.Provide(func(lc fx.Lifecycle) runtimePrograms {
+			if len(settings.runtimes) != 0 {
+				lc.Append(fx.Hook{OnStop: programs.close})
+			}
+			return programs
+		}),
+		fx.Provide(func(lifecycle fx.Lifecycle, resources *buildResources, timeout databaseStartupTimeout, _ runtimePrograms) (*gateway.Service, error) {
 			ctx, cancel := timeout.context()
 			defer cancel()
 			store, err := settings.openGatewayStore(ctx)
@@ -96,8 +109,8 @@ func gatewayModule(settings resolvedSettings) fx.Option {
 			resources.own(lifecycle, func(context.Context) error { return store.Close() })
 			return gateway.NewService(store, settings.identity.IsOperator), nil
 		}),
-		fx.Provide(func(in commandRouterInputs) (*commandRouter, error) {
-			return newCommandRouter(in, settings)
+		fx.Provide(func(in commandRouterInputs, programs runtimePrograms) (*commandRouter, error) {
+			return newCommandRouter(in, settings, programs)
 		}),
 		fx.Provide(newGatewayProtocols),
 		fx.Invoke(func(server *grpc.Server, service *gateway.Service, commands *commandRouter, protocols gatewayProtocols) {

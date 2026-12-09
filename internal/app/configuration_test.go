@@ -106,6 +106,15 @@ func TestConfigCheckPreservesCaseSensitiveKeysAndValidatesArtifact(t *testing.T)
 			}
 		})
 	}
+	unknownHandler := artifact
+	unknownHandler.Handler = "absent"
+	write(t, unknownHandler)
+	if err := Run(check); err == nil || !strings.Contains(err.Error(), "registered handler") {
+		t.Fatalf("missing guest handler passed validation: %v", err)
+	}
+	if _, err := configuredOptions(check); err == nil || !strings.Contains(err.Error(), "registered handler") {
+		t.Fatalf("startup options accepted an unavailable guest handler: %v", err)
+	}
 	config.Gateway.HTTPListen, check.Listen = "127.0.0.1:43001", "127.0.0.1:43001"
 	write(t, artifact)
 	if err := Run(check); err == nil || !strings.Contains(err.Error(), "conflicts with the gRPC listener") {

@@ -1,9 +1,9 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 
@@ -95,34 +95,35 @@ func Run(cfg Config) error {
 		if err != nil {
 			return err
 		}
-		var lock *os.File
+		var guard shardGuard
 		if cfg.Shard != nil {
-			guard, err := resolveShard(*cfg.Shard, settings)
+			guard, err = resolveShard(*cfg.Shard, settings)
 			if err != nil {
 				return err
 			}
-			if !cfg.Check {
-				lock, err = guard.lockWriter()
-				if err != nil {
-					return err
-				}
-				defer func() { _ = lock.Close() }()
-			}
+		}
+		ctx := context.Background()
+		programs, err := compileRuntimePrograms(ctx, settings.runtimes, len(settings.remoteCommands))
+		if err != nil {
+			return err
 		}
 		if cfg.Check {
-			return nil
+			return programs.close(ctx)
 		}
-		return runResolved(cfg, settings)
+		if cfg.Shard != nil {
+			lock, err := guard.lockWriter()
+			if err != nil {
+				return errors.Join(err, programs.close(ctx))
+			}
+			defer func() { _ = lock.Close() }()
+		}
+		configured, err := resolvedOptions(cfg, settings, programs)
+		if err != nil {
+			return err
+		}
+		fx.New(configured).Run()
+		return nil
 	}
-	if err != nil {
-		return err
-	}
-	fx.New(configured).Run()
-	return nil
-}
-
-func runResolved(cfg Config, settings resolvedSettings) error {
-	configured, err := resolvedOptions(cfg, settings)
 	if err != nil {
 		return err
 	}

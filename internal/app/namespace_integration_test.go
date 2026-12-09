@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -108,14 +109,18 @@ func TestNamespaceAdmissionAcrossRPCAndHTTP(t *testing.T) {
 	if _, err := gateway.ListUpstreams(publisher, &gatewayv1.ListUpstreamsRequest{Namespace: "blue"}); status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("admission conferred operator permission: %v", err)
 	}
+	httpClient := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
 	for _, path := range []string{"/blue/tools", "/blue/agent", "/blue%2ftools"} {
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+web.address.String()+path+"?namespace=red", strings.NewReader(`{}`))
 		mustWork(t, err)
 		req.Header.Set("Authorization", "Bearer "+bobToken)
 		req.Header.Set("X-Agent-Board-Namespace", "red")
-		res, err := http.DefaultClient.Do(req)
+		res, err := httpClient.Do(req)
 		mustWork(t, err)
-		_ = res.Body.Close()
+		_, readErr := io.Copy(io.Discard, res.Body)
+		closeErr := res.Body.Close()
+		mustWork(t, readErr)
+		mustWork(t, closeErr)
 		if res.StatusCode != http.StatusForbidden {
 			t.Fatalf("route %s escaped namespace policy: %s", path, res.Status)
 		}
