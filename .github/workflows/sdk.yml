@@ -35,7 +35,7 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.13.12'
-      - name: Check Go SDK and consume the module ZIP
+      - name: Check Go SDK source and test the module ZIP over split TLS
         if: matrix.language == 'go'
         run: |
           test -z "$(gofmt -l sdk/go/*.go sdk/verification/*.go)"
@@ -43,7 +43,7 @@ jobs:
           go test -race -count=1 ./sdk/go
           python sdk/verification/run.py
 
-      - name: Check Python SDK source and behavior
+      - name: Check Python format and lint, then run pytest
         if: matrix.language == 'python'
         working-directory: sdk/python
         run: |
@@ -54,7 +54,7 @@ jobs:
           ruff check
           python -m pytest
 
-      - name: Verify installed wheel types, wire and server behavior
+      - name: Test installed Python wheel types, wire format, and split TLS
         if: matrix.language == 'python'
         run: |
           python -m venv "$RUNNER_TEMP/consumer"
@@ -74,7 +74,7 @@ jobs:
           node-version: '22.23.5'
           cache: npm
           cache-dependency-path: sdk/typescript/package-lock.json
-      - name: Check TypeScript SDK source and behavior
+      - name: Check TypeScript format, lint, and types, then run unit tests
         if: matrix.language == 'typescript'
         working-directory: sdk/typescript
         run: |
@@ -84,13 +84,13 @@ jobs:
           npm run typecheck
           npm test
 
-      - name: Install TypeScript tarball and verify wire and server behavior
+      - name: Test installed TypeScript tarball wire format and split TLS
         if: matrix.language == 'typescript'
         working-directory: sdk/typescript
         run: |
           npm run test:live
 
-      - name: Package crate and verify wire and server behavior
+      - name: Check Rust SDK source and test the packaged crate over split TLS
         if: matrix.language == 'rust'
         working-directory: sdk/rust
         env:

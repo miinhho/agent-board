@@ -28,7 +28,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - name: Verify concurrent harness isolation and cleanup
+      - name: Test harness isolation and cleanup with simulated infrastructure
         run: python3 scripts/test_opensandbox_harness.py
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
@@ -40,10 +40,10 @@ jobs:
           sparse-checkout: manifests/charts
           path: .ci-opensandbox
           persist-credentials: false
-      - name: Verify process cancellation and checkpoint recovery in real OpenSandbox
+      - name: Verify process exit on cancel and Run recovery after CLI restart
         if: ${{ ! inputs.concurrent }}
         run: bash scripts/test-opensandbox.sh .ci-opensandbox/manifests/charts
-      - name: Verify two concurrent cancellations and no leftover resources
+      - name: Verify concurrent OpenSandbox cancellation and resource cleanup
         if: ${{ inputs.concurrent }}
         shell: bash
         run: |
