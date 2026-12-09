@@ -53,15 +53,16 @@ type gatewaySettings struct {
 }
 
 type workspaceSettings struct {
-	Database      *databaseSettings          `json:"database,omitempty"`
-	Provider      string                     `json:"provider"`
-	URL           string                     `json:"url"`
-	APIKey        string                     `json:"api_key"`
-	DefaultImage  string                     `json:"default_image"`
-	AllowedImages []string                   `json:"allowed_images"`
-	DefaultTTL    string                     `json:"default_ttl"`
-	MaxTTL        string                     `json:"max_ttl"`
-	Commands      []workspaceCommandSettings `json:"commands"`
+	Database          *databaseSettings          `json:"database,omitempty"`
+	Provider          string                     `json:"provider"`
+	URL               string                     `json:"url"`
+	APIKey            string                     `json:"api_key"`
+	AllowLoopbackHTTP bool                       `json:"allow_loopback_http"`
+	DefaultImage      string                     `json:"default_image"`
+	AllowedImages     []string                   `json:"allowed_images"`
+	DefaultTTL        string                     `json:"default_ttl"`
+	MaxTTL            string                     `json:"max_ttl"`
+	Commands          []workspaceCommandSettings `json:"commands"`
 }
 
 type inboxSettings struct {

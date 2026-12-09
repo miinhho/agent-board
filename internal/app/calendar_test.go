@@ -19,7 +19,7 @@ func TestCalendarSchedulePublicContract(t *testing.T) {
 	token := strings.Repeat("t", 32)
 	server := startRole(t, All, serviceSettings{
 		DataDir: t.TempDir(), Gateway: &gatewaySettings{}, Inbox: &inboxSettings{}, Execution: &executionSettings{},
-		Workspace:   &workspaceSettings{URL: "http://127.0.0.1:1", DefaultImage: "test:image"},
+		Workspace:   &workspaceSettings{URL: "http://127.0.0.1:1", AllowLoopbackHTTP: true, DefaultImage: "test:image"},
 		Credentials: []auth.Credential{{Token: token, Principal: owner}},
 	})
 	ctx := outgoingCredential(t.Context(), token)

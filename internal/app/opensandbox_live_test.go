@@ -31,7 +31,7 @@ func TestLiveOpenSandboxLifecycle(t *testing.T) {
 	other := identity.Principal{TenantID: owner.TenantID, SubjectID: "other", Kind: identity.User}
 	settings := serviceSettings{
 		DataDir:     t.TempDir(),
-		Workspace:   &workspaceSettings{URL: endpoint, APIKey: key, DefaultImage: image, DefaultTTL: "3m"},
+		Workspace:   &workspaceSettings{URL: endpoint, APIKey: key, AllowLoopbackHTTP: liveOpenSandboxLoopbackHTTP(), DefaultImage: image, DefaultTTL: "3m"},
 		Credentials: []auth.Credential{{Token: ownerToken, Principal: owner}, {Token: otherToken, Principal: other}},
 	}
 	client := workspacev1.NewWorkspaceServiceClient(testConnection(t, startRole(t, Workspace, settings)))
@@ -69,7 +69,7 @@ func TestLiveOpenSandboxLifecycle(t *testing.T) {
 		t.Fatalf("sandbox exit code = %d, want 23", result.GetExitCode())
 	}
 
-	provider, err := opensandbox.New(opensandbox.Config{URL: endpoint, APIKey: key})
+	provider, err := opensandbox.New(opensandbox.Config{URL: endpoint, APIKey: key, AllowLoopbackHTTP: liveOpenSandboxLoopbackHTTP()})
 	mustWork(t, err)
 	underlying, err := provider.Find(ctx, id)
 	mustWork(t, err)
@@ -96,4 +96,8 @@ func awaitLiveSandbox(t *testing.T, ctx context.Context, subject string, check f
 		case <-ticker.C:
 		}
 	}
+}
+
+func liveOpenSandboxLoopbackHTTP() bool {
+	return os.Getenv("AGENT_BOARD_TEST_OPENSANDBOX_ALLOW_LOOPBACK_HTTP") == "true"
 }

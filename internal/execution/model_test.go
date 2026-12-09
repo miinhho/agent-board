@@ -15,6 +15,28 @@ const (
 	modelAttemptLimit = 5
 )
 
+type modelExit struct {
+	code     int
+	observed bool
+}
+
+func (want modelExit) check(t *rapid.T, subject string, got *int) {
+	t.Helper()
+	switch {
+	case got == nil && want.observed:
+		t.Fatalf("%s exit code is absent; want %d", subject, want.code)
+	case got != nil && !want.observed:
+		t.Fatalf("%s exit code is %d; want no observed exit", subject, *got)
+	case got != nil && *got != want.code:
+		t.Fatalf("%s exit code is %d; want %d", subject, *got, want.code)
+	}
+}
+
+type attemptOracle struct {
+	status AttemptStatus
+	exit   modelExit
+}
+
 type runOracle struct {
 	status           RunStatus
 	now, ready       int
@@ -22,7 +44,8 @@ type runOracle struct {
 	finished         int
 	failures, budget int
 	retryDelay       int
-	attempts         []AttemptStatus
+	attempts         []attemptOracle
+	exit             modelExit
 	prepared         bool
 	earlySignal      bool
 	checkpoint       string
@@ -46,11 +69,12 @@ func (m *runOracle) expire() {
 	}
 	if m.now >= modelRunLimit {
 		if m.status == RunRunning {
-			m.attempts[len(m.attempts)-1] = AttemptExpired
+			m.attempts[len(m.attempts)-1].status = AttemptExpired
 		}
 		m.status, m.finished = RunDeadlineExceeded, m.now
+		m.exit = modelExit{}
 	} else if m.status == RunRunning && m.now >= m.leaseUntil {
-		m.attempts[len(m.attempts)-1] = AttemptExpired
+		m.attempts[len(m.attempts)-1].status = AttemptExpired
 		m.fail()
 	}
 }
@@ -145,7 +169,8 @@ func TestExecutionModel(t *testing.T) {
 					rt.Fatal("claim assigned the wrong Run or Attempt lifetime")
 				}
 				attempts = append(attempts, input.AttemptInput)
-				m.attempts = append(m.attempts, AttemptRunning)
+				m.attempts = append(m.attempts, attemptOracle{status: AttemptRunning})
+				m.exit = modelExit{}
 				m.status, m.prepared, m.earlySignal = RunRunning, false, false
 			case "checkpoint":
 				m.checkpoint = fmt.Sprintf("checkpoint-%d", step)
@@ -178,14 +203,13 @@ func TestExecutionModel(t *testing.T) {
 				if action == "conflict" {
 					wantError(rt, err, ErrInvalidSignal)
 				} else {
-					check(rt, err)
 					if got != run.ID {
 						rt.Fatal("redelivery did not return the Run that accepted the message")
 					}
 				}
 			case "park":
 				check(rt, s.ParkAttempt(ctx, testOwner, run.ID, id, key))
-				m.attempts[len(attempts)-1] = AttemptWaiting
+				m.attempts[len(m.attempts)-1].status = AttemptWaiting
 				m.status, m.waitKey, m.signal = RunWaiting, key, ""
 				if m.earlySignal {
 					m.wake()
@@ -196,20 +220,24 @@ func TestExecutionModel(t *testing.T) {
 					code = 41
 				}
 				check(rt, s.finishProgram(ctx, attempts[len(attempts)-1], Outcome{ExitCode: code}, nil))
+				m.exit = modelExit{code: code, observed: true}
+				attempt := &m.attempts[len(m.attempts)-1]
+				attempt.exit = m.exit
 				if code == 0 {
-					m.attempts[len(attempts)-1] = AttemptSucceeded
+					attempt.status = AttemptSucceeded
 					m.status, m.finished = RunSucceeded, m.now
 				} else {
-					m.attempts[len(attempts)-1] = AttemptFailed
+					attempt.status = AttemptFailed
 					m.fail()
 				}
 			case "cancel":
 				_, err := s.CancelRun(ctx, testOwner, run.ID)
 				check(rt, err)
 				if m.status == RunRunning {
-					m.attempts[len(attempts)-1] = AttemptCanceled
+					m.attempts[len(m.attempts)-1].status = AttemptCanceled
 				}
 				m.status, m.finished = RunCanceled, m.now
+				m.exit = modelExit{}
 			case "cancel terminal":
 				got, err := s.CancelRun(ctx, testOwner, run.ID)
 				check(rt, err)
@@ -238,7 +266,7 @@ func TestExecutionModel(t *testing.T) {
 				finished = at(m.finished)
 			}
 			commandStop := ""
-			if len(m.attempts) > 0 && m.attempts[len(m.attempts)-1] == AttemptCanceled {
+			if len(m.attempts) > 0 && m.attempts[len(m.attempts)-1].status == AttemptCanceled {
 				commandStop = "unconfirmed" // this runner has no process-stop capability
 			}
 			if got.Status != m.status || got.ActiveAttemptID != active || got.Failures != m.failures || got.AttemptCount != len(attempts) ||
@@ -248,16 +276,19 @@ func TestExecutionModel(t *testing.T) {
 				rt.Logf("got %+v\nwant %+v, command stop %q", got, m, commandStop)
 				rt.Fatal("Run differs from model")
 			}
+			m.exit.check(rt, "Run", got.ExitCode)
 			history, err := s.ListAttempts(ctx, testOwner, run.ID)
 			check(rt, err)
 			if len(history) != len(m.attempts) {
-				rt.Fatalf("got %d attempts; want statuses %v", len(history), m.attempts)
+				rt.Fatalf("got %d attempts; want %d", len(history), len(m.attempts))
 			}
 			for i, a := range history {
-				if a.Status != m.attempts[i] || a.ID != attempts[i].Attempt.ID || a.Number != i+1 || a.FinishedAt.IsZero() != (a.Status == AttemptRunning) {
-					rt.Logf("attempt %d = %+v; want status %s", i+1, a, m.attempts[i])
+				want := m.attempts[i]
+				if a.Status != want.status || a.ID != attempts[i].Attempt.ID || a.Number != i+1 || a.FinishedAt.IsZero() != (a.Status == AttemptRunning) {
+					rt.Logf("attempt %d = %+v; want status %s", i+1, a, want.status)
 					rt.Fatal("Attempt differs from model")
 				}
+				want.exit.check(rt, "Attempt", a.ExitCode)
 			}
 		}
 	})

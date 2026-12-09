@@ -154,6 +154,26 @@ configured TTL are not proof that the runtime stopped. If termination matters,
 check the container or pod through the runtime backend using that reference.
 Command success reports the program's result, not sandbox termination.
 
+### OpenSandbox HTTPS
+
+Workspace requires HTTPS for `workspace.url` and for the command (execd)
+endpoints advertised by OpenSandbox, including ingress endpoints. Private
+IPs and internal DNS names still require TLS. Workspace does not follow
+redirects from either endpoint.
+
+Before upgrading a deployment that uses HTTP, enable TLS on the lifecycle
+and execd ingress endpoints. Set `workspace.url` to the HTTPS base URL
+(without `/v1`) and configure OpenSandbox to advertise HTTPS command
+endpoints reachable from Workspace. Use certificates that match those
+endpoint hostnames or IPs. If an internal CA issued them, install its CA
+certificate in the system trust store used by the Workspace process (inside
+its container if applicable), then restart Workspace.
+
+For local development only, set `workspace.allow_loopback_http` to `true`
+to permit HTTP to literal loopback addresses such as `127.0.0.1` or `[::1]`.
+`localhost` is not a literal address and does not qualify. Live Go fixtures
+using loopback HTTP need `AGENT_BOARD_TEST_OPENSANDBOX_ALLOW_LOOPBACK_HTTP=true`.
+
 ### Register a WebAssembly function or CLI
 
 To run a tool without a separate service or Workspace, put its compiled `.wasm`

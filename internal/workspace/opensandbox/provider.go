@@ -17,8 +17,9 @@ const referenceKey = "agent-board-workspace"
 
 // Config uses the provider base URL without the /v1 API suffix.
 type Config struct {
-	URL    string
-	APIKey string
+	URL               string
+	APIKey            string
+	AllowLoopbackHTTP bool
 }
 
 type Provider struct {
@@ -34,8 +35,15 @@ func New(cfg Config) (*Provider, error) {
 		base.RawQuery != "" || base.ForceQuery || base.Fragment != "" || base.User != nil {
 		return nil, fmt.Errorf("invalid OpenSandbox base URL: expected an HTTP(S) URL without credentials, query or fragment")
 	}
+	if err := checkTransportURL(base, cfg.AllowLoopbackHTTP); err != nil {
+		return nil, fmt.Errorf("invalid OpenSandbox base URL: %w", err)
+	}
+	transport := sdk.DefaultTransport()
+	stream := transport.Clone()
+	stream.DisableKeepAlives = true
+	stream.ResponseHeaderTimeout = 30 * time.Second
 	client := &http.Client{
-		Transport: sdk.DefaultTransport(),
+		Transport: &secureTransport{transport: transport, stream: stream, allowLoopbackHTTP: cfg.AllowLoopbackHTTP},
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			// Do not follow redirects that could resend a mutation or credentials.
 			return errors.New("OpenSandbox redirects are not allowed")

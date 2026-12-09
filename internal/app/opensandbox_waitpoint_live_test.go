@@ -53,7 +53,7 @@ func TestLiveOpenSandboxWaitpointAcrossRestart(t *testing.T) {
 			workerToken := rand.Text() + rand.Text()
 			settings := serviceSettings{
 				DataDir: t.TempDir(), Gateway: &gatewaySettings{}, Inbox: &inboxSettings{},
-				Workspace:           &workspaceSettings{URL: endpoint, APIKey: providerKey, DefaultImage: image, DefaultTTL: "3m"},
+				Workspace:           &workspaceSettings{URL: endpoint, APIKey: providerKey, AllowLoopbackHTTP: liveOpenSandboxLoopbackHTTP(), DefaultImage: image, DefaultTTL: "3m"},
 				WorkspaceDelegation: rand.Text() + rand.Text(),
 				Credentials:         []auth.Credential{{Token: ownerToken, Principal: owner}, {Token: workerToken, Principal: worker}},
 				Execution: &executionSettings{Workloads: map[string]map[string]workload{

@@ -54,7 +54,7 @@ func TestExecutionWaitpointAcrossBindings(t *testing.T) {
 			defer provider.Close()
 			cfg := serviceSettings{
 				DataDir: t.TempDir(), Gateway: &gatewaySettings{}, Inbox: &inboxSettings{},
-				Workspace: &workspaceSettings{URL: provider.URL, DefaultImage: "test:image"},
+				Workspace: &workspaceSettings{URL: provider.URL, AllowLoopbackHTTP: true, DefaultImage: "test:image"},
 				Execution: &executionSettings{Workloads: map[string]map[string]workload{
 					tenant: {user.SubjectID: {SubjectID: worker.SubjectID, Token: workerToken}},
 				}},

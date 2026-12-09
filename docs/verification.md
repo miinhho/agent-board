@@ -15,8 +15,10 @@ claims about a real OpenSandbox deployment.
 It checks the Go JSON test report for passing recovery, lease, ownership
 and model cases; a missing DSN or skipped parent test is not proof.
 To run the backend cases locally, see [database storage](db-storage.md).
-When a model fails in CI, download the `rapid-histories` artifact from that
-run and replay its minimized `.fail` file with the command below.
+When a Rapid model diagnoses a replay file in a failed run, download that run's
+`rapid-histories` artifact. It contains only files named by those failures,
+preserving their paths relative to the repository; unrelated failures do not
+produce a replay artifact.
 
 `integrated-acceptance` checks the result of each applicable job. A docs-only
 change skips service tests; a change to one SDK runs that language's packaged

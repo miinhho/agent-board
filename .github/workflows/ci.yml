@@ -26,6 +26,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Check scope and Go report helpers
+        run: python3 -m unittest discover -s scripts/tests
       - id: select
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -34,7 +36,9 @@ jobs:
           if [[ -z "$BASE" || "$BASE" =~ ^0+$ ]]; then
             python3 scripts/ci-scope.py --all >> "$GITHUB_OUTPUT"
           else
-            git diff --no-renames --name-only -z "$BASE" HEAD | python3 scripts/ci-scope.py >> "$GITHUB_OUTPUT"
+            paths="$RUNNER_TEMP/ci-changed-paths"
+            git diff --no-renames --name-only -z "$BASE" HEAD > "$paths"
+            python3 scripts/ci-scope.py --paths "$paths" >> "$GITHUB_OUTPUT"
           fi
 
   core:
@@ -88,12 +92,25 @@ jobs:
         run: |
           python3 scripts/verify-go-contracts.py "$RUNNER_TEMP/go-tests.jsonl" | tee -a "$GITHUB_STEP_SUMMARY"
         shell: bash
-      - name: Retain minimized histories on failure
+      - name: Select Rapid histories from this failed run
         if: failure()
+        id: rapid
+        shell: bash
+        run: |
+          report="$RUNNER_TEMP/go-tests.jsonl"
+          if [[ -f "$report" ]]; then
+            found=$(python3 scripts/verify-go-contracts.py "$report" --collect-rapid "$RUNNER_TEMP/rapid-histories")
+            if [[ "$found" == true ]]; then
+              echo "found=true" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+      - name: Retain minimized histories on failure
+        if: failure() && steps.rapid.outputs.found == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rapid-histories-${{ github.run_attempt }}
-          path: internal/**/testdata/rapid/**/*.fail
+          path: ${{ runner.temp }}/rapid-histories
+          if-no-files-found: error
           retention-days: 7
       - name: Remove disposable databases
         if: always()

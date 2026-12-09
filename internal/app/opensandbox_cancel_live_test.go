@@ -24,7 +24,7 @@ func TestLiveOpenSandboxCancelRunProcess(t *testing.T) {
 		t.Fatal("live cancellation test requires AGENT_BOARD_TEST_OPENSANDBOX_URL and AGENT_BOARD_TEST_OPENSANDBOX_KEY")
 	}
 
-	verifyLiveSandboxCancellation(t, &workspaceSettings{URL: endpoint, APIKey: key, DefaultImage: image, DefaultTTL: "4m"}, "Running")
+	verifyLiveSandboxCancellation(t, &workspaceSettings{URL: endpoint, APIKey: key, AllowLoopbackHTTP: liveOpenSandboxLoopbackHTTP(), DefaultImage: image, DefaultTTL: "4m"}, "Running")
 }
 
 func verifyLiveSandboxCancellation(t *testing.T, cfg *workspaceSettings, runningState string) {
