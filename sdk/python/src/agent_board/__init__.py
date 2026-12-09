@@ -1,6 +1,79 @@
 """Agent Board workflows and generated gRPC bindings."""
 
-from .client import Client
-from .execution.v1.execution_pb2 import RunPart
+from ._app import AgentBoard
+from ._execution import (
+    Attempt,
+    Execution,
+    Publisher,
+    Run,
+    RunIdPage,
+    RunPart,
+    RunSizeLimitError,
+    Schedule,
+    ScheduleKind,
+    Task,
+    Tasks,
+    TaskSpec,
+    Worker,
+)
+from ._gateway import (
+    Capabilities,
+    Capability,
+    CommandTarget,
+    Gateway,
+    GatewayAdmin,
+    Grant,
+    InvocationResult,
+    JSONObject,
+    JSONValue,
+    Protocol,
+    ToolBinding,
+    ToolResult,
+    Tools,
+    Upstream,
+    VirtualServer,
+)
+from ._inbox import Delivery, Inbox, Lease
+from ._transport import Instant, RoleOptions
+from ._workspaces import Command, Workspace, WorkspaceCleanupError, Workspaces
 
-__all__ = ["Client", "RunPart"]
+__all__ = [
+    "AgentBoard",
+    "Attempt",
+    "Capabilities",
+    "Capability",
+    "Command",
+    "CommandTarget",
+    "Delivery",
+    "Execution",
+    "Gateway",
+    "GatewayAdmin",
+    "Grant",
+    "Inbox",
+    "Instant",
+    "InvocationResult",
+    "JSONObject",
+    "JSONValue",
+    "Lease",
+    "Protocol",
+    "Publisher",
+    "RoleOptions",
+    "Run",
+    "RunIdPage",
+    "RunPart",
+    "RunSizeLimitError",
+    "Schedule",
+    "ScheduleKind",
+    "Task",
+    "TaskSpec",
+    "Tasks",
+    "ToolBinding",
+    "ToolResult",
+    "Tools",
+    "Upstream",
+    "VirtualServer",
+    "Worker",
+    "Workspace",
+    "WorkspaceCleanupError",
+    "Workspaces",
+]

@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import grpc
 
-from agent_board import Client, RunPart
+from agent_board import AgentBoard, RunPart
 from agent_board.execution.v1 import execution_pb2, execution_pb2_grpc
 from agent_board.workspace.v1 import workspace_pb2, workspace_pb2_grpc
 
@@ -16,7 +16,7 @@ class PausedRead(execution_pb2_grpc.ExecutionServiceServicer):
     def ReadRun(self, request, context):
         if dict(context.invocation_metadata()).get("authorization") != "Bearer test":
             context.abort(grpc.StatusCode.UNAUTHENTICATED, "wrong caller")
-        if request.run_id != "run" or request.part != RunPart.RUN_PART_INPUT:
+        if request.run_id != "run" or request.part != execution_pb2.RUN_PART_INPUT:
             context.abort(grpc.StatusCode.NOT_FOUND, "no such run input")
         context.add_callback(self.stopped.set)
         yield execution_pb2.ReadRunResponse(data=b"first")
@@ -34,7 +34,7 @@ class WorkspacePeer(workspace_pb2_grpc.WorkspaceServiceServicer):
         context.abort(grpc.StatusCode.NOT_FOUND, "workspace does not exist")
 
 
-class ClientTests(unittest.TestCase):
+class AgentBoardTests(unittest.TestCase):
     def test_get_workspace_requires_resource_on_success(self):
         with ThreadPoolExecutor() as pool:
             server = grpc.server(pool)
@@ -44,17 +44,17 @@ class ClientTests(unittest.TestCase):
             port = server.add_insecure_port("127.0.0.1:0")
             server.start()
             try:
-                with Client(
+                with AgentBoard(
                     f"127.0.0.1:{port}", "test", insecure=True, timeout=5
                 ) as client:
-                    found = client.get_workspace("existing")
+                    found = client.workspaces.get("existing")
                     self.assertEqual((found.id, found.image), ("existing", "sample"))
                     with self.assertRaisesRegex(
                         RuntimeError, "GetWorkspace returned no workspace"
                     ):
-                        client.get_workspace("malformed")
+                        client.workspaces.get("malformed")
                     with self.assertRaises(grpc.RpcError) as failure:
-                        client.get_workspace("absent")
+                        client.workspaces.get("absent")
                     self.assertEqual(
                         failure.exception.code(), grpc.StatusCode.NOT_FOUND
                     )
@@ -72,15 +72,15 @@ class ClientTests(unittest.TestCase):
             port = server.add_insecure_port("127.0.0.1:0")
             server.start()
             try:
-                with Client(f"127.0.0.1:{port}", "test", insecure=True) as client:
-                    with client.read_run("run", RunPart.RUN_PART_INPUT) as chunks:
+                with AgentBoard(f"127.0.0.1:{port}", "test", insecure=True) as client:
+                    with client.execution.runs.read("run", RunPart.INPUT) as chunks:
                         self.assertEqual(next(chunks), b"first")
                     self.assertTrue(
                         peer.stopped.wait(3), "peer still serving abandoned stream"
                     )
                     with (
                         self.assertRaises(grpc.RpcError) as failure,
-                        client.read_run("missing", RunPart.RUN_PART_INPUT) as chunks,
+                        client.execution.runs.read("missing", RunPart.INPUT) as chunks,
                     ):
                         next(chunks)
                     self.assertEqual(
