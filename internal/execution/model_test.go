@@ -184,6 +184,66 @@ func TestExecutionModel(t *testing.T) {
 	})
 }
 
+func TestExecutionModelReclaimsBufferedWait(t *testing.T) {
+	rapid.Check(t, func(rt *rapid.T) {
+		ctx, owner := rt.Context(), testOwner
+		key := rapid.StringMatching(`[a-z]{1,16}`).Draw(rt, "wait key")
+		payload := rapid.String().Draw(rt, "first payload")
+		wakes := rapid.IntRange(1, 4).Draw(rt, "wake count")
+		delay := rapid.IntRange(0, 4).Draw(rt, "retry delay")
+		s := openModelService(rt, filepath.Join(t.TempDir(), "reclaim.sqlite"))
+		defer func() { checkModelError(rt, s.Close(), nil) }()
+		m := executionOracle{retryDelay: delay}
+		s.setTestClock(func() time.Time { return modelTime(m.now) })
+		spec := signalSpec()
+		spec.RunTimeout, spec.AttemptTimeout = modelRunLimit*time.Second, modelAttemptLimit*time.Second
+		spec.RetryDelay = time.Duration(delay) * time.Second
+		task, err := s.CreateTask(ctx, owner, "task", spec)
+		checkModelError(rt, err, nil)
+		run, err := s.StartRun(ctx, owner, task.ID, "run", nil)
+		checkModelError(rt, err, nil)
+		m.budget = spec.MaxFailures
+		r := &m.runs[0]
+		*r = runOracle{id: run.ID, key: "run", status: RunQueued}
+		m.claim(rt, s, task)
+		rt.Log("checkpoint and prepare the correlation before accepting wakes")
+		r.checkpoint = key
+		first := r.lastAttempt().input.Attempt.ID
+		checkModelError(rt, s.CheckpointAttempt(ctx, owner, r.id, first, []byte(key)), nil)
+		r.lastAttempt().waitKey = key
+		checkModelError(rt, s.PrepareWait(ctx, owner, r.id, first, key), nil)
+		receipt := wakeReceiptOracle{key: key, message: "first", payload: payload}
+		m.deliver(rt, s, task, receipt, nil)
+		for i := 1; i < wakes; i++ {
+			m.deliver(rt, s, task, wakeReceiptOracle{key: key, message: fmt.Sprintf("wake-%d", i), payload: payload + " later"}, nil)
+		}
+
+		rt.Log("expire the first lease and reclaim its unparked correlation")
+		m.now = modelAttemptLimit
+		m.reconcile()
+		checkModelError(rt, s.store.Reconcile(ctx), nil)
+		m.now += delay
+		m.claim(rt, s, task)
+		replacement := r.lastAttempt().input.Attempt.ID
+		checkModelError(rt, s.PrepareWait(ctx, owner, r.id, replacement, key), nil)
+		checkModelError(rt, s.PrepareWait(ctx, owner, r.id, first, key), ErrStaleAttempt)
+		checkModelError(rt, s.ParkAttempt(ctx, owner, r.id, first, key), ErrStaleAttempt)
+		checkModelError(rt, s.CheckpointAttempt(ctx, owner, r.id, first, []byte("stale")), ErrStaleAttempt)
+
+		rt.Log("park, resume with the first wake, and reject correlation reuse")
+		checkModelError(rt, s.ParkAttempt(ctx, owner, r.id, replacement, key), nil)
+		r.lastAttempt().status, r.lastAttempt().finished = AttemptWaiting, m.now
+		r.waitKey = key
+		r.wake(m.now, payload)
+		m.claim(rt, s, task)
+		checkModelError(rt, s.PrepareWait(ctx, owner, r.id, r.lastAttempt().input.Attempt.ID, key), ErrConflict)
+		m.deliver(rt, s, task, receipt, nil)
+		got, err := s.GetRun(ctx, owner, r.id)
+		checkModelError(rt, err, nil)
+		r.checkRun(rt, task, got)
+	})
+}
+
 type executionModelAction struct {
 	name       string
 	run, other int
@@ -266,8 +326,7 @@ func (m *executionOracle) apply(t *rapid.T, s *Service, task Task, step int, act
 		checkModelError(t, s.CheckpointAttempt(ctx, testOwner, r.id, r.lastAttempt().input.Attempt.ID, []byte(r.checkpoint)), nil)
 	case "prepare":
 		a := r.lastAttempt()
-		// Different Runs may share a key. This Run uses a new key on
-		// each Attempt, leaving buffered-wake reuse after expiry (#92) out.
+		// The mixed-action history uses a fresh key on each Attempt.
 		a.waitKey = fmt.Sprintf("wait-%d", len(r.attempts))
 		checkModelError(t, s.PrepareWait(ctx, testOwner, r.id, a.input.Attempt.ID, a.waitKey), nil)
 	case "buffer wake":

@@ -375,6 +375,23 @@ func serverBufferedWakeAndDeadlineStop(t *testing.T, f *serverFixture) {
 			f.reopen(t)
 		}
 	}
+
+	untracked, err := stores[0].StartRun(ctx, owner, task.ID, "untracked", nil, nil)
+	check(t, err)
+	claimed, err := stores[0].Claim(ctx, 1, false)
+	check(t, err)
+	if claimed.Run.ID != untracked.ID || claimed.Attempt.ID == "" {
+		t.Fatalf("untracked claim: %+v", claimed)
+	}
+	f.reopen(t)
+	f.clock = untracked.Deadline
+	for _, store := range stores {
+		got, stop, err := store.CancelRun(ctx, owner, untracked.ID)
+		check(t, err)
+		if got.Status != RunDeadlineExceeded || got.CommandStop != "" || stop != "" {
+			t.Fatalf("untracked deadline cancellation: %+v, stop %q", got, stop)
+		}
+	}
 }
 
 func serverCron(t *testing.T, f *serverFixture) {
