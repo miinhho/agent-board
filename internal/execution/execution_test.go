@@ -212,31 +212,46 @@ func TestOnceAndRecurringSurviveReopen(t *testing.T) {
 func TestPreparedWaitCheckpointAndStaleResults(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "early-signal.sqlite")
 	s := testOpen(t, path)
-	base := *fixedClock(s)
+	fixedClock(s)
+	const key = "first"
 	task := makeTask(t, s, "wait", signalSpec())
 	r := makeRun(t, s, task, "manual", []byte("input"))
 	a := claimRun(t, s, r.ID)
 	stale := event(task, "unprepared")
 	_, err := s.acceptSignal(t.Context(), task, stale, Signal{RunID: r.ID, WaitKey: "first", Payload: []byte("unprepared")})
 	wantError(t, err, ErrInvalidSignal)
-	check(t, s.PrepareWait(t.Context(), testOwner, r.ID, a.Attempt.ID, "first"))
-	check(t, s.CheckpointAttempt(t.Context(), testOwner, r.ID, a.Attempt.ID, []byte("checkpoint")))
+	check(t, s.CheckpointAttempt(t.Context(), testOwner, r.ID, a.Attempt.ID, []byte(key)))
+	check(t, s.PrepareWait(t.Context(), testOwner, r.ID, a.Attempt.ID, key))
 	wake := Signal{RunID: r.ID, WaitKey: "first", Payload: []byte("first payload")}
-	_, err = s.acceptSignal(t.Context(), task, event(task, "early"), wake)
+	accepted, err := s.acceptSignal(t.Context(), task, event(task, "early"), wake)
 	check(t, err)
+	if accepted != r.ID || readRun(t, s, r.ID).Status != RunRunning {
+		t.Fatal("early wake did not commit before parking")
+	}
 	check(t, s.Close())
 	s = testOpen(t, path)
-	*fixedClock(s) = base
+	now := fixedClock(s)
+	*now = a.Attempt.Deadline
+	check(t, s.store.Reconcile(t.Context()))
+	replacement := claimRun(t, s, r.ID)
+	if replacement.Attempt.Number != 2 || replacement.Run.Failures != 1 || string(replacement.Run.Checkpoint) != key || len(replacement.Run.Signal) != 0 {
+		t.Fatalf("incorrect replacement before parking: %+v", replacement)
+	}
+	wantError(t, s.ParkAttempt(t.Context(), testOwner, r.ID, replacement.Attempt.ID, key), ErrConflict)
+	check(t, s.PrepareWait(t.Context(), testOwner, r.ID, replacement.Attempt.ID, key))
+	check(t, s.PrepareWait(t.Context(), testOwner, r.ID, replacement.Attempt.ID, key))
+	wantError(t, s.PrepareWait(t.Context(), testOwner, r.ID, a.Attempt.ID, key), ErrStaleAttempt)
+	wantError(t, s.ParkAttempt(t.Context(), testOwner, r.ID, a.Attempt.ID, key), ErrStaleAttempt)
 	changed := wake
 	changed.Payload = []byte("different payload under the same message ID")
 	_, err = s.acceptSignal(t.Context(), task, event(task, "early"), changed)
 	wantError(t, err, ErrInvalidSignal)
 	_, err = s.acceptSignal(t.Context(), task, event(task, "different-early-message"), changed)
 	check(t, err)
-	check(t, s.ParkAttempt(t.Context(), testOwner, r.ID, a.Attempt.ID, "first"))
+	check(t, s.ParkAttempt(t.Context(), testOwner, r.ID, replacement.Attempt.ID, key))
 	b := claimRun(t, s, r.ID)
-	check(t, s.ParkAttempt(t.Context(), testOwner, r.ID, a.Attempt.ID, "first"))
-	if b.Attempt.ID == a.Attempt.ID || b.Attempt.Number != 2 || string(b.Run.Checkpoint) != "checkpoint" || string(b.Run.Signal) != "first payload" || string(b.Run.Input) != "input" || b.Run.Owner != testOwner || b.Run.Failures != 0 {
+	check(t, s.ParkAttempt(t.Context(), testOwner, r.ID, replacement.Attempt.ID, key))
+	if b.Attempt.ID == replacement.Attempt.ID || b.Attempt.Number != 3 || string(b.Run.Checkpoint) != key || string(b.Run.Signal) != "first payload" || string(b.Run.Input) != "input" || b.Run.Owner != testOwner || b.Run.Failures != 1 {
 		t.Fatalf("incorrect resumed attempt: %+v", b)
 	}
 	wantError(t, s.finishProgram(t.Context(), a, Outcome{}, nil), ErrStaleAttempt)
@@ -247,7 +262,7 @@ func TestPreparedWaitCheckpointAndStaleResults(t *testing.T) {
 	check(t, s.ParkAttempt(t.Context(), testOwner, r.ID, b.Attempt.ID, "second"))
 	check(t, s.Close())
 	s = testOpen(t, path)
-	*fixedClock(s) = base
+	*fixedClock(s) = *now
 	_, err = s.acceptSignal(t.Context(), task, event(task, "late"), wake)
 	wantError(t, err, ErrInvalidSignal)
 	replay, err := s.acceptSignal(t.Context(), task, event(task, "early"), wake)

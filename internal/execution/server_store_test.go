@@ -60,6 +60,7 @@ func TestServerStore(t *testing.T) {
 			run  func(*testing.T, *serverFixture)
 		}{
 			{"reservations_and_receipts", serverReplay}, {"lease_recovery", serverLeaseRecovery},
+			{"buffered_wake_and_deadline_stop", serverBufferedWakeAndDeadlineStop},
 			{"cron", serverCron}, {"wait_order", serverWaitOrder}, {"busy_run", serverBusyRun},
 			{"locked_signal_lease", func(t *testing.T, f *serverFixture) { serverDelayedSignal(t, f, false) }},
 			{"locked_signal_deadline", func(t *testing.T, f *serverFixture) { serverDelayedSignal(t, f, true) }},
@@ -321,6 +322,58 @@ func serverLeaseRecovery(t *testing.T, f *serverFixture) {
 	check(t, err)
 	if len(attempts) != 3 || attempts[0].Status != AttemptExpired || attempts[1].Status != AttemptWaiting || attempts[2].Status != AttemptCanceled {
 		t.Fatalf("attempt history: %+v", attempts)
+	}
+}
+
+func serverBufferedWakeAndDeadlineStop(t *testing.T, f *serverFixture) {
+	ctx, stores := t.Context(), &f.stores
+	owner := testOwner
+	task, err := stores[0].CreateTask(ctx, owner, "task", signalSpec(), nil)
+	check(t, err)
+	run, err := stores[0].StartRun(ctx, owner, task.ID, "run", nil, nil)
+	check(t, err)
+	first, err := stores[0].Claim(ctx, 1, true)
+	check(t, err)
+	signal := Signal{RunID: run.ID, WaitKey: "key", Payload: []byte(binaryPayload)}
+	check(t, stores[0].PrepareWait(ctx, owner, run.ID, first.Attempt.ID, signal.WaitKey))
+	accepted, err := stores[1].CommitSignal(ctx, task, "early", signal, nil)
+	check(t, err)
+	if accepted.Outcome != "wake_buffered" {
+		t.Fatalf("early signal: %+v", accepted)
+	}
+
+	f.reopen(t)
+	f.clock = first.Attempt.Deadline
+	check(t, stores[0].Reconcile(ctx))
+	replacement, err := stores[1].Claim(ctx, 1, true)
+	check(t, err)
+	check(t, stores[1].PrepareWait(ctx, owner, run.ID, replacement.Attempt.ID, signal.WaitKey))
+	_, err = stores[0].ParkAttempt(ctx, owner, run.ID, first.Attempt.ID, signal.WaitKey)
+	wantError(t, err, ErrStaleAttempt)
+	_, err = stores[1].ParkAttempt(ctx, owner, run.ID, replacement.Attempt.ID, signal.WaitKey)
+	check(t, err)
+	resumed, err := stores[0].Claim(ctx, 1, true)
+	check(t, err)
+	if resumed.Run.ID != run.ID || resumed.Attempt.Number != 3 || !bytes.Equal(resumed.Run.Signal, signal.Payload) {
+		t.Fatalf("resumed attempt: %+v", resumed)
+	}
+	wantError(t, stores[0].PrepareWait(ctx, owner, run.ID, resumed.Attempt.ID, signal.WaitKey), ErrConflict)
+	replay, err := stores[1].CommitSignal(ctx, task, "early", signal, nil)
+	check(t, err)
+	if replay != (SignalCommit{RunID: run.ID}) {
+		t.Fatalf("wake replay: %+v", replay)
+	}
+
+	f.clock = run.Deadline
+	for i := range 2 {
+		got, stop, err := stores[i].CancelRun(ctx, owner, run.ID)
+		check(t, err)
+		if got.Status != RunDeadlineExceeded || got.CommandStop != "pending" || stop != resumed.Attempt.ID {
+			t.Fatalf("deadline cancellation %d: %+v, stop %q", i, got, stop)
+		}
+		if i == 0 {
+			f.reopen(t)
+		}
 	}
 }
 
