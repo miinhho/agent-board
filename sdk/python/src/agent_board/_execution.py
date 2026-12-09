@@ -290,6 +290,16 @@ class Runs:
         )
         return RunIdPage(tuple(reply.run_ids), reply.next_after_run_id)
 
+    def ids(self, task_id: str, *, page_size: int = 0) -> Iterator[str]:
+        """Yield IDs in insertion order, fetching each page only when needed."""
+        after = ""
+        while True:
+            page = self.list_ids(task_id, after=after, page_size=page_size)
+            yield from page.run_ids
+            after = page.next_after_run_id
+            if not after:
+                return
+
     def attempts(self, run_id: str) -> tuple[Attempt, ...]:
         role = self._role
         reply = role.rpc.ListAttempts(
