@@ -1,13 +1,11 @@
 import assert from "node:assert/strict";
 import {
-	credentials,
-	Metadata,
-	Server,
-	ServerCredentials,
-	status,
-	type handleUnaryCall,
-} from "@grpc/grpc-js";
-import { execution, gateway, inbox, workspace } from "@agent-board/sdk";
+	AgentBoard,
+	execution,
+	gateway,
+	inbox,
+	workspace,
+} from "@agent-board/sdk";
 import {
 	ExecutionServiceClient,
 	ListRunsResponse,
@@ -15,6 +13,12 @@ import {
 import { GatewayServiceClient } from "@agent-board/sdk/gateway/v1";
 import { InboxServiceClient } from "@agent-board/sdk/inbox/v1";
 import { WorkspaceServiceClient } from "@agent-board/sdk/workspace/v1";
+import {
+	type handleUnaryCall,
+	Server,
+	ServerCredentials,
+	status,
+} from "@grpc/grpc-js";
 
 assert.equal(execution.ExecutionServiceClient, ExecutionServiceClient);
 assert.equal(gateway.GatewayServiceClient, GatewayServiceClient);
@@ -69,41 +73,31 @@ try {
 			},
 		);
 	});
-	const client = new ExecutionServiceClient(
-		`127.0.0.1:${port}`,
-		credentials.createInsecure(),
-	);
-	const metadata = new Metadata();
-	const list = (taskId: string) =>
-		new Promise<ListRunsResponse>((resolve, reject) => {
-			client.listRuns(
-				{ taskId },
-				metadata,
-				{ deadline: Date.now() + 3000 },
-				(err, response) => {
-					if (err) reject(err);
-					else resolve(response);
-				},
-			);
-		});
+	const client = new AgentBoard({
+		roles: {
+			execution: { address: `127.0.0.1:${port}`, tls: false, timeoutMs: 3000 },
+		},
+	});
 	try {
-		const result = await list("task-1");
+		const runs = await client.execution.runs.list("task-1");
 		assert.deepEqual(
-			result.runs.map((run) => run.id),
+			runs.map((run) => run.id),
 			["one", "two"],
 		);
-		assert.deepEqual(result.runs[0].input, Buffer.from([0, 255, 128, 65]));
-		assert.deepEqual(result.runs[0].deadline, {
+		assert.deepEqual(runs[0].input, Buffer.from([0, 255, 128, 65]));
+		assert.deepEqual(runs[0].deadline, {
 			seconds: 9007199254740993n,
 			nanos: 1,
 		});
-		assert.equal(result.runs[0].exitCode, 0);
-		assert.equal(result.runs[1].exitCode, undefined);
+		assert.equal(runs[0].exitCode, 0);
+		assert.equal(runs[1].exitCode, undefined);
 		assert.deepEqual(
-			Buffer.from(ListRunsResponse.encode(result).finish()),
+			Buffer.from(
+				ListRunsResponse.encode(ListRunsResponse.decode(responseWire)).finish(),
+			),
 			responseWire,
 		);
-		await assert.rejects(list("missing"), {
+		await assert.rejects(client.execution.runs.list("missing"), {
 			code: status.NOT_FOUND,
 			details: "no matching task",
 		});

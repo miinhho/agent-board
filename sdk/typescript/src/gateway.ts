@@ -1,0 +1,244 @@
+import * as wire from "./gen/gateway/v1/gateway";
+import {
+	decodeJson,
+	decodeObject,
+	encodeObject,
+	type JsonObject,
+	type JsonValue,
+} from "./json";
+import { type CallOptions, type Rpc, RpcError, RpcStatus } from "./transport";
+
+export type Protocol = "mcp" | "a2a" | "unspecified" | "unknown";
+const protocolToWire: Record<Protocol, wire.Protocol> = {
+	mcp: wire.Protocol.PROTOCOL_MCP,
+	a2a: wire.Protocol.PROTOCOL_A2A,
+	unspecified: wire.Protocol.PROTOCOL_UNSPECIFIED,
+	unknown: wire.Protocol.UNRECOGNIZED,
+};
+
+function protocolFromWire(value: wire.Protocol): Protocol {
+	switch (value) {
+		case wire.Protocol.PROTOCOL_MCP:
+			return "mcp";
+		case wire.Protocol.PROTOCOL_A2A:
+			return "a2a";
+		case wire.Protocol.PROTOCOL_UNSPECIFIED:
+			return "unspecified";
+		default:
+			return "unknown";
+	}
+}
+
+export interface Upstream {
+	id: string;
+	endpoint: string;
+	protocol: Protocol;
+}
+export interface CommandTarget {
+	id: string;
+	revision: string;
+}
+export interface Capability {
+	id: string;
+	revision: string;
+	permission: string;
+	description?: string;
+	upstreamId?: string;
+	upstreamTool?: string;
+	protocol?: Protocol;
+	command?: CommandTarget;
+	inputSchema?: JsonObject;
+	outputSchema?: JsonObject;
+}
+export interface ToolBinding {
+	alias: string;
+	capabilityId: string;
+	revision: string;
+}
+export interface VirtualServer {
+	id: string;
+	tools: ToolBinding[];
+}
+export interface Grant {
+	principalKind: string;
+	subjectId: string;
+	permission: string;
+}
+export interface ToolResult {
+	content: readonly JsonValue[];
+	structuredContent?: JsonValue;
+	isError: boolean;
+}
+export interface InvocationResult {
+	output: JsonValue;
+	failed: boolean;
+}
+
+export class Gateway {
+	readonly #rpc: Rpc<wire.GatewayServiceClient>;
+	/** @internal */
+	constructor(rpc: Rpc<wire.GatewayServiceClient>) {
+		this.#rpc = rpc;
+	}
+
+	async listTools(
+		virtualServerId: string,
+		options?: CallOptions,
+	): Promise<ToolBinding[]> {
+		const response = await this.#rpc.unary<wire.ListToolsResponse>(
+			(c, m, o, cb) => c.listTools({ virtualServerId }, m, o, cb),
+			options,
+		);
+		return response.tools;
+	}
+
+	async callTool(
+		virtualServerId: string,
+		alias: string,
+		args: JsonObject,
+		options?: CallOptions,
+	): Promise<ToolResult> {
+		const argumentsJson = encodeObject(args);
+		const response = await this.#rpc.unary<wire.CallToolResponse>(
+			(c, m, o, cb) =>
+				c.callTool({ virtualServerId, alias, argumentsJson }, m, o, cb),
+			options,
+		);
+		const { content, structuredContent, isError } = decodeObject(
+			response.resultJson,
+		);
+		// MCP may omit nil content and the default false error flag.
+		if (
+			(content !== undefined && content !== null && !Array.isArray(content)) ||
+			(isError !== undefined && typeof isError !== "boolean")
+		) {
+			throw new RpcError(RpcStatus.DATA_LOSS, "Invalid MCP tool result");
+		}
+		return {
+			content: content ?? [],
+			...(structuredContent === undefined ? {} : { structuredContent }),
+			isError: isError ?? false,
+		};
+	}
+
+	async invokeCapability(
+		capabilityId: string,
+		revision: string,
+		input: JsonObject,
+		options?: CallOptions,
+	): Promise<InvocationResult> {
+		const inputJson = encodeObject(input);
+		const response = await this.#rpc.unary<wire.InvokeCapabilityResponse>(
+			(c, m, o, cb) =>
+				c.invokeCapability({ capabilityId, revision, inputJson }, m, o, cb),
+			options,
+		);
+		return { output: decodeJson(response.outputJson), failed: response.failed };
+	}
+
+	async putUpstream(upstream: Upstream, options?: CallOptions): Promise<void> {
+		await this.#rpc.unary(
+			(c, m, o, cb) =>
+				c.putUpstream(
+					{
+						upstream: {
+							...upstream,
+							protocol: protocolToWire[upstream.protocol],
+						},
+					},
+					m,
+					o,
+					cb,
+				),
+			options,
+		);
+	}
+
+	/** Operator-only tenant inventory. */
+	async listUpstreams(options?: CallOptions): Promise<Upstream[]> {
+		const { upstreams } = await this.#rpc.unary<wire.ListUpstreamsResponse>(
+			(c, m, o, cb) => c.listUpstreams({}, m, o, cb),
+			options,
+		);
+		return upstreams.map((upstream) => ({
+			...upstream,
+			protocol: protocolFromWire(upstream.protocol),
+		}));
+	}
+
+	async putCapability(
+		capability: Capability,
+		options?: CallOptions,
+	): Promise<void> {
+		const { inputSchema, outputSchema, ...spec } = capability;
+		const entry: wire.Capability = {
+			...spec,
+			protocol: protocolToWire[spec.protocol ?? "unspecified"],
+			upstreamId: spec.upstreamId ?? "",
+			upstreamTool: spec.upstreamTool ?? "",
+			description: spec.description ?? "",
+			command: spec.command,
+			inputSchemaJson: inputSchema
+				? encodeObject(inputSchema)
+				: Buffer.alloc(0),
+			outputSchemaJson: outputSchema
+				? encodeObject(outputSchema)
+				: Buffer.alloc(0),
+		};
+		await this.#rpc.unary(
+			(c, m, o, cb) => c.putCapability({ capability: entry }, m, o, cb),
+			options,
+		);
+	}
+
+	/** Capabilities visible to the caller, not an operator inventory. */
+	async listCapabilities(options?: CallOptions): Promise<Capability[]> {
+		const { capabilities } =
+			await this.#rpc.unary<wire.ListCapabilitiesResponse>(
+				(c, m, o, cb) => c.listCapabilities({}, m, o, cb),
+				options,
+			);
+		return capabilities.map(
+			({ inputSchemaJson, outputSchemaJson, ...entry }) => ({
+				...entry,
+				protocol: protocolFromWire(entry.protocol),
+				inputSchema: inputSchemaJson.length
+					? decodeObject(inputSchemaJson)
+					: undefined,
+				outputSchema: outputSchemaJson.length
+					? decodeObject(outputSchemaJson)
+					: undefined,
+			}),
+		);
+	}
+
+	async putVirtualServer(
+		virtualServer: VirtualServer,
+		options?: CallOptions,
+	): Promise<void> {
+		await this.#rpc.unary(
+			(c, m, o, cb) => c.putVirtualServer({ virtualServer }, m, o, cb),
+			options,
+		);
+	}
+
+	/** IDs discoverable by the caller, not an operator inventory. */
+	async listVirtualServers(options?: CallOptions): Promise<string[]> {
+		const { ids } = await this.#rpc.unary<wire.ListVirtualServersResponse>(
+			(c, m, o, cb) => c.listVirtualServers({}, m, o, cb),
+			options,
+		);
+		return ids;
+	}
+
+	async setGrant(
+		grant: Grant,
+		allowed: boolean,
+		options?: CallOptions,
+	): Promise<void> {
+		await this.#rpc.unary(
+			(c, m, o, cb) => c.setGrant({ grant, allowed }, m, o, cb),
+			options,
+		);
+	}
+}
