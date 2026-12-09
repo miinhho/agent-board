@@ -250,7 +250,7 @@ func assertHeaderRefreshAttempt(t *testing.T, req *http.Request, status int, att
 		t.Errorf("reading tool attempt %d: %v", attempt, err)
 		return
 	}
-	defer body.Close()
+	defer func() { _ = body.Close() }()
 	var call struct {
 		Params mcp.CallToolParamsRaw
 	}

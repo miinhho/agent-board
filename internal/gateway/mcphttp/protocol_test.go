@@ -187,7 +187,7 @@ func validateResultWire(version string, calls *atomic.Int32) http.RoundTripper {
 			return resp, err
 		}
 		raw, err := io.ReadAll(resp.Body)
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		if err != nil {
 			return nil, err
 		}
