@@ -107,7 +107,7 @@ func testApprovedCommandExactResultAndPrivateFreshSandbox(t *testing.T, db store
 	service, err := workspace.NewService(store, provider, policy)
 	requireError(t, err, nil)
 	ctx := testContext(t)
-	for i, caller := range []identity.Actor{owner, {Namespace: "other-tenant", Principal: identity.Principal{Kind: identity.User, SubjectID: owner.SubjectID}}} {
+	for i, caller := range []identity.Actor{owner, {Namespace: "other-namespace", Principal: owner.Principal}} {
 		got, err := service.RunApprovedCommand(ctx, caller, approvedDefinition, json.RawMessage(approvedInput))
 		if err != nil || string(got) != "{\n  \"fixture\": [2, true]\n}" {
 			t.Fatalf("result = %q, %v", got, err)

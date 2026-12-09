@@ -15,6 +15,7 @@ import (
 
 type durableStore interface {
 	workspace.Store
+	SetProvider(context.Context, string) error
 	io.Closer
 }
 
@@ -108,28 +109,8 @@ func TestServerStoreConcurrentOpenAndProviderSelection(t *testing.T) {
 			t.Cleanup(func() { closeWorkspace(t, s) })
 			requireError(t, s.SetProvider(ctx, a.provider), nil)
 			if s.SetProvider(ctx, b.provider) == nil {
-				t.Fatal("reopening an empty store erased its provider namespace")
+				t.Fatal("reopening an empty store erased its provider binding")
 			}
-		})
-	}
-}
-
-func TestServerStoreUnmarkedReservationBelongsToOpenSandbox(t *testing.T) {
-	for _, driver := range []string{"mysql", "postgres"} {
-		t.Run(driver, func(t *testing.T) {
-			ctx := t.Context()
-			s, err := workspace.OpenServerStore(ctx, driver, dbtest.DSN(t, driver))
-			requireError(t, err, nil)
-			t.Cleanup(func() { closeWorkspace(t, s) })
-			record := workspace.Record{ID: "pending", Owner: owner, Request: workspace.CreateRequest{OperationID: "create"}}
-			won, err := s.Reserve(ctx, record)
-			if !won || err != nil {
-				t.Fatalf("initial reservation: won=%t, err=%v", won, err)
-			}
-			if s.SetProvider(ctx, "cubesandbox") == nil {
-				t.Fatal("unresolved create allowed reconciliation against another provider")
-			}
-			requireError(t, s.SetProvider(ctx, "opensandbox"), nil)
 		})
 	}
 }
@@ -138,7 +119,7 @@ func TestWorkspaceOpaqueBindings(t *testing.T) {
 	runWorkspaceStores(t, func(t *testing.T, db storeFixture) {
 		ctx := t.Context()
 		a, b := db.open(t), db.open(t)
-		actor := identity.Actor{Namespace: "tenant\x00west", Principal: identity.Principal{Kind: identity.User, SubjectID: "owner\x00one"}}
+		actor := identity.Actor{Namespace: "west", Principal: identity.Principal{Kind: identity.User, SubjectID: "owner\x00one"}}
 		record := workspace.Record{ID: "space", Owner: actor, Request: workspace.CreateRequest{OperationID: strings.Repeat("名", 2048)}}
 		won, err := a.Reserve(ctx, record)
 		if !won || err != nil {
@@ -147,7 +128,7 @@ func TestWorkspaceOpaqueBindings(t *testing.T) {
 		for _, wrong := range []identity.Actor{
 			{Namespace: strings.ToUpper(actor.Namespace), Principal: identity.Principal{Kind: identity.User, SubjectID: actor.SubjectID}},
 			{Namespace: actor.Namespace, Principal: identity.Principal{Kind: identity.User, SubjectID: actor.SubjectID + " "}},
-			{Namespace: "tenant\x00east", Principal: identity.Principal{Kind: identity.User, SubjectID: actor.SubjectID}},
+			{Namespace: "east", Principal: actor.Principal},
 		} {
 			_, err := b.FindWorkspace(ctx, wrong, record.ID)
 			requireError(t, err, workspace.ErrNotFound)

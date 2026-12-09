@@ -75,7 +75,7 @@ type Config struct {
 	MaxTTL        time.Duration
 }
 
-// CreateRequest identifies one operation scoped to the current tenant and user.
+// CreateRequest identifies one operation scoped to the current namespace and user.
 // An empty Image or zero TTL selects the respective configured default.
 type CreateRequest struct {
 	OperationID string
@@ -316,8 +316,11 @@ func (r Record) workspace(runtime Runtime) (Workspace, error) {
 }
 
 func authorize(actor identity.Actor) error {
-	if actor.Kind != identity.User || actor.SubjectID == "" || actor.Namespace == "" {
+	if actor.Kind != identity.User || actor.SubjectID == "" {
 		return ErrUnauthorized
+	}
+	if !identity.ValidNamespace(actor.Namespace) {
+		return fmt.Errorf("%w: invalid namespace", ErrInvalidArgument)
 	}
 	return nil
 }

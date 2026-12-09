@@ -144,8 +144,8 @@ func (s *Service) RunApprovedCommand(ctx context.Context, caller identity.Actor,
 		return nil, approvedCommandError(err)
 	}
 
-	// Bind the unique provider reference to the authenticated tenant and user
-	// without disclosing either identity as metadata on the sandbox.
+	// Bind the unique provider reference to the caller's namespace and user
+	// without disclosing either as metadata on the sandbox.
 	key := strconv.Itoa(len(caller.Namespace)) + ":" + caller.Namespace + caller.SubjectID + "\x00" + rand.Text()
 	hash := sha256.Sum256([]byte(key))
 	reference := "approved-" + hex.EncodeToString(hash[:20])

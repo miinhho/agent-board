@@ -28,7 +28,7 @@ const (
 )
 
 var (
-	owner  = identity.Actor{Namespace: "tenant", Principal: identity.Principal{Kind: identity.User, SubjectID: "alice"}}
+	owner  = identity.Actor{Namespace: "west", Principal: identity.Principal{Kind: identity.User, SubjectID: "alice"}}
 	policy = workspace.Config{DefaultImage: "ubuntu:test", AllowedImages: []string{"debian:test"}, DefaultTTL: time.Minute, MaxTTL: 10 * time.Minute}
 )
 
@@ -115,8 +115,9 @@ func testOwnerLifecycle(t *testing.T, db storeFixture) {
 		want  error
 	}{
 		{identity.Actor{Namespace: owner.Namespace, Principal: identity.Principal{Kind: identity.User, SubjectID: "bob"}}, workspace.ErrNotFound},
-		{identity.Actor{Namespace: "other-tenant", Principal: identity.Principal{Kind: identity.User, SubjectID: owner.SubjectID}}, workspace.ErrNotFound},
+		{identity.Actor{Namespace: "east", Principal: owner.Principal}, workspace.ErrNotFound},
 		{identity.Actor{Namespace: owner.Namespace, Principal: identity.Principal{Kind: identity.Workload, SubjectID: owner.SubjectID}}, workspace.ErrUnauthorized},
+		{identity.Actor{Namespace: "bad scope", Principal: owner.Principal}, workspace.ErrInvalidArgument},
 		{identity.Actor{}, workspace.ErrUnauthorized},
 	} {
 		_, err = service.Get(ctx, wrong.actor, created.ID)
@@ -171,6 +172,93 @@ func testOwnerLifecycle(t *testing.T, db storeFixture) {
 	if lifecycleCalls.Load() != lifecycleBeforeReopen {
 		t.Fatalf("deleted reference reached provider: lifecycle calls = %d", lifecycleCalls.Load())
 	}
+}
+
+func TestWorkspaceNamespaceIsolation(t *testing.T) {
+	runWorkspaceStores(t, func(t *testing.T, db storeFixture) {
+		ctx := t.Context()
+		expiry := time.Now().UTC().Add(5 * time.Minute)
+		var creates, calls atomic.Int32
+		mux := http.NewServeMux()
+		mux.HandleFunc("POST "+lifecycleURL, func(w http.ResponseWriter, r *http.Request) {
+			var id string
+			switch creates.Add(1) {
+			case 1:
+				readCreate(t, r, "debian:test", 120)
+				id = "provider-west"
+			case 2:
+				readCreate(t, r, "ubuntu:test", 180)
+				id = "provider-east"
+			default:
+				t.Error("replaying a create provisioned another sandbox")
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			writeJSON(t, w, http.StatusCreated, map[string]any{"id": id, "status": map[string]string{"state": "Running"}, "expiresAt": expiry})
+		})
+		mux.HandleFunc("GET "+lifecycleURL+"/{id}", func(w http.ResponseWriter, r *http.Request) {
+			id := r.PathValue("id")
+			writeJSON(t, w, http.StatusOK, map[string]any{"id": id, "status": map[string]string{"state": "Running"}, "expiresAt": expiry})
+		})
+		provider := newProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			mux.ServeHTTP(w, r)
+		}))
+		store, service := db.service(t, provider)
+		east := identity.Actor{Namespace: "east", Principal: owner.Principal}
+		westReq := workspace.CreateRequest{OperationID: "shared-key", Image: "debian:test", TTL: 2 * time.Minute}
+		eastReq := workspace.CreateRequest{OperationID: westReq.OperationID, Image: "ubuntu:test", TTL: 3 * time.Minute}
+		westSpace, err := service.Create(ctx, owner, westReq)
+		requireError(t, err, nil)
+		eastSpace, err := service.Create(ctx, east, eastReq)
+		requireError(t, err, nil)
+		if westSpace.ID == eastSpace.ID || westSpace.Image != westReq.Image || eastSpace.Image != eastReq.Image {
+			t.Fatalf("shared key collapsed independent creates: west=%+v east=%+v", westSpace, eastSpace)
+		}
+
+		const attemptID, handle = "attempt", "west-command"
+		won, err := store.ReserveCommand(ctx, westSpace.ID, attemptID)
+		if err != nil || !won {
+			t.Fatalf("reserve command: won=%v err=%v", won, err)
+		}
+		stopping, err := store.BindCommand(ctx, westSpace.ID, attemptID, handle)
+		if err != nil || stopping {
+			t.Fatalf("bind command: stopping=%v err=%v", stopping, err)
+		}
+		closeWorkspace(t, store)
+		store, service = db.service(t, provider)
+
+		before := calls.Load()
+		_, err = service.Create(ctx, owner, eastReq)
+		requireError(t, err, workspace.ErrCreateConflict)
+		for _, denied := range []struct {
+			caller identity.Actor
+			id     string
+		}{{east, westSpace.ID}, {owner, eastSpace.ID}} {
+			_, err := service.Get(ctx, denied.caller, denied.id)
+			requireError(t, err, workspace.ErrNotFound)
+			_, err = service.Run(ctx, denied.caller, denied.id, workspace.Command{Argv: []string{"cmd"}, AttemptID: attemptID})
+			requireError(t, err, workspace.ErrNotFound)
+			_, err = service.StopAttempt(ctx, denied.caller, denied.id, attemptID)
+			requireError(t, err, workspace.ErrNotFound)
+			requireError(t, service.Delete(ctx, denied.caller, denied.id), workspace.ErrNotFound)
+		}
+		if calls.Load() != before {
+			t.Fatal("foreign workspace ID or conflicting create reached the provider")
+		}
+		stopping, err = store.BindCommand(ctx, westSpace.ID, attemptID, handle)
+		if err != nil || stopping {
+			t.Fatalf("foreign stop changed the owner's command: stopping=%v err=%v", stopping, err)
+		}
+
+		westReplay, err := service.Create(ctx, owner, westReq)
+		requireError(t, err, nil)
+		eastReplay, err := service.Create(ctx, east, eastReq)
+		requireError(t, err, nil)
+		if westReplay != westSpace || eastReplay != eastSpace || creates.Load() != 2 {
+			t.Fatalf("same-scope replay after reopen changed provisioned workspaces: west=%+v east=%+v creates=%d", westReplay, eastReplay, creates.Load())
+		}
+	})
 }
 
 func TestDeletePersistsAuthoritativeOutcomeAfterCancellation(t *testing.T) {

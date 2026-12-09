@@ -5,18 +5,15 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"net/url"
-	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/miinhho/agent-board/internal/platform/identity"
-	_ "modernc.org/sqlite"
+	"github.com/miinhho/agent-board/internal/platform/schemainit"
 )
 
 const workspaceSchema = `CREATE TABLE IF NOT EXISTS workspaces (
 	id TEXT PRIMARY KEY NOT NULL,
-	tenant_id TEXT NOT NULL,
+	namespace TEXT NOT NULL,
 	owner_id TEXT NOT NULL,
 	operation_id TEXT NOT NULL,
 	requested_image TEXT NOT NULL,
@@ -25,7 +22,7 @@ const workspaceSchema = `CREATE TABLE IF NOT EXISTS workspaces (
 	provider_id TEXT NOT NULL DEFAULT '',
 	expires_at TEXT NOT NULL DEFAULT '',
 	deleted INTEGER NOT NULL DEFAULT 0 CHECK (deleted IN (0, 1)),
-	UNIQUE (tenant_id, owner_id, operation_id)
+	UNIQUE (namespace, owner_id, operation_id)
 );
 CREATE TABLE IF NOT EXISTS workspace_attempt_commands (
 	workspace_id TEXT NOT NULL,
@@ -40,7 +37,7 @@ CREATE TABLE IF NOT EXISTS workspace_provider (
 	name TEXT NOT NULL
 )`
 
-const recordColumns = `id, tenant_id, owner_id, operation_id, requested_image,
+const recordColumns = `id, namespace, owner_id, operation_id, requested_image,
 	requested_ttl, image, provider_id, expires_at, deleted`
 
 type SQLiteStore struct {
@@ -51,33 +48,22 @@ func OpenSQLite(ctx context.Context, path string) (*SQLiteStore, error) {
 	if path == "" {
 		return nil, fmt.Errorf("%w: a workspace database path is required", ErrInvalidArgument)
 	}
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return nil, fmt.Errorf("resolve workspace database path: %w", err)
-	}
-	p := filepath.ToSlash(abs)
-	if !strings.HasPrefix(p, "/") {
-		p = "/" + p // Drive-letter paths need a leading slash in file URIs.
-	}
-	dsn := url.URL{Scheme: "file", Path: p, RawQuery: "_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)"}
-	db, err := sql.Open("sqlite", dsn.String())
+	db, err := schemainit.OpenSQLite(ctx, path, "workspace", workspaceSchema)
 	if err != nil {
 		return nil, fmt.Errorf("open workspace database: %w", err)
-	}
-	db.SetMaxOpenConns(1)
-	if _, err := db.ExecContext(ctx, workspaceSchema); err != nil {
-		return nil, errors.Join(fmt.Errorf("initialize workspace database: %w", err), db.Close())
 	}
 	return &SQLiteStore{db: db}, nil
 }
 
 func (s *SQLiteStore) Close() error { return s.db.Close() }
 
-// SetProvider permanently associates a workspace database (including pending
-// reservations) with its provider. Old records predate provider selection.
+// SetProvider permanently associates a workspace database with its provider.
 func (s *SQLiteStore) SetProvider(ctx context.Context, name string) error {
-	if _, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO workspace_provider(id, name)
-		VALUES (1, CASE WHEN EXISTS(SELECT 1 FROM workspaces) THEN 'opensandbox' ELSE ? END)`, name); err != nil {
+	if name == "" {
+		return errors.New("workspace provider name is required")
+	}
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO workspace_provider(id, name)
+		VALUES (1, ?) ON CONFLICT(id) DO NOTHING`, name); err != nil {
 		return err
 	}
 	var actual string
@@ -92,12 +78,12 @@ func (s *SQLiteStore) SetProvider(ctx context.Context, name string) error {
 
 func (s *SQLiteStore) FindOperation(ctx context.Context, actor identity.Actor, operationID string) (Record, error) {
 	return scanRecord(s.db.QueryRowContext(ctx, `SELECT `+recordColumns+` FROM workspaces
-		WHERE tenant_id = ? AND owner_id = ? AND operation_id = ?`, actor.Namespace, actor.SubjectID, operationID))
+		WHERE namespace = ? AND owner_id = ? AND operation_id = ?`, actor.Namespace, actor.SubjectID, operationID))
 }
 
 func (s *SQLiteStore) FindWorkspace(ctx context.Context, actor identity.Actor, id string) (Record, error) {
 	return scanRecord(s.db.QueryRowContext(ctx, `SELECT `+recordColumns+` FROM workspaces
-		WHERE tenant_id = ? AND owner_id = ? AND id = ?`, actor.Namespace, actor.SubjectID, id))
+		WHERE namespace = ? AND owner_id = ? AND id = ?`, actor.Namespace, actor.SubjectID, id))
 }
 
 func scanRecord(row *sql.Row) (Record, error) {
@@ -124,8 +110,8 @@ func scanRecord(row *sql.Row) (Record, error) {
 
 func (s *SQLiteStore) Reserve(ctx context.Context, record Record) (bool, error) {
 	result, err := s.db.ExecContext(ctx, `INSERT INTO workspaces
-		(id, tenant_id, owner_id, operation_id, requested_image, requested_ttl, image)
-		VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (tenant_id, owner_id, operation_id) DO NOTHING`,
+		(id, namespace, owner_id, operation_id, requested_image, requested_ttl, image)
+		VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (namespace, owner_id, operation_id) DO NOTHING`,
 		record.ID, record.Owner.Namespace, record.Owner.SubjectID, record.Request.OperationID,
 		record.Request.Image, record.Request.TTL, record.Image)
 	if err != nil {
