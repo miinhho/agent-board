@@ -56,14 +56,17 @@ can only delete an environment whose ID it received; reuse the same operation
 ID if the create result was ambiguous. Keep the sandbox provider out of
 application code: the server deployment selects it. Ordinary commands return
 an exit code, not captured output.
+Drive Rust's awaited temporary scope to completion to observe cleanup; dropping
+the outer future does not run an async delete.
 
 ## Start, observe, and resume Runs
 
 Use the Execution task facet to define an executable task and the Run facet to
 start it, inspect it, list its attempts, or cancel it. Supply an operation ID
-reused for retries of the same start. Use ID pagination to traverse large
-histories, and read an individual Run's input, checkpoint, or signal payload
-as a stream. Only successful end-of-stream proves the read is complete.
+reused for retries of the same start. Use the lazy Run ID iterator to traverse
+large histories, or the paged ID method when you need a cursor to resume later.
+Read an individual Run's input, checkpoint, or signal payload as a stream.
+Only successful end-of-stream proves the read is complete.
 
 Waiting is a client-side poll, not a remote cancellation request. Oversized
 Run snapshots use a bounded streaming fallback while waiting; a size limit or
@@ -165,8 +168,12 @@ with `cargo package` when intentionally testing uncommitted changes.
   python ../verification/run.py "$CARGO_TARGET_DIR/debug/agent-board-sdk-live")
 ```
 
-The launcher starts Agent Board with a disposable TLS identity. Its local MCP
-upstream echoes a tool argument; its sandbox fixture supplies Workspace state
-and observes cancellation. The checks exercise the real services, including
-publisher attribution and lease settlement, two cursor pages, and binary run
-input larger than one response chunk. They do not test a production sandbox.
+The launcher starts disposable TLS endpoints. Hosted checks require an
+Execution-only process with explicit TLS links to the Inbox and Workspace
+services, plus a distinct Inbox-only endpoint for SDK routing checks. The
+default local launcher can use combined roles without adding a CA to system
+trust. Packaged consumers exercise native tool results, delivery settlement,
+Workspace lifecycle, streamed Run data, and a worker resuming the same Run
+after an Inbox wake. The fixture observes cancellation of a command stream,
+not physical process exit. Use [live OpenSandbox verification](verification.md#live-opensandbox-tests)
+for that separate check.

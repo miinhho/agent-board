@@ -1,6 +1,6 @@
 """Run a native SDK consumer against a fresh, loopback-only Agent Board."""
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import datetime as dt
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -239,10 +239,14 @@ def main(command):
     token, worker_token = secrets.token_hex(32), secrets.token_hex(32)
     user = {"TenantID": TENANT, "SubjectID": USER, "Kind": "user"}
     worker = {"TenantID": TENANT, "SubjectID": WORKER, "Kind": "workload"}
+    split_required = os.environ.get("AGENT_BOARD_SDK_REQUIRE_SPLIT", "")
+    if split_required not in ("", "1"):
+        raise ValueError("AGENT_BOARD_SDK_REQUIRE_SPLIT must be 1 when set")
     with tempfile.TemporaryDirectory(prefix="agent-board-sdk-") as tmp:
         directory = Path(tmp)
         binary = directory / ("agent-board.exe" if os.name == "nt" else "agent-board")
-        build_env = {**os.environ, "GOWORK": "off"}
+        build_env = {key: value for key, value in os.environ.items() if not key.startswith("AGENT_BOARD_SDK_")}
+        build_env["GOWORK"] = "off"
         subprocess.run(["go", "build", "-o", str(binary), "./cmd/agent-board"],
                        cwd=ROOT, env=build_env, check=True)
         seed = directory / ("seed.exe" if os.name == "nt" else "seed")
@@ -256,21 +260,46 @@ def main(command):
                 ], "inbox": {}}
                 config, inbox_config = directory / "config.json", directory / "inbox.json"
                 inbox_config.write_text(json.dumps({**base, "data_dir": str(directory / "inbox-data")}), encoding="utf-8")
+                workloads = {TENANT: {USER: {"subject_id": WORKER, "token": worker_token}}}
+                delegation = secrets.token_hex(32)
                 config.write_text(json.dumps({
                     **base, "data_dir": str(directory / "data"), "gateway": {"operators": [user]},
+                    "workspace_delegation_secret": delegation,
                     "workspace": {
                         "url": f"http://127.0.0.1:{sandbox.server_port}", "default_image": IMAGE,
                         "allow_loopback_http": True,
                     },
-                    "execution": {"workloads": {TENANT: {USER: {"subject_id": WORKER, "token": worker_token}}}},
+                    "execution": {"workloads": workloads},
                 }), encoding="utf-8")
                 # Discard ambient telemetry exporters rather than sending to a real collector.
                 server_env = {key: value for key, value in os.environ.items() if not key.startswith("OTEL_")}
-                with (
-                    running_server(binary, "all", config, server_env) as endpoint,
-                    running_server(binary, "inbox", inbox_config, server_env) as inbox_endpoint,
-                ):
-                    env = {**build_env, "AGENT_BOARD_SDK_ENDPOINT": endpoint,
+                with ExitStack() as servers:
+                    # In CI the default endpoint does not serve Execution at all:
+                    # a consumer that ignores its role override must fail.
+                    roles = "gateway,inbox,workspace" if split_required else "all"
+                    endpoint = servers.enter_context(running_server(binary, roles, config, server_env))
+                    inbox_endpoint = servers.enter_context(running_server(binary, "inbox", inbox_config, server_env))
+                    execution_env = {}
+                    if split_required:
+                        execution_config = directory / "execution.json"
+                        execution_config.write_text(json.dumps({
+                            **base, "data_dir": str(directory / "execution-data"),
+                            "workspace_delegation_secret": delegation,
+                            "execution": {
+                                "workloads": workloads,
+                                "inbox_address": f"tls://{endpoint}",
+                                "workspace_address": f"tls://{endpoint}",
+                            },
+                        }), encoding="utf-8")
+                        ca_dir = directory / "ca-dir"
+                        ca_dir.mkdir()
+                        link_trust = {**server_env, "SSL_CERT_FILE": str(directory / "ca.pem"), "SSL_CERT_DIR": str(ca_dir)}
+                        execution_endpoint = servers.enter_context(
+                            running_server(binary, "execution", execution_config, link_trust)
+                        )
+                        execution_env["AGENT_BOARD_SDK_EXECUTION_ENDPOINT"] = execution_endpoint
+                        print("Packaged consumer uses Execution-only RPC and explicit remote TLS backend links", flush=True)
+                    env = {**build_env, **execution_env, "AGENT_BOARD_SDK_ENDPOINT": endpoint,
                            "AGENT_BOARD_SDK_INBOX_ENDPOINT": inbox_endpoint,
                            "AGENT_BOARD_SDK_CA": str(directory / "ca.pem"), "AGENT_BOARD_SDK_TOKEN": token,
                            "AGENT_BOARD_SDK_WORKLOAD_TOKEN": worker_token,

@@ -25,13 +25,12 @@ configuration, TLS, and workload credentials, and
 Workspace uses OpenSandbox, which you deploy separately. Roles use SQLite by
 default; see [database setup and cutover](docs/db-storage.md) for MySQL and PostgreSQL.
 
-## Clients
+## SDKs
 
-Use the [Go, Python, TypeScript, or Rust SDK](docs/sdk.md) to connect as a user
-or workload, invoke a tool, settle a delivery, look up a workspace, or read a
-Run. The generated gRPC clients remain available for the full [protocol](api/).
-[Verification](docs/verification.md) shows how to exercise an installed client
-against the server and which checks need a live sandbox.
+Use the [Go, Python, TypeScript, or Rust SDK](docs/sdk.md) to discover and call
+tools, deliver messages, run commands in a Workspace, or start and observe
+durable Runs. Configure the SDK once and use only the services you need. The
+generated gRPC clients remain available for the full [protocol](api/).
 
 For contributor setup, see the [documentation index](docs/README.md) and
 [repository guidelines](AGENTS.md).

@@ -60,7 +60,12 @@ func main() {
 	must(registry.PutVirtualServer(ctx, &gw.PutVirtualServerRequest{VirtualServer: server}))
 	must(registry.SetGrant(ctx, &gw.SetGrantRequest{Grant: &gw.Grant{PrincipalKind: "user", SubjectId: "sdk-consumer", Permission: "echo"}, Allowed: true}))
 	space := must(ws.NewWorkspaceServiceClient(conn).CreateWorkspace(ctx, &ws.CreateWorkspaceRequest{OperationId: "fixture-space"})).GetWorkspace().GetId()
-	execution := ex.NewExecutionServiceClient(conn)
+	executionConn := conn
+	if address := os.Getenv("AGENT_BOARD_SDK_EXECUTION_ENDPOINT"); address != "" {
+		executionConn = must(grpc.NewClient(address, grpc.WithTransportCredentials(transport)))
+		defer executionConn.Close()
+	}
+	execution := ex.NewExecutionServiceClient(executionConn)
 	task := must(execution.CreateTask(ctx, &ex.CreateTaskRequest{OperationId: "fixture-task", Spec: &ex.TaskSpec{WorkspaceId: space, Argv: []string{"sdk-finish"}, Schedule: &ex.Schedule{Kind: ex.ScheduleKind_SCHEDULE_KIND_MANUAL}}})).GetTask().GetId()
 	vars := map[string]string{"AGENT_BOARD_SDK_TASK": task}
 	for _, op := range []string{"FIRST", "SECOND"} {
