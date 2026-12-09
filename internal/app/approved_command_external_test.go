@@ -141,8 +141,8 @@ func TestRegisteredExternalCommandWithoutWorkspace(t *testing.T) {
 		}
 		aliasDenied = denied
 	}
-	if calls := peer.invocations.Load(); calls != 0 {
-		t.Fatalf("unavailable command invoked the backend %d times", calls)
+	if calls := peer.requests.Load(); calls != 0 {
+		t.Fatalf("unavailable command sent %d backend RPCs", calls)
 	}
 	req := &gatewayv1.CallToolRequest{Namespace: owner.Namespace, VirtualServerId: "tools", Alias: "increment", ArgumentsJson: []byte(`{"n":40}`)}
 	res, err := client.CallTool(ctx, req)
@@ -247,6 +247,7 @@ type approvedCommandFixture struct {
 	address     string
 	binary      string
 	delegation  *auth.Delegation
+	requests    atomic.Int32
 	invocations atomic.Int32
 	canceled    chan struct{}
 }
@@ -272,6 +273,7 @@ func startApprovedCommandFixture(t *testing.T, worker identity.Actor, token, sec
 }
 
 func (p *approvedCommandFixture) InvokeApprovedCommand(ctx context.Context, req *workspacev1.InvokeApprovedCommandRequest) (*workspacev1.InvokeApprovedCommandResponse, error) {
+	p.requests.Add(1)
 	worker, err := actorFrom(ctx)
 	if err != nil {
 		return nil, err
