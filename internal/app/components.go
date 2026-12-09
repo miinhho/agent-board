@@ -90,7 +90,7 @@ func configuredOptions(cfg Config) (fx.Option, error) {
 	return fx.Options(
 		base,
 		fx.Supply(resources),
-		fx.Supply(databaseStartupTimeout(10 * time.Second)),
+		fx.Supply(databaseStartupTimeout(10*time.Second)),
 		fx.ErrorHook(resources),
 		fx.Provide(newAppTelemetry),
 		fx.Decorate(func(tel *telemetry) (*grpc.Server, error) {
