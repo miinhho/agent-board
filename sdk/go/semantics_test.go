@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -97,6 +98,95 @@ func TestWaitRequiresCompleteSnapshotWithoutCancelingRun(t *testing.T) {
 	got, err := app.Execution.Runs.Wait(short, "waiting", agentboard.WaitOptions{})
 	if got != nil || status.Code(err) != codes.DeadlineExceeded || peer.cancels.Load() != 0 {
 		t.Fatalf("local deadline: non-nil snapshot=%t, %v, remote cancels=%d", got != nil, err, peer.cancels.Load())
+	}
+
+	n := 0
+	for data, err := range app.Execution.Runs.Read(ctx, "complete", agentboard.RunPart(1)) {
+		if data != nil || status.Code(err) != codes.InvalidArgument {
+			t.Fatalf("public Read exposed a wire-encoded FULL chunk or wrong error: %d bytes, %v", len(data), err)
+		}
+		n++
+	}
+	if n != 1 {
+		t.Fatalf("unsupported raw Run part yielded %d errors, want one", n)
+	}
+}
+
+type pagedIDs struct {
+	execution.UnimplementedExecutionServiceServer
+	first, second atomic.Int32
+}
+
+func (p *pagedIDs) ListRunIds(_ context.Context, req *execution.ListRunIdsRequest) (*execution.ListRunIdsResponse, error) {
+	if req.GetPageSize() != 2 || (req.GetTaskId() != "task" && req.GetTaskId() != "inaccessible-page") {
+		return nil, status.Error(codes.InvalidArgument, "wrong task or page size")
+	}
+	switch req.GetAfterRunId() {
+	case "":
+		p.first.Add(1)
+		return &execution.ListRunIdsResponse{RunIds: []string{"first", "second"}, NextAfterRunId: "second"}, nil
+	case "second":
+		p.second.Add(1)
+		if req.GetTaskId() == "inaccessible-page" {
+			return nil, status.Error(codes.PermissionDenied, "second page is inaccessible")
+		}
+		return &execution.ListRunIdsResponse{RunIds: []string{"third"}}, nil
+	default:
+		return nil, status.Error(codes.InvalidArgument, "wrong page cursor")
+	}
+}
+
+func TestRunIDsFetchesPagesLazilyAndStopsAtEarlyBreak(t *testing.T) {
+	server := grpc.NewServer()
+	peer := &pagedIDs{}
+	execution.RegisterExecutionServiceServer(server, peer)
+	app := newBoard(t, agentboard.Config{Execution: localRole(servePeer(t, server))})
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	ids := app.Execution.Runs.IDs(ctx, "task", 2)
+	if peer.first.Load() != 0 || peer.second.Load() != 0 {
+		t.Fatal("creating the iterator fetched a page")
+	}
+	var early []string
+	for id, err := range ids {
+		if err != nil {
+			t.Fatal(err)
+		}
+		early = append(early, id)
+		if id == "second" {
+			break
+		}
+	}
+	if !slices.Equal(early, []string{"first", "second"}) || peer.first.Load() != 1 || peer.second.Load() != 0 {
+		t.Fatalf("early traversal %v, fetched %d first and %d second pages", early, peer.first.Load(), peer.second.Load())
+	}
+
+	var all []string
+	for id, err := range ids {
+		if err != nil {
+			t.Fatal(err)
+		}
+		all = append(all, id)
+	}
+	if !slices.Equal(all, []string{"first", "second", "third"}) || peer.first.Load() != 2 || peer.second.Load() != 1 {
+		t.Fatalf("full traversal %v, fetched %d first and %d second pages", all, peer.first.Load(), peer.second.Load())
+	}
+
+	all = all[:0]
+	var terminal error
+	for id, err := range app.Execution.Runs.IDs(ctx, "inaccessible-page", 2) {
+		if err != nil {
+			if id != "" || terminal != nil {
+				t.Fatalf("unexpected item with page error: %q, %v", id, err)
+			}
+			terminal = err
+			continue
+		}
+		all = append(all, id)
+	}
+	if !slices.Equal(all, early) || status.Code(terminal) != codes.PermissionDenied || peer.second.Load() != 2 {
+		t.Fatalf("traversal failed to stop on page error: IDs %v, error %v, second-page requests %d", all, terminal, peer.second.Load())
 	}
 }
 

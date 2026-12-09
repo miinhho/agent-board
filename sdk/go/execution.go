@@ -81,12 +81,10 @@ type RunIDPage struct {
 	NextAfterRunID string
 }
 
-// RunPart selects the bytes returned by Runs.Read. RunFull is a wire-encoded
-// snapshot; the other parts yield raw bytes. Wait decodes full snapshots.
+// RunPart selects a raw payload returned by Runs.Read.
 type RunPart int32
 
 const (
-	RunFull          RunPart = 1
 	RunInput         RunPart = 2
 	RunCheckpoint    RunPart = 3
 	RunSignalPayload RunPart = 4
@@ -147,6 +145,30 @@ func (e *Runs) ListIDs(ctx context.Context, taskID, after string, size int32) (R
 	return RunIDPage{IDs: res.GetRunIds(), NextAfterRunID: res.GetNextAfterRunId()}, err
 }
 
+// IDs iterates Run IDs in insertion order without loading Run snapshots.
+// Each page is fetched only when needed. Stop iteration to stop fetching pages.
+func (e *Runs) IDs(ctx context.Context, taskID string, pageSize int32) iter.Seq2[string, error] {
+	return func(yield func(string, error) bool) {
+		var after string
+		for {
+			page, err := e.ListIDs(ctx, taskID, after, pageSize)
+			if err != nil {
+				yield("", err)
+				return
+			}
+			for _, id := range page.IDs {
+				if !yield(id, nil) {
+					return
+				}
+			}
+			after = page.NextAfterRunID
+			if after == "" {
+				return
+			}
+		}
+	}
+}
+
 func (e *Runs) ListAttempts(ctx context.Context, id string) ([]Attempt, error) {
 	res, err := unary(ctx, *e.role, wire.NewExecutionServiceClient, wire.ExecutionServiceClient.ListAttempts, &wire.ListAttemptsRequest{RunId: id})
 	if err != nil {
@@ -170,6 +192,17 @@ func (e *Runs) Cancel(ctx context.Context, id string) (*Run, error) {
 // Read yields one chunk at a time. An error means the read is incomplete;
 // breaking iteration early cancels the stream, not the Run.
 func (e *Runs) Read(ctx context.Context, id string, part RunPart) iter.Seq2[[]byte, error] {
+	switch part {
+	case RunInput, RunCheckpoint, RunSignalPayload:
+		return e.read(ctx, id, wire.RunPart(part))
+	default:
+		return func(yield func([]byte, error) bool) {
+			yield(nil, status.Error(codes.InvalidArgument, "unknown raw Run part"))
+		}
+	}
+}
+
+func (e *Runs) read(ctx context.Context, id string, part wire.RunPart) iter.Seq2[[]byte, error] {
 	return func(yield func([]byte, error) bool) {
 		ctx, cancel := e.role.scope(ctx)
 		defer cancel()
@@ -178,7 +211,7 @@ func (e *Runs) Read(ctx context.Context, id string, part RunPart) iter.Seq2[[]by
 			yield(nil, err)
 			return
 		}
-		stream, err := wire.NewExecutionServiceClient(conn).ReadRun(ctx, &wire.ReadRunRequest{RunId: id, Part: wire.RunPart(part)})
+		stream, err := wire.NewExecutionServiceClient(conn).ReadRun(ctx, &wire.ReadRunRequest{RunId: id, Part: part})
 		if err != nil {
 			yield(nil, err)
 			return
@@ -245,7 +278,7 @@ func (e *Runs) Wait(ctx context.Context, id string, options WaitOptions) (*Run, 
 
 func (e *Runs) readSnapshot(ctx context.Context, id string, maximum int) (*Run, error) {
 	var data []byte
-	for chunk, err := range e.Read(ctx, id, RunFull) {
+	for chunk, err := range e.read(ctx, id, wire.RunPart_RUN_PART_FULL) {
 		if err != nil {
 			return nil, err
 		}
