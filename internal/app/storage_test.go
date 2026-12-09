@@ -3,11 +3,13 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -43,15 +45,19 @@ func TestSelectedDatabaseFailsClosed(t *testing.T) {
 	}
 }
 
-// The only fault is a lost ACK before Inbox receives it. The normal Claim,
-// settlement and publisher checks all run against Inbox's actual store.
+// The gate observes ACK RPCs and optionally drops them before they reach the
+// real Inbox store. Claims and all other RPCs use the normal implementation.
 type ackGate struct {
 	*inboxRPC
-	lose bool
-	ack  chan *inboxv1.Lease
+	lose      bool
+	beforeAck func(context.Context)
+	ack       chan *inboxv1.Lease
 }
 
 func (g *ackGate) Ack(ctx context.Context, req *inboxv1.AckRequest) (*inboxv1.AckResponse, error) {
+	if g.beforeAck != nil {
+		g.beforeAck(ctx)
+	}
 	var reply *inboxv1.AckResponse
 	var err error
 	if !g.lose {
@@ -72,13 +78,13 @@ func (g *ackGate) Ack(ctx context.Context, req *inboxv1.AckRequest) (*inboxv1.Ac
 	return reply, nil
 }
 
-func serveAckGate(t *testing.T, cfg serviceSettings, svc *inbox.Service, lose bool) (string, <-chan *inboxv1.Lease) {
+func serveAckGate(t *testing.T, cfg serviceSettings, svc *inbox.Service, lose bool, beforeAck func(context.Context)) (string, <-chan *inboxv1.Lease) {
 	t.Helper()
 	creds, err := auth.NewCredentials(cfg.Credentials)
 	mustWork(t, err)
 	server, err := configuredGRPC("127.0.0.1:0", tlsFiles{}, creds)
 	mustWork(t, err)
-	gate := &ackGate{inboxRPC: &inboxRPC{svc: svc}, lose: lose, ack: make(chan *inboxv1.Lease, 1)}
+	gate := &ackGate{inboxRPC: &inboxRPC{svc: svc}, lose: lose, beforeAck: beforeAck, ack: make(chan *inboxv1.Lease, 1)}
 	inboxv1.RegisterInboxServiceServer(server, gate)
 	var lc net.ListenConfig
 	listener, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
@@ -96,12 +102,12 @@ type databaseClients struct {
 	acks      <-chan *inboxv1.Lease
 }
 
-func startDatabaseClients(t *testing.T, cfg serviceSettings, loseAck bool) databaseClients {
+func startDatabaseClients(t *testing.T, cfg serviceSettings, loseAck bool, beforeAck func(context.Context)) databaseClients {
 	t.Helper()
 	cfg.DataDir = filepath.Join(t.TempDir(), "not-used")
 	var svc *inbox.Service
 	i := inboxv1.NewInboxServiceClient(testConnection(t, startRole(t, Inbox, cfg, fx.Populate(&svc))))
-	address, acks := serveAckGate(t, cfg, svc, loseAck)
+	address, acks := serveAckGate(t, cfg, svc, loseAck, beforeAck)
 	cfg.Execution.InboxAddress = address
 	conn := testConnection(t, startRole(t, "gateway,workspace,execution", cfg))
 	if _, err := os.Stat(cfg.DataDir); !errors.Is(err, os.ErrNotExist) {
@@ -116,7 +122,7 @@ func (c databaseClients) awaitAck(t *testing.T, ctx context.Context) *inboxv1.Le
 	case lease := <-c.acks:
 		return lease
 	case <-ctx.Done():
-		t.Fatal("Execution did not ACK the event")
+		t.Fatal("Execution did not ACK the delivery")
 		return nil
 	}
 }
@@ -137,32 +143,47 @@ func TestServerDatabaseRestartAfterLostAck(t *testing.T) {
 	}
 }
 
-func testDatabaseRestart(t *testing.T, driver string) {
+type databaseWorkflow struct {
+	settings      serviceSettings
+	owner, worker auth.Credential
+}
+
+func newDatabaseWorkflow(t *testing.T, driver, providerURL, lease string) databaseWorkflow {
+	t.Helper()
 	newDB := func() *databaseSettings { return &databaseSettings{Driver: driver, DSN: dbtest.DSN(t, driver)} }
 	owner := identity.Principal{Kind: identity.User, TenantID: "tenant", SubjectID: "owner"}
 	worker := identity.Principal{Kind: identity.Workload, TenantID: owner.TenantID, SubjectID: "consumer"}
-	ownerToken, workerToken := strings.Repeat("o", 32), strings.Repeat("w", 32)
+	f := databaseWorkflow{
+		owner:  auth.Credential{Token: strings.Repeat("o", 32), Principal: owner},
+		worker: auth.Credential{Token: strings.Repeat("w", 32), Principal: worker},
+	}
+	f.settings = serviceSettings{
+		Credentials: []auth.Credential{f.owner, f.worker},
+		Gateway:     &gatewaySettings{Database: newDB(), Operators: []identity.Principal{owner}},
+		Workspace:   &workspaceSettings{Database: newDB(), URL: providerURL, DefaultImage: "test:image"},
+		Inbox:       &inboxSettings{Database: newDB(), LeaseDuration: lease},
+		Execution: &executionSettings{Database: newDB(), Workloads: map[string]map[string]workload{
+			owner.TenantID: {owner.SubjectID: {SubjectID: worker.SubjectID, Token: f.worker.Token}},
+		}},
+	}
+	return f
+}
+
+func testDatabaseRestart(t *testing.T, driver string) {
 	commands := make(chan workflowCommand, 4)
 	provider := splitTLSProvider(t, commands)
 	t.Cleanup(provider.Close)
-	cfg := serviceSettings{
-		Credentials: []auth.Credential{{Token: ownerToken, Principal: owner}, {Token: workerToken, Principal: worker}},
-		Gateway:     &gatewaySettings{Database: newDB(), Operators: []identity.Principal{owner}},
-		Workspace:   &workspaceSettings{Database: newDB(), URL: provider.URL, DefaultImage: "test:image"},
-		Inbox:       &inboxSettings{Database: newDB(), LeaseDuration: "350ms"},
-		Execution: &executionSettings{Database: newDB(), Workloads: map[string]map[string]workload{
-			owner.TenantID: {owner.SubjectID: {SubjectID: worker.SubjectID, Token: workerToken}},
-		}},
-	}
+	f := newDatabaseWorkflow(t, driver, provider.URL, "350ms")
+	owner := f.owner.Principal
 	const topic = "events"
 	const payload = `{ "approved" : true }`
 	var taskID, runID, workspaceID string
 	var firstLease *inboxv1.Lease
 	if !t.Run("lose-ack", func(t *testing.T) {
-		c := startDatabaseClients(t, cfg, true)
+		c := startDatabaseClients(t, f.settings, true, nil)
 		ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 		defer cancel()
-		user, consumer := outgoingCredential(ctx, ownerToken), outgoingCredential(ctx, workerToken)
+		user, consumer := outgoingCredential(ctx, f.owner.Token), outgoingCredential(ctx, f.worker.Token)
 		_, err := c.gateway.PutUpstream(user, &gatewayv1.PutUpstreamRequest{Upstream: &gatewayv1.Upstream{Id: "provider", Endpoint: provider.URL, Protocol: gatewayv1.Protocol_PROTOCOL_MCP}})
 		mustWork(t, err)
 		space, err := c.workspace.CreateWorkspace(user, &workspacev1.CreateWorkspaceRequest{OperationId: "create"})
@@ -199,10 +220,10 @@ func testDatabaseRestart(t *testing.T, driver string) {
 		return
 	}
 	t.Run("restart", func(t *testing.T) {
-		c := startDatabaseClients(t, cfg, false)
+		c := startDatabaseClients(t, f.settings, false, nil)
 		ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 		defer cancel()
-		user := outgoingCredential(ctx, ownerToken)
+		user := outgoingCredential(ctx, f.owner.Token)
 		lease := c.awaitAck(t, ctx)
 		if firstLease.GetDeliveryId() != lease.GetDeliveryId() || firstLease.GetToken() == lease.GetToken() {
 			t.Fatal("restart did not settle the original delivery under a new lease")
@@ -225,5 +246,130 @@ func testDatabaseRestart(t *testing.T, driver string) {
 				t.Fatalf("provider saw %q, want %q", cmd.Argv, argv)
 			}
 		}
+	})
+}
+
+func TestServerDatabaseWaitpointAcrossRestart(t *testing.T) {
+	for _, driver := range []string{"mysql", "postgres"} {
+		t.Run(driver, func(t *testing.T) { testDatabaseWaitpoint(t, driver) })
+	}
+}
+
+func testDatabaseWaitpoint(t *testing.T, driver string) {
+	const topic, key, message = "waitpoint", "wake", "correlated-signal"
+	const checkpoint, payload = "checkpoint\x00\xff\\", `{ "approved" : true }`
+	commands := make(chan workflowCommand, 4)
+	release := make(chan struct{})
+	var providerCalls atomic.Int64
+	provider := workflowProvider(t, commands, release, &providerCalls)
+	t.Cleanup(provider.Close)
+	f := newDatabaseWorkflow(t, driver, provider.URL, "10s")
+	var taskID, runID, attemptID string
+	checkParked := func(t *testing.T, c databaseClients, user context.Context) {
+		t.Helper()
+		got, err := c.execution.GetRun(user, &executionv1.GetRunRequest{RunId: runID})
+		mustWork(t, err)
+		run := got.GetRun()
+		if run.GetId() != runID || run.GetState() != "waiting" || run.GetWaitKey() != key ||
+			string(run.GetCheckpoint()) != checkpoint || len(run.GetSignalPayload()) != 0 {
+			t.Fatalf("Run did not retain its parked checkpoint: %v", run)
+		}
+		attempts, err := c.execution.ListAttempts(user, &executionv1.ListAttemptsRequest{RunId: runID})
+		mustWork(t, err)
+		if a := attempts.GetAttempts(); len(a) != 1 || a[0].GetId() != attemptID || a[0].GetState() != "waiting" {
+			t.Fatalf("want exactly the original parked Attempt: %v", attempts)
+		}
+	}
+	if !t.Run("park", func(t *testing.T) {
+		c := startDatabaseClients(t, f.settings, false, nil)
+		defer close(release)
+		ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+		defer cancel()
+		user, consumer := outgoingCredential(ctx, f.owner.Token), outgoingCredential(ctx, f.worker.Token)
+		_, err := c.inbox.Subscribe(consumer, &inboxv1.SubscribeRequest{Topic: topic, SubscriptionId: topic})
+		mustWork(t, err)
+		space, err := c.workspace.CreateWorkspace(user, &workspacev1.CreateWorkspaceRequest{OperationId: "create"})
+		mustWork(t, err)
+		task, err := c.execution.CreateTask(user, &executionv1.CreateTaskRequest{OperationId: "task", Spec: &executionv1.TaskSpec{
+			WorkspaceId: space.GetWorkspace().GetId(), Argv: []string{"program"},
+			Schedule:             &executionv1.Schedule{Kind: executionv1.ScheduleKind_SCHEDULE_KIND_MANUAL},
+			SignalSubscriptionId: topic, SignalPublisher: &executionv1.Publisher{SubjectId: f.owner.Principal.SubjectID, Kind: string(f.owner.Principal.Kind)},
+		}})
+		mustWork(t, err)
+		taskID = task.GetTask().GetId()
+		start, err := c.execution.StartRun(user, &executionv1.StartRunRequest{TaskId: taskID, OperationId: "run"})
+		mustWork(t, err)
+		runID = start.GetRun().GetId()
+		command := awaitCommand(t, ctx, commands)
+		attemptID = command.Env["AGENT_BOARD_ATTEMPT_ID"]
+		if command.Env["AGENT_BOARD_RUN_ID"] != runID || attemptID == "" {
+			t.Fatalf("unexpected initial Workspace command: %+v", command)
+		}
+		_, err = c.execution.PrepareWait(user, &executionv1.PrepareWaitRequest{RunId: runID, AttemptId: attemptID, Key: key})
+		mustWork(t, err)
+		_, err = c.execution.SaveCheckpoint(user, &executionv1.SaveCheckpointRequest{RunId: runID, AttemptId: attemptID, Checkpoint: []byte(checkpoint)})
+		mustWork(t, err)
+		_, err = c.execution.ParkAttempt(user, &executionv1.ParkAttemptRequest{RunId: runID, AttemptId: attemptID, Key: key})
+		mustWork(t, err)
+		checkParked(t, c, user)
+	}) {
+		return
+	}
+	t.Run("restart", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+		defer cancel()
+		execDB := openWorkflowDatabase(t, ctx, f.settings.Execution.Database)
+		inboxDB := openWorkflowDatabase(t, ctx, f.settings.Inbox.Database)
+		receipt := signalReceipt{taskID: taskID, messageID: message, runID: runID, waitKey: key, payload: payload}
+		observed := make(chan error, 1)
+		ackEntered := make(chan struct{}, 1)
+		c := startDatabaseClients(t, f.settings, false, func(ackCtx context.Context) {
+			select {
+			case ackEntered <- struct{}{}:
+			default:
+			}
+			err := receipt.checkWake(ackCtx, execDB, driver, checkpoint)
+			select {
+			case observed <- err:
+			default:
+			}
+		})
+		user := outgoingCredential(ctx, f.owner.Token)
+		checkParked(t, c, user)
+
+		lock, blocked := receipt.holdInsert(t, ctx, execDB, driver)
+		_, err := c.inbox.Publish(user, &inboxv1.PublishRequest{Topic: topic, MessageId: message,
+			Payload: fmt.Appendf(nil, `{"run_id":%q,"wait_key":%q,"payload":%s}`, runID, key, payload)})
+		mustWork(t, err)
+		awaitReceiptBlocked(t, ctx, blocked, ackEntered)
+		snapshot, err := receipt.snapshot(ctx, execDB, driver)
+		mustWork(t, err)
+		if snapshot.receiptRunID.Valid || snapshot.state != "waiting" || snapshot.waitKey != key ||
+			string(snapshot.checkpoint) != checkpoint || len(snapshot.signal) != 0 {
+			t.Fatalf("receipt or wake became visible while INSERT was blocked: %+v", snapshot)
+		}
+		select {
+		case <-ackEntered:
+			t.Fatal("ACK arrived while the receipt write was blocked")
+		default:
+		}
+		mustWork(t, lock.Rollback())
+
+		select {
+		case err := <-observed:
+			if err != nil {
+				t.Fatalf("ACK arrived without the committed receipt and Run wake: %v", err)
+			}
+		case <-ctx.Done():
+			t.Fatal("no ACK arrived after releasing the receipt write")
+		}
+		lease := c.awaitAck(t, ctx)
+		checkDatabaseAck(t, ctx, inboxDB, driver, lease.GetDeliveryId(), topic, message)
+		command := awaitCommand(t, ctx, commands)
+		resumed := command.Env["AGENT_BOARD_ATTEMPT_ID"]
+		if command.Env["AGENT_BOARD_RUN_ID"] != runID || resumed == "" || resumed == attemptID || !slices.Equal(command.Argv, []string{"program"}) {
+			t.Fatalf("unexpected resumed Workspace command: %+v", command)
+		}
+		awaitResumedRun(t, user, c, receipt, checkpoint, attemptID, resumed)
 	})
 }
