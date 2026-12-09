@@ -14,8 +14,18 @@ REPLAY = re.compile(r'To (?:try to )?reproduce, specify .* -rapid\.failfile="([^
 
 # Require leaf results, not a passing parent whose database tests all skipped.
 COMMON = {
-    "app": ["TestServerDatabaseRestartAfterLostAck/{}/restart"],
-    "execution": ["TestServerStore/{}/lease_recovery", "TestServerStore/{}/locked_signal_deadline"],
+    "app": [
+        "TestServerDatabaseRestartAfterLostAck/{}/restart",
+        "TestServerDatabaseWaitpointAcrossRestart/{}/park",
+        "TestServerDatabaseWaitpointAcrossRestart/{}/restart",
+    ],
+    "execution": [
+        "TestServerStore/{}/lease_recovery",
+        "TestServerStore/{}/locked_signal_deadline",
+        "TestServerStore/{}/wait_order",
+        "TestServerLeaseClock/{}",
+        "TestServerLeaseClockRechecksLockedRows/{}",
+    ],
     "gateway": ["TestServerRegistry/{}", "TestServerTaskAndPushRecovery/{}"],
     "gateway/a2ahttp": ["TestOpaqueLookupKeys/{}"],
     "inbox": ["TestInboxServer/{}/routing", "TestInboxServer/{}/competing", "TestInboxServer/{}/reopen", "TestInboxServer/{}/rollback"],
