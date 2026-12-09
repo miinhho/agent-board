@@ -78,13 +78,13 @@ func requireVersion(next http.Handler) http.Handler {
 		var req struct {
 			JSONRPC string
 			Method  string
-			ID      json.RawMessage
+			ID      rpcRequestID
 		}
 		code, rpcErr := -32009, a2a.ErrVersionNotSupported
 		dec.UseNumber()
 		if err := dec.Decode(&req); err != nil {
 			var typeErr *json.UnmarshalTypeError
-			if errors.As(err, &typeErr) {
+			if errors.As(err, &typeErr) || errors.Is(err, a2a.ErrInvalidParams) {
 				code, rpcErr = -32602, a2a.ErrInvalidParams
 			} else {
 				code, rpcErr = -32700, a2a.ErrParseError
@@ -92,8 +92,8 @@ func requireVersion(next http.Handler) http.Handler {
 			req.ID = nil
 		} else if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 			code, rpcErr, req.ID = -32700, a2a.ErrParseError, nil
-		} else if idCode, idErr := validateRPCID(req.ID); idErr != nil {
-			code, rpcErr, req.ID = idCode, idErr, nil
+		} else if len(req.ID) != 0 && strings.ContainsRune("{[tf", rune(req.ID[0])) {
+			code, rpcErr, req.ID = -32600, a2a.ErrInvalidRequest, nil
 		} else if req.JSONRPC != "2.0" || req.Method == "" {
 			code, rpcErr = -32600, a2a.ErrInvalidRequest
 		}
@@ -108,7 +108,7 @@ func requireVersion(next http.Handler) http.Handler {
 			JSONRPC string          `json:"jsonrpc"`
 			ID      json.RawMessage `json:"id"`
 			Error   rpcError        `json:"error"`
-		}{"2.0", req.ID, rpcError{code, rpcErr.Error()}})
+		}{"2.0", json.RawMessage(req.ID), rpcError{code, rpcErr.Error()}})
 	})
 }
 
@@ -121,23 +121,17 @@ func supportsVersion(version string) bool {
 	return ok && patch != "" && (len(patch) == 1 || patch[0] != '0') && strings.Trim(patch, "0123456789") == ""
 }
 
-func validateRPCID(id json.RawMessage) (int, error) {
-	if len(id) == 0 {
-		return 0, nil
-	}
-	switch id[0] {
-	case '"', 'n':
-		return 0, nil // string or null
-	case '{', '[', 't', 'f':
-		return -32600, a2a.ErrInvalidRequest
-	default:
-		// The SDK decodes numbers as float64. Enforce its range without rounding
-		// the raw token used in the error response.
-		if _, err := strconv.ParseFloat(string(id), 64); err != nil {
-			return -32602, a2a.ErrInvalidParams
+type rpcRequestID json.RawMessage
+
+func (id *rpcRequestID) UnmarshalJSON(raw []byte) error {
+	if b := raw[0]; b == '-' || b >= '0' && b <= '9' {
+		// Like the SDK, reject numeric overflow during the first decode,
+		// before checking for trailing data. Keep accepted numbers verbatim.
+		if _, err := strconv.ParseFloat(string(raw), 64); err != nil {
+			return a2a.ErrInvalidParams
 		}
-		return 0, nil
 	}
+	return (*json.RawMessage)(id).UnmarshalJSON(raw)
 }
 
 func projectMessage(req *a2a.SendMessageRequest) (*a2a.SendMessageRequest, error) {

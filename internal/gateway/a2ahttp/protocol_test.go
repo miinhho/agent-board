@@ -474,6 +474,7 @@ func TestA2AVersionAdmission(t *testing.T) {
 		{"trailing value", envelope + ` {}`, "null", -32700},
 		{"invalid envelope", `{"jsonrpc":"1.0","id":"caller","method":"SendMessage"}`, `"caller"`, -32600},
 		{"overflow ID", `{"jsonrpc":"2.0","id":1e400,"method":"SendMessage"}`, "null", -32602},
+		{"overflow ID then trailing value", `{"jsonrpc":"2.0","id":1e400,"method":"SendMessage"} {}`, "null", -32602},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := httptest.NewRequest(http.MethodPost, "/agent", io.NopCloser(strings.NewReader(tc.body)))

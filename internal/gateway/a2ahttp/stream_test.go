@@ -12,11 +12,30 @@ import (
 	"testing"
 	"time"
 
+	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/a2aproject/a2a-go/v2/a2asrv"
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/gateway/internal/ingress"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 )
+
+type taskBindBarrier struct {
+	gateway.Store
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (b taskBindBarrier) BindA2ATask(ctx context.Context, caller identity.Actor, capability, endpointKey string, route gateway.A2ATaskRoute) (string, error) {
+	if strings.HasSuffix(route.Endpoint, "/slow-bind") {
+		close(b.entered)
+		select {
+		case <-b.release:
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	}
+	return b.Store.BindA2ATask(ctx, caller, capability, endpointKey, route)
+}
 
 func TestStreamStartupBoundsFirstProtocolEvent(t *testing.T) {
 	const startup = 300 * time.Millisecond
@@ -57,7 +76,8 @@ func TestStreamStartupBoundsFirstProtocolEvent(t *testing.T) {
 	t.Cleanup(func() { _ = store.Close() })
 	operator := identity.Actor{Namespace: "namespace", Principal: identity.Principal{Kind: identity.Workload, SubjectID: "operator"}}
 	caller := identity.Actor{Namespace: operator.Namespace, Principal: identity.Principal{Kind: identity.User, SubjectID: "caller"}}
-	svc := gateway.NewService(store, func(p identity.Actor) bool { return p == operator })
+	bind := taskBindBarrier{Store: store, entered: make(chan struct{}), release: make(chan struct{})}
+	svc := gateway.NewService(bind, func(p identity.Actor) bool { return p == operator })
 	client := *provider.Client()
 	client.Timeout = startup
 	endpoint := &messageEndpoint{capabilityID: "agent", service: svc, upstream: &client}
@@ -65,7 +85,7 @@ func TestStreamStartupBoundsFirstProtocolEvent(t *testing.T) {
 		_, err := svc.ResolveA2A(ctx, p, "agent")
 		return err
 	}, captureMessageData(a2asrv.NewJSONRPCHandler(endpoint)))
-	for _, path := range []string{"/stall", "/healthy", "/missing-snapshot"} {
+	for _, path := range []string{"/stall", "/healthy", "/missing-snapshot", "/slow-bind"} {
 		t.Run(path[1:], func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 			defer cancel()
@@ -82,7 +102,35 @@ func TestStreamStartupBoundsFirstProtocolEvent(t *testing.T) {
 			req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/agent", strings.NewReader(body))
 			req.Header.Set("Accept", "application/json, text/event-stream")
 			w := httptest.NewRecorder()
-			handler.ServeHTTP(w, req)
+			if path == "/slow-bind" {
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					handler.ServeHTTP(w, req)
+				}()
+				defer func() {
+					cancel()
+					<-done
+				}()
+				select {
+				case <-bind.entered:
+				case <-done:
+					t.Fatalf("stream ended before attempting to bind: %s", w.Body)
+				case <-ctx.Done():
+					t.Fatal("initial task did not reach the bind barrier")
+				}
+				// Measure from inside the bind, so release is past any startup
+				// timer that would erroneously still be armed.
+				select {
+				case <-time.After(2 * startup):
+					close(bind.release)
+				case <-ctx.Done():
+					t.Fatal("caller deadline expired during the bind hold")
+				}
+				<-done
+			} else {
+				handler.ServeHTTP(w, req)
+			}
 			got := w.Body.String()
 			if ctx.Err() != nil {
 				t.Fatalf("stream did not complete before caller deadline: %s", got)
@@ -99,6 +147,31 @@ func TestStreamStartupBoundsFirstProtocolEvent(t *testing.T) {
 				}
 			} else if !strings.Contains(got, "TASK_STATE_WORKING") || !strings.Contains(got, "TASK_STATE_COMPLETED") || strings.Contains(got, `"error"`) {
 				t.Fatalf("established stream did not complete cleanly: %s", got)
+			}
+			if path == "/slow-bind" {
+				var tasks []*a2a.Task
+				for line := range strings.SplitSeq(got, "\n") {
+					data, ok := strings.CutPrefix(line, "data: ")
+					if !ok {
+						continue
+					}
+					var reply struct{ Result a2a.StreamResponse }
+					if err := json.Unmarshal([]byte(data), &reply); err != nil {
+						t.Fatal(err)
+					}
+					task, ok := reply.Result.Event.(*a2a.Task)
+					if !ok {
+						t.Fatalf("expected a task, got %s", data)
+					}
+					tasks = append(tasks, task)
+				}
+				if len(tasks) != 2 || tasks[0].ID == "" || tasks[0].ID == "remote" || tasks[0].ID != tasks[1].ID {
+					t.Fatalf("expected initial and final tasks to share a gateway handle, got %s", got)
+				}
+				route, err := svc.ResolveA2ATask(ctx, caller, "agent", string(tasks[0].ID))
+				if err != nil || route.UpstreamID != "remote" {
+					t.Fatalf("handle did not resolve to the stored task: %+v (%v)", route, err)
+				}
 			}
 		})
 	}
