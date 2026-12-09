@@ -40,6 +40,17 @@ jobs:
           go test -count=1 ./sdk/go
           python sdk/verification/run.py
 
+      - name: Check Python SDK source and behavior
+        if: matrix.language == 'python'
+        working-directory: sdk/python
+        run: |
+          python -m venv "$RUNNER_TEMP/python-dev"
+          source "$RUNNER_TEMP/python-dev/bin/activate"
+          python -m pip install -e '.[dev]'
+          ruff format --check
+          ruff check
+          python -m pytest
+
       - name: Verify installed wheel types, wire and server behavior
         if: matrix.language == 'python'
         run: |
@@ -47,13 +58,12 @@ jobs:
           source "$RUNNER_TEMP/consumer/bin/activate"
           python -m pip wheel --no-deps --wheel-dir "$RUNNER_TEMP" ./sdk/python
           wheel=("$RUNNER_TEMP"/agent_board-*.whl)
-          python -m pip install -c sdk/python/requirements-codegen.txt "${wheel[0]}[dev,typing]" \
+          python -m pip install -c sdk/python/requirements-codegen.txt "${wheel[0]}[typing]" \
             types-grpcio==1.85.0.20261122 typing-extensions mypy==2.4.1
-          (cd sdk/python && ruff format --check && ruff check && python -m unittest test_client)
-          cp sdk/python/verify_installed.py "$RUNNER_TEMP/"
+          cp sdk/python/verification/verify_installed.py "$RUNNER_TEMP/"
           (cd "$RUNNER_TEMP" && python -I -m mypy --strict verify_installed.py)
-          python -I sdk/python/verify_installed.py
-          python sdk/verification/run.py python -I sdk/python/verify_live.py
+          python -I sdk/python/verification/verify_installed.py
+          python sdk/verification/run.py python -I sdk/python/verification/verify_live.py
 
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         if: matrix.language == 'typescript'
