@@ -157,11 +157,21 @@ built wheel into a separate environment and run its isolated client checks:
   python ../verification/run.py python -I verification/verify_live.py)
 ```
 
-**TypeScript** — the test installs the npm tarball in a temporary consumer,
-compiles its TypeScript with strict checking, and runs it under Node.
+**TypeScript** — check handwritten source and tests with Biome, type-check with
+TypeScript, and run the automatically discovered Vitest suite:
 
 ```sh
-(cd sdk/typescript && npm ci && npm run format && npm run lint && npm test)
+(cd sdk/typescript && npm ci && npm run format:check && npm run lint &&
+  npm run typecheck && npm test)
+```
+
+Use `npm run format` to apply formatting. Separately, `test:pack` compiles
+and exercises an installed npm tarball in a temporary consumer. `test:live`
+runs the same packaged checks and also exercises that package against the
+TLS service fixture:
+
+```sh
+(cd sdk/typescript && npm run test:pack)
 (cd sdk/typescript && npm run test:live)
 ```
 
