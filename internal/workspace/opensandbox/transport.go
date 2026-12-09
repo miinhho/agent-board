@@ -32,7 +32,7 @@ type secureTransport struct {
 func (t *secureTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err := checkTransportURL(req.URL, t.allowLoopbackHTTP); err != nil {
 		if req.Body != nil {
-			req.Body.Close()
+			_ = req.Body.Close()
 		}
 		return nil, err
 	}

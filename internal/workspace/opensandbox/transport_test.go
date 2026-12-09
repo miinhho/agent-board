@@ -38,7 +38,7 @@ func TestLifecycleCertificateVerification(t *testing.T) {
 		if r.Header.Get("OPEN-SANDBOX-API-KEY") != "fixture-key" {
 			t.Error("request missing lifecycle credentials")
 		}
-		fmt.Fprint(w, `{"id":"guest","expiresAt":"2100-01-01T00:00:00Z"}`)
+		_, _ = fmt.Fprint(w, `{"id":"guest","expiresAt":"2100-01-01T00:00:00Z"}`)
 	}))
 	defer server.Close()
 
@@ -83,7 +83,7 @@ func TestCommandTransportRejectsPlaintextWithoutSendingRequests(t *testing.T) {
 					case "HTTPS redirect to opted-in loopback HTTP":
 						endpoint = "https://" + r.Host + "/execd"
 					}
-					json.NewEncoder(w).Encode(map[string]any{"endpoint": endpoint, "headers": map[string]string{"X-Execd-Token": "fixture-guest-token"}})
+					_ = json.NewEncoder(w).Encode(map[string]any{"endpoint": endpoint, "headers": map[string]string{"X-Execd-Token": "fixture-guest-token"}})
 					return
 				}
 				http.Redirect(w, r, plain.URL+r.URL.Path, http.StatusTemporaryRedirect)
@@ -134,7 +134,7 @@ func TestCommandTransportRejectsPlaintextWithoutSendingRequests(t *testing.T) {
 func TestTrustedHTTPSCommandEndpoint(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(r.URL.Path, "/endpoints/") {
-			json.NewEncoder(w).Encode(map[string]any{
+			_ = json.NewEncoder(w).Encode(map[string]any{
 				"endpoint": r.Host + "/execd", "headers": map[string]string{"X-Execd-Token": "fixture-token"},
 			})
 			return
@@ -144,7 +144,7 @@ func TestTrustedHTTPSCommandEndpoint(t *testing.T) {
 		}
 		if r.Method == http.MethodPost {
 			w.Header().Set("Content-Type", "text/event-stream")
-			fmt.Fprint(w, "data: {\"type\":\"stdout\",\"text\":\"output\"}\n\ndata: {\"type\":\"execution_complete\",\"exit_code\":0}\n\n")
+			_, _ = fmt.Fprint(w, "data: {\"type\":\"stdout\",\"text\":\"output\"}\n\ndata: {\"type\":\"execution_complete\",\"exit_code\":0}\n\n")
 		}
 	}))
 	defer server.Close()

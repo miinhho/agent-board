@@ -69,3 +69,26 @@ func TestRemovedWorkspaceProviderDoesNotFallBackToOpenSandbox(t *testing.T) {
 		t.Fatalf("removed workspace provider was not rejected: %v", err)
 	}
 }
+
+func TestWorkspaceRejectsPlaintextAtStartup(t *testing.T) {
+	for _, tc := range []struct {
+		name, url string
+		allow     bool
+	}{
+		{name: "loopback without opt-in", url: "http://127.0.0.1:1"},
+		{name: "private IP with opt-in", url: "http://10.0.0.2:1", allow: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			settings := serviceSettings{
+				DataDir:     t.TempDir(),
+				Workspace:   &workspaceSettings{URL: tc.url, AllowLoopbackHTTP: tc.allow, DefaultImage: "test:image"},
+				Credentials: []auth.Credential{{Token: strings.Repeat("t", 32), Principal: identity.Principal{Kind: identity.User, TenantID: "tenant", SubjectID: "user"}}},
+			}
+			configured, err := configuredOptions(Config{Role: Workspace, Listen: "127.0.0.1:0", ConfigFile: writeTestSettings(t, settings)})
+			mustWork(t, err)
+			if err := fx.New(configured, fx.NopLogger).Err(); err == nil || !strings.Contains(err.Error(), "OpenSandbox requires HTTPS") {
+				t.Fatalf("startup did not reject plaintext provider: %v", err)
+			}
+		})
+	}
+}
