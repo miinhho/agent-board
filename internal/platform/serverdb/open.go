@@ -9,7 +9,9 @@ import (
 	"time"
 
 	_ "github.com/go-sql-driver/mysql"
-	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/stdlib"
 )
 
 // Open returns a reachable pool owned by the caller. PostgreSQL databases must
@@ -17,16 +19,20 @@ import (
 // startup errors or logs.
 func Open(ctx context.Context, driver, dsn string) (*sql.DB, error) {
 	switch driver {
-	case "postgres":
-		driver = "pgx"
-	case "mysql":
+	case "postgres", "mysql":
 	default:
 		return nil, errors.New("unsupported server database driver: expected mysql or postgres")
 	}
 	if dsn == "" {
 		return nil, errors.New("server database requires a DSN")
 	}
-	db, err := sql.Open(driver, dsn)
+	var db *sql.DB
+	var err error
+	if driver == "postgres" {
+		db, err = openPostgres(dsn)
+	} else {
+		db, err = sql.Open(driver, dsn)
+	}
 	if err != nil {
 		return nil, errors.New("invalid server database configuration")
 	}
@@ -36,7 +42,7 @@ func Open(ctx context.Context, driver, dsn string) (*sql.DB, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	var encoding string
-	if driver == "pgx" {
+	if driver == "postgres" {
 		err = db.QueryRowContext(ctx, "SHOW server_encoding").Scan(&encoding)
 	} else {
 		err = db.PingContext(ctx)
@@ -48,9 +54,25 @@ func Open(ctx context.Context, driver, dsn string) (*sql.DB, error) {
 		}
 		return nil, errors.New("cannot connect to server database; check DSN, credentials and connectivity")
 	}
-	if driver == "pgx" && encoding != "UTF8" {
+	if driver == "postgres" && encoding != "UTF8" {
 		_ = db.Close()
 		return nil, fmt.Errorf("PostgreSQL database encoding is %s; configure a database with UTF8 encoding", encoding)
 	}
 	return db, nil
+}
+
+func openPostgres(dsn string) (*sql.DB, error) {
+	config, err := pgx.ParseConfig(dsn)
+	if err != nil {
+		return nil, err
+	}
+	// pgx sends Go text as UTF-8. Set the encoding before each physical
+	// connection can carry application queries, even if its defaults differ.
+	config.AfterConnect = func(ctx context.Context, conn *pgconn.PgConn) error {
+		if conn.ParameterStatus("client_encoding") == "UTF8" {
+			return nil
+		}
+		return conn.Exec(ctx, "SET client_encoding = 'UTF8'").Close()
+	}
+	return stdlib.OpenDB(*config), nil
 }
