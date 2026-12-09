@@ -110,6 +110,20 @@ CA in the Execution host's trust store and use names covered by the certificates
 Provision workload credentials and Workspace delegation separately from TLS.
 Use the [Linux TLS check](verification.md#split-role-tls) to test that wiring.
 
+## Move an existing CubeSandbox deployment to OpenSandbox
+
+Workspace no longer supports the CubeSandbox provider. Before upgrading,
+stop new work, drain commands, and delete the old workspaces against the
+original cluster using the
+[previous deployment guide](https://github.com/miinhho/agent-board/blob/7be50943d5a03fb6a09281b82052fa9060f0435d/docs/cubesandbox.md).
+Confirm the resources are gone before stopping the old service.
+
+Deploy OpenSandbox and point Workspace at a fresh store. Remove the old
+Cube-specific settings and update callers to use new Workspace IDs. Do not
+relabel the old database: Workspace refuses to use a store bound to another
+provider. Keep or dispose of that database according to the deployment's
+credential and backup policy.
+
 ## Approved commands
 
 Configure an executor first. In Workspace, choose a digest-pinned image and
