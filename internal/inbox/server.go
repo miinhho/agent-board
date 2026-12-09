@@ -160,13 +160,13 @@ func (s *ServerStore) lockTenant(ctx context.Context, tx *sql.Tx, tenant string)
 	return id, err
 }
 
-func (s *ServerStore) Publish(ctx context.Context, actor identity.Principal, req PublishRequest) error {
+func (s *ServerStore) Publish(ctx context.Context, actor identity.Actor, req PublishRequest) error {
 	tx, err := s.begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	tenant, err := s.lockTenant(ctx, tx, actor.TenantID)
+	tenant, err := s.lockTenant(ctx, tx, actor.Namespace)
 	if err != nil {
 		return fmt.Errorf("lock inbox publication tenant: %w", err)
 	}
@@ -201,13 +201,13 @@ func (s *ServerStore) Publish(ctx context.Context, actor identity.Principal, req
 	return tx.Commit()
 }
 
-func (s *ServerStore) Subscribe(ctx context.Context, actor identity.Principal, req SubscribeRequest) error {
+func (s *ServerStore) Subscribe(ctx context.Context, actor identity.Actor, req SubscribeRequest) error {
 	tx, err := s.begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	tenant, err := s.lockTenant(ctx, tx, actor.TenantID)
+	tenant, err := s.lockTenant(ctx, tx, actor.Namespace)
 	if err != nil {
 		return fmt.Errorf("lock inbox subscription tenant: %w", err)
 	}
@@ -234,10 +234,10 @@ func (s *ServerStore) Subscribe(ctx context.Context, actor identity.Principal, r
 
 // Claims and settlements take the same subscription lock, then read the shared
 // database clock. A waiter cannot act on a lease using a pre-lock timestamp.
-func (s *ServerStore) lockSubscription(ctx context.Context, tx *sql.Tx, actor identity.Principal, name string) (int64, error) {
+func (s *ServerStore) lockSubscription(ctx context.Context, tx *sql.Tx, actor identity.Actor, name string) (int64, error) {
 	var sub int64
 	var owner string
-	err := tx.QueryRowContext(ctx, lockSubSQL[s.dialect], lookupKey(actor.TenantID), []byte(actor.TenantID), lookupKey(name), []byte(name)).Scan(&sub, &owner)
+	err := tx.QueryRowContext(ctx, lockSubSQL[s.dialect], lookupKey(actor.Namespace), []byte(actor.Namespace), lookupKey(name), []byte(name)).Scan(&sub, &owner)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, ErrNotFound
 	}
@@ -256,7 +256,7 @@ func (s *ServerStore) now(ctx context.Context, tx *sql.Tx) (time.Time, error) {
 	return time.UnixMicro(micros).UTC(), err
 }
 
-func (s *ServerStore) Claim(ctx context.Context, actor identity.Principal, name string, duration time.Duration) (Delivery, bool, error) {
+func (s *ServerStore) Claim(ctx context.Context, actor identity.Actor, name string, duration time.Duration) (Delivery, bool, error) {
 	tx, err := s.begin(ctx)
 	if err != nil {
 		return Delivery{}, false, err
@@ -279,7 +279,7 @@ func (s *ServerStore) Claim(ctx context.Context, actor identity.Principal, name 
 	if err != nil {
 		return Delivery{}, false, fmt.Errorf("find eligible inbox delivery: %w", err)
 	}
-	d.Publisher.TenantID = actor.TenantID
+	d.Publisher.Namespace = actor.Namespace
 	d.SubscriptionID = name
 	d.Token = rand.Text()
 	d.ExpiresAt = now.Add(duration)
@@ -292,15 +292,15 @@ func (s *ServerStore) Claim(ctx context.Context, actor identity.Principal, name 
 	return d, true, nil
 }
 
-func (s *ServerStore) Ack(ctx context.Context, actor identity.Principal, lease Lease) error {
+func (s *ServerStore) Ack(ctx context.Context, actor identity.Actor, lease Lease) error {
 	return s.settle(ctx, actor, lease, "acked", "")
 }
 
-func (s *ServerStore) Reject(ctx context.Context, actor identity.Principal, lease Lease, reason string) error {
+func (s *ServerStore) Reject(ctx context.Context, actor identity.Actor, lease Lease, reason string) error {
 	return s.settle(ctx, actor, lease, "rejected", reason)
 }
 
-func (s *ServerStore) settle(ctx context.Context, actor identity.Principal, lease Lease, state, reason string) error {
+func (s *ServerStore) settle(ctx context.Context, actor identity.Actor, lease Lease, state, reason string) error {
 	tx, err := s.begin(ctx)
 	if err != nil {
 		return err

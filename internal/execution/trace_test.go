@@ -261,7 +261,7 @@ func TestAcceptedSignalReportsRecordedPublisherLink(t *testing.T) {
 			var observedID string
 			s := testOpen(t, "", func(cfg *Config) {
 				cfg.Tracer = provider.Tracer("test-inbox")
-				cfg.InboxFor = func(identity.Principal) Inbox { return inbox }
+				cfg.InboxFor = func(identity.Actor) Inbox { return inbox }
 				cfg.DecodeSignal = func(d Delivery) (Signal, error) { return Signal{Payload: d.Payload}, nil }
 				cfg.ObserveSignal = func(_ context.Context, runID, outcome string, linked bool) {
 					observedID = runID
@@ -312,7 +312,7 @@ func TestRunTraceSettlesInboxBeforeExport(t *testing.T) {
 			var signal Signal
 			s := testOpen(t, "", func(cfg *Config) {
 				cfg.Tracer = provider.Tracer("test-inbox")
-				cfg.InboxFor = func(identity.Principal) Inbox { return inbox }
+				cfg.InboxFor = func(identity.Actor) Inbox { return inbox }
 				cfg.DecodeSignal = func(d Delivery) (Signal, error) {
 					decoded := signal
 					decoded.Payload = d.Payload

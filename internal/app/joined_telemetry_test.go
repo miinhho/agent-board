@@ -44,8 +44,8 @@ const privateMCPGRPCBody = "private-mcp-grpc-argument-sentinel"
 func TestGatewayInboxOTLP(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	user := identity.Principal{TenantID: "joined", SubjectID: "user", Kind: identity.User}
-	worker := identity.Principal{TenantID: user.TenantID, SubjectID: "worker", Kind: identity.Workload}
+	user := identity.Actor{Namespace: "joined", Principal: identity.Principal{SubjectID: "user", Kind: identity.User}}
+	worker := identity.Actor{Namespace: user.Namespace, Principal: identity.Principal{SubjectID: "worker", Kind: identity.Workload}}
 	userToken, workerToken := strings.Repeat("u", 32), strings.Repeat("w", 32)
 	exports := startSignalSink(t, userToken, workerToken, privateA2ABody, privateMCPHTTPBody, privateMCPGRPCBody)
 	commands, release := make(chan workflowCommand, 2), make(chan struct{})
@@ -55,9 +55,9 @@ func TestGatewayInboxOTLP(t *testing.T) {
 	cfg := serviceSettings{
 		DataDir: t.TempDir(), Inbox: &inboxSettings{},
 		Credentials: []auth.Credential{{Token: userToken, Principal: user}, {Token: workerToken, Principal: worker}},
-		Gateway:     &gatewaySettings{HTTPListen: "127.0.0.1:0", Operators: []identity.Principal{user}, MCP: map[string]string{"/mcp": "mcp-tools"}, A2A: map[string]string{"/a2a": "a2a-cap"}},
+		Gateway:     &gatewaySettings{HTTPListen: "127.0.0.1:0", Operators: []identity.Actor{user}, MCP: map[string]string{"/mcp": "mcp-tools"}, A2A: map[string]string{"/a2a": "a2a-cap"}},
 		Workspace:   &workspaceSettings{URL: provider.URL, AllowLoopbackHTTP: true, DefaultImage: "test:image"},
-		Execution:   &executionSettings{Workloads: map[string]map[string]workload{user.TenantID: {user.SubjectID: {SubjectID: worker.SubjectID, Token: workerToken}}}},
+		Execution:   &executionSettings{Workloads: map[string]map[string]workload{user.Namespace: {user.SubjectID: {SubjectID: worker.SubjectID, Token: workerToken}}}},
 	}
 	var web *gatewayHTTP
 	var workerProcess *executionProcess
@@ -199,7 +199,7 @@ func TestGatewayInboxOTLP(t *testing.T) {
 	if runID == "" || command.Env["TRACEPARENT"] == "" || command.Env["BAGGAGE"] != "" {
 		t.Fatalf("unexpected program context for event Run %q", runID)
 	}
-	awaitSignalAck(t, ctx, cfg.database("inbox"), user.TenantID, "event-trigger", "joined-event")
+	awaitSignalAck(t, ctx, cfg.database("inbox"), user.Namespace, "event-trigger", "joined-event")
 	exports.verify(t, ctx, runID, parent, [2]trace.SpanContext{readWireParent(mcpWire[0]), readWireParent(mcpWire[1])})
 	if !exports.relayed {
 		gate := &exportGate{entered: make(chan struct{}, 1), release: make(chan struct{})}
@@ -216,7 +216,7 @@ func TestGatewayInboxOTLP(t *testing.T) {
 		}
 		_, err = inbox.Publish(publisher, &inboxv1.PublishRequest{Topic: "wake", MessageId: "during-export", Payload: []byte(`{"payload":"next"}`)})
 		mustWork(t, err)
-		awaitSignalAck(t, ctx, cfg.database("inbox"), user.TenantID, "event-trigger", "during-export")
+		awaitSignalAck(t, ctx, cfg.database("inbox"), user.Namespace, "event-trigger", "during-export")
 		stop, cancel := context.WithTimeout(ctx, time.Second)
 		defer cancel()
 		mustWork(t, workerProcess.service.Stop(stop))

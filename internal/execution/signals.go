@@ -78,7 +78,7 @@ const inboxClaimLimit = 4
 
 type InboxBinding struct {
 	TaskID       string
-	Owner        identity.Principal
+	Owner        identity.Actor
 	Subscription string
 }
 

@@ -57,12 +57,12 @@ CREATE TABLE IF NOT EXISTS gateway_a2a_push_attempts (
 // CardRegistration pins both ends of discovery. A card is not authority to
 // contact a new host/path, enable an extension, or inherit an ingress identity.
 type CardRegistration struct {
-	Operator          identity.Principal `json:"operator"`
-	UpstreamID        string             `json:"upstream_id"`
-	CardURL           string             `json:"card_url"`
-	ApprovedEndpoints []string           `json:"approved_endpoints"`
-	RequireStreaming  bool               `json:"require_streaming"`
-	RequirePush       bool               `json:"require_push"`
+	Operator          identity.Actor `json:"operator"`
+	UpstreamID        string         `json:"upstream_id"`
+	CardURL           string         `json:"card_url"`
+	ApprovedEndpoints []string       `json:"approved_endpoints"`
+	RequireStreaming  bool           `json:"require_streaming"`
+	RequirePush       bool           `json:"require_push"`
 }
 
 // ValidateA2AHTTPS requires TLS except for literal loopback test/development addresses.
@@ -151,7 +151,7 @@ func (s *Service) RegisterA2ACard(ctx context.Context, spec CardRegistration, tr
 		}
 		for _, approved := range spec.ApprovedEndpoints {
 			if approved == iface.URL {
-				return s.store.RegisterA2AInterface(ctx, spec.Operator.TenantID, spec.UpstreamID, approved, card.Capabilities.Streaming, card.Capabilities.PushNotifications)
+				return s.store.RegisterA2AInterface(ctx, spec.Operator.Namespace, spec.UpstreamID, approved, card.Capabilities.Streaming, card.Capabilities.PushNotifications)
 			}
 		}
 	}
@@ -184,7 +184,7 @@ func (s *SQLiteStore) RegisterA2AInterface(ctx context.Context, tenant, id, endp
 
 // A2AFeatures returns the optional operations the registered card supports.
 // Explicit URL registrations negotiate support with the remote server.
-func (s *Service) A2AFeatures(ctx context.Context, p identity.Principal, capability, endpoint string) (streaming, push bool, err error) {
+func (s *Service) A2AFeatures(ctx context.Context, p identity.Actor, capability, endpoint string) (streaming, push bool, err error) {
 	if err := ValidatePrincipal(p); err != nil {
 		return false, false, err
 	}

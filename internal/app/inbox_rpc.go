@@ -34,7 +34,7 @@ func (r *inboxRPC) Publish(ctx context.Context, request *inboxv1.PublishRequest)
 	}
 	// A claim adds the subscription, verified publisher, lease IDs, and protobuf framing.
 	const leaseAndFramingBytes = 128
-	if len(request.GetPayload())+len(request.GetMessageId())+len(actor.TenantID)+len(actor.SubjectID)+len(actor.Kind) >
+	if len(request.GetPayload())+len(request.GetMessageId())+len(actor.Namespace)+len(actor.SubjectID)+len(actor.Kind) >
 		maxInboxClaimBytes-maxInboxSubscriptionIDBytes-leaseAndFramingBytes {
 		return nil, status.Error(codes.ResourceExhausted, "publication exceeds Inbox delivery limit")
 	}
@@ -71,7 +71,7 @@ func (r *inboxRPC) Claim(ctx context.Context, request *inboxv1.ClaimRequest) (*i
 	}
 	return &inboxv1.ClaimResponse{Delivery: &inboxv1.Delivery{
 		Lease: protoLease(execution.Lease(item.Lease)), MessageId: item.MessageID,
-		PublisherTenantId: item.Publisher.TenantID, PublisherSubjectId: item.Publisher.SubjectID,
+		PublisherTenantId: item.Publisher.Namespace, PublisherSubjectId: item.Publisher.SubjectID,
 		PublisherKind: string(item.Publisher.Kind), Payload: item.Payload,
 	}}, nil
 }
@@ -105,10 +105,10 @@ const (
 	expectedInboxWorkload = "x-agent-board-expected-workload-bin"
 )
 
-func inboxLeaseActor(ctx context.Context) (identity.Principal, error) {
+func inboxLeaseActor(ctx context.Context) (identity.Actor, error) {
 	actor, err := actorFrom(ctx)
 	if err != nil {
-		return identity.Principal{}, err
+		return identity.Actor{}, err
 	}
 	tenant := metadata.ValueFromIncomingContext(ctx, expectedInboxTenant)
 	workload := metadata.ValueFromIncomingContext(ctx, expectedInboxWorkload)
@@ -116,8 +116,8 @@ func inboxLeaseActor(ctx context.Context) (identity.Principal, error) {
 		return actor, nil
 	}
 	if actor.Kind != identity.Workload || len(tenant) != 1 || len(workload) != 1 ||
-		tenant[0] != actor.TenantID || workload[0] != actor.SubjectID {
-		return identity.Principal{}, status.Error(codes.PermissionDenied, "Inbox workload credential mismatch")
+		tenant[0] != actor.Namespace || workload[0] != actor.SubjectID {
+		return identity.Actor{}, status.Error(codes.PermissionDenied, "Inbox workload credential mismatch")
 	}
 	return actor, nil
 }
@@ -143,7 +143,7 @@ func fromProtoLease(value *inboxv1.Lease) (execution.Lease, error) {
 
 type localInbox struct {
 	svc   *inbox.Service
-	actor identity.Principal
+	actor identity.Actor
 }
 
 func (b localInbox) Claim(ctx context.Context, subscription string) (execution.Delivery, bool, error) {
@@ -170,7 +170,7 @@ func mapLocalLease(err error) error {
 type remoteInbox struct {
 	client   inboxv1.InboxServiceClient
 	token    string
-	expected identity.Principal
+	expected identity.Actor
 }
 
 func (b remoteInbox) Claim(ctx context.Context, subscription string) (execution.Delivery, bool, error) {
@@ -188,9 +188,7 @@ func (b remoteInbox) Claim(ctx context.Context, subscription string) (execution.
 	return execution.Delivery{
 		Lease: lease, MessageID: delivery.GetMessageId(), Payload: delivery.GetPayload(),
 		PublisherTraceparent: singleTraceparent(trailer.Get(inboxPublisherTraceparent)),
-		Publisher: identity.Principal{
-			TenantID: delivery.GetPublisherTenantId(), SubjectID: delivery.GetPublisherSubjectId(), Kind: identity.Kind(delivery.GetPublisherKind()),
-		},
+		Publisher:            identity.Actor{Namespace: delivery.GetPublisherTenantId(), Principal: identity.Principal{SubjectID: delivery.GetPublisherSubjectId(), Kind: identity.Kind(delivery.GetPublisherKind())}},
 	}, true, nil
 }
 
@@ -212,7 +210,7 @@ func (b remoteInbox) Reject(ctx context.Context, lease execution.Lease, reason s
 func (b remoteInbox) outgoing(ctx context.Context) context.Context {
 	ctx = outgoingCredential(ctx, b.token)
 	headers, _ := metadata.FromOutgoingContext(ctx)
-	headers.Set(expectedInboxTenant, b.expected.TenantID)
+	headers.Set(expectedInboxTenant, b.expected.Namespace)
 	headers.Set(expectedInboxWorkload, b.expected.SubjectID)
 	return metadata.NewOutgoingContext(ctx, headers)
 }

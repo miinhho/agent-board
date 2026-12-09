@@ -28,7 +28,7 @@ func TestRegistryReopenTenantIsolationAndRevocation(t *testing.T) {
 	virtual := gateway.VirtualServer{ID: "tenant-tools", Tools: []gateway.ToolBinding{{Alias: "stable.echo", CapabilityID: capability.ID}}}
 
 	for _, entry := range []struct {
-		operator identity.Principal
+		operator identity.Actor
 		endpoint string
 	}{{operatorA, "https://alpha.example/mcp"}, {operatorB, "https://beta.example/mcp"}} {
 		must(t, service.PutUpstream(ctx, entry.operator, gateway.Upstream{ID: capability.UpstreamID, Protocol: gateway.MCP, Endpoint: entry.endpoint}))
@@ -74,7 +74,7 @@ func TestRegistryReopenTenantIsolationAndRevocation(t *testing.T) {
 	if route != wantRoute {
 		t.Fatalf("direct resolved route: %+v", route)
 	}
-	for _, unauthorized := range []identity.Principal{aliceOtherTenant, aliceWorkload, operatorA} {
+	for _, unauthorized := range []identity.Actor{aliceOtherTenant, aliceWorkload, operatorA} {
 		_, err = service.ResolveTool(ctx, unauthorized, virtual.ID, "stable.echo")
 		wantError(t, err, gateway.ErrNotFound)
 	}
@@ -126,7 +126,7 @@ func TestRegistryRejectsBadDestinationsAndRollsBackReplacement(t *testing.T) {
 	upstream := gateway.Upstream{ID: "upstream", Protocol: gateway.MCP, Endpoint: "http://[::1]:12345/mcp"}
 	wantError(t, service.PutUpstream(ctx, actor, upstream), gateway.ErrForbidden)
 	wantError(t, service.PutUpstream(ctx, principal("tenant", "registry", identity.User), upstream), gateway.ErrForbidden)
-	wantError(t, service.PutUpstream(ctx, identity.Principal{}, upstream), gateway.ErrUnauthenticated)
+	wantError(t, service.PutUpstream(ctx, identity.Actor{}, upstream), gateway.ErrUnauthenticated)
 	must(t, service.PutUpstream(ctx, operator, upstream))
 	wantError(t, service.PutUpstream(ctx, operator, gateway.Upstream{ID: "../upstream", Protocol: gateway.MCP, Endpoint: upstream.Endpoint}), gateway.ErrInvalid)
 	wantError(t, service.PutUpstream(ctx, operator, gateway.Upstream{ID: upstream.ID, Protocol: gateway.A2A, Endpoint: upstream.Endpoint}), gateway.ErrConflict)
@@ -184,13 +184,13 @@ func openRegistry(t *testing.T, path string) (*gateway.SQLiteStore, *gateway.Ser
 	store, err := gateway.OpenSQLite(t.Context(), path)
 	must(t, err)
 	t.Cleanup(func() { must(t, store.Close()) })
-	return store, gateway.NewService(store, func(p identity.Principal) bool {
+	return store, gateway.NewService(store, func(p identity.Actor) bool {
 		return p.Kind == identity.Workload && p.SubjectID == "registry"
 	})
 }
 
-func principal(tenant, subject string, kind identity.Kind) identity.Principal {
-	return identity.Principal{TenantID: tenant, SubjectID: subject, Kind: kind}
+func principal(tenant, subject string, kind identity.Kind) identity.Actor {
+	return identity.Actor{Namespace: tenant, Principal: identity.Principal{SubjectID: subject, Kind: kind}}
 }
 
 func must(t *testing.T, err error) {

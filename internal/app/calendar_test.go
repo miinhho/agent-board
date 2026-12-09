@@ -15,7 +15,7 @@ import (
 )
 
 func TestCalendarSchedulePublicContract(t *testing.T) {
-	owner := identity.Principal{TenantID: "calendar", SubjectID: "owner", Kind: identity.User}
+	owner := identity.Actor{Namespace: "calendar", Principal: identity.Principal{SubjectID: "owner", Kind: identity.User}}
 	token := strings.Repeat("t", 32)
 	server := startRole(t, All, serviceSettings{
 		DataDir: t.TempDir(), Gateway: &gatewaySettings{}, Inbox: &inboxSettings{}, Execution: &executionSettings{},

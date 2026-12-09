@@ -44,9 +44,9 @@ func TestGatewayDiscoveredAgentBlockingFollowUp(t *testing.T) {
 	endpoint := provider.URL + "/agent"
 	mux.Handle("/.well-known/agent-card.json", a2asrv.NewStaticAgentCardHandler(&a2a.AgentCard{Name: "Approvals", Description: "Review an approval", Version: "1", DefaultInputModes: []string{"text/plain"}, DefaultOutputModes: []string{"text/plain"}, Skills: []a2a.AgentSkill{}, SupportedInterfaces: []*a2a.AgentInterface{a2a.NewAgentInterface(endpoint, a2a.TransportProtocolJSONRPC)}}))
 	mux.Handle("/agent", a2asrv.NewJSONRPCHandler(followUpAgent{}))
-	op := identity.Principal{TenantID: "approval", SubjectID: "operator", Kind: identity.User}
+	op := identity.Actor{Namespace: "approval", Principal: identity.Principal{SubjectID: "operator", Kind: identity.User}}
 	token := strings.Repeat("s", 32)
-	cfg := serviceSettings{DataDir: t.TempDir(), Credentials: []auth.Credential{{Token: token, Principal: op}}, Gateway: &gatewaySettings{HTTPListen: "127.0.0.1:0", Operators: []identity.Principal{op}, A2A: map[string]string{"/approvals": "approval"}, A2ACards: []gateway.CardRegistration{{Operator: op, UpstreamID: "provider", CardURL: provider.URL + "/.well-known/agent-card.json", ApprovedEndpoints: []string{endpoint}}}}}
+	cfg := serviceSettings{DataDir: t.TempDir(), Credentials: []auth.Credential{{Token: token, Principal: op}}, Gateway: &gatewaySettings{HTTPListen: "127.0.0.1:0", Operators: []identity.Actor{op}, A2A: map[string]string{"/approvals": "approval"}, A2ACards: []gateway.CardRegistration{{Operator: op, UpstreamID: "provider", CardURL: provider.URL + "/.well-known/agent-card.json", ApprovedEndpoints: []string{endpoint}}}}}
 	var web *gatewayHTTP
 	client := gatewayv1.NewGatewayServiceClient(testConnection(t, startRole(t, Gateway, cfg, fx.Populate(&web))))
 	ctx := outgoingCredential(t.Context(), token)

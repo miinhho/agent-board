@@ -26,11 +26,11 @@ func TestWorkspaceApprovedCommandLocal(t *testing.T) {
 
 func checkWorkspaceApprovedCommand(t *testing.T, tlsDir string) {
 	t.Helper()
-	owner := identity.Principal{TenantID: "tenant", SubjectID: "owner", Kind: identity.User}
-	worker := identity.Principal{TenantID: owner.TenantID, SubjectID: "gateway", Kind: identity.Workload}
+	owner := identity.Actor{Namespace: "tenant", Principal: identity.Principal{SubjectID: "owner", Kind: identity.User}}
+	worker := identity.Actor{Namespace: owner.Namespace, Principal: identity.Principal{SubjectID: "gateway", Kind: identity.Workload}}
 	userToken, workerToken := strings.Repeat("u", 32), strings.Repeat("w", 32)
 	secret, rawSecret := strings.Repeat("s", 32), strings.Repeat("d", 32)
-	policy := exampleCommandPolicy(owner.TenantID)
+	policy := exampleCommandPolicy(owner.Namespace)
 	var creates, deletes atomic.Int32
 	var outsideOutputSchema atomic.Bool
 	policy.InputSchema = json.RawMessage(`{"type":"object","properties":{"n":{"type":"integer","maximum":9007199254740993}},"required":["n"]}`)
@@ -81,7 +81,7 @@ func checkWorkspaceApprovedCommand(t *testing.T, tlsDir string) {
 	cfg := serviceSettings{
 		DataDir: t.TempDir(), CommandDelegation: secret, WorkspaceDelegation: rawSecret,
 		Credentials: []auth.Credential{{Token: userToken, Principal: owner}, {Token: workerToken, Principal: worker}},
-		Gateway:     &gatewaySettings{Operators: []identity.Principal{owner}},
+		Gateway:     &gatewaySettings{Operators: []identity.Actor{owner}},
 		Workspace: &workspaceSettings{URL: provider.URL, AllowLoopbackHTTP: true, DefaultImage: "unused", Commands: []workspaceCommandSettings{{
 			Policy: policy, Image: image, Argv: []string{"/usr/bin/approved"},
 		}}},
@@ -93,7 +93,7 @@ func checkWorkspaceApprovedCommand(t *testing.T, tlsDir string) {
 		peer.TLS = tlsFiles{Cert: filepath.Join(tlsDir, "trusted-leaf.pem"), Key: filepath.Join(tlsDir, "trusted-key.pem")}
 		addr = "tls://" + startRole(t, Workspace, peer).listener.Addr().String()
 		cfg.Gateway.Commands = []remoteCommandSettings{{Address: addr, Policy: policy}}
-		cfg.Gateway.CommandWorkloads = map[string]workload{owner.TenantID: {SubjectID: worker.SubjectID, Token: workerToken}}
+		cfg.Gateway.CommandWorkloads = map[string]workload{owner.Namespace: {SubjectID: worker.SubjectID, Token: workerToken}}
 		role = Gateway
 	}
 	conn := testConnection(t, startRole(t, role, cfg))

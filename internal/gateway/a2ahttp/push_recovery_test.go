@@ -28,7 +28,7 @@ func TestPushCreateRecovery(t *testing.T) {
 		t.Run(first, func(t *testing.T) {
 			ctx := t.Context()
 			path := filepath.Join(t.TempDir(), "registry.db")
-			op := admin(alice.TenantID)
+			op := admin(alice.Namespace)
 			var mu sync.Mutex
 			var remote a2a.PushConfig
 			var creates, gets int
@@ -111,8 +111,8 @@ func TestPushCreateRecovery(t *testing.T) {
 			open := func() (*gateway.Service, *gateway.SQLiteStore, *httptest.Server, *a2ahttp.PushRelay) {
 				db, err := gateway.OpenSQLite(ctx, path)
 				must(t, err)
-				svc := gateway.NewService(db, func(p identity.Principal) bool { return p == op })
-				relay, err := a2ahttp.NewPushRelay(svc, a2ahttp.PushPolicy{RelayURL: "https://relay.example/notify", Destinations: []a2ahttp.PushDestination{{Tenant: alice.TenantID, Capability: "agent", Upstream: provider.URL, URL: dest.URL, Bearer: "fixture-delivery"}}}, nil)
+				svc := gateway.NewService(db, func(p identity.Actor) bool { return p == op })
+				relay, err := a2ahttp.NewPushRelay(svc, a2ahttp.PushPolicy{RelayURL: "https://relay.example/notify", Destinations: []a2ahttp.PushDestination{{Tenant: alice.Namespace, Capability: "agent", Upstream: provider.URL, URL: dest.URL, Bearer: "fixture-delivery"}}}, nil)
 				must(t, err)
 				h, err := relay.Handler("agent", principal(alice))
 				must(t, err)
@@ -208,11 +208,11 @@ func TestPushCreateRecovery(t *testing.T) {
 func TestLatePushRejectionDoesNotDiscardSuccessor(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "registry.db")
-	op := admin(alice.TenantID)
+	op := admin(alice.Namespace)
 	db, err := gateway.OpenSQLite(ctx, path)
 	must(t, err)
 	t.Cleanup(func() { must(t, db.Close()) })
-	s := gateway.NewService(db, func(p identity.Principal) bool { return p == op })
+	s := gateway.NewService(db, func(p identity.Actor) bool { return p == op })
 	const endpoint = "https://provider.example/agent"
 	must(t, s.PutUpstream(ctx, op, gateway.Upstream{ID: "provider", Protocol: gateway.A2A, Endpoint: endpoint}))
 	allowAgent(t, s, alice)

@@ -46,7 +46,7 @@ func TestApprovedCommandSchemaReferencesAtStartup(t *testing.T) {
 			}
 			cfg := serviceSettings{
 				DataDir: t.TempDir(), Credentials: []auth.Credential{{Token: strings.Repeat("u", 32),
-					Principal: identity.Principal{TenantID: "tenant", SubjectID: "owner", Kind: identity.User}}},
+					Principal: identity.Actor{Namespace: "tenant", Principal: identity.Principal{SubjectID: "owner", Kind: identity.User}}}},
 				Workspace: &workspaceSettings{URL: "http://127.0.0.1:1", AllowLoopbackHTTP: true, DefaultImage: "unused", Commands: []workspaceCommandSettings{{
 					Policy: policy, Image: "image@sha256:" + strings.Repeat("a", 64), Argv: []string{"program"},
 				}}},
@@ -68,15 +68,15 @@ func TestApprovedCommandSchemaReferencesAtStartup(t *testing.T) {
 }
 
 func TestRegisteredExternalCommandWithoutWorkspace(t *testing.T) {
-	owner := identity.Principal{TenantID: "tenant", SubjectID: "owner", Kind: identity.User}
-	worker := identity.Principal{TenantID: owner.TenantID, SubjectID: "gateway", Kind: identity.Workload}
+	owner := identity.Actor{Namespace: "tenant", Principal: identity.Principal{SubjectID: "owner", Kind: identity.User}}
+	worker := identity.Actor{Namespace: owner.Namespace, Principal: identity.Principal{SubjectID: "gateway", Kind: identity.Workload}}
 	userToken, workerToken, secret := strings.Repeat("u", 32), strings.Repeat("w", 32), strings.Repeat("s", 32)
 	peer := startApprovedCommandFixture(t, worker, workerToken, secret)
-	policy := exampleCommandPolicy(owner.TenantID)
+	policy := exampleCommandPolicy(owner.Namespace)
 	settings := serviceSettings{
 		DataDir: t.TempDir(), CommandDelegation: secret, Credentials: []auth.Credential{{Token: userToken, Principal: owner}},
-		Gateway: &gatewaySettings{Operators: []identity.Principal{owner}, Commands: []remoteCommandSettings{{Policy: policy, Address: peer.address}},
-			CommandWorkloads: map[string]workload{owner.TenantID: {SubjectID: worker.SubjectID, Token: workerToken}}},
+		Gateway: &gatewaySettings{Operators: []identity.Actor{owner}, Commands: []remoteCommandSettings{{Policy: policy, Address: peer.address}},
+			CommandWorkloads: map[string]workload{owner.Namespace: {SubjectID: worker.SubjectID, Token: workerToken}}},
 		Workspace: &workspaceSettings{URL: "disabled provider must not be initialized"},
 	}
 	conn := testConnection(t, startRole(t, Gateway, settings))
@@ -166,16 +166,16 @@ func TestRegisteredExternalCommandWithoutWorkspace(t *testing.T) {
 }
 
 func TestRegisteredCommandPeerTimeout(t *testing.T) {
-	owner := identity.Principal{TenantID: "tenant", SubjectID: "owner", Kind: identity.User}
-	worker := identity.Principal{TenantID: owner.TenantID, SubjectID: "gateway", Kind: identity.Workload}
+	owner := identity.Actor{Namespace: "tenant", Principal: identity.Principal{SubjectID: "owner", Kind: identity.User}}
+	worker := identity.Actor{Namespace: owner.Namespace, Principal: identity.Principal{SubjectID: "gateway", Kind: identity.Workload}}
 	userToken, workerToken, secret := strings.Repeat("u", 32), strings.Repeat("w", 32), strings.Repeat("s", 32)
 	peer := startApprovedCommandFixture(t, worker, workerToken, secret)
-	policy := exampleCommandPolicy(owner.TenantID)
+	policy := exampleCommandPolicy(owner.Namespace)
 	cfg := serviceSettings{
 		DataDir: t.TempDir(), CommandDelegation: secret, Credentials: []auth.Credential{{Token: userToken, Principal: owner}},
-		Gateway: &gatewaySettings{Operators: []identity.Principal{owner},
+		Gateway: &gatewaySettings{Operators: []identity.Actor{owner},
 			Commands:         []remoteCommandSettings{{Policy: policy, Address: peer.address, Timeout: "250ms"}},
-			CommandWorkloads: map[string]workload{owner.TenantID: {SubjectID: worker.SubjectID, Token: workerToken}}},
+			CommandWorkloads: map[string]workload{owner.Namespace: {SubjectID: worker.SubjectID, Token: workerToken}}},
 	}
 	client := gatewayv1.NewGatewayServiceClient(testConnection(t, startRole(t, Gateway, cfg)))
 	ctx, cancel := context.WithTimeout(outgoingCredential(t.Context(), userToken), 3*time.Second)
@@ -222,7 +222,7 @@ type approvedCommandFixture struct {
 	canceled    chan struct{}
 }
 
-func startApprovedCommandFixture(t *testing.T, worker identity.Principal, token, secret string) *approvedCommandFixture {
+func startApprovedCommandFixture(t *testing.T, worker identity.Actor, token, secret string) *approvedCommandFixture {
 	t.Helper()
 	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	mustWork(t, err)

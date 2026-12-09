@@ -83,8 +83,8 @@ func compileCommandPolicy(cfg approvedCommandPolicy) (*commandPolicy, error) {
 	return p, nil
 }
 
-func (p *commandPolicy) permits(actor identity.Principal) bool {
-	_, allowed := p.allowed[actor.TenantID]
+func (p *commandPolicy) permits(actor identity.Actor) bool {
+	_, allowed := p.allowed[actor.Namespace]
 	return allowed && actor.Kind == identity.User && actor.SubjectID != ""
 }
 
@@ -140,7 +140,7 @@ func newWorkspaceCommands(svc *workspace.Service, cfg []workspaceCommandSettings
 	return commands, nil
 }
 
-func (r *workspaceCommands) invoke(ctx context.Context, actor identity.Principal, target gateway.CommandTarget, input json.RawMessage) (json.RawMessage, error) {
+func (r *workspaceCommands) invoke(ctx context.Context, actor identity.Actor, target gateway.CommandTarget, input json.RawMessage) (json.RawMessage, error) {
 	command, ok := r.commands[target]
 	if !ok || !command.permits(actor) {
 		return nil, gateway.ErrNotFound
@@ -267,12 +267,12 @@ func (r *commandRouter) find(target gateway.CommandTarget) (commandBackend, bool
 	return command, ok
 }
 
-func (r *commandRouter) permits(actor identity.Principal, binding gateway.CommandBinding) bool {
+func (r *commandRouter) permits(actor identity.Actor, binding gateway.CommandBinding) bool {
 	command, ok := r.find(binding.Target)
 	return ok && command.permitsBinding(actor, binding)
 }
 
-func (r *commandRouter) Describe(_ context.Context, actor identity.Principal, binding gateway.CommandBinding) (*gateway.Definition, error) {
+func (r *commandRouter) Describe(_ context.Context, actor identity.Actor, binding gateway.CommandBinding) (*gateway.Definition, error) {
 	command, ok := r.find(binding.Target)
 	if !ok || !command.permitsBinding(actor, binding) {
 		return nil, gateway.ErrNotFound
@@ -280,7 +280,7 @@ func (r *commandRouter) Describe(_ context.Context, actor identity.Principal, bi
 	return &command.definition, nil
 }
 
-func (r *commandRouter) Invoke(ctx context.Context, actor identity.Principal, binding gateway.CommandBinding, input json.RawMessage) (*gateway.InvocationResult, error) {
+func (r *commandRouter) Invoke(ctx context.Context, actor identity.Actor, binding gateway.CommandBinding, input json.RawMessage) (*gateway.InvocationResult, error) {
 	target := binding.Target
 	command, ok := r.find(target)
 	if !ok || !command.permitsBinding(actor, binding) {
@@ -298,7 +298,7 @@ func (r *commandRouter) Invoke(ctx context.Context, actor identity.Principal, bi
 	} else {
 		ctx, cancel := context.WithTimeout(ctx, command.timeout)
 		defer cancel()
-		worker := r.workloads[actor.TenantID]
+		worker := r.workloads[actor.Namespace]
 		token, tokenErr := r.delegation.IssueCommand(actor, worker.SubjectID, target.ID, target.Revision, time.Now())
 		if tokenErr != nil {
 			return nil, gateway.ErrNotFound

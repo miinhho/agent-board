@@ -278,21 +278,21 @@ func pairHash(a, b string) []byte {
 	h.Write([]byte(b))
 	return h.Sum(nil)
 }
-func (s *ServerStore) BindA2ATask(ctx context.Context, p identity.Principal, capabilityID, key string, r A2ATaskRoute) (string, error) {
+func (s *ServerStore) BindA2ATask(ctx context.Context, p identity.Actor, capabilityID, key string, r A2ATaskRoute) (string, error) {
 	var handle string
 	err := s.transact(ctx, func(t serverTx) error {
 		var endpoint string
-		if err := t.one(ctx, `SELECT u.endpoint `+authorizedA2ARoute+` FOR SHARE`, p.TenantID, capabilityID, p.Kind, p.SubjectID).Scan(&endpoint); err != nil {
+		if err := t.one(ctx, `SELECT u.endpoint `+authorizedA2ARoute+` FOR SHARE`, p.Namespace, capabilityID, p.Kind, p.SubjectID).Scan(&endpoint); err != nil {
 			return classifyLookup(err)
 		}
 		if endpoint != r.Endpoint {
 			return ErrUpstream
 		}
 		hash := pairHash(key, r.UpstreamID)
-		if err := t.exec(ctx, `INSERT INTO gateway_a2a_tasks(id,namespace_hash,tenant,kind,subject,capability_id,endpoint,endpoint_key,upstream_id,context_id) VALUES(?,?,?,?,?,?,?,?,?,?)`+s.ignoreDuplicate("id"), []byte(rand.Text()), hash, p.TenantID, p.Kind, p.SubjectID, capabilityID, r.Endpoint, key, []byte(r.UpstreamID), []byte(r.ContextID)); err != nil {
+		if err := t.exec(ctx, `INSERT INTO gateway_a2a_tasks(id,namespace_hash,tenant,kind,subject,capability_id,endpoint,endpoint_key,upstream_id,context_id) VALUES(?,?,?,?,?,?,?,?,?,?)`+s.ignoreDuplicate("id"), []byte(rand.Text()), hash, p.Namespace, p.Kind, p.SubjectID, capabilityID, r.Endpoint, key, []byte(r.UpstreamID), []byte(r.ContextID)); err != nil {
 			return err
 		}
-		err := t.one(ctx, `SELECT id FROM gateway_a2a_tasks WHERE namespace_hash=? AND tenant=? AND kind=? AND subject=? AND capability_id=? AND endpoint=? AND endpoint_key=? AND upstream_id=? AND context_id=?`, hash, p.TenantID, p.Kind, p.SubjectID, capabilityID, r.Endpoint, key, []byte(r.UpstreamID), []byte(r.ContextID)).Scan(&handle)
+		err := t.one(ctx, `SELECT id FROM gateway_a2a_tasks WHERE namespace_hash=? AND tenant=? AND kind=? AND subject=? AND capability_id=? AND endpoint=? AND endpoint_key=? AND upstream_id=? AND context_id=?`, hash, p.Namespace, p.Kind, p.SubjectID, capabilityID, r.Endpoint, key, []byte(r.UpstreamID), []byte(r.ContextID)).Scan(&handle)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrUpstream
 		}

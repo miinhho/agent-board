@@ -105,7 +105,7 @@ func TestCalendarDoesNotInvalidateLegacyIntervalReplay(t *testing.T) {
 	anchor := time.Date(2030, 1, 7, 9, 0, 0, 0, time.UTC)
 	const legacy = `{"WorkspaceID":"workspace","Argv":["program","argument"],"Schedule":{"Kind":"recurring","At":"2030-01-07T09:00:00Z","Every":60000000000},"SignalSubscriptionID":"","SignalPublisher":{"TenantID":"","SubjectID":"","Kind":""},"RunTimeout":60000000000,"AttemptTimeout":10000000000,"RetryDelay":0,"MaxFailures":3}`
 	_, err := s.store.(*sqlStore).db.ExecContext(t.Context(), `INSERT INTO execution_tasks (id, tenant, owner, request_key, spec, created_at, subscription, next_at) VALUES (?, ?, ?, ?, ?, ?, '', ?)`,
-		"legacy-task", testOwner.TenantID, testOwner.SubjectID, "calendar-upgrade", []byte(legacy), micros(anchor), micros(anchor))
+		"legacy-task", testOwner.Namespace, testOwner.SubjectID, "calendar-upgrade", []byte(legacy), micros(anchor), micros(anchor))
 	check(t, err)
 	request := spec()
 	request.Schedule = Schedule{Kind: ScheduleRecurring, At: anchor, Every: time.Minute}

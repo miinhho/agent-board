@@ -15,11 +15,11 @@ import (
 
 const delegationHeader = "x-agent-board-workspace-delegation"
 
-func actorFrom(ctx context.Context) (identity.Principal, error) {
+func actorFrom(ctx context.Context) (identity.Actor, error) {
 	if principal, ok := auth.Principal(ctx); ok {
 		return principal, nil
 	}
-	return identity.Principal{}, status.Error(codes.Unauthenticated, "missing verified caller")
+	return identity.Actor{}, status.Error(codes.Unauthenticated, "missing verified caller")
 }
 
 type errorCode struct {

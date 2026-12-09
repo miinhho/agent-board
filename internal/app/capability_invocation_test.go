@@ -24,13 +24,13 @@ import (
 
 func TestCapabilityInvocationIndependentOfPublication(t *testing.T) {
 	ctx := t.Context()
-	operator := identity.Principal{TenantID: "tenant", SubjectID: "operator", Kind: identity.User}
-	other := identity.Principal{TenantID: operator.TenantID, SubjectID: "other", Kind: identity.User}
+	operator := identity.Actor{Namespace: "tenant", Principal: identity.Principal{SubjectID: "operator", Kind: identity.User}}
+	other := identity.Actor{Namespace: operator.Namespace, Principal: identity.Principal{SubjectID: "other", Kind: identity.User}}
 	token, otherToken := strings.Repeat("u", 32), strings.Repeat("o", 32)
 	var web *gatewayHTTP
 	client := gatewayv1.NewGatewayServiceClient(testConnection(t, startRole(t, Gateway, serviceSettings{
 		DataDir: t.TempDir(), Credentials: []auth.Credential{{Token: token, Principal: operator}, {Token: otherToken, Principal: other}},
-		Gateway: &gatewaySettings{HTTPListen: "127.0.0.1:0", Operators: []identity.Principal{operator}, MCP: map[string]string{"/mcp": "catalog"}},
+		Gateway: &gatewaySettings{HTTPListen: "127.0.0.1:0", Operators: []identity.Actor{operator}, MCP: map[string]string{"/mcp": "catalog"}},
 	}, fx.Populate(&web))))
 	rpc := outgoingCredential(ctx, token)
 	var requests atomic.Int32

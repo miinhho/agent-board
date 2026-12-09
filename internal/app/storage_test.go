@@ -31,7 +31,7 @@ func TestSelectedDatabaseFailsClosed(t *testing.T) {
 	} {
 		t.Run(db.Driver, func(t *testing.T) {
 			cfg := serviceSettings{DataDir: filepath.Join(t.TempDir(), "unused"), Inbox: &inboxSettings{Database: &db},
-				Credentials: []auth.Credential{{Token: strings.Repeat("u", 32), Principal: identity.Principal{Kind: identity.User, TenantID: "tenant", SubjectID: "user"}}}}
+				Credentials: []auth.Credential{{Token: strings.Repeat("u", 32), Principal: identity.Actor{Namespace: "tenant", Principal: identity.Principal{Kind: identity.User, SubjectID: "user"}}}}}
 			options, err := configuredOptions(Config{Role: Inbox, Listen: "127.0.0.1:0", ConfigFile: writeTestSettings(t, cfg)})
 			mustWork(t, err)
 			err = fx.New(options, fx.NopLogger).Err()
@@ -151,19 +151,19 @@ type databaseWorkflow struct {
 func newDatabaseWorkflow(t *testing.T, driver, providerURL, lease string) databaseWorkflow {
 	t.Helper()
 	newDB := func() *databaseSettings { return &databaseSettings{Driver: driver, DSN: dbtest.DSN(t, driver)} }
-	owner := identity.Principal{Kind: identity.User, TenantID: "tenant", SubjectID: "owner"}
-	worker := identity.Principal{Kind: identity.Workload, TenantID: owner.TenantID, SubjectID: "consumer"}
+	owner := identity.Actor{Namespace: "tenant", Principal: identity.Principal{Kind: identity.User, SubjectID: "owner"}}
+	worker := identity.Actor{Namespace: owner.Namespace, Principal: identity.Principal{Kind: identity.Workload, SubjectID: "consumer"}}
 	f := databaseWorkflow{
 		owner:  auth.Credential{Token: strings.Repeat("o", 32), Principal: owner},
 		worker: auth.Credential{Token: strings.Repeat("w", 32), Principal: worker},
 	}
 	f.settings = serviceSettings{
 		Credentials: []auth.Credential{f.owner, f.worker},
-		Gateway:     &gatewaySettings{Database: newDB(), Operators: []identity.Principal{owner}},
+		Gateway:     &gatewaySettings{Database: newDB(), Operators: []identity.Actor{owner}},
 		Workspace:   &workspaceSettings{Database: newDB(), URL: providerURL, AllowLoopbackHTTP: true, DefaultImage: "test:image"},
 		Inbox:       &inboxSettings{Database: newDB(), LeaseDuration: lease},
 		Execution: &executionSettings{Database: newDB(), Workloads: map[string]map[string]workload{
-			owner.TenantID: {owner.SubjectID: {SubjectID: worker.SubjectID, Token: f.worker.Token}},
+			owner.Namespace: {owner.SubjectID: {SubjectID: worker.SubjectID, Token: f.worker.Token}},
 		}},
 	}
 	return f

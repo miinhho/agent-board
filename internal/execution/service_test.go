@@ -36,9 +36,9 @@ func TestInboxPollerRoutesSameSubscriptionByOwner(t *testing.T) {
 	other := testOwner
 	other.SubjectID = "other"
 	first, second := make(chan Delivery, 1), make(chan Delivery, 1)
-	bindings := map[identity.Principal]Inbox{testOwner: queuedInbox(first), other: queuedInbox(second)}
+	bindings := map[identity.Actor]Inbox{testOwner: queuedInbox(first), other: queuedInbox(second)}
 	s := testOpen(t, "", func(cfg *Config) {
-		cfg.InboxFor = func(owner identity.Principal) Inbox { return bindings[owner] }
+		cfg.InboxFor = func(owner identity.Actor) Inbox { return bindings[owner] }
 		cfg.DecodeSignal = decodeEvent
 	})
 	spec := signalSpec()
@@ -81,7 +81,7 @@ func TestRunnerOutcomeParksWithCheckpointAndResumes(t *testing.T) {
 	t.Cleanup(func() { check(t, provider.Shutdown(context.Background())) })
 	s := testOpen(t, "", func(cfg *Config) {
 		cfg.Tracer = provider.Tracer("test-runner-outcome")
-		cfg.InboxFor = func(identity.Principal) Inbox { return queuedInbox(inbox) }
+		cfg.InboxFor = func(identity.Actor) Inbox { return queuedInbox(inbox) }
 		cfg.DecodeSignal = func(d Delivery) (Signal, error) {
 			return Signal{RunID: runID, WaitKey: key, Payload: d.Payload}, nil
 		}

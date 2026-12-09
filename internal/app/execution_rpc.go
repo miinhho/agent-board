@@ -194,7 +194,7 @@ func (r *executionRPC) ParkAttempt(ctx context.Context, request *executionv1.Par
 	return &executionv1.ParkAttemptResponse{}, executionError(r.svc.ParkAttempt(ctx, actor, request.GetRunId(), request.GetAttemptId(), request.GetKey()))
 }
 
-func incomingTaskSpec(actor identity.Principal, spec *executionv1.TaskSpec) (execution.TaskSpec, error) {
+func incomingTaskSpec(actor identity.Actor, spec *executionv1.TaskSpec) (execution.TaskSpec, error) {
 	if spec == nil {
 		return execution.TaskSpec{}, status.Error(codes.InvalidArgument, "task specification required")
 	}
@@ -232,7 +232,7 @@ func incomingTaskSpec(actor identity.Principal, spec *executionv1.TaskSpec) (exe
 		Schedule: execution.Schedule{Kind: kind, At: at, Every: every, Cron: schedule.GetCron()},
 	}
 	if publisher := spec.GetSignalPublisher(); publisher != nil {
-		result.SignalPublisher = identity.Principal{TenantID: actor.TenantID, SubjectID: publisher.GetSubjectId(), Kind: identity.Kind(publisher.GetKind())}
+		result.SignalPublisher = identity.Actor{Namespace: actor.Namespace, Principal: identity.Principal{SubjectID: publisher.GetSubjectId(), Kind: identity.Kind(publisher.GetKind())}}
 	}
 	return result, nil
 }

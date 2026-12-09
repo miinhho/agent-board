@@ -25,9 +25,9 @@ import (
 )
 
 func TestRunHistoryDefaultSDKAcrossRestart(t *testing.T) {
-	owner := identity.Principal{TenantID: "tenant", SubjectID: "owner", Kind: identity.User}
-	worker := identity.Principal{TenantID: owner.TenantID, SubjectID: "worker", Kind: identity.Workload}
-	stranger := identity.Principal{TenantID: owner.TenantID, SubjectID: "other", Kind: identity.User}
+	owner := identity.Actor{Namespace: "tenant", Principal: identity.Principal{SubjectID: "owner", Kind: identity.User}}
+	worker := identity.Actor{Namespace: owner.Namespace, Principal: identity.Principal{SubjectID: "worker", Kind: identity.Workload}}
+	stranger := identity.Actor{Namespace: owner.Namespace, Principal: identity.Principal{SubjectID: "other", Kind: identity.User}}
 	ownerToken, workerToken, otherToken := strings.Repeat("u", 32), strings.Repeat("w", 32), strings.Repeat("s", 32)
 	commands := make(chan workflowCommand, 8)
 	release := make(chan struct{})
@@ -37,7 +37,7 @@ func TestRunHistoryDefaultSDKAcrossRestart(t *testing.T) {
 		DataDir: t.TempDir(), Gateway: &gatewaySettings{}, Inbox: &inboxSettings{},
 		Workspace: &workspaceSettings{URL: provider.URL, AllowLoopbackHTTP: true, DefaultImage: "test:image"},
 		Execution: &executionSettings{Workloads: map[string]map[string]workload{
-			owner.TenantID: {owner.SubjectID: {SubjectID: worker.SubjectID, Token: workerToken}},
+			owner.Namespace: {owner.SubjectID: {SubjectID: worker.SubjectID, Token: workerToken}},
 		}},
 		Credentials: []auth.Credential{{Token: ownerToken, Principal: owner}, {Token: workerToken, Principal: worker}, {Token: otherToken, Principal: stranger}},
 	}

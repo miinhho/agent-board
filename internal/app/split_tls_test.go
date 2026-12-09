@@ -101,14 +101,14 @@ func checkSplitTLSFlow(t *testing.T, dir string, fixtureRoots *x509.CertPool, fa
 	provider := splitTLSProvider(t, commands)
 	t.Cleanup(provider.Close)
 
-	owner := identity.Principal{TenantID: "split-tls", SubjectID: "owner", Kind: identity.User}
-	worker := identity.Principal{TenantID: owner.TenantID, SubjectID: "worker", Kind: identity.Workload}
+	owner := identity.Actor{Namespace: "split-tls", Principal: identity.Principal{SubjectID: "owner", Kind: identity.User}}
+	worker := identity.Actor{Namespace: owner.Namespace, Principal: identity.Principal{SubjectID: "worker", Kind: identity.Workload}}
 	ownerToken, workerToken := rand.Text()+rand.Text(), rand.Text()+rand.Text()
 	settings := serviceSettings{
 		DataDir: t.TempDir(), Inbox: &inboxSettings{},
 		Workspace: &workspaceSettings{URL: provider.URL, AllowLoopbackHTTP: true, DefaultImage: "test:image"},
 		Execution: &executionSettings{Workloads: map[string]map[string]workload{
-			owner.TenantID: {owner.SubjectID: {SubjectID: worker.SubjectID, Token: workerToken}},
+			owner.Namespace: {owner.SubjectID: {SubjectID: worker.SubjectID, Token: workerToken}},
 		}},
 		WorkspaceDelegation: rand.Text() + rand.Text(),
 		Credentials:         []auth.Credential{{Token: ownerToken, Principal: owner}, {Token: workerToken, Principal: worker}},
@@ -197,7 +197,7 @@ func checkSplitTLSFlow(t *testing.T, dir string, fixtureRoots *x509.CertPool, fa
 		return
 	}
 
-	awaitSignalAck(t, ctx, settings.database("inbox"), owner.TenantID, topic, messageID)
+	awaitSignalAck(t, ctx, settings.database("inbox"), owner.Namespace, topic, messageID)
 	wantState := "succeeded"
 	if failedPeer == Workspace {
 		wantState = "failed"

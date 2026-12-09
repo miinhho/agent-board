@@ -49,6 +49,6 @@ func (r *commandRouter) registerRuntimes(in commandRouterInputs, cfg *gatewaySet
 	return nil
 }
 
-func (c commandBackend) permitsBinding(actor identity.Principal, b gateway.CommandBinding) bool {
+func (c commandBackend) permitsBinding(actor identity.Actor, b gateway.CommandBinding) bool {
 	return c.permits(actor) && (c.program == nil || c.program.Permits(runtimeBinding(b), actor))
 }

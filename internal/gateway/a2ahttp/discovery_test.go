@@ -48,7 +48,7 @@ func TestDiscoveryRequiresOperatorApprovedCompatibleCard(t *testing.T) {
 	if err := s.RegisterA2ACard(t.Context(), spec, nil); !errors.Is(err, gateway.ErrForbidden) {
 		t.Fatalf("nonoperator: %v", err)
 	}
-	spec.Operator = admin(alice.TenantID)
+	spec.Operator = admin(alice.Namespace)
 	for _, path := range []string{"/unapproved", "/old", "/bad-patch", "/binding", "/auth", "/redirect"} {
 		spec.CardURL = server.URL + path
 		if err := s.RegisterA2ACard(t.Context(), spec, nil); err == nil {

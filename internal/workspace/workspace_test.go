@@ -28,7 +28,7 @@ const (
 )
 
 var (
-	owner  = identity.Principal{Kind: identity.User, TenantID: "tenant", SubjectID: "alice"}
+	owner  = identity.Actor{Namespace: "tenant", Principal: identity.Principal{Kind: identity.User, SubjectID: "alice"}}
 	policy = workspace.Config{DefaultImage: "ubuntu:test", AllowedImages: []string{"debian:test"}, DefaultTTL: time.Minute, MaxTTL: 10 * time.Minute}
 )
 
@@ -111,13 +111,13 @@ func testOwnerLifecycle(t *testing.T, db storeFixture) {
 	store, service = db.service(t, provider)
 
 	for _, wrong := range []struct {
-		actor identity.Principal
+		actor identity.Actor
 		want  error
 	}{
-		{identity.Principal{Kind: identity.User, TenantID: owner.TenantID, SubjectID: "bob"}, workspace.ErrNotFound},
-		{identity.Principal{Kind: identity.User, TenantID: "other-tenant", SubjectID: owner.SubjectID}, workspace.ErrNotFound},
-		{identity.Principal{Kind: identity.Workload, TenantID: owner.TenantID, SubjectID: owner.SubjectID}, workspace.ErrUnauthorized},
-		{identity.Principal{}, workspace.ErrUnauthorized},
+		{identity.Actor{Namespace: owner.Namespace, Principal: identity.Principal{Kind: identity.User, SubjectID: "bob"}}, workspace.ErrNotFound},
+		{identity.Actor{Namespace: "other-tenant", Principal: identity.Principal{Kind: identity.User, SubjectID: owner.SubjectID}}, workspace.ErrNotFound},
+		{identity.Actor{Namespace: owner.Namespace, Principal: identity.Principal{Kind: identity.Workload, SubjectID: owner.SubjectID}}, workspace.ErrUnauthorized},
+		{identity.Actor{}, workspace.ErrUnauthorized},
 	} {
 		_, err = service.Get(ctx, wrong.actor, created.ID)
 		requireError(t, err, wrong.want)

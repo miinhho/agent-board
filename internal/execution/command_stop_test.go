@@ -10,10 +10,10 @@ import (
 
 type stoppingRunner struct {
 	programFunc
-	stop func(identity.Principal, string, string) (bool, error)
+	stop func(identity.Actor, string, string) (bool, error)
 }
 
-func (r stoppingRunner) StopAttempt(_ context.Context, owner identity.Principal, workspace, attempt string) (bool, error) {
+func (r stoppingRunner) StopAttempt(_ context.Context, owner identity.Actor, workspace, attempt string) (bool, error) {
 	return r.stop(owner, workspace, attempt)
 }
 
@@ -21,7 +21,7 @@ func TestCancelRunRetriesExactAttemptAfterRestart(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "cancel.db")
 	s := testOpen(t, path, func(cfg *Config) {
-		cfg.Runner = stoppingRunner{stop: func(identity.Principal, string, string) (bool, error) { return false, nil }}
+		cfg.Runner = stoppingRunner{stop: func(identity.Actor, string, string) (bool, error) { return false, nil }}
 	})
 	task := makeTask(t, s, "task", spec())
 	run := makeRun(t, s, task, "run", nil)
@@ -35,7 +35,7 @@ func TestCancelRunRetriesExactAttemptAfterRestart(t *testing.T) {
 
 	calls := 0
 	s = testOpen(t, path, func(cfg *Config) {
-		cfg.Runner = stoppingRunner{stop: func(owner identity.Principal, workspace, attempt string) (bool, error) {
+		cfg.Runner = stoppingRunner{stop: func(owner identity.Actor, workspace, attempt string) (bool, error) {
 			if owner != testOwner || workspace != task.Spec.WorkspaceID || attempt != input.Attempt.ID {
 				t.Fatalf("retry targeted owner=%v workspace=%q attempt=%q", owner, workspace, attempt)
 			}
@@ -69,7 +69,7 @@ func TestCancelRunDoesNotConfirmLegacyUntrackedCommand(t *testing.T) {
 	check(t, err)
 	check(t, s.Close())
 	s = testOpen(t, path, func(cfg *Config) {
-		cfg.Runner = stoppingRunner{stop: func(identity.Principal, string, string) (bool, error) {
+		cfg.Runner = stoppingRunner{stop: func(identity.Actor, string, string) (bool, error) {
 			t.Fatal("untracked command treated as a new launch that can be fenced")
 			return false, nil
 		}}

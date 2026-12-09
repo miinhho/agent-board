@@ -18,17 +18,17 @@ import (
 
 const fixtureToken = "synthetic-automation-read-catalog-credential"
 
-func credentialProgram(t *testing.T, handler, path, destination string) (*Program, Binding, identity.Principal) {
+func credentialProgram(t *testing.T, handler, path, destination string) (*Program, Binding, identity.Actor) {
 	t.Helper()
 	artifactPath := filepath.Join("testdata", "handler.wasm")
 	b, err := os.ReadFile(artifactPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	actor := identity.Principal{TenantID: "test", SubjectID: "reader", Kind: identity.User}
+	actor := identity.Actor{Namespace: "test", Principal: identity.Principal{SubjectID: "reader", Kind: identity.User}}
 	a := Artifact{Path: artifactPath, SHA256: fmt.Sprintf("%x", sha256.Sum256(b)), Runtime: HandlerRuntime, Handler: handler, Credential: "read"}
 	binding := Binding{CapabilityID: "catalog", CapabilityRevision: "v1", CommandID: "reader", CommandRevision: a.Revision()}
-	g := Grant{Binding: binding, Subjects: []Subject{{Tenant: actor.TenantID, User: actor.SubjectID}}, Destination: destination, TokenFile: path}
+	g := Grant{Binding: binding, Subjects: []Subject{{Tenant: actor.Namespace, User: actor.SubjectID}}, Destination: destination, TokenFile: path}
 	program, err := Register(t.Context(), binding, a, map[string]Grant{"read": g}, time.Second, 4096, 4096)
 	if err != nil {
 		t.Fatal(err)

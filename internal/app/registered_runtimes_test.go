@@ -24,7 +24,7 @@ import (
 
 func TestGatewayRuntimeScopedService(t *testing.T) {
 	const automation = "synthetic-catalog-automation-read-only-token"
-	owner := identity.Principal{TenantID: "bookshop", SubjectID: "reader", Kind: identity.User}
+	owner := identity.Actor{Namespace: "bookshop", Principal: identity.Principal{SubjectID: "reader", Kind: identity.User}}
 	other := owner
 	other.SubjectID = "other-reader"
 	const userToken = "synthetic-bookshop-reader-session-token-1"
@@ -57,15 +57,15 @@ func TestGatewayRuntimeScopedService(t *testing.T) {
 	defer catalog.Close()
 	file := filepath.Join(t.TempDir(), "catalog.token")
 	mustWork(t, os.WriteFile(file, []byte(automation), 0600))
-	cfg := &gatewaySettings{Operators: []identity.Principal{owner}, RuntimeCredentials: map[string]toolruntime.Grant{}}
+	cfg := &gatewaySettings{Operators: []identity.Actor{owner}, RuntimeCredentials: map[string]toolruntime.Grant{}}
 	for _, item := range []struct{ id, runtime, entry, file string }{{"catalog-function", toolruntime.HandlerRuntime, "fetch", "handler.wasm"}, {"catalog-cli", toolruntime.CLIRuntime, "_start", "cli.wasm"}} {
 		path := filepath.Join("..", "toolruntime", "testdata", item.file)
 		source, err := os.ReadFile(path)
 		mustWork(t, err)
 		a := toolruntime.Artifact{Path: path, SHA256: fmt.Sprintf("%x", sha256.Sum256(source)), Runtime: item.runtime, Handler: item.entry, Credential: item.id + "-readonly"}
-		policy := approvedCommandPolicy{ID: item.id, Revision: a.Revision(), Tenants: []string{owner.TenantID}, InputSchema: json.RawMessage(`{"type":"object","required":["url"],"properties":{"url":{"type":"string"}},"additionalProperties":false}`), OutputSchema: json.RawMessage(`{"type":"object","required":["title"],"properties":{"title":{"type":"string"}}}`)}
+		policy := approvedCommandPolicy{ID: item.id, Revision: a.Revision(), Tenants: []string{owner.Namespace}, InputSchema: json.RawMessage(`{"type":"object","required":["url"],"properties":{"url":{"type":"string"}},"additionalProperties":false}`), OutputSchema: json.RawMessage(`{"type":"object","required":["title"],"properties":{"title":{"type":"string"}}}`)}
 		cfg.RegisteredRuntimes = append(cfg.RegisteredRuntimes, registeredRuntimeSettings{Policy: policy, CapabilityID: item.id, CapabilityRevision: "v1", Artifact: a})
-		cfg.RuntimeCredentials[a.Credential] = toolruntime.Grant{Binding: toolruntime.Binding{CapabilityID: item.id, CapabilityRevision: "v1", CommandID: policy.ID, CommandRevision: policy.Revision}, Subjects: []toolruntime.Subject{{Tenant: owner.TenantID, User: owner.SubjectID}}, TokenFile: file, Destination: catalog.URL + "/inventory"}
+		cfg.RuntimeCredentials[a.Credential] = toolruntime.Grant{Binding: toolruntime.Binding{CapabilityID: item.id, CapabilityRevision: "v1", CommandID: policy.ID, CommandRevision: policy.Revision}, Subjects: []toolruntime.Subject{{Tenant: owner.Namespace, User: owner.SubjectID}}, TokenFile: file, Destination: catalog.URL + "/inventory"}
 	}
 	settings := serviceSettings{DataDir: t.TempDir(), Gateway: cfg, Credentials: []auth.Credential{{Token: userToken, Principal: owner}, {Token: otherToken, Principal: other}}}
 	client := gatewayv1.NewGatewayServiceClient(testConnection(t, startRole(t, Gateway, settings)))

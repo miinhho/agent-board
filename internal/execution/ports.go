@@ -40,7 +40,7 @@ type Lease struct {
 type Delivery struct {
 	Lease
 	MessageID            string
-	Publisher            identity.Principal
+	Publisher            identity.Actor
 	Payload              []byte
 	PublisherTraceparent string // Optional correlation metadata, never publisher authority.
 }
@@ -55,5 +55,5 @@ type ProgramRunner interface {
 // ProgramStopper reports confirmation only for the specified attempt. An
 // unavailable stopper leaves the durable request pending for another CancelRun.
 type ProgramStopper interface {
-	StopAttempt(ctx context.Context, owner identity.Principal, workspaceID, attemptID string) (confirmed bool, err error)
+	StopAttempt(ctx context.Context, owner identity.Actor, workspaceID, attemptID string) (confirmed bool, err error)
 }

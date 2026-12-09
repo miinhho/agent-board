@@ -15,7 +15,7 @@ import (
 )
 
 func TestScheduleAdmissionBounds(t *testing.T) {
-	owner := identity.Principal{TenantID: "schedule", SubjectID: "owner", Kind: identity.User}
+	owner := identity.Actor{Namespace: "schedule", Principal: identity.Principal{SubjectID: "owner", Kind: identity.User}}
 	token := strings.Repeat("t", 32)
 	server := startRole(t, All, serviceSettings{
 		DataDir: t.TempDir(), Gateway: &gatewaySettings{}, Inbox: &inboxSettings{}, Execution: &executionSettings{},

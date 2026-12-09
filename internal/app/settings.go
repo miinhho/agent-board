@@ -40,7 +40,7 @@ type tlsFiles struct {
 
 type gatewaySettings struct {
 	Database           *databaseSettings            `json:"database,omitempty"`
-	Operators          []identity.Principal         `json:"operators"`
+	Operators          []identity.Actor             `json:"operators"`
 	HTTPListen         string                       `json:"http_listen"`
 	MCP                map[string]string            `json:"mcp_paths"`
 	A2A                map[string]string            `json:"a2a_paths"`
@@ -84,8 +84,8 @@ type workload struct {
 	Token     string `json:"token"`
 }
 
-func (cfg *executionSettings) workloadFor(actor identity.Principal) (workload, bool) {
-	worker, ok := cfg.Workloads[actor.TenantID][actor.SubjectID]
+func (cfg *executionSettings) workloadFor(actor identity.Actor) (workload, bool) {
+	worker, ok := cfg.Workloads[actor.Namespace][actor.SubjectID]
 	return worker, ok
 }
 

@@ -30,7 +30,7 @@ var (
 type Config struct {
 	Path          string
 	Runner        ProgramRunner
-	InboxFor      func(identity.Principal) Inbox
+	InboxFor      func(identity.Actor) Inbox
 	DecodeSignal  func(Delivery) (Signal, error)
 	MaxConcurrent int
 	PollInterval  time.Duration
@@ -63,7 +63,7 @@ type TaskSpec struct {
 	Argv                 []string
 	Schedule             Schedule
 	SignalSubscriptionID string
-	SignalPublisher      identity.Principal
+	SignalPublisher      identity.Actor
 	RunTimeout           time.Duration
 	AttemptTimeout       time.Duration
 	RetryDelay           time.Duration
@@ -72,7 +72,7 @@ type TaskSpec struct {
 
 type Task struct {
 	ID           string
-	Owner        identity.Principal
+	Owner        identity.Actor
 	Spec         TaskSpec
 	CreatedAt    time.Time
 	InitialRunID string
@@ -95,7 +95,7 @@ const (
 type Run struct {
 	ID              string
 	TaskID          string
-	Owner           identity.Principal
+	Owner           identity.Actor
 	Status          RunStatus
 	CreatedAt       time.Time
 	ReadyAt         time.Time

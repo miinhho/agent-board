@@ -76,17 +76,17 @@ func (r *workspaceRPC) StopAttemptCommand(ctx context.Context, request *workspac
 	return &workspacev1.StopAttemptCommandResponse{Confirmed: confirmed}, nil
 }
 
-func (r *workspaceRPC) commandActor(ctx context.Context, workspaceID, attemptID string, stop bool) (identity.Principal, error) {
+func (r *workspaceRPC) commandActor(ctx context.Context, workspaceID, attemptID string, stop bool) (identity.Actor, error) {
 	actor, err := actorFrom(ctx)
 	if err != nil {
-		return identity.Principal{}, err
+		return identity.Actor{}, err
 	}
 	if actor.Kind != identity.Workload && attemptID == "" && !stop {
 		return actor, nil
 	}
 	tokens := metadata.ValueFromIncomingContext(ctx, delegationHeader)
 	if actor.Kind != identity.Workload || r.delegation == nil || len(tokens) != 1 {
-		return identity.Principal{}, status.Error(codes.PermissionDenied, "Workspace execution delegation required")
+		return identity.Actor{}, status.Error(codes.PermissionDenied, "Workspace execution delegation required")
 	}
 	if attemptID != "" || stop {
 		actor, err = r.delegation.VerifyAttempt(tokens[0], actor, workspaceID, attemptID, stop, time.Now())
@@ -94,7 +94,7 @@ func (r *workspaceRPC) commandActor(ctx context.Context, workspaceID, attemptID 
 		actor, err = r.delegation.Verify(tokens[0], actor, workspaceID, time.Now())
 	}
 	if err != nil {
-		return identity.Principal{}, status.Error(codes.PermissionDenied, auth.ErrDelegation.Error())
+		return identity.Actor{}, status.Error(codes.PermissionDenied, auth.ErrDelegation.Error())
 	}
 	return actor, nil
 }

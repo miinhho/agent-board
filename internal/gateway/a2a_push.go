@@ -29,7 +29,7 @@ type PushBindings interface {
 // configuration. A delivery lookup must also verify the owner's current route.
 type A2ATransportStore interface {
 	RegisterA2AInterface(context.Context, string, string, string, bool, bool) error
-	A2AFeatures(context.Context, identity.Principal, string, string) (bool, bool, error)
+	A2AFeatures(context.Context, identity.Actor, string, string) (bool, bool, error)
 	PushBindingsForTask(string) PushBindings
 	ResolvePushDelivery(context.Context, [sha256.Size]byte) (PushDelivery, error)
 }
@@ -62,7 +62,7 @@ const (
 	PushConfirmed
 )
 
-func (s *Service) ResolvePushTask(ctx context.Context, p identity.Principal, capability, id string) (PushTask, error) {
+func (s *Service) ResolvePushTask(ctx context.Context, p identity.Actor, capability, id string) (PushTask, error) {
 	r, err := s.ResolveA2ATask(ctx, p, capability, id)
 	if err != nil {
 		return PushTask{}, err
@@ -176,7 +176,7 @@ func (t sqlitePushBindings) Remove(ctx context.Context, b PushBinding) error {
 }
 
 type PushDelivery struct {
-	Owner            identity.Principal
+	Owner            identity.Actor
 	Capability, Task string
 	A2ATaskRoute
 	PushBinding

@@ -27,8 +27,8 @@ func TestLiveOpenSandboxLifecycle(t *testing.T) {
 		t.Fatal("live lifecycle test requires AGENT_BOARD_TEST_OPENSANDBOX_URL and AGENT_BOARD_TEST_OPENSANDBOX_KEY")
 	}
 	ownerToken, otherToken := rand.Text()+rand.Text(), rand.Text()+rand.Text()
-	owner := identity.Principal{TenantID: "sandbox-test", SubjectID: "owner", Kind: identity.User}
-	other := identity.Principal{TenantID: owner.TenantID, SubjectID: "other", Kind: identity.User}
+	owner := identity.Actor{Namespace: "sandbox-test", Principal: identity.Principal{SubjectID: "owner", Kind: identity.User}}
+	other := identity.Actor{Namespace: owner.Namespace, Principal: identity.Principal{SubjectID: "other", Kind: identity.User}}
 	settings := serviceSettings{
 		DataDir:     t.TempDir(),
 		Workspace:   &workspaceSettings{URL: endpoint, APIKey: key, AllowLoopbackHTTP: liveOpenSandboxLoopbackHTTP(), DefaultImage: image, DefaultTTL: "3m"},

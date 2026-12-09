@@ -46,8 +46,8 @@ func TestLiveOpenSandboxWaitpointAcrossRestart(t *testing.T) {
 		t.Run(fmt.Sprintf("split=%t", split), func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 85*time.Second)
 			defer cancel()
-			owner := identity.Principal{TenantID: "live-waitpoint", SubjectID: "program", Kind: identity.User}
-			worker := identity.Principal{TenantID: owner.TenantID, SubjectID: "worker", Kind: identity.Workload}
+			owner := identity.Actor{Namespace: "live-waitpoint", Principal: identity.Principal{SubjectID: "program", Kind: identity.User}}
+			worker := identity.Actor{Namespace: owner.Namespace, Principal: identity.Principal{SubjectID: "worker", Kind: identity.Workload}}
 			workerToken := rand.Text() + rand.Text()
 			settings := serviceSettings{
 				DataDir: t.TempDir(), Gateway: &gatewaySettings{}, Inbox: &inboxSettings{},
@@ -55,7 +55,7 @@ func TestLiveOpenSandboxWaitpointAcrossRestart(t *testing.T) {
 				WorkspaceDelegation: rand.Text() + rand.Text(),
 				Credentials:         []auth.Credential{{Token: ownerToken, Principal: owner}, {Token: workerToken, Principal: worker}},
 				Execution: &executionSettings{Workloads: map[string]map[string]workload{
-					owner.TenantID: {owner.SubjectID: {SubjectID: worker.SubjectID, Token: workerToken}},
+					owner.Namespace: {owner.SubjectID: {SubjectID: worker.SubjectID, Token: workerToken}},
 				}},
 			}
 			var inboxConn, spaceConn *grpc.ClientConn
@@ -219,7 +219,7 @@ func TestLiveOpenSandboxWaitpointAcrossRestart(t *testing.T) {
 				}
 				return succeeded != nil
 			})
-			awaitSignalAck(t, ctx, settings.database("inbox"), owner.TenantID, subscription, signal.GetMessageId())
+			awaitSignalAck(t, ctx, settings.database("inbox"), owner.Namespace, subscription, signal.GetMessageId())
 			after, err := execution.ListAttempts(ownerCtx, attempts)
 			mustWork(t, err)
 			if len(after.GetAttempts()) != 2 || !proto.Equal(after.GetAttempts()[0], before.GetAttempts()[0]) {
@@ -248,7 +248,7 @@ func TestLiveOpenSandboxWaitpointAcrossRestart(t *testing.T) {
 
 			_, err = inbox.Publish(ownerCtx, signal)
 			mustWork(t, err)
-			awaitSignalAck(t, ctx, settings.database("inbox"), owner.TenantID, subscription, signal.GetMessageId())
+			awaitSignalAck(t, ctx, settings.database("inbox"), owner.Namespace, subscription, signal.GetMessageId())
 			conflict := &inboxv1.PublishRequest{Topic: subscription, MessageId: signal.GetMessageId(), Payload: []byte(`{"changed":true}`)}
 			if _, err := inbox.Publish(ownerCtx, conflict); status.Code(err) != codes.AlreadyExists {
 				t.Fatalf("reusing a Message ID with a changed payload returned %v, want AlreadyExists", err)

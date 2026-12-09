@@ -64,9 +64,9 @@ func (g *Grant) validate(binding Binding) error {
 	return ErrDenied
 }
 
-func (g *Grant) permits(actor identity.Principal) bool {
+func (g *Grant) permits(actor identity.Actor) bool {
 	for _, s := range g.Subjects {
-		if s.Tenant == actor.TenantID && s.User == actor.SubjectID {
+		if s.Tenant == actor.Namespace && s.User == actor.SubjectID {
 			return true
 		}
 	}

@@ -22,8 +22,8 @@ import (
 )
 
 func TestInboxRoleAuthenticatesPublisherAndConsumer(t *testing.T) {
-	user := identity.Principal{TenantID: "red", SubjectID: "user", Kind: identity.User}
-	work := identity.Principal{TenantID: "red", SubjectID: "execution", Kind: identity.Workload}
+	user := identity.Actor{Namespace: "red", Principal: identity.Principal{SubjectID: "user", Kind: identity.User}}
+	work := identity.Actor{Namespace: "red", Principal: identity.Principal{SubjectID: "execution", Kind: identity.Workload}}
 	publisherToken := strings.Repeat("p", 32)
 	consumerToken := strings.Repeat("c", 32)
 	cfg := serviceSettings{
@@ -119,8 +119,8 @@ func TestInboxRoleAuthenticatesPublisherAndConsumer(t *testing.T) {
 }
 
 func TestInboxTracedPublicationAtClaimLimit(t *testing.T) {
-	user := identity.Principal{TenantID: "tenant", SubjectID: "publisher", Kind: identity.User}
-	worker := identity.Principal{TenantID: user.TenantID, SubjectID: "consumer", Kind: identity.Workload}
+	user := identity.Actor{Namespace: "tenant", Principal: identity.Principal{SubjectID: "publisher", Kind: identity.User}}
+	worker := identity.Actor{Namespace: user.Namespace, Principal: identity.Principal{SubjectID: "consumer", Kind: identity.Workload}}
 	publisherToken, consumerToken := strings.Repeat("p", 32), strings.Repeat("c", 32)
 	server := startRole(t, Inbox, serviceSettings{
 		DataDir: t.TempDir(),
@@ -145,7 +145,7 @@ func TestInboxTracedPublicationAtClaimLimit(t *testing.T) {
 	// The default 4 MiB claim budget reserves 1024 bytes for the subscription
 	// and 128 for the lease and framing, in addition to the attested identity.
 	const messageID = "large"
-	maxPayload := (4 << 20) - len(longID) - 128 - len(messageID) - len(user.TenantID) - len(user.SubjectID) - len(user.Kind)
+	maxPayload := (4 << 20) - len(longID) - 128 - len(messageID) - len(user.Namespace) - len(user.SubjectID) - len(user.Kind)
 	large := &inboxv1.PublishRequest{Topic: "events", MessageId: messageID, Payload: bytes.Repeat([]byte{0xa5}, maxPayload+1)}
 	if _, err := client.Publish(publisher, large); status.Code(err) != codes.ResourceExhausted {
 		t.Fatalf("publication that cannot be claimed: %v", err)
@@ -159,7 +159,7 @@ func TestInboxTracedPublicationAtClaimLimit(t *testing.T) {
 	mustWork(t, err)
 	d := response.GetDelivery()
 	if d.GetMessageId() != messageID || !bytes.Equal(d.GetPayload(), large.Payload) ||
-		d.GetPublisherTenantId() != user.TenantID || d.GetPublisherSubjectId() != user.SubjectID || d.GetPublisherKind() != string(user.Kind) {
+		d.GetPublisherTenantId() != user.Namespace || d.GetPublisherSubjectId() != user.SubjectID || d.GetPublisherKind() != string(user.Kind) {
 		t.Fatalf("claim returned message %q (%d bytes) from %q/%q/%q", d.GetMessageId(), len(d.GetPayload()), d.GetPublisherTenantId(), d.GetPublisherSubjectId(), d.GetPublisherKind())
 	}
 	if parents := trailer.Get(inboxPublisherTraceparent); len(parents) != 1 || parents[0] != parent {

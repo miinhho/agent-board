@@ -107,7 +107,7 @@ func (h *messageEndpoint) CreateTaskPushConfig(ctx context.Context, req *a2a.Pus
 	if !supported {
 		return nil, a2a.ErrPushNotificationNotSupported
 	}
-	if h.push.approved[destinationKey{p.TenantID, h.capabilityID, t.Endpoint, req.URL}] == "" || (req.ID != "" && gateway.ValidateID(req.ID) != nil) || (req.Token != "" && !safeHeaderToken(req.Token)) || req.Auth != nil && (!strings.EqualFold(req.Auth.Scheme, "Bearer") || req.Auth.Credentials != "") {
+	if h.push.approved[destinationKey{p.Namespace, h.capabilityID, t.Endpoint, req.URL}] == "" || (req.ID != "" && gateway.ValidateID(req.ID) != nil) || (req.Token != "" && !safeHeaderToken(req.Token)) || req.Auth != nil && (!strings.EqualFold(req.Auth.Scheme, "Bearer") || req.Auth.Credentials != "") {
 		return nil, a2a.ErrInvalidParams
 	}
 	upctx, cancel := context.WithTimeout(ctx, upstreamhttp.Timeout)
@@ -252,7 +252,7 @@ func (r *PushRelay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
-	bearer := r.approved[destinationKey{d.Owner.TenantID, d.Capability, d.Endpoint, d.Destination}]
+	bearer := r.approved[destinationKey{d.Owner.Namespace, d.Capability, d.Endpoint, d.Destination}]
 	if bearer == "" {
 		w.WriteHeader(http.StatusForbidden)
 		return

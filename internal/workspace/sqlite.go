@@ -90,20 +90,20 @@ func (s *SQLiteStore) SetProvider(ctx context.Context, name string) error {
 	return nil
 }
 
-func (s *SQLiteStore) FindOperation(ctx context.Context, actor identity.Principal, operationID string) (Record, error) {
+func (s *SQLiteStore) FindOperation(ctx context.Context, actor identity.Actor, operationID string) (Record, error) {
 	return scanRecord(s.db.QueryRowContext(ctx, `SELECT `+recordColumns+` FROM workspaces
-		WHERE tenant_id = ? AND owner_id = ? AND operation_id = ?`, actor.TenantID, actor.SubjectID, operationID))
+		WHERE tenant_id = ? AND owner_id = ? AND operation_id = ?`, actor.Namespace, actor.SubjectID, operationID))
 }
 
-func (s *SQLiteStore) FindWorkspace(ctx context.Context, actor identity.Principal, id string) (Record, error) {
+func (s *SQLiteStore) FindWorkspace(ctx context.Context, actor identity.Actor, id string) (Record, error) {
 	return scanRecord(s.db.QueryRowContext(ctx, `SELECT `+recordColumns+` FROM workspaces
-		WHERE tenant_id = ? AND owner_id = ? AND id = ?`, actor.TenantID, actor.SubjectID, id))
+		WHERE tenant_id = ? AND owner_id = ? AND id = ?`, actor.Namespace, actor.SubjectID, id))
 }
 
 func scanRecord(row *sql.Row) (Record, error) {
 	var record Record
 	var expires string
-	err := row.Scan(&record.ID, &record.Owner.TenantID, &record.Owner.SubjectID,
+	err := row.Scan(&record.ID, &record.Owner.Namespace, &record.Owner.SubjectID,
 		&record.Request.OperationID, &record.Request.Image, &record.Request.TTL,
 		&record.Image, &record.ProviderID, &expires, &record.Deleted)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -126,7 +126,7 @@ func (s *SQLiteStore) Reserve(ctx context.Context, record Record) (bool, error) 
 	result, err := s.db.ExecContext(ctx, `INSERT INTO workspaces
 		(id, tenant_id, owner_id, operation_id, requested_image, requested_ttl, image)
 		VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (tenant_id, owner_id, operation_id) DO NOTHING`,
-		record.ID, record.Owner.TenantID, record.Owner.SubjectID, record.Request.OperationID,
+		record.ID, record.Owner.Namespace, record.Owner.SubjectID, record.Request.OperationID,
 		record.Request.Image, record.Request.TTL, record.Image)
 	if err != nil {
 		return false, fmt.Errorf("reserve workspace creation: %w", err)

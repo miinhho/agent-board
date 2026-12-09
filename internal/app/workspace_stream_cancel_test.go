@@ -43,14 +43,14 @@ func TestCancelRunCancelsWorkspaceProviderStream(t *testing.T) {
 			t.Cleanup(provider.Close)
 			defer close(release)
 
-			owner := identity.Principal{TenantID: "stream-cancel", SubjectID: "owner", Kind: identity.User}
-			worker := identity.Principal{TenantID: owner.TenantID, SubjectID: "worker", Kind: identity.Workload}
+			owner := identity.Actor{Namespace: "stream-cancel", Principal: identity.Principal{SubjectID: "owner", Kind: identity.User}}
+			worker := identity.Actor{Namespace: owner.Namespace, Principal: identity.Principal{SubjectID: "worker", Kind: identity.Workload}}
 			ownerToken, workerToken := strings.Repeat("u", 32), strings.Repeat("w", 32)
 			cfg := serviceSettings{
 				DataDir: t.TempDir(), Gateway: &gatewaySettings{}, Inbox: &inboxSettings{},
 				Workspace: &workspaceSettings{URL: provider.URL, AllowLoopbackHTTP: true, DefaultImage: "test:image", DefaultTTL: "4m"},
 				Execution: &executionSettings{Workloads: map[string]map[string]workload{
-					owner.TenantID: {owner.SubjectID: {SubjectID: worker.SubjectID, Token: workerToken}},
+					owner.Namespace: {owner.SubjectID: {SubjectID: worker.SubjectID, Token: workerToken}},
 				}},
 				WorkspaceDelegation: strings.Repeat("d", 32),
 				Credentials:         []auth.Credential{{Token: ownerToken, Principal: owner}, {Token: workerToken, Principal: worker}},

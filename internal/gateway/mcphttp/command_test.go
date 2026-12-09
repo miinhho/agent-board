@@ -17,11 +17,11 @@ import (
 func TestCommandRoutesPersistAndCheckLiveEligibility(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "gateway.sqlite")
-	operator := identity.Principal{TenantID: "tenant", SubjectID: "operator", Kind: identity.Workload}
-	actor := identity.Principal{TenantID: operator.TenantID, SubjectID: "caller", Kind: identity.User}
+	operator := identity.Actor{Namespace: "tenant", Principal: identity.Principal{SubjectID: "operator", Kind: identity.Workload}}
+	actor := identity.Actor{Namespace: operator.Namespace, Principal: identity.Principal{SubjectID: "caller", Kind: identity.User}}
 	other := actor
-	other.TenantID = "other"
-	isOperator := func(p identity.Principal) bool { return p == operator }
+	other.Namespace = "other"
+	isOperator := func(p identity.Actor) bool { return p == operator }
 	target := gateway.CommandTarget{ID: "format", Revision: "v1"}
 	command := gateway.Capability{ID: "format-cap", Permission: "tool.format", Command: &target}
 	grant := gateway.Grant{Kind: actor.Kind, SubjectID: actor.SubjectID, Permission: command.Permission}
@@ -123,14 +123,14 @@ func TestCommandRoutesPersistAndCheckLiveEligibility(t *testing.T) {
 }
 
 type recordingCommand struct {
-	actor              identity.Principal
+	actor              identity.Actor
 	target             gateway.CommandTarget
 	described, invoked atomic.Int32
 	denied             bool
 	onDescribe         func() error
 }
 
-func (c *recordingCommand) Describe(_ context.Context, actor identity.Principal, binding gateway.CommandBinding) (*gateway.Definition, error) {
+func (c *recordingCommand) Describe(_ context.Context, actor identity.Actor, binding gateway.CommandBinding) (*gateway.Definition, error) {
 	c.described.Add(1)
 	if c.denied || actor != c.actor || binding.Target != c.target {
 		return nil, gateway.ErrForbidden
@@ -143,7 +143,7 @@ func (c *recordingCommand) Describe(_ context.Context, actor identity.Principal,
 	return &gateway.Definition{Description: "format text", InputSchema: json.RawMessage(`{"type":"object"}`)}, nil
 }
 
-func (c *recordingCommand) Invoke(_ context.Context, actor identity.Principal, binding gateway.CommandBinding, args json.RawMessage) (*gateway.InvocationResult, error) {
+func (c *recordingCommand) Invoke(_ context.Context, actor identity.Actor, binding gateway.CommandBinding, args json.RawMessage) (*gateway.InvocationResult, error) {
 	c.invoked.Add(1)
 	if actor != c.actor || binding.Target != c.target {
 		return nil, gateway.ErrForbidden

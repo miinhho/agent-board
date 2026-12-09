@@ -21,10 +21,10 @@ func TestInboxRoutesAndAuthorizes(t *testing.T) {
 func testInboxRoutesAndAuthorizes(t *testing.T, s *Service) {
 	t.Helper()
 	ctx := t.Context()
-	consumer := identity.Principal{TenantID: "tenant-a", SubjectID: "execution", Kind: identity.Workload}
-	publisher := identity.Principal{TenantID: "tenant-a", SubjectID: "owner", Kind: identity.User}
-	otherWorkload := identity.Principal{TenantID: "tenant-a", SubjectID: "other", Kind: identity.Workload}
-	otherTenant := identity.Principal{TenantID: "tenant-b", SubjectID: "execution", Kind: identity.Workload}
+	consumer := identity.Actor{Namespace: "tenant-a", Principal: identity.Principal{SubjectID: "execution", Kind: identity.Workload}}
+	publisher := identity.Actor{Namespace: "tenant-a", Principal: identity.Principal{SubjectID: "owner", Kind: identity.User}}
+	otherWorkload := identity.Actor{Namespace: "tenant-a", Principal: identity.Principal{SubjectID: "other", Kind: identity.Workload}}
+	otherTenant := identity.Actor{Namespace: "tenant-b", Principal: identity.Principal{SubjectID: "execution", Kind: identity.Workload}}
 	userWithSameName := consumer
 	userWithSameName.Kind = identity.User
 	sub := SubscribeRequest{Topic: "signals", SubscriptionID: "execution"}
@@ -35,7 +35,7 @@ func testInboxRoutesAndAuthorizes(t *testing.T, s *Service) {
 	}
 
 	requireInboxError(t, s.Subscribe(ctx, userWithSameName, sub), ErrPermissionDenied)
-	requireInboxError(t, s.Publish(ctx, identity.Principal{}, req), ErrPermissionDenied)
+	requireInboxError(t, s.Publish(ctx, identity.Actor{}, req), ErrPermissionDenied)
 	requireInboxError(t, s.Subscribe(ctx, consumer, sub), nil)
 	requireInboxError(t, s.Subscribe(ctx, consumer, sub), nil)
 	requireInboxError(t, s.Subscribe(ctx, otherWorkload, sub), ErrPermissionDenied)
@@ -94,7 +94,7 @@ func TestInboxReopenPreservesSubscriptionsMessagesAndLeases(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "durable # inbox.sqlite")
 	now := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
 	clock := func() time.Time { return now }
-	actor := identity.Principal{TenantID: "tenant", SubjectID: "worker", Kind: identity.Workload}
+	actor := identity.Actor{Namespace: "tenant", Principal: identity.Principal{SubjectID: "worker", Kind: identity.Workload}}
 	sub := SubscribeRequest{Topic: "topic", SubscriptionID: "subscription"}
 	s, store := openTestInbox(t, path, time.Second, clock)
 	requireInboxError(t, s.Subscribe(ctx, actor, sub), nil)
@@ -150,7 +150,7 @@ func TestInboxExpiredTokenStaysStaleAfterClockRollback(t *testing.T) {
 			now := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
 			clock := func() time.Time { return now }
 			s, store := openTestInbox(t, path, time.Second, clock)
-			actor := identity.Principal{TenantID: "tenant", SubjectID: "worker", Kind: identity.Workload}
+			actor := identity.Actor{Namespace: "tenant", Principal: identity.Principal{SubjectID: "worker", Kind: identity.Workload}}
 			sub := SubscribeRequest{Topic: "topic", SubscriptionID: "subscription"}
 			requireInboxError(t, s.Subscribe(ctx, actor, sub), nil)
 			requireInboxError(t, s.Publish(ctx, actor, PublishRequest{Topic: sub.Topic, MessageID: "message"}), nil)
@@ -181,7 +181,7 @@ func TestInboxLongLeaseDoesNotExpireEarly(t *testing.T) {
 	ctx := t.Context()
 	now := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
 	s, _ := openTestInbox(t, filepath.Join(t.TempDir(), "events.sqlite"), math.MaxInt64, func() time.Time { return now })
-	actor := identity.Principal{TenantID: "tenant", SubjectID: "worker", Kind: identity.Workload}
+	actor := identity.Actor{Namespace: "tenant", Principal: identity.Principal{SubjectID: "worker", Kind: identity.Workload}}
 	sub := SubscribeRequest{Topic: "topic", SubscriptionID: "subscription"}
 	requireInboxError(t, s.Subscribe(ctx, actor, sub), nil)
 	requireInboxError(t, s.Publish(ctx, actor, PublishRequest{Topic: sub.Topic, MessageID: "message"}), nil)
@@ -215,7 +215,7 @@ func TestInboxConcurrentPublishAndClaim(t *testing.T) {
 func testInboxConcurrentPublishAndClaim(t *testing.T, ctx context.Context, first, second *Service) {
 	t.Helper()
 	instances := []*Service{first, second}
-	actor := identity.Principal{TenantID: "tenant", SubjectID: "worker", Kind: identity.Workload}
+	actor := identity.Actor{Namespace: "tenant", Principal: identity.Principal{SubjectID: "worker", Kind: identity.Workload}}
 	sub := SubscribeRequest{Topic: "topic", SubscriptionID: "subscription"}
 	requireInboxError(t, instances[0].Subscribe(ctx, actor, sub), nil)
 	req := PublishRequest{Topic: sub.Topic, MessageID: "only-message"}
@@ -286,7 +286,7 @@ func openTestInbox(t *testing.T, path string, duration time.Duration, clock func
 	return s, store
 }
 
-func claimTestDelivery(t *testing.T, s *Service, actor identity.Principal, sub string) Delivery {
+func claimTestDelivery(t *testing.T, s *Service, actor identity.Actor, sub string) Delivery {
 	t.Helper()
 	d, ok, err := s.Claim(t.Context(), actor, sub)
 	if err != nil || !ok {
@@ -295,7 +295,7 @@ func claimTestDelivery(t *testing.T, s *Service, actor identity.Principal, sub s
 	return d
 }
 
-func assertNoInboxDelivery(t *testing.T, s *Service, actor identity.Principal, sub string) {
+func assertNoInboxDelivery(t *testing.T, s *Service, actor identity.Actor, sub string) {
 	t.Helper()
 	if d, ok, err := s.Claim(t.Context(), actor, sub); ok || err != nil {
 		t.Fatalf("claim %q: got delivery=%+v, ok=%v, err=%v; want no delivery", sub, d, ok, err)
@@ -312,7 +312,7 @@ func requireInboxError(t *testing.T, got, want error) {
 // Check that an already-canceled call cannot claim a lease or consume a message.
 func TestInboxCanceledClaimDoesNotLease(t *testing.T) {
 	s, _ := openTestInbox(t, filepath.Join(t.TempDir(), "events.sqlite"), time.Minute, time.Now)
-	actor := identity.Principal{TenantID: "tenant", SubjectID: "worker", Kind: identity.Workload}
+	actor := identity.Actor{Namespace: "tenant", Principal: identity.Principal{SubjectID: "worker", Kind: identity.Workload}}
 	sub := SubscribeRequest{Topic: "topic", SubscriptionID: "subscription"}
 	requireInboxError(t, s.Subscribe(t.Context(), actor, sub), nil)
 	requireInboxError(t, s.Publish(t.Context(), actor, PublishRequest{Topic: sub.Topic, MessageID: "message"}), nil)

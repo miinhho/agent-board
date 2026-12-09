@@ -61,12 +61,12 @@ func TestStreamableHTTPProjectsAndCallsOnlyAuthorizedAliases(t *testing.T) {
 	}))
 	t.Cleanup(provider.Close)
 
-	operator := identity.Principal{TenantID: "tenant", SubjectID: "operator", Kind: identity.Workload}
-	alice := identity.Principal{TenantID: "tenant", SubjectID: "alice", Kind: identity.User}
+	operator := identity.Actor{Namespace: "tenant", Principal: identity.Principal{SubjectID: "operator", Kind: identity.Workload}}
+	alice := identity.Actor{Namespace: "tenant", Principal: identity.Principal{SubjectID: "alice", Kind: identity.User}}
 	store, err := gateway.OpenSQLite(ctx, filepath.Join(t.TempDir(), "gateway.sqlite"))
 	must(t, err)
 	t.Cleanup(func() { must(t, store.Close()) })
-	svc := gateway.NewService(store, func(p identity.Principal) bool { return p == operator })
+	svc := gateway.NewService(store, func(p identity.Actor) bool { return p == operator })
 	must(t, svc.PutUpstream(ctx, operator, gateway.Upstream{ID: "provider", Protocol: gateway.MCP, Endpoint: provider.URL + "/provider"}))
 	target := gateway.CommandTarget{ID: "format", Revision: "v1"}
 	command := &recordingCommand{actor: alice, target: target}
@@ -103,7 +103,7 @@ func TestStreamableHTTPProjectsAndCallsOnlyAuthorizedAliases(t *testing.T) {
 
 	unauthenticated := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodPost, "/mcp", nil)
-	request.Header.Set("X-Tenant", alice.TenantID)
+	request.Header.Set("X-Tenant", alice.Namespace)
 	handler.ServeHTTP(unauthenticated, request)
 	if unauthenticated.Code != http.StatusUnauthorized {
 		t.Fatalf("missing authenticated principal: HTTP %d", unauthenticated.Code)
@@ -186,11 +186,11 @@ func TestReauthorizeUpstreamAfterHandshake(t *testing.T) {
 	for _, operation := range []string{"revoke-direct", "revoke-alias", "rebind-alias"} {
 		t.Run(operation, func(t *testing.T) {
 			ctx := t.Context()
-			actor := identity.Principal{TenantID: "tenant", SubjectID: "alice", Kind: identity.User}
+			actor := identity.Actor{Namespace: "tenant", Principal: identity.Principal{SubjectID: "alice", Kind: identity.User}}
 			store, err := gateway.OpenSQLite(ctx, filepath.Join(t.TempDir(), "registry.sqlite"))
 			must(t, err)
 			t.Cleanup(func() { must(t, store.Close()) })
-			svc := gateway.NewService(store, func(p identity.Principal) bool { return p == actor })
+			svc := gateway.NewService(store, func(p identity.Actor) bool { return p == actor })
 			grant := gateway.Grant{Kind: actor.Kind, SubjectID: actor.SubjectID, Permission: "read"}
 			bind := func(rev string) error {
 				return svc.PutVirtualServer(ctx, actor, gateway.VirtualServer{ID: "catalog", Tools: []gateway.ToolBinding{{Alias: "published", CapabilityID: "lookup", Revision: rev}}})
@@ -240,8 +240,8 @@ func TestReauthorizeUpstreamAfterHandshake(t *testing.T) {
 
 type principalKey struct{}
 
-func resolve(ctx context.Context) (identity.Principal, bool) {
-	p, ok := ctx.Value(principalKey{}).(identity.Principal)
+func resolve(ctx context.Context) (identity.Actor, bool) {
+	p, ok := ctx.Value(principalKey{}).(identity.Actor)
 	return p, ok
 }
 

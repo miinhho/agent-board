@@ -46,9 +46,7 @@ func TestTelemetryExportsSpanOnShutdown(t *testing.T) {
 	t.Setenv("OTEL_EXPORTER_OTLP_TRACES_COMPRESSION", "none")
 	settings := serviceSettings{
 		DataDir: t.TempDir(), Gateway: &gatewaySettings{},
-		Credentials: []auth.Credential{{Token: strings.Repeat("t", 32), Principal: identity.Principal{
-			Kind: identity.User, TenantID: "tenant", SubjectID: "user",
-		}}},
+		Credentials: []auth.Credential{{Token: strings.Repeat("t", 32), Principal: identity.Actor{Namespace: "tenant", Principal: identity.Principal{Kind: identity.User, SubjectID: "user"}}}},
 	}
 	base, err := configuredOptions(Config{Role: Gateway, Listen: "127.0.0.1:0", ConfigFile: writeTestSettings(t, settings)})
 	mustWork(t, err)

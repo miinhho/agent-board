@@ -47,7 +47,7 @@ func newHandler(svc *gateway.Service, capabilityID string, resolve gateway.Princ
 		upstream:     upstreamhttp.NewClient(transport),
 		push:         push,
 	})
-	return ingress.Authenticate(resolve, func(ctx context.Context, p identity.Principal) error {
+	return ingress.Authenticate(resolve, func(ctx context.Context, p identity.Actor) error {
 		_, err := svc.ResolveA2A(ctx, p, capabilityID)
 		return err
 	}, captureMessageData(handler)), nil
@@ -190,7 +190,7 @@ func (h *messageEndpoint) prepareSend(ctx context.Context, req *a2a.SendMessageR
 	// An upstream may deduplicate by message ID. Preserve the stable scope for
 	// new sends and include the local task ID for task-bound messages.
 	hash := sha256.New()
-	for _, field := range []string{p.TenantID, string(p.Kind), p.SubjectID, h.capabilityID, req.Message.ID} {
+	for _, field := range []string{p.Namespace, string(p.Kind), p.SubjectID, h.capabilityID, req.Message.ID} {
 		hash.Write([]byte(field))
 		hash.Write([]byte{0})
 	}

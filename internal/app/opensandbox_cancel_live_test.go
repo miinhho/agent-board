@@ -29,8 +29,8 @@ func TestLiveOpenSandboxCancelRunProcess(t *testing.T) {
 
 func verifyLiveSandboxCancellation(t *testing.T, cfg *workspaceSettings, runningState string) {
 	t.Helper()
-	owner := identity.Principal{TenantID: "live-cancel", SubjectID: "owner", Kind: identity.User}
-	worker := identity.Principal{TenantID: owner.TenantID, SubjectID: "worker", Kind: identity.Workload}
+	owner := identity.Actor{Namespace: "live-cancel", Principal: identity.Principal{SubjectID: "owner", Kind: identity.User}}
+	worker := identity.Actor{Namespace: owner.Namespace, Principal: identity.Principal{SubjectID: "worker", Kind: identity.Workload}}
 	ownerToken, workerToken := rand.Text()+rand.Text(), rand.Text()+rand.Text()
 	settings := serviceSettings{
 		DataDir: t.TempDir(), Inbox: &inboxSettings{},
@@ -38,7 +38,7 @@ func verifyLiveSandboxCancellation(t *testing.T, cfg *workspaceSettings, running
 		WorkspaceDelegation: rand.Text() + rand.Text(),
 		Credentials:         []auth.Credential{{Token: ownerToken, Principal: owner}, {Token: workerToken, Principal: worker}},
 		Execution: &executionSettings{Workloads: map[string]map[string]workload{
-			owner.TenantID: {owner.SubjectID: {SubjectID: worker.SubjectID, Token: workerToken}},
+			owner.Namespace: {owner.SubjectID: {SubjectID: worker.SubjectID, Token: workerToken}},
 		}},
 	}
 	inboxServer, workspaceServer := startRole(t, Inbox, settings), startRole(t, Workspace, settings)

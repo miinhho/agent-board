@@ -104,7 +104,7 @@ func initSQLite(ctx context.Context, db *sql.DB) error {
 	return tx.Commit()
 }
 
-func (s *SQLiteStore) Publish(ctx context.Context, actor identity.Principal, req PublishRequest) error {
+func (s *SQLiteStore) Publish(ctx context.Context, actor identity.Actor, req PublishRequest) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin inbox publication: %w", err)
@@ -116,13 +116,13 @@ func (s *SQLiteStore) Publish(ctx context.Context, actor identity.Principal, req
 INSERT INTO inbox_messages (tenant_id, message_id, topic, publisher_id, publisher_kind, payload)
 VALUES (?, ?, ?, ?, ?, COALESCE(?, X''))
 ON CONFLICT (tenant_id, message_id) DO NOTHING RETURNING sequence`,
-		actor.TenantID, req.MessageID, req.Topic, actor.SubjectID, actor.Kind, req.Payload).Scan(&seq)
+		actor.Namespace, req.MessageID, req.Topic, actor.SubjectID, actor.Kind, req.Payload).Scan(&seq)
 	if errors.Is(err, sql.ErrNoRows) {
 		var matches bool
 		if err := tx.QueryRowContext(ctx, `
 SELECT EXISTS(SELECT 1 FROM inbox_messages WHERE tenant_id = ? AND message_id = ?
               AND topic = ? AND publisher_id = ? AND publisher_kind = ? AND payload = COALESCE(?, X''))`,
-			actor.TenantID, req.MessageID, req.Topic, actor.SubjectID, actor.Kind, req.Payload).Scan(&matches); err != nil {
+			actor.Namespace, req.MessageID, req.Topic, actor.SubjectID, actor.Kind, req.Payload).Scan(&matches); err != nil {
 			return fmt.Errorf("check inbox publication identity: %w", err)
 		}
 		if !matches {
@@ -142,7 +142,7 @@ SELECT EXISTS(SELECT 1 FROM inbox_messages WHERE tenant_id = ? AND message_id = 
 	if _, err := tx.ExecContext(ctx, `
 INSERT INTO inbox_deliveries (id, subscription, message)
 SELECT lower(hex(randomblob(16))), id, ? FROM inbox_subscriptions WHERE tenant_id = ? AND topic = ?`,
-		seq, actor.TenantID, req.Topic); err != nil {
+		seq, actor.Namespace, req.Topic); err != nil {
 		return fmt.Errorf("create inbox deliveries: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -151,10 +151,10 @@ SELECT lower(hex(randomblob(16))), id, ? FROM inbox_subscriptions WHERE tenant_i
 	return nil
 }
 
-func (s *SQLiteStore) Subscribe(ctx context.Context, actor identity.Principal, req SubscribeRequest) error {
+func (s *SQLiteStore) Subscribe(ctx context.Context, actor identity.Actor, req SubscribeRequest) error {
 	result, err := s.db.ExecContext(ctx, `
 INSERT INTO inbox_subscriptions (tenant_id, name, topic, workload_id) VALUES (?, ?, ?, ?)
-ON CONFLICT (tenant_id, name) DO NOTHING`, actor.TenantID, req.SubscriptionID, req.Topic, actor.SubjectID)
+ON CONFLICT (tenant_id, name) DO NOTHING`, actor.Namespace, req.SubscriptionID, req.Topic, actor.SubjectID)
 	if err != nil {
 		return fmt.Errorf("create inbox subscription: %w", err)
 	}
@@ -173,11 +173,11 @@ ON CONFLICT (tenant_id, name) DO NOTHING`, actor.TenantID, req.SubscriptionID, r
 }
 
 // A subscription's owner, topic, and key are immutable after registration.
-func (s *SQLiteStore) ownedSubscription(ctx context.Context, actor identity.Principal, name string) (subscription, error) {
+func (s *SQLiteStore) ownedSubscription(ctx context.Context, actor identity.Actor, name string) (subscription, error) {
 	var sub subscription
 	var owner string
 	err := s.db.QueryRowContext(ctx, `
-SELECT id, topic, workload_id FROM inbox_subscriptions WHERE tenant_id = ? AND name = ?`, actor.TenantID, name).
+SELECT id, topic, workload_id FROM inbox_subscriptions WHERE tenant_id = ? AND name = ?`, actor.Namespace, name).
 		Scan(&sub.key, &sub.topic, &owner)
 	if errors.Is(err, sql.ErrNoRows) {
 		return subscription{}, ErrNotFound
@@ -191,7 +191,7 @@ SELECT id, topic, workload_id FROM inbox_subscriptions WHERE tenant_id = ? AND n
 	return sub, nil
 }
 
-func (s *SQLiteStore) Claim(ctx context.Context, actor identity.Principal, name string, duration time.Duration) (Delivery, bool, error) {
+func (s *SQLiteStore) Claim(ctx context.Context, actor identity.Actor, name string, duration time.Duration) (Delivery, bool, error) {
 	sub, err := s.ownedSubscription(ctx, actor, name)
 	if err != nil {
 		return Delivery{}, false, err
@@ -214,7 +214,7 @@ LEFT JOIN inbox_publisher_traces AS p ON p.message = m.sequence
 WHERE d.subscription = ? AND d.state = 'pending'
       AND (d.expires_seconds IS NULL OR (d.expires_seconds, d.expires_nanos) <= (?, ?))
 ORDER BY d.message LIMIT 1`, sub.key, now.Unix(), now.Nanosecond()).
-		Scan(&d.DeliveryID, &d.MessageID, &d.Publisher.TenantID, &d.Publisher.SubjectID, &d.Publisher.Kind, &d.Payload, &d.PublisherTraceparent)
+		Scan(&d.DeliveryID, &d.MessageID, &d.Publisher.Namespace, &d.Publisher.SubjectID, &d.Publisher.Kind, &d.Payload, &d.PublisherTraceparent)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Delivery{}, false, nil
 	}
@@ -235,15 +235,15 @@ ORDER BY d.message LIMIT 1`, sub.key, now.Unix(), now.Nanosecond()).
 	return d, true, nil
 }
 
-func (s *SQLiteStore) Ack(ctx context.Context, actor identity.Principal, lease Lease) error {
+func (s *SQLiteStore) Ack(ctx context.Context, actor identity.Actor, lease Lease) error {
 	return s.settle(ctx, actor, lease, "acked", "")
 }
 
-func (s *SQLiteStore) Reject(ctx context.Context, actor identity.Principal, lease Lease, reason string) error {
+func (s *SQLiteStore) Reject(ctx context.Context, actor identity.Actor, lease Lease, reason string) error {
 	return s.settle(ctx, actor, lease, "rejected", reason)
 }
 
-func (s *SQLiteStore) settle(ctx context.Context, actor identity.Principal, lease Lease, state, reason string) error {
+func (s *SQLiteStore) settle(ctx context.Context, actor identity.Actor, lease Lease, state, reason string) error {
 	sub, err := s.ownedSubscription(ctx, actor, lease.SubscriptionID)
 	if err != nil {
 		return err

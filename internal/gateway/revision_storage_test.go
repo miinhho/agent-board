@@ -34,8 +34,8 @@ INSERT INTO gateway_command_bindings VALUES ('t','tools','fmt','format');`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	actor := identity.Principal{TenantID: "t", SubjectID: "caller", Kind: identity.User}
-	op := func(p identity.Principal) bool { return p == actor }
+	actor := identity.Actor{Namespace: "t", Principal: identity.Principal{SubjectID: "caller", Kind: identity.User}}
+	op := func(p identity.Actor) bool { return p == actor }
 	svc := NewService(store, op)
 	target := CommandTarget{ID: "formatter", Revision: "build-6"}
 	v := Capability{ID: "format", Revision: "public-1", InputSchema: `{"type":"object"}`, OutputSchema: `{"type":"object","required":["value"]}`, Permission: "use", Command: &target}

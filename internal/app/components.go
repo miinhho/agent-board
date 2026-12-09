@@ -124,7 +124,7 @@ func gatewayModule(settings serviceSettings, secured *auth.Credentials, delegati
 				return nil, fmt.Errorf("open Gateway database: %w", err)
 			}
 			resources.own(lifecycle, func(context.Context) error { return store.Close() })
-			return gateway.NewService(store, func(actor identity.Principal) bool {
+			return gateway.NewService(store, func(actor identity.Actor) bool {
 				for _, operator := range cfg.Operators {
 					if actor == operator {
 						return true
@@ -383,7 +383,7 @@ func executionModule(settings serviceSettings, delegation *auth.Delegation) fx.O
 			if remoteWorkspace && delegation == nil {
 				return nil, errors.New("remote Workspace requires Execution delegation")
 			}
-			var inboxFor func(identity.Principal) execution.Inbox
+			var inboxFor func(identity.Actor) execution.Inbox
 			var inboxConnection, workspaceConnection *grpc.ClientConn
 			closeConnections := func() error {
 				var err error
@@ -402,9 +402,9 @@ func executionModule(settings serviceSettings, delegation *auth.Delegation) fx.O
 			}
 			runner := programRunner{local: targets.Workspace, delegation: delegation, config: cfg, tracer: tracer}
 			if !inboxIsRemote {
-				inboxFor = func(actor identity.Principal) execution.Inbox {
+				inboxFor = func(actor identity.Actor) execution.Inbox {
 					if worker, ok := cfg.workloadFor(actor); ok {
-						return localInbox{svc: targets.Inbox, actor: identity.Principal{TenantID: actor.TenantID, SubjectID: worker.SubjectID, Kind: identity.Workload}}
+						return localInbox{svc: targets.Inbox, actor: identity.Actor{Namespace: actor.Namespace, Principal: identity.Principal{SubjectID: worker.SubjectID, Kind: identity.Workload}}}
 					}
 					return nil
 				}
@@ -415,11 +415,9 @@ func executionModule(settings serviceSettings, delegation *auth.Delegation) fx.O
 					return nil, fmt.Errorf("dial inbox: %w", err)
 				}
 				client := inboxv1.NewInboxServiceClient(inboxConnection)
-				inboxFor = func(actor identity.Principal) execution.Inbox {
+				inboxFor = func(actor identity.Actor) execution.Inbox {
 					if worker, ok := cfg.workloadFor(actor); ok {
-						return remoteInbox{client: client, token: worker.Token, expected: identity.Principal{
-							TenantID: actor.TenantID, SubjectID: worker.SubjectID, Kind: identity.Workload,
-						}}
+						return remoteInbox{client: client, token: worker.Token, expected: identity.Actor{Namespace: actor.Namespace, Principal: identity.Principal{SubjectID: worker.SubjectID, Kind: identity.Workload}}}
 					}
 					return nil
 				}
@@ -510,7 +508,7 @@ func (r programRunner) Run(ctx context.Context, input execution.AttemptInput) (e
 	return execution.Outcome{ExitCode: int(result.GetExitCode())}, nil
 }
 
-func (r programRunner) StopAttempt(ctx context.Context, owner identity.Principal, workspaceID, attemptID string) (bool, error) {
+func (r programRunner) StopAttempt(ctx context.Context, owner identity.Actor, workspaceID, attemptID string) (bool, error) {
 	if r.local != nil {
 		return r.local.StopAttempt(ctx, owner, workspaceID, attemptID)
 	}
@@ -522,7 +520,7 @@ func (r programRunner) StopAttempt(ctx context.Context, owner identity.Principal
 	return result.GetConfirmed(), err
 }
 
-func (r programRunner) attemptContext(ctx context.Context, owner identity.Principal, workspaceID, attemptID string, stop bool) (context.Context, error) {
+func (r programRunner) attemptContext(ctx context.Context, owner identity.Actor, workspaceID, attemptID string, stop bool) (context.Context, error) {
 	worker, ok := r.config.workloadFor(owner)
 	if !ok {
 		return nil, errors.New("no Execution workload configured for Run owner")

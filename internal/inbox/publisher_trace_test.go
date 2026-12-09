@@ -18,8 +18,8 @@ const (
 func TestInboxPublisherTraceUpgradeAndReplay(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "upgrade.sqlite")
-	publisher := identity.Principal{TenantID: "tenant", SubjectID: "publisher", Kind: identity.User}
-	consumer := identity.Principal{TenantID: publisher.TenantID, SubjectID: "worker", Kind: identity.Workload}
+	publisher := identity.Actor{Namespace: "tenant", Principal: identity.Principal{SubjectID: "publisher", Kind: identity.User}}
+	consumer := identity.Actor{Namespace: publisher.Namespace, Principal: identity.Principal{SubjectID: "worker", Kind: identity.Workload}}
 	sub := SubscribeRequest{Topic: "signals", SubscriptionID: "execution"}
 	s, store := openTestInbox(t, path, time.Minute, time.Now)
 	requireInboxError(t, s.Subscribe(ctx, consumer, sub), nil)
@@ -66,10 +66,10 @@ func TestInboxPublisherTraceUpgradeAndReplay(t *testing.T) {
 func TestInboxPublisherTraceRollsBackAfterWrite(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "rollback.sqlite")
-	publisher := identity.Principal{TenantID: "tenant", SubjectID: "publisher", Kind: identity.User}
-	consumers := []identity.Principal{
-		{TenantID: publisher.TenantID, SubjectID: "first", Kind: identity.Workload},
-		{TenantID: publisher.TenantID, SubjectID: "second", Kind: identity.Workload},
+	publisher := identity.Actor{Namespace: "tenant", Principal: identity.Principal{SubjectID: "publisher", Kind: identity.User}}
+	consumers := []identity.Actor{
+		{Namespace: publisher.Namespace, Principal: identity.Principal{SubjectID: "first", Kind: identity.Workload}},
+		{Namespace: publisher.Namespace, Principal: identity.Principal{SubjectID: "second", Kind: identity.Workload}},
 	}
 	s, store := openTestInbox(t, path, time.Minute, time.Now)
 	req := PublishRequest{Topic: "signals", MessageID: "retry", Payload: []byte("signal"), PublisherTraceparent: firstPublisherTraceparent}

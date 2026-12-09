@@ -87,19 +87,19 @@ func (a Adapter) NewHandler(svc *gateway.Service, virtualServerID string, resolv
 	transport := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{
 		Stateless: true, JSONResponse: true,
 	})
-	return ingress.Authenticate(resolve, func(ctx context.Context, p identity.Principal) error {
+	return ingress.Authenticate(resolve, func(ctx context.Context, p identity.Actor) error {
 		return svc.CheckVirtualServer(ctx, p, virtualServerID)
 	}, transport), nil
 }
 
 // ListTools fetches definitions only for the configured and authorized alias
 // routes. The upstream inventory itself is never exposed to the caller.
-func ListTools(ctx context.Context, svc *gateway.Service, p identity.Principal, virtualServerID string, providers ...gateway.CommandProvider) ([]*mcp.Tool, error) {
+func ListTools(ctx context.Context, svc *gateway.Service, p identity.Actor, virtualServerID string, providers ...gateway.CommandProvider) ([]*mcp.Tool, error) {
 	return Adapter{}.ListTools(ctx, svc, p, virtualServerID, providers...)
 }
 
 // ListTools lists authorized aliases using the adapter's upstream transport.
-func (a Adapter) ListTools(ctx context.Context, svc *gateway.Service, p identity.Principal, virtualServerID string, providers ...gateway.CommandProvider) ([]*mcp.Tool, error) {
+func (a Adapter) ListTools(ctx context.Context, svc *gateway.Service, p identity.Actor, virtualServerID string, providers ...gateway.CommandProvider) ([]*mcp.Tool, error) {
 	routes, err := svc.ListTools(ctx, p, virtualServerID)
 	if err != nil {
 		return nil, err
@@ -148,7 +148,7 @@ func (a Adapter) ListTools(ctx context.Context, svc *gateway.Service, p identity
 	return tools, nil
 }
 
-func describeCommand(ctx context.Context, providers []gateway.CommandProvider, p identity.Principal, binding gateway.CommandBinding) (*mcp.Tool, error) {
+func describeCommand(ctx context.Context, providers []gateway.CommandProvider, p identity.Actor, binding gateway.CommandBinding) (*mcp.Tool, error) {
 	if len(providers) != 1 || providers[0] == nil {
 		return nil, gateway.ErrNotFound
 	}
@@ -216,12 +216,12 @@ func (a Adapter) fetchDefinitions(ctx context.Context, endpoint string, wanted m
 }
 
 // CallTool does not require prior discovery.
-func CallTool(ctx context.Context, svc *gateway.Service, p identity.Principal, virtualServerID, alias string, args json.RawMessage, providers ...gateway.CommandProvider) (*mcp.CallToolResult, error) {
+func CallTool(ctx context.Context, svc *gateway.Service, p identity.Actor, virtualServerID, alias string, args json.RawMessage, providers ...gateway.CommandProvider) (*mcp.CallToolResult, error) {
 	return Adapter{}.CallTool(ctx, svc, p, virtualServerID, alias, args, providers...)
 }
 
 // CallTool invokes an authorized alias using the adapter's upstream transport.
-func (a Adapter) CallTool(ctx context.Context, svc *gateway.Service, p identity.Principal, virtualServerID, alias string, args json.RawMessage, providers ...gateway.CommandProvider) (*mcp.CallToolResult, error) {
+func (a Adapter) CallTool(ctx context.Context, svc *gateway.Service, p identity.Actor, virtualServerID, alias string, args json.RawMessage, providers ...gateway.CommandProvider) (*mcp.CallToolResult, error) {
 	var provider gateway.CommandProvider
 	if len(providers) == 1 {
 		provider = providers[0]

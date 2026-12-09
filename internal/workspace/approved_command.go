@@ -123,7 +123,7 @@ type ApprovedCommandProvider interface {
 
 // RunApprovedCommand creates a fresh private sandbox for this caller. It does
 // not use the mutable workspace store, publish an ID, or retry sandbox creation.
-func (s *Service) RunApprovedCommand(ctx context.Context, caller identity.Principal, definition ApprovedCommandDefinition, input json.RawMessage) (result json.RawMessage, err error) {
+func (s *Service) RunApprovedCommand(ctx context.Context, caller identity.Actor, definition ApprovedCommandDefinition, input json.RawMessage) (result json.RawMessage, err error) {
 	if err := authorize(caller); err != nil {
 		return nil, err
 	}
@@ -146,7 +146,7 @@ func (s *Service) RunApprovedCommand(ctx context.Context, caller identity.Princi
 
 	// Bind the unique provider reference to the authenticated tenant and user
 	// without disclosing either identity as metadata on the sandbox.
-	key := strconv.Itoa(len(caller.TenantID)) + ":" + caller.TenantID + caller.SubjectID + "\x00" + rand.Text()
+	key := strconv.Itoa(len(caller.Namespace)) + ":" + caller.Namespace + caller.SubjectID + "\x00" + rand.Text()
 	hash := sha256.Sum256([]byte(key))
 	reference := "approved-" + hex.EncodeToString(hash[:20])
 	ttl := min(s.maxTTL, max(time.Minute, (definition.Timeout+approvedCleanupTime+time.Second-1).Truncate(time.Second)))

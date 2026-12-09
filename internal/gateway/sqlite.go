@@ -268,7 +268,7 @@ SELECT tenant, ?, ?, id, public_revision FROM gateway_tool_revisions WHERE tenan
 	return tx.Commit()
 }
 
-func (s *SQLiteStore) BindA2ATask(ctx context.Context, p identity.Principal, capabilityID, key string, route A2ATaskRoute) (string, error) {
+func (s *SQLiteStore) BindA2ATask(ctx context.Context, p identity.Actor, capabilityID, key string, route A2ATaskRoute) (string, error) {
 	// Keep the denial classification on the same authority snapshot as the
 	// conditional write, even if another connection is updating the registry.
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -284,10 +284,10 @@ SELECT ?, c.tenant, g.kind, g.subject, c.id, u.endpoint, ?, ?, ? `+authorizedA2A
 ON CONFLICT(endpoint_key, upstream_id) DO UPDATE SET id = gateway_a2a_tasks.id
 WHERE tenant = excluded.tenant AND kind = excluded.kind AND subject = excluded.subject
   AND capability_id = excluded.capability_id AND endpoint = excluded.endpoint AND context_id = excluded.context_id
-RETURNING id`, rand.Text(), key, route.UpstreamID, route.ContextID, p.TenantID, capabilityID, p.Kind, p.SubjectID, route.Endpoint).Scan(&id)
+RETURNING id`, rand.Text(), key, route.UpstreamID, route.ContextID, p.Namespace, capabilityID, p.Kind, p.SubjectID, route.Endpoint).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		var endpoint string
-		err := tx.QueryRowContext(ctx, `SELECT u.endpoint `+authorizedA2ARoute, p.TenantID, capabilityID, p.Kind, p.SubjectID).Scan(&endpoint)
+		err := tx.QueryRowContext(ctx, `SELECT u.endpoint `+authorizedA2ARoute, p.Namespace, capabilityID, p.Kind, p.SubjectID).Scan(&endpoint)
 		if err != nil {
 			return "", classifyLookup(err)
 		}

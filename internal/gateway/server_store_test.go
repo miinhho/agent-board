@@ -62,7 +62,7 @@ func TestServerRegistry(t *testing.T) {
 			dsn := dbtest.DSN(t, driver)
 			p := openPair(t, driver, dsn)
 			owner := principal("T"+strings.Repeat("n", 255), strings.Repeat("é", 128), identity.User)
-			tenant := owner.TenantID
+			tenant := owner.Namespace
 			u := gateway.Upstream{ID: "Peer", Protocol: gateway.MCP, Endpoint: "https://example.test/MCP"}
 			must(t, p[0].PutUpstream(ctx, tenant, u))
 			must(t, p[1].PutUpstream(ctx, tenant, u))
@@ -157,7 +157,7 @@ func TestServerRegistry(t *testing.T) {
 			if !foundCommand || !foundMCP {
 				t.Fatal("authorized capability missing after restart")
 			}
-			for _, actor := range []identity.Principal{principal(strings.ToLower(tenant), owner.SubjectID, owner.Kind), principal(tenant, owner.SubjectID, identity.Workload), principal(tenant, strings.ToUpper(owner.SubjectID), owner.Kind)} {
+			for _, actor := range []identity.Actor{principal(strings.ToLower(tenant), owner.SubjectID, owner.Kind), principal(tenant, owner.SubjectID, identity.Workload), principal(tenant, strings.ToUpper(owner.SubjectID), owner.Kind)} {
 				_, err := p[0].ResolveTool(ctx, actor, "server", "Fmt")
 				wantError(t, err, gateway.ErrNotFound)
 			}
@@ -203,12 +203,12 @@ func TestServerTaskAndPushRecovery(t *testing.T) {
 			u := gateway.Upstream{ID: "provider", Protocol: gateway.A2A, Endpoint: "https://provider.test/A" + strings.Repeat("z", 3900)}
 			c := gateway.Capability{ID: "agent", Protocol: gateway.A2A, UpstreamID: u.ID, Permission: "send"}
 			g := gateway.Grant{Kind: alice.Kind, SubjectID: alice.SubjectID, Permission: c.Permission}
-			must(t, p[0].RegisterA2AInterface(ctx, alice.TenantID, u.ID, u.Endpoint, false, true))
-			must(t, p[0].PutCapability(ctx, alice.TenantID, c))
-			must(t, p[0].SetGrant(ctx, alice.TenantID, g, true))
+			must(t, p[0].RegisterA2AInterface(ctx, alice.Namespace, u.ID, u.Endpoint, false, true))
+			must(t, p[0].PutCapability(ctx, alice.Namespace, c))
+			must(t, p[0].SetGrant(ctx, alice.Namespace, g, true))
 			bg := g
 			bg.SubjectID = bob.SubjectID
-			must(t, p[1].SetGrant(ctx, bob.TenantID, bg, true))
+			must(t, p[1].SetGrant(ctx, bob.Namespace, bg, true))
 			stream, push, err := p[1].A2AFeatures(ctx, alice, c.ID, u.Endpoint)
 			must(t, err)
 			if stream || !push {
@@ -310,22 +310,22 @@ func TestServerTaskAndPushRecovery(t *testing.T) {
 			if len(more) != 1 || rows[0].ID >= more[0].ID {
 				t.Fatal("push pagination missing or repeating binding")
 			}
-			must(t, p[1].SetGrant(ctx, alice.TenantID, g, false))
+			must(t, p[1].SetGrant(ctx, alice.Namespace, g, false))
 			_, err = svc.ResolvePushDelivery(ctx, first.Credential)
 			wantError(t, err, gateway.ErrNotFound)
 			_, err = svc.BindA2ATask(ctx, alice, c.ID, route)
 			wantError(t, err, gateway.ErrNotFound)
-			must(t, p[1].SetGrant(ctx, alice.TenantID, g, true))
+			must(t, p[1].SetGrant(ctx, alice.Namespace, g, true))
 			moved := u
 			moved.Endpoint = strings.Replace(u.Endpoint, "/A", "/a", 1)
-			must(t, p[1].PutUpstream(ctx, alice.TenantID, moved))
+			must(t, p[1].PutUpstream(ctx, alice.Namespace, moved))
 			_, err = svc.ResolvePushDelivery(ctx, first.Credential)
 			wantError(t, err, gateway.ErrNotFound)
 			_, err = svc.BindA2ATask(ctx, alice, c.ID, route)
 			wantError(t, err, gateway.ErrUpstream)
 			_, err = svc.ResolveA2ATask(ctx, alice, c.ID, h)
 			wantError(t, err, gateway.ErrNotFound)
-			must(t, p[0].PutUpstream(ctx, alice.TenantID, u))
+			must(t, p[0].PutUpstream(ctx, alice.Namespace, u))
 			stream, push, err = p[0].A2AFeatures(ctx, alice, c.ID, u.Endpoint)
 			must(t, err)
 			if !stream || !push {

@@ -43,9 +43,9 @@ func TestExecutionWaitpointAcrossBindings(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			spans := collectExecutionSpans(t, tc.tracing)
 			const tenant = "test-tenant"
-			user := identity.Principal{TenantID: tenant, SubjectID: "owner", Kind: identity.User}
-			worker := identity.Principal{TenantID: tenant, SubjectID: "worker", Kind: identity.Workload}
-			otherWorker := identity.Principal{TenantID: tenant, SubjectID: "other-worker", Kind: identity.Workload}
+			user := identity.Actor{Namespace: tenant, Principal: identity.Principal{SubjectID: "owner", Kind: identity.User}}
+			worker := identity.Actor{Namespace: tenant, Principal: identity.Principal{SubjectID: "worker", Kind: identity.Workload}}
+			otherWorker := identity.Actor{Namespace: tenant, Principal: identity.Principal{SubjectID: "other-worker", Kind: identity.Workload}}
 			userToken, workerToken, otherToken := strings.Repeat("u", 32), strings.Repeat("w", 32), strings.Repeat("o", 32)
 			commands := make(chan workflowCommand, 4)
 			release := make(chan struct{})
@@ -185,7 +185,7 @@ func TestExecutionWaitpointAcrossBindings(t *testing.T) {
 	}
 }
 
-func checkInvalidWorkspaceDelegation(t *testing.T, workerCtx context.Context, workspace workspacev1.WorkspaceServiceClient, secret string, owner, worker identity.Principal, workspaceID string, providerCalls *atomic.Int64) {
+func checkInvalidWorkspaceDelegation(t *testing.T, workerCtx context.Context, workspace workspacev1.WorkspaceServiceClient, secret string, owner, worker identity.Actor, workspaceID string, providerCalls *atomic.Int64) {
 	t.Helper()
 	delegation, err := auth.NewDelegation(secret)
 	mustWork(t, err)
@@ -201,7 +201,7 @@ func checkInvalidWorkspaceDelegation(t *testing.T, workerCtx context.Context, wo
 	}
 }
 
-func checkInboxWorkloadMismatch(t *testing.T, publisherCtx context.Context, client inboxv1.InboxServiceClient, token string, actual, expected identity.Principal) {
+func checkInboxWorkloadMismatch(t *testing.T, publisherCtx context.Context, client inboxv1.InboxServiceClient, token string, actual, expected identity.Actor) {
 	t.Helper()
 	const subscription = "other-work-sub"
 	const message = "other-work-message"

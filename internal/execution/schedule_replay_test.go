@@ -63,7 +63,7 @@ func TestLegacyScheduleReservationReplay(t *testing.T) {
 			_, err = s.CreateTask(t.Context(), other, "original", request)
 			wantError(t, err, ErrInvalid)
 			other = testOwner
-			other.TenantID = "other-tenant"
+			other.Namespace = "other-tenant"
 			_, err = s.CreateTask(t.Context(), other, "original", request)
 			wantError(t, err, ErrInvalid)
 			changed := request

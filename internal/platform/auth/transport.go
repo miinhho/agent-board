@@ -16,8 +16,8 @@ import (
 type principalKey struct{}
 
 // Principal returns the actor verified by the ingress middleware, never by an RPC payload.
-func Principal(ctx context.Context) (identity.Principal, bool) {
-	actor, ok := ctx.Value(principalKey{}).(identity.Principal)
+func Principal(ctx context.Context) (identity.Actor, bool) {
+	actor, ok := ctx.Value(principalKey{}).(identity.Actor)
 	return actor, ok
 }
 

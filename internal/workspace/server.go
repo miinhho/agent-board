@@ -159,10 +159,10 @@ func (s *ServerStore) SetProvider(ctx context.Context, provider string) error {
 }
 
 // Frame the variable-length fields: e.g. ("ab", "c") is not ("a", "bc").
-func operationKey(actor identity.Principal, operationID string) [32]byte {
+func operationKey(actor identity.Actor, operationID string) [32]byte {
 	h := sha256.New()
 	var length [8]byte
-	for _, value := range [...]string{actor.TenantID, actor.SubjectID, operationID} {
+	for _, value := range [...]string{actor.Namespace, actor.SubjectID, operationID} {
 		binary.BigEndian.PutUint64(length[:], uint64(len(value)))
 		h.Write(length[:])
 		h.Write([]byte(value))
@@ -186,13 +186,13 @@ var (
 	deleteSQL      = serverSQL(`UPDATE workspaces SET deleted = TRUE WHERE id = ?`)
 )
 
-func (s *ServerStore) FindOperation(ctx context.Context, actor identity.Principal, operationID string) (Record, error) {
+func (s *ServerStore) FindOperation(ctx context.Context, actor identity.Actor, operationID string) (Record, error) {
 	key := operationKey(actor, operationID)
-	return scanRecord(s.db.QueryRowContext(ctx, findOperationSQL[s.dialect], key[:], []byte(actor.TenantID), []byte(actor.SubjectID), operationID))
+	return scanRecord(s.db.QueryRowContext(ctx, findOperationSQL[s.dialect], key[:], []byte(actor.Namespace), []byte(actor.SubjectID), operationID))
 }
 
-func (s *ServerStore) FindWorkspace(ctx context.Context, actor identity.Principal, id string) (Record, error) {
-	return scanRecord(s.db.QueryRowContext(ctx, findWorkspaceSQL[s.dialect], []byte(id), []byte(actor.TenantID), []byte(actor.SubjectID)))
+func (s *ServerStore) FindWorkspace(ctx context.Context, actor identity.Actor, id string) (Record, error) {
+	return scanRecord(s.db.QueryRowContext(ctx, findWorkspaceSQL[s.dialect], []byte(id), []byte(actor.Namespace), []byte(actor.SubjectID)))
 }
 
 func mysqlDuplicate(err error) bool {
@@ -203,7 +203,7 @@ func mysqlDuplicate(err error) bool {
 func (s *ServerStore) Reserve(ctx context.Context, record Record) (bool, error) {
 	key := operationKey(record.Owner, record.Request.OperationID)
 	id := []byte(record.ID)
-	result, err := s.db.ExecContext(ctx, reserveSQL[s.dialect], id, key[:], []byte(record.Owner.TenantID), []byte(record.Owner.SubjectID),
+	result, err := s.db.ExecContext(ctx, reserveSQL[s.dialect], id, key[:], []byte(record.Owner.Namespace), []byte(record.Owner.SubjectID),
 		record.Request.OperationID, record.Request.Image, record.Request.TTL, record.Image)
 	if mysqlDuplicate(err) {
 		// Do not quietly retry a workspace ID collision as an operation replay.

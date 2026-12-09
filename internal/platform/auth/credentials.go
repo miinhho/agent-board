@@ -11,13 +11,13 @@ import (
 )
 
 type Credential struct {
-	Token     string             `json:"token"`
-	Principal identity.Principal `json:"principal"`
+	Token     string         `json:"token"`
+	Principal identity.Actor `json:"principal"`
 }
 
 // Credentials stores token digests rather than retaining the presented tokens.
 type Credentials struct {
-	principals map[[sha256.Size]byte]identity.Principal
+	principals map[[sha256.Size]byte]identity.Actor
 }
 
 var errBearerToken = errors.New("bearer token must contain at least 32 bytes of printable ASCII without spaces")
@@ -36,13 +36,13 @@ func ValidateBearerToken(token string) error {
 }
 
 func NewCredentials(entries []Credential) (*Credentials, error) {
-	principals := make(map[[sha256.Size]byte]identity.Principal, len(entries))
+	principals := make(map[[sha256.Size]byte]identity.Actor, len(entries))
 	for i, entry := range entries {
 		principal := entry.Principal
 		if err := ValidateBearerToken(entry.Token); err != nil {
 			return nil, fmt.Errorf("credential %d: %w", i+1, err)
 		}
-		if principal.TenantID == "" || principal.SubjectID == "" ||
+		if principal.Namespace == "" || principal.SubjectID == "" ||
 			(principal.Kind != identity.User && principal.Kind != identity.Workload) {
 			return nil, fmt.Errorf("credential %d: invalid principal", i+1)
 		}
@@ -58,14 +58,14 @@ func NewCredentials(entries []Credential) (*Credentials, error) {
 // ErrUnauthenticated never reveals whether a presented credential was known.
 var ErrUnauthenticated = errors.New("invalid or missing bearer credential")
 
-func (c *Credentials) Authenticate(header string) (identity.Principal, error) {
+func (c *Credentials) Authenticate(header string) (identity.Actor, error) {
 	scheme, raw, found := strings.Cut(header, " ")
 	if !found || !strings.EqualFold(scheme, "bearer") || raw == "" {
-		return identity.Principal{}, ErrUnauthenticated
+		return identity.Actor{}, ErrUnauthenticated
 	}
 	actor, ok := c.principals[sha256.Sum256([]byte(raw))]
 	if !ok {
-		return identity.Principal{}, ErrUnauthenticated
+		return identity.Actor{}, ErrUnauthenticated
 	}
 	return actor, nil
 }

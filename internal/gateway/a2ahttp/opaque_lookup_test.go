@@ -27,10 +27,10 @@ func TestOpaqueLookupKeys(t *testing.T) {
 				store, err := gateway.OpenServerStore(ctx, driver, dbtest.DSN(t, driver))
 				must(t, err)
 				t.Cleanup(func() { must(t, store.Close()) })
-				s = gateway.NewService(store, func(p identity.Principal) bool { return p == admin(alice.TenantID) })
+				s = gateway.NewService(store, func(p identity.Actor) bool { return p == admin(alice.Namespace) })
 			}
 			const endpoint, destination = "https://provider.example/agent", "https://destination.example/events"
-			must(t, s.PutUpstream(ctx, admin(alice.TenantID), gateway.Upstream{ID: "provider", Protocol: gateway.A2A, Endpoint: endpoint}))
+			must(t, s.PutUpstream(ctx, admin(alice.Namespace), gateway.Upstream{ID: "provider", Protocol: gateway.A2A, Endpoint: endpoint}))
 			allowAgent(t, s, alice)
 			id, err := s.BindA2ATask(ctx, alice, "agent", gateway.A2ATaskRoute{Endpoint: endpoint, UpstreamID: "remote"})
 			must(t, err)
@@ -43,7 +43,7 @@ func TestOpaqueLookupKeys(t *testing.T) {
 			}
 			relay, err := a2ahttp.NewPushRelay(s, a2ahttp.PushPolicy{
 				RelayURL:     "https://relay.example/push",
-				Destinations: []a2ahttp.PushDestination{{Tenant: alice.TenantID, Capability: "agent", Upstream: endpoint, URL: destination, Bearer: "test-bearer"}},
+				Destinations: []a2ahttp.PushDestination{{Tenant: alice.Namespace, Capability: "agent", Upstream: endpoint, URL: destination, Bearer: "test-bearer"}},
 			}, roundTripFunc(func(*http.Request) (*http.Response, error) {
 				t.Error("configuration reads and unknown handles must not reach the provider")
 				return nil, errors.New("unexpected provider request")

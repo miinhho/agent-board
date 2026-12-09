@@ -127,8 +127,8 @@ func signature(f api.FunctionDefinition, params, results []byte) bool {
 	return f != nil && bytes.Equal(f.ParamTypes(), params) && bytes.Equal(f.ResultTypes(), results)
 }
 func (p *Program) Close(ctx context.Context) error { return p.engine.Close(ctx) }
-func (p *Program) Permits(b Binding, actor identity.Principal) bool {
-	return b == p.binding && actor.Kind == identity.User && actor.SubjectID != "" && actor.TenantID != "" && (p.grant == nil || p.grant.permits(actor))
+func (p *Program) Permits(b Binding, actor identity.Actor) bool {
+	return b == p.binding && actor.Kind == identity.User && actor.SubjectID != "" && actor.Namespace != "" && (p.grant == nil || p.grant.permits(actor))
 }
 
 type boundedOutput struct {
@@ -145,7 +145,7 @@ func (w *boundedOutput) Write(b []byte) (int, error) {
 	return w.Buffer.Write(b)
 }
 
-func (p *Program) Invoke(ctx context.Context, binding Binding, actor identity.Principal, input json.RawMessage) (json.RawMessage, error) {
+func (p *Program) Invoke(ctx context.Context, binding Binding, actor identity.Actor, input json.RawMessage) (json.RawMessage, error) {
 	if !p.Permits(binding, actor) {
 		return nil, ErrDenied
 	}

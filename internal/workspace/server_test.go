@@ -138,16 +138,16 @@ func TestWorkspaceOpaqueBindings(t *testing.T) {
 	runWorkspaceStores(t, func(t *testing.T, db storeFixture) {
 		ctx := t.Context()
 		a, b := db.open(t), db.open(t)
-		actor := identity.Principal{Kind: identity.User, TenantID: "tenant\x00west", SubjectID: "owner\x00one"}
+		actor := identity.Actor{Namespace: "tenant\x00west", Principal: identity.Principal{Kind: identity.User, SubjectID: "owner\x00one"}}
 		record := workspace.Record{ID: "space", Owner: actor, Request: workspace.CreateRequest{OperationID: strings.Repeat("名", 2048)}}
 		won, err := a.Reserve(ctx, record)
 		if !won || err != nil {
 			t.Fatalf("initial reservation: won=%t, err=%v", won, err)
 		}
-		for _, wrong := range []identity.Principal{
-			{Kind: identity.User, TenantID: strings.ToUpper(actor.TenantID), SubjectID: actor.SubjectID},
-			{Kind: identity.User, TenantID: actor.TenantID, SubjectID: actor.SubjectID + " "},
-			{Kind: identity.User, TenantID: "tenant\x00east", SubjectID: actor.SubjectID},
+		for _, wrong := range []identity.Actor{
+			{Namespace: strings.ToUpper(actor.Namespace), Principal: identity.Principal{Kind: identity.User, SubjectID: actor.SubjectID}},
+			{Namespace: actor.Namespace, Principal: identity.Principal{Kind: identity.User, SubjectID: actor.SubjectID + " "}},
+			{Namespace: "tenant\x00east", Principal: identity.Principal{Kind: identity.User, SubjectID: actor.SubjectID}},
 		} {
 			_, err := b.FindWorkspace(ctx, wrong, record.ID)
 			requireError(t, err, workspace.ErrNotFound)

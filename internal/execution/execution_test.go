@@ -11,8 +11,8 @@ import (
 	"github.com/miinhho/agent-board/internal/platform/identity"
 )
 
-var testOwner = identity.Principal{Kind: identity.User, TenantID: "tenant", SubjectID: "operator"}
-var testPublisher = identity.Principal{Kind: identity.Workload, TenantID: "tenant", SubjectID: "publisher"}
+var testOwner = identity.Actor{Namespace: "tenant", Principal: identity.Principal{Kind: identity.User, SubjectID: "operator"}}
+var testPublisher = identity.Actor{Namespace: "tenant", Principal: identity.Principal{Kind: identity.Workload, SubjectID: "publisher"}}
 
 type programFunc func(context.Context, AttemptInput) (Outcome, error)
 
@@ -273,7 +273,7 @@ func TestPreparedWaitCheckpointAndStaleResults(t *testing.T) {
 
 func TestOwnerAndPublisherScopes(t *testing.T) {
 	s := testOpen(t, "")
-	guesser := identity.Principal{Kind: identity.User, TenantID: testOwner.TenantID, SubjectID: "other"}
+	guesser := identity.Actor{Namespace: testOwner.Namespace, Principal: identity.Principal{Kind: identity.User, SubjectID: "other"}}
 	guessed, err := s.CreateTask(t.Context(), guesser, "owner", signalSpec())
 	check(t, err)
 	task := makeTask(t, s, "owner", signalSpec())
@@ -282,10 +282,10 @@ func TestOwnerAndPublisherScopes(t *testing.T) {
 	}
 	r := makeRun(t, s, task, "once", []byte("original"))
 	in := claimRun(t, s, r.ID)
-	for _, outsider := range []identity.Principal{
+	for _, outsider := range []identity.Actor{
 		guesser,
-		{Kind: identity.User, TenantID: "other", SubjectID: testOwner.SubjectID},
-		{Kind: identity.Workload, TenantID: testOwner.TenantID, SubjectID: testOwner.SubjectID},
+		{Namespace: "other", Principal: identity.Principal{Kind: identity.User, SubjectID: testOwner.SubjectID}},
+		{Namespace: testOwner.Namespace, Principal: identity.Principal{Kind: identity.Workload, SubjectID: testOwner.SubjectID}},
 	} {
 		want := ErrNotFound
 		if outsider.Kind == identity.Workload {
@@ -317,10 +317,10 @@ func TestOwnerAndPublisherScopes(t *testing.T) {
 	wantError(t, err, ErrConflict)
 	check(t, s.PrepareWait(t.Context(), testOwner, r.ID, in.Attempt.ID, "valid"))
 	wake := Signal{RunID: r.ID, WaitKey: "valid", Payload: []byte("authorized")}
-	for _, publisher := range []identity.Principal{
-		{Kind: identity.User, TenantID: testPublisher.TenantID, SubjectID: testPublisher.SubjectID},
-		{Kind: identity.Workload, TenantID: testPublisher.TenantID, SubjectID: "someone else"},
-		{Kind: identity.Workload, TenantID: "outside", SubjectID: testPublisher.SubjectID},
+	for _, publisher := range []identity.Actor{
+		{Namespace: testPublisher.Namespace, Principal: identity.Principal{Kind: identity.User, SubjectID: testPublisher.SubjectID}},
+		{Namespace: testPublisher.Namespace, Principal: identity.Principal{Kind: identity.Workload, SubjectID: "someone else"}},
+		{Namespace: "outside", Principal: identity.Principal{Kind: identity.Workload, SubjectID: testPublisher.SubjectID}},
 	} {
 		bad := event(task, "wrong-publisher")
 		bad.Publisher = publisher

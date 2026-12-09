@@ -130,8 +130,8 @@ func (s *sqlStore) InboxBindings(ctx context.Context) ([]InboxBinding, error) {
 	defer func() { _ = rows.Close() }()
 	var bindings []InboxBinding
 	for rows.Next() {
-		binding := InboxBinding{Owner: identity.Principal{Kind: identity.User}}
-		if err := rows.Scan(&binding.TaskID, &binding.Owner.TenantID, &binding.Owner.SubjectID, &binding.Subscription); err != nil {
+		binding := InboxBinding{Owner: identity.Actor{Principal: identity.Principal{Kind: identity.User}}}
+		if err := rows.Scan(&binding.TaskID, &binding.Owner.Namespace, &binding.Owner.SubjectID, &binding.Subscription); err != nil {
 			return nil, err
 		}
 		bindings = append(bindings, binding)

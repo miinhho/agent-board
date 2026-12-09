@@ -21,7 +21,7 @@ func TestGraphFailureClosesAcquiredGatewayStore(t *testing.T) {
 	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
 	t.Setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "")
 	t.Setenv("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", "")
-	actor := identity.Principal{Kind: identity.User, TenantID: "tenant", SubjectID: "user"}
+	actor := identity.Actor{Namespace: "tenant", Principal: identity.Principal{Kind: identity.User, SubjectID: "user"}}
 	settings := serviceSettings{
 		DataDir: t.TempDir(), Gateway: &gatewaySettings{},
 		Credentials: []auth.Credential{{Token: strings.Repeat("t", 32), Principal: actor}},
@@ -57,7 +57,7 @@ func TestLockedPostgresDatabaseFailsRoleStartupAndAllowsRetry(t *testing.T) {
 		t.Run(string(tc.role), func(t *testing.T) {
 			dsn := dbtest.DSN(t, "postgres")
 			settings := serviceSettings{
-				Credentials: []auth.Credential{{Token: strings.Repeat("t", 32), Principal: identity.Principal{Kind: identity.User, TenantID: "tenant", SubjectID: "user"}}},
+				Credentials: []auth.Credential{{Token: strings.Repeat("t", 32), Principal: identity.Actor{Namespace: "tenant", Principal: identity.Principal{Kind: identity.User, SubjectID: "user"}}}},
 			}
 			database := &databaseSettings{Driver: "postgres", DSN: dsn}
 			if tc.role == Gateway {
@@ -137,7 +137,7 @@ func TestInvalidWorkspacePolicyLeavesUnusedStoreAvailable(t *testing.T) {
 	settings := serviceSettings{
 		DataDir:     t.TempDir(),
 		Workspace:   &workspaceSettings{Provider: "opensandbox", URL: "http://127.0.0.1:1", AllowLoopbackHTTP: true, DefaultImage: "template", DefaultTTL: "30s"},
-		Credentials: []auth.Credential{{Token: strings.Repeat("t", 32), Principal: identity.Principal{Kind: identity.User, TenantID: "tenant", SubjectID: "user"}}},
+		Credentials: []auth.Credential{{Token: strings.Repeat("t", 32), Principal: identity.Actor{Namespace: "tenant", Principal: identity.Principal{Kind: identity.User, SubjectID: "user"}}}},
 	}
 	configured, err := configuredOptions(Config{Role: Workspace, Listen: "127.0.0.1:0", ConfigFile: writeTestSettings(t, settings)})
 	mustWork(t, err)
@@ -154,7 +154,7 @@ func TestRemovedWorkspaceProviderDoesNotFallBackToOpenSandbox(t *testing.T) {
 	settings := serviceSettings{
 		DataDir:     t.TempDir(),
 		Workspace:   &workspaceSettings{Provider: "cubesandbox", URL: "http://127.0.0.1:1", DefaultImage: "template", DefaultTTL: "1m"},
-		Credentials: []auth.Credential{{Token: strings.Repeat("t", 32), Principal: identity.Principal{Kind: identity.User, TenantID: "tenant", SubjectID: "user"}}},
+		Credentials: []auth.Credential{{Token: strings.Repeat("t", 32), Principal: identity.Actor{Namespace: "tenant", Principal: identity.Principal{Kind: identity.User, SubjectID: "user"}}}},
 	}
 	configured, err := configuredOptions(Config{Role: Workspace, Listen: "127.0.0.1:0", ConfigFile: writeTestSettings(t, settings)})
 	mustWork(t, err)
@@ -175,7 +175,7 @@ func TestWorkspaceRejectsPlaintextAtStartup(t *testing.T) {
 			settings := serviceSettings{
 				DataDir:     t.TempDir(),
 				Workspace:   &workspaceSettings{URL: tc.url, AllowLoopbackHTTP: tc.allow, DefaultImage: "test:image"},
-				Credentials: []auth.Credential{{Token: strings.Repeat("t", 32), Principal: identity.Principal{Kind: identity.User, TenantID: "tenant", SubjectID: "user"}}},
+				Credentials: []auth.Credential{{Token: strings.Repeat("t", 32), Principal: identity.Actor{Namespace: "tenant", Principal: identity.Principal{Kind: identity.User, SubjectID: "user"}}}},
 			}
 			configured, err := configuredOptions(Config{Role: Workspace, Listen: "127.0.0.1:0", ConfigFile: writeTestSettings(t, settings)})
 			mustWork(t, err)
