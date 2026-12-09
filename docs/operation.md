@@ -42,6 +42,11 @@ the card's namespace. Command tool policies and registered runtime bindings
 are also namespace-scoped; configure an admitted command workload for each
 namespace that invokes Workspace commands through Gateway.
 
+Before updating a Gateway that serves A2A, configure its callers to send
+`A2A-Version: 1.0` on JSON-RPC requests. After the update, send a known-good
+authenticated request through your proxy. Repeat it without a protocol version
+and confirm it returns `VersionNotSupported` without reaching the backend.
+
 For Execution, map each Run owner to a distinct admitted worker within the
 namespace, even when roles share a process. Where Execution calls a separate
 Inbox or Workspace service, configure the worker's bearer credential and

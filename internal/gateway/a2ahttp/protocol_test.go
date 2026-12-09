@@ -400,6 +400,171 @@ func TestRejectInvalidReplyMessages(t *testing.T) {
 	}
 }
 
+func TestA2AVersionAdmission(t *testing.T) {
+	svc := registry(t)
+	var dispatches atomic.Int32
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		dispatches.Add(1)
+		var req struct{ ID string }
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+			return
+		}
+		_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%q,"result":{"message":{"contextId":"context","messageId":"reply","role":"ROLE_AGENT","parts":[{"text":"ok"}]}}}`, req.ID)
+	}))
+	t.Cleanup(provider.Close)
+	must(t, svc.PutUpstream(t.Context(), admin(alice.Namespace), gateway.Upstream{ID: "provider", Protocol: gateway.A2A, Endpoint: provider.URL}))
+	allowAgent(t, svc, alice)
+	handler, err := a2ahttp.NewHandler(svc, "agent", principal(alice))
+	must(t, err)
+
+	for _, tc := range []struct {
+		name, query, id string
+		header          []string
+		allowed         bool
+	}{
+		{name: "missing", id: `"caller"`},
+		{name: "empty", header: []string{""}, query: "?A2A-Version=1.0", id: "9007199254740993"},
+		{name: "old", header: []string{"0.3"}, id: "42"},
+		{name: "future", header: []string{"1.1"}, query: "?A2A-Version=1.0", id: "null"},
+		{name: "patch", header: []string{"1.0.0"}, id: `"caller"`, allowed: true},
+		{name: "duplicate", header: []string{"1.0", "1.0"}, id: `"caller"`},
+		{name: "current", header: []string{"1.0"}, query: "?A2A-Version=0.3&a2a-version=1.1", id: "42", allowed: true},
+		{name: "query fallback", query: "?a2a-version=1.0", id: `"caller"`, allowed: true},
+		{name: "duplicate query", query: "?a2a-version=1.0&a2a-version=1.0", id: `"caller"`},
+		{name: "mixed duplicate query", query: "?a2a-version=1.0&A2A-Version=1.1", id: `"caller"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodPost, "/agent"+tc.query, strings.NewReader(fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"method":"SendMessage","params":%s}`, tc.id, sendParams)))
+			for _, v := range tc.header {
+				r.Header.Add("A2A-Version", v)
+			}
+			w := httptest.NewRecorder()
+			before := dispatches.Load()
+			handler.ServeHTTP(w, r)
+			var reply struct {
+				JSONRPC string
+				ID      json.RawMessage
+				Result  json.RawMessage
+				Error   *struct{ Code int }
+			}
+			must(t, json.Unmarshal(w.Body.Bytes(), &reply))
+			if w.Code != http.StatusOK || reply.JSONRPC != "2.0" || string(reply.ID) != tc.id {
+				t.Fatalf("wrong response: HTTP %d %s", w.Code, w.Body)
+			}
+			if tc.allowed {
+				if dispatches.Load() != before+1 || reply.Error != nil || reply.Result == nil {
+					t.Fatalf("current version was not dispatched: %s", w.Body)
+				}
+			} else if dispatches.Load() != before || reply.Error == nil || reply.Error.Code != -32009 || reply.Result != nil {
+				t.Fatalf("unsupported version was not rejected before dispatch: %s", w.Body)
+			}
+		})
+	}
+
+	const envelope = `{"jsonrpc":"2.0","id":"caller","method":"SendMessage","params":` + sendParams + `}`
+	const ceiling = 4 << 20
+	for _, tc := range []struct {
+		name, body, id string
+		code           int
+	}{
+		{"at limit", envelope + strings.Repeat(" ", ceiling-len(envelope)), `"caller"`, -32009},
+		{"excess whitespace", envelope + strings.Repeat(" ", ceiling-len(envelope)+1), "null", -32700},
+		{"oversized object", envelope[:len(envelope)-1] + `,"padding":"` + strings.Repeat("x", ceiling) + `"}`, "null", -32700},
+		{"trailing value", envelope + ` {}`, "null", -32700},
+		{"invalid envelope", `{"jsonrpc":"1.0","id":"caller","method":"SendMessage"}`, `"caller"`, -32600},
+		{"overflow ID", `{"jsonrpc":"2.0","id":1e400,"method":"SendMessage"}`, "null", -32602},
+		{"overflow ID then trailing value", `{"jsonrpc":"2.0","id":1e400,"method":"SendMessage"} {}`, "null", -32602},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodPost, "/agent", io.NopCloser(strings.NewReader(tc.body)))
+			r.Header.Set("A2A-Version", "0.3")
+			w := httptest.NewRecorder()
+			before := dispatches.Load()
+			handler.ServeHTTP(w, r)
+			var reply struct {
+				ID    json.RawMessage
+				Error struct{ Code int }
+			}
+			must(t, json.Unmarshal(w.Body.Bytes(), &reply))
+			if w.Code != http.StatusOK || string(reply.ID) != tc.id || reply.Error.Code != tc.code || dispatches.Load() != before {
+				t.Fatalf("unexpected response: HTTP %d %s", w.Code, w.Body)
+			}
+		})
+	}
+
+	h, err := a2ahttp.NewHandler(svc, "agent", func(context.Context) (identity.Actor, bool) { return identity.Actor{}, false })
+	must(t, err)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/agent", strings.NewReader(`{"jsonrpc":"2.0","id":42,"method":"SendMessage","params":`+sendParams+`}`)))
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated version probe returned HTTP %d: %s", w.Code, w.Body)
+	}
+}
+
+func TestUnsupportedContentFromProvider(t *testing.T) {
+	svc := registry(t)
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ ID string }
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+			return
+		}
+		reply := fmt.Sprintf(`{"jsonrpc":"2.0","id":%q,"error":{"code":-32005,"message":"private message","data":{"endpoint":"private endpoint"}}}`, req.ID)
+		if r.URL.Path == "/sse" {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = fmt.Fprintf(w, "data: %s\n\n", reply)
+		} else {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, reply)
+		}
+	}))
+	t.Cleanup(provider.Close)
+	h, err := a2ahttp.NewHandler(svc, "agent", principal(alice))
+	must(t, err)
+	for _, tc := range []struct{ name, method, path string }{
+		{"unary", "SendMessage", "/json"},
+		{"stream JSON", "SendStreamingMessage", "/json"},
+		{"stream SSE", "SendStreamingMessage", "/sse"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			must(t, svc.PutUpstream(t.Context(), admin(alice.Namespace), gateway.Upstream{ID: "provider", Protocol: gateway.A2A, Endpoint: provider.URL + tc.path}))
+			allowAgent(t, svc, alice)
+			r := httptest.NewRequest(http.MethodPost, "/agent", strings.NewReader(fmt.Sprintf(`{"jsonrpc":"2.0","id":42,"method":%q,"params":%s}`, tc.method, sendParams)))
+			r.Header.Set("A2A-Version", "1.0")
+			accept := "application/json"
+			if tc.path == "/sse" {
+				accept = "text/event-stream"
+			}
+			r.Header.Set("Accept", accept)
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			var reply struct {
+				ID     int
+				Result json.RawMessage
+				Error  struct{ Code int }
+			}
+			body := w.Body.Bytes()
+			if tc.path == "/sse" {
+				body = nil
+				for line := range bytes.SplitSeq(w.Body.Bytes(), []byte("\n")) {
+					if data, ok := bytes.CutPrefix(line, []byte("data: ")); ok {
+						body = data
+						break
+					}
+				}
+				if body == nil || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/event-stream") {
+					t.Fatalf("expected an SSE error event: %s", w.Body)
+				}
+			}
+			must(t, json.Unmarshal(body, &reply))
+			if w.Code != http.StatusOK || reply.ID != 42 || reply.Error.Code != -32005 || reply.Result != nil || strings.Contains(w.Body.String(), "private") {
+				t.Fatalf("incorrect public error: HTTP %d %s", w.Code, w.Body)
+			}
+		})
+	}
+}
+
 func TestBlockingSendCancellation(t *testing.T) {
 	svc := registry(t)
 	polled := make(chan struct{})

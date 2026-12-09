@@ -50,6 +50,13 @@ def _float(value: str) -> float:
     parsed = float(value)
     if not math.isfinite(parsed):
         raise ValueError("JSON number exceeds finite float range")
+    if parsed == 0.0:
+        # Only the significand tells us whether the JSON number was exactly zero.
+        for char in value:
+            if char in "eE":
+                break
+            if "1" <= char <= "9":
+                raise ValueError("JSON number underflows to zero")
     return parsed
 
 

@@ -211,10 +211,10 @@ try {
 		assert.equal(persisted.image, image);
 		assert.equal(persisted.state, "Running");
 		assert.equal(
-			await app.workspaces.run(space.id, ["sdk-finish"], {
+			await app.workspaces.run(space.id, ["sdk-check-env"], {
 				env: { SDK_TEST: "yes" },
 			}),
-			0,
+			23,
 		);
 		const abortController = new AbortController();
 		const command = app.workspaces.run(space.id, ["sdk-cancel"], {

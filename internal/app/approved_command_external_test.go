@@ -95,12 +95,13 @@ func TestRegisteredExternalCommandWithoutWorkspace(t *testing.T) {
 	if _, err := client.PutCapability(ctx, &gatewayv1.PutCapabilityRequest{Namespace: owner.Namespace, Capability: unknown}); status.Code(err) != codes.InvalidArgument {
 		t.Fatalf("unknown command protocol accepted: %v", err)
 	}
-	offline := &gatewayv1.Capability{Id: "offline-cap", Permission: "use.command",
+	offline := &gatewayv1.Capability{Id: "offline-cap", Permission: "use.command", Revision: "public-1",
+		InputSchemaJson: policy.InputSchema, OutputSchemaJson: policy.OutputSchema,
 		Command: &gatewayv1.CommandTarget{Id: policy.ID, Revision: "absent"}}
 	_, err = client.PutCapability(ctx, &gatewayv1.PutCapabilityRequest{Namespace: owner.Namespace, Capability: offline})
 	mustWork(t, err)
 	_, err = client.PutVirtualServer(ctx, &gatewayv1.PutVirtualServerRequest{Namespace: owner.Namespace, VirtualServer: &gatewayv1.VirtualServer{
-		Id: "offline", Tools: []*gatewayv1.ToolBinding{{Alias: "increment", CapabilityId: offline.GetId()}},
+		Id: "offline", Tools: []*gatewayv1.ToolBinding{{Alias: "increment", CapabilityId: offline.GetId(), Revision: offline.GetRevision()}},
 	}})
 	mustWork(t, err)
 	servers, err := client.ListVirtualServers(ctx, &gatewayv1.ListVirtualServersRequest{Namespace: owner.Namespace})
@@ -117,6 +118,31 @@ func TestRegisteredExternalCommandWithoutWorkspace(t *testing.T) {
 	mustWork(t, err)
 	if got := listed.GetCapabilities(); len(got) != 1 || got[0].GetCommand().GetRevision() != policy.Revision {
 		t.Fatalf("listed capabilities = %v", got)
+	}
+	invalid := []byte(`{"n":"not a number"}`)
+	var directDenied, aliasDenied *status.Status
+	for i, target := range []string{"missing", offline.Id} {
+		_, err := client.InvokeCapability(ctx, &gatewayv1.InvokeCapabilityRequest{
+			Namespace: owner.Namespace, CapabilityId: target, Revision: offline.Revision, InputJson: invalid,
+		})
+		denied := status.Convert(err)
+		if denied.Code() != codes.NotFound || (i > 0 && denied.Message() != directDenied.Message()) {
+			t.Fatalf("invoking %q revealed command eligibility: %v", target, err)
+		}
+		directDenied = denied
+	}
+	for i, alias := range []string{"missing", "increment"} {
+		_, err := client.CallTool(ctx, &gatewayv1.CallToolRequest{
+			Namespace: owner.Namespace, VirtualServerId: "offline", Alias: alias, ArgumentsJson: invalid,
+		})
+		denied := status.Convert(err)
+		if denied.Code() != codes.NotFound || (i > 0 && denied.Message() != aliasDenied.Message()) {
+			t.Fatalf("calling %q revealed command eligibility: %v", alias, err)
+		}
+		aliasDenied = denied
+	}
+	if calls := peer.requests.Load(); calls != 0 {
+		t.Fatalf("unavailable command sent %d backend RPCs", calls)
 	}
 	req := &gatewayv1.CallToolRequest{Namespace: owner.Namespace, VirtualServerId: "tools", Alias: "increment", ArgumentsJson: []byte(`{"n":40}`)}
 	res, err := client.CallTool(ctx, req)
@@ -154,7 +180,7 @@ func TestRegisteredExternalCommandWithoutWorkspace(t *testing.T) {
 	}
 	_, err = client.SetGrant(ctx, &gatewayv1.SetGrantRequest{Namespace: owner.Namespace, Grant: grant, Allowed: true})
 	mustWork(t, err)
-	if _, err := client.InvokeCapability(ctx, &gatewayv1.InvokeCapabilityRequest{Namespace: owner.Namespace, CapabilityId: offline.Id, InputJson: req.ArgumentsJson}); status.Code(err) != codes.NotFound {
+	if _, err := client.InvokeCapability(ctx, &gatewayv1.InvokeCapabilityRequest{Namespace: owner.Namespace, CapabilityId: offline.Id, Revision: offline.Revision, InputJson: req.ArgumentsJson}); status.Code(err) != codes.NotFound {
 		t.Fatalf("direct invocation bypassed executable eligibility: %v", err)
 	}
 	direct, err := client.InvokeCapability(ctx, request)
@@ -221,6 +247,7 @@ type approvedCommandFixture struct {
 	address     string
 	binary      string
 	delegation  *auth.Delegation
+	requests    atomic.Int32
 	invocations atomic.Int32
 	canceled    chan struct{}
 }
@@ -246,6 +273,7 @@ func startApprovedCommandFixture(t *testing.T, worker identity.Actor, token, sec
 }
 
 func (p *approvedCommandFixture) InvokeApprovedCommand(ctx context.Context, req *workspacev1.InvokeApprovedCommandRequest) (*workspacev1.InvokeApprovedCommandResponse, error) {
+	p.requests.Add(1)
 	worker, err := actorFrom(ctx)
 	if err != nil {
 		return nil, err

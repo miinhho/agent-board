@@ -197,6 +197,10 @@ func incomingTaskSpec(spec *executionv1.TaskSpec) (execution.TaskSpec, error) {
 	if spec == nil {
 		return execution.TaskSpec{}, status.Error(codes.InvalidArgument, "task specification required")
 	}
+	subscription := spec.GetSignalSubscriptionId()
+	if len(subscription) > maxInboxSubscriptionIDBytes {
+		return execution.TaskSpec{}, status.Error(codes.InvalidArgument, "signal subscription ID exceeds Inbox limit")
+	}
 	runTimeout, err := incomingDuration(spec.GetRunTimeout())
 	if err != nil {
 		return execution.TaskSpec{}, err
@@ -226,7 +230,7 @@ func incomingTaskSpec(spec *executionv1.TaskSpec) (execution.TaskSpec, error) {
 		return execution.TaskSpec{}, err
 	}
 	result := execution.TaskSpec{
-		WorkspaceID: spec.GetWorkspaceId(), Argv: spec.GetArgv(), SignalSubscriptionID: spec.GetSignalSubscriptionId(),
+		WorkspaceID: spec.GetWorkspaceId(), Argv: spec.GetArgv(), SignalSubscriptionID: subscription,
 		RunTimeout: runTimeout, AttemptTimeout: attemptTimeout, RetryDelay: retryDelay, MaxFailures: int(spec.GetMaxFailures()),
 		Schedule: execution.Schedule{Kind: kind, At: at, Every: every, Cron: schedule.GetCron()},
 	}

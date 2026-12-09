@@ -53,15 +53,24 @@ func (s *sqlStore) PrepareWait(ctx context.Context, actor identity.Actor, runID,
 		if subscription == "" {
 			return ErrInvalid
 		}
-		if _, err := tx.insertUnique(ctx, `INSERT INTO execution_waits (run_id, "key", prepared_by) VALUES (?, ?, ?)`, tx.value(runID), tx.key(key), tx.value(attemptID)); err != nil {
+		inserted, err := tx.insertUnique(ctx, `INSERT INTO execution_waits (run_id, "key", prepared_by) VALUES (?, ?, ?)`, tx.value(runID), tx.key(key), tx.value(attemptID))
+		if err != nil || inserted {
 			return err
 		}
 		var prior string
-		if err := tx.QueryRowContext(ctx, `SELECT prepared_by FROM execution_waits WHERE run_id = ? AND "key" = ?`, tx.value(runID), tx.key(key)).Scan(&prior); err != nil {
+		var registeredBy sql.NullString
+		if err := tx.QueryRowContext(ctx, `SELECT prepared_by, registered_by FROM execution_waits WHERE run_id = ? AND "key" = ?`,
+			tx.value(runID), tx.key(key)).Scan(&prior, &registeredBy); err != nil {
 			return err
 		}
-		if prior != attemptID {
+		if registeredBy.Valid {
 			return ErrConflict
+		}
+		if prior != attemptID {
+			// Transfer the preparation without disturbing a buffered wake.
+			_, err = tx.ExecContext(ctx, `UPDATE execution_waits SET prepared_by = ? WHERE run_id = ? AND "key" = ?`,
+				tx.value(attemptID), tx.value(runID), tx.key(key))
+			return err
 		}
 		return nil
 	})
@@ -148,21 +157,22 @@ func (s *sqlStore) CancelRun(ctx context.Context, actor identity.Actor, id strin
 		if err != nil {
 			return err
 		}
-		if !now.Before(r.Deadline) {
+		expired := !now.Before(r.Deadline)
+		if r.ActiveAttemptID != "" {
+			// Capture the tracked target before either terminal transition clears it.
+			// Untracked commands keep the existing cancellation-only evidence.
+			if _, err := tx.ExecContext(ctx, `INSERT INTO execution_command_stops (run_id, attempt_id, state)
+				SELECT run_id, id, CASE WHEN command_tracked THEN 'pending' ELSE 'unconfirmed' END
+				FROM execution_attempts WHERE id = ? AND (command_tracked OR ?)`, tx.value(r.ActiveAttemptID), !expired); err != nil {
+				return err
+			}
+			target = r.ActiveAttemptID
+		}
+		if expired {
 			if err := expireRun(ctx, tx, r, now); err != nil {
 				return err
 			}
 		} else {
-			if r.ActiveAttemptID != "" {
-				// Old workers may have launched an untracked process. Never
-				// interpret its absent Workspace record as proof of non-launch.
-				if _, err := tx.ExecContext(ctx, `INSERT INTO execution_command_stops (run_id, attempt_id, state)
-					SELECT run_id, id, CASE WHEN command_tracked THEN 'pending' ELSE 'unconfirmed' END
-					FROM execution_attempts WHERE id = ?`, tx.value(r.ActiveAttemptID)); err != nil {
-					return err
-				}
-				target = r.ActiveAttemptID
-			}
 			if err := finishAttempt(ctx, tx, r.ActiveAttemptID, AttemptCanceled, now, nil, "run canceled"); err != nil {
 				return err
 			}

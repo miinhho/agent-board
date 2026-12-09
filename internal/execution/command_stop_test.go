@@ -57,27 +57,86 @@ func TestCancelRunRetriesExactAttemptAfterRestart(t *testing.T) {
 	}
 }
 
-func TestCancelRunDoesNotConfirmUntrackedCommandAfterRestart(t *testing.T) {
+func TestCancelRunAtDeadlineRetriesExactAttemptAfterRestart(t *testing.T) {
 	ctx := t.Context()
-	path := filepath.Join(t.TempDir(), "untracked.db")
-	s := testOpen(t, path)
-	task := makeTask(t, s, "task", spec())
-	run := makeRun(t, s, task, "run", nil)
-	claimRun(t, s, run.ID)
-	// The original runner cannot stop provider commands. Adding a stopper on
-	// restart must not make an already-launched command trackable.
-	check(t, s.Close())
-	s = testOpen(t, path, func(cfg *Config) {
-		cfg.Runner = stoppingRunner{stop: func(identity.Actor, string, string) (bool, error) {
-			t.Fatal("untracked command treated as a new launch that can be fenced")
-			return false, nil
+	path := filepath.Join(t.TempDir(), "deadline.sqlite")
+	var task Task
+	var input AttemptInput
+	calls := 0
+	withStopper := func(cfg *Config) {
+		cfg.Runner = stoppingRunner{stop: func(owner identity.Actor, workspace, attempt string) (bool, error) {
+			if owner != testOwner || workspace != task.Spec.WorkspaceID || attempt != input.Attempt.ID {
+				t.Fatalf("stop targeted owner=%v workspace=%q attempt=%q", owner, workspace, attempt)
+			}
+			calls++
+			return calls > 1, nil
 		}}
-	})
+	}
+	s := testOpen(t, path, withStopper)
+	now := fixedClock(s)
+	task = makeTask(t, s, "task", spec())
+	run := makeRun(t, s, task, "run", nil)
+	input = claimRun(t, s, run.ID)
+	*now = run.Deadline
+	got, err := s.CancelRun(ctx, testOwner, run.ID)
+	check(t, err)
+	if got.Status != RunDeadlineExceeded || got.CommandStop != "pending" || got.ActiveAttemptID != "" || calls != 1 {
+		t.Fatalf("first cancellation: %+v; issued %d stops", got, calls)
+	}
+	attempts, err := s.ListAttempts(ctx, testOwner, run.ID)
+	check(t, err)
+	if len(attempts) != 1 || attempts[0].ID != input.Attempt.ID || attempts[0].Status != AttemptExpired {
+		t.Fatalf("deadline changed attempt history: %+v", attempts)
+	}
+	check(t, s.Close())
+
+	s = testOpen(t, path, withStopper)
 	for range 2 {
-		got, err := s.CancelRun(ctx, testOwner, run.ID)
+		got, err = s.CancelRun(ctx, testOwner, run.ID)
 		check(t, err)
-		if got.Status != RunCanceled || got.CommandStop != "unconfirmed" {
-			t.Fatalf("untracked Run after restart: %+v", got)
+		if got.Status != RunDeadlineExceeded || got.CommandStop != "confirmed" || calls != 2 {
+			t.Fatalf("replayed cancellation: %+v; issued %d stops", got, calls)
 		}
+	}
+}
+
+func TestCancelRunDoesNotConfirmUntrackedCommandAfterRestart(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status RunStatus
+		stop   string
+	}{
+		{name: "before_deadline", status: RunCanceled, stop: "unconfirmed"},
+		{name: "at_deadline", status: RunDeadlineExceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			path := filepath.Join(t.TempDir(), "untracked.db")
+			s := testOpen(t, path)
+			base := *fixedClock(s)
+			task := makeTask(t, s, "task", spec())
+			run := makeRun(t, s, task, "run", nil)
+			claimRun(t, s, run.ID)
+			// Adding a stopper on restart cannot make a launched command trackable.
+			check(t, s.Close())
+			s = testOpen(t, path, func(cfg *Config) {
+				cfg.Runner = stoppingRunner{stop: func(identity.Actor, string, string) (bool, error) {
+					t.Fatal("untracked command dispatched to a stopper")
+					return false, nil
+				}}
+			})
+			now := fixedClock(s)
+			*now = base
+			if tc.status == RunDeadlineExceeded {
+				*now = run.Deadline
+			}
+			for range 2 {
+				got, err := s.CancelRun(ctx, testOwner, run.ID)
+				check(t, err)
+				if got.Status != tc.status || got.CommandStop != tc.stop {
+					t.Fatalf("untracked Run after restart: %+v", got)
+				}
+			}
+		})
 	}
 }

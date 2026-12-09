@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -18,16 +20,37 @@ import (
 	"go.opentelemetry.io/otel/propagation"
 )
 
-const fixtureTraceParent = "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01"
+const (
+	fixtureTraceParent = "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01"
+	legacyProtocol     = "2025-11-25"
+	modernProtocol     = "2026-07-28"
+)
 
 func TestStreamableHTTPProjectsAndCallsOnlyAuthorizedAliases(t *testing.T) {
 	ctx := t.Context()
 	propagator := propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{})
-	var upstreamRequests, calls atomic.Int32
-	upstream := mcp.NewServer(&mcp.Implementation{Name: "fixture", Version: "1"}, &mcp.ServerOptions{PageSize: 1})
-	schema := map[string]any{"type": "object", "properties": map[string]any{"text": map[string]any{"type": "string", "x-mcp-header": "Text"}}}
+	const upstreamSchema = `{"type":"object","properties":{"text":{"type":"string","x-mcp-header":"Text"}}}`
+	const registeredSchema = `{
+		"type": "object",
+		"x-mcp-header": "Root",
+		"properties": {
+			"nested": {"type": "object", "properties": {"count": {"type": "integer", "minimum": 7, "x-mcp-header": "Count"}}},
+			"text": {"type": "string", "\u0078-mcp-header": "Text"},
+			"labels": {"$ref": "#/$defs/labels"}
+		},
+		"allOf": [
+			{"properties": {"numbers": {"type": "array", "items": {"type": "integer", "x-mcp-header": "Item"}}}},
+			true
+		],
+		"$defs": {"labels": {"type": "object", "x-mcp-header": "Labels", "additionalProperties": {"type": "string", "x-mcp-header": "Label"}}},
+		"default": {"properties": {"x-mcp-header": "default data"}},
+		"examples": [{"allOf": [{"x-mcp-header": "example data"}]}]
+	}`
+	const hello = `{"text":"hello"}`
+	var upstreamRequests, calls, callAttempts, refreshes atomic.Int32
+	upstream := mcp.NewServer(&mcp.Implementation{Name: "fixture", Version: "1"}, &mcp.ServerOptions{PageSize: 1, SupportedProtocolVersions: []string{modernProtocol}})
 	for _, name := range []string{"a-unselected", "m-denied", "z-echo"} {
-		upstream.AddTool(&mcp.Tool{Name: name, Description: "fixture " + name, InputSchema: schema}, func(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		upstream.AddTool(&mcp.Tool{Name: name, Description: "fixture " + name, InputSchema: json.RawMessage(upstreamSchema)}, func(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			calls.Add(1)
 			if req.Params.Name != "z-echo" || req.Params.Meta["fixtureAuthority"] != nil {
 				t.Errorf("upstream call used an unconfigured tool or forwarded caller metadata: %+v", req.Params)
@@ -39,7 +62,7 @@ func TestStreamableHTTPProjectsAndCallsOnlyAuthorizedAliases(t *testing.T) {
 			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "echo: " + payload.Text}}}, nil
 		})
 	}
-	upstreamHTTP := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return upstream }, &mcp.StreamableHTTPOptions{JSONResponse: true})
+	upstreamHTTP := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return upstream }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		upstreamRequests.Add(1)
 		if r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" || r.Header.Get("X-Tenant") != "" ||
@@ -69,9 +92,10 @@ func TestStreamableHTTPProjectsAndCallsOnlyAuthorizedAliases(t *testing.T) {
 	svc := gateway.NewService(store, func(p identity.Actor) bool { return p == operator })
 	must(t, svc.PutUpstream(ctx, operator, gateway.Upstream{ID: "provider", Protocol: gateway.MCP, Endpoint: provider.URL + "/provider"}))
 	target := gateway.CommandTarget{ID: "format", Revision: "v1"}
-	command := &recordingCommand{actor: alice, target: target}
+	command := &recordingCommand{actor: alice, target: target, inputSchema: json.RawMessage(registeredSchema)}
 	for _, c := range []gateway.Capability{
 		{ID: "echo", UpstreamID: "provider", Protocol: gateway.MCP, UpstreamTool: "z-echo", Permission: "tool.read"},
+		{ID: "versioned", Revision: "r1", InputSchema: registeredSchema, OutputSchema: `{"type":"object"}`, UpstreamID: "provider", Protocol: gateway.MCP, UpstreamTool: "z-echo", Permission: "tool.read"},
 		{ID: "denied", UpstreamID: "provider", Protocol: gateway.MCP, UpstreamTool: "m-denied", Permission: "tool.secret"},
 		{ID: "unselected", UpstreamID: "provider", Protocol: gateway.MCP, UpstreamTool: "a-unselected", Permission: "tool.read"},
 		{ID: "format", Command: &target, Permission: "tool.read"},
@@ -81,6 +105,7 @@ func TestStreamableHTTPProjectsAndCallsOnlyAuthorizedAliases(t *testing.T) {
 	must(t, svc.PutVirtualServer(ctx, operator, gateway.VirtualServer{ID: "virtual", Tools: []gateway.ToolBinding{
 		{Alias: "stable.echo", CapabilityID: "echo"}, {Alias: "denied", CapabilityID: "denied"},
 		{Alias: "stable.format", CapabilityID: "format"},
+		{Alias: "stable.versioned", CapabilityID: "versioned", Revision: "r1"},
 	}}))
 	grant := gateway.Grant{Kind: alice.Kind, SubjectID: alice.SubjectID, Permission: "tool.read"}
 	must(t, svc.SetGrant(ctx, operator, grant, true))
@@ -88,7 +113,18 @@ func TestStreamableHTTPProjectsAndCallsOnlyAuthorizedAliases(t *testing.T) {
 		req = req.Clone(req.Context())
 		req.Header.Set("X-Transport-Fixture", "mcp")
 		propagator.Inject(req.Context(), propagation.HeaderCarrier(req.Header))
-		return http.DefaultTransport.RoundTrip(req)
+		resp, err := http.DefaultTransport.RoundTrip(req)
+		if err == nil && req.URL.Path == "/provider" {
+			switch req.Header.Get("Mcp-Method") {
+			case "tools/list":
+				refreshes.Add(1)
+			case "tools/call":
+				if attempt := callAttempts.Add(1); attempt <= 2 {
+					assertHeaderRefreshAttempt(t, req, resp.StatusCode, attempt, hello)
+				}
+			}
+		}
+		return resp, err
 	}))
 	handler, err := adapter.NewHandler(svc, "virtual", resolve, command)
 	must(t, err)
@@ -111,11 +147,11 @@ func TestStreamableHTTPProjectsAndCallsOnlyAuthorizedAliases(t *testing.T) {
 	client := mcp.NewClient(&mcp.Implementation{Name: "fixture-client", Version: "1"}, nil)
 	session, err := client.Connect(ctx, &mcp.StreamableClientTransport{
 		Endpoint: gatewayServer.URL, HTTPClient: &http.Client{Transport: clientTransport{}}, DisableStandaloneSSE: true,
-	}, nil)
+	}, &mcp.ClientSessionOptions{ProtocolVersion: modernProtocol})
 	must(t, err)
 	t.Cleanup(func() { must(t, session.Close()) })
-	if got := session.InitializeResult().ProtocolVersion; got != "2025-11-25" {
-		t.Fatalf("negotiated protocol version = %q, want 2025-11-25", got)
+	if got := session.InitializeResult().ProtocolVersion; got != modernProtocol {
+		t.Fatalf("negotiated protocol version = %q, want %s", got, modernProtocol)
 	}
 
 	callsBefore := upstreamRequests.Load()
@@ -127,11 +163,14 @@ func TestStreamableHTTPProjectsAndCallsOnlyAuthorizedAliases(t *testing.T) {
 		t.Fatalf("rejected calls sent %d upstream requests", sent)
 	}
 	result, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name: "stable.echo", Arguments: json.RawMessage(`{"text":"hello"}`), Meta: mcp.Meta{"fixtureAuthority": "caller-metadata"},
+		Name: "stable.echo", Arguments: json.RawMessage(hello), Meta: mcp.Meta{"fixtureAuthority": "caller-metadata"},
 	})
 	must(t, err)
 	if len(result.Content) != 1 || result.Content[0].(*mcp.TextContent).Text != "echo: hello" {
 		t.Fatalf("unexpected forwarded result: %+v", result)
+	}
+	if calls.Load() != 1 || callAttempts.Load() != 2 || refreshes.Load() == 0 {
+		t.Fatalf("authorized header refresh: attempts=%d invocations=%d list requests=%d", callAttempts.Load(), calls.Load(), refreshes.Load())
 	}
 	callsBefore = upstreamRequests.Load()
 	result, err = session.CallTool(ctx, &mcp.CallToolParams{Name: "stable.format", Arguments: json.RawMessage(`{"text":"command"}`)})
@@ -141,13 +180,35 @@ func TestStreamableHTTPProjectsAndCallsOnlyAuthorizedAliases(t *testing.T) {
 	}
 	listed, err := session.ListTools(ctx, nil)
 	must(t, err)
-	if len(listed.Tools) != 2 || listed.Tools[0].Name != "stable.echo" || listed.Tools[0].Description != "fixture z-echo" || listed.Tools[1].Name != "stable.format" || listed.Tools[1].Description != "format text" {
+	if len(listed.Tools) != 3 || listed.Tools[0].Name != "stable.echo" || listed.Tools[0].Description != "fixture z-echo" || listed.Tools[1].Name != "stable.format" || listed.Tools[1].Description != "format text" || listed.Tools[2].Name != "stable.versioned" {
 		t.Fatalf("unexpected tools from paginated upstream: %+v", listed.Tools)
 	}
-	input, err := json.Marshal(listed.Tools[0].InputSchema)
+	const projectedRegistered = `{
+		"type": "object",
+		"properties": {
+			"nested": {"type": "object", "properties": {"count": {"type": "integer", "minimum": 7}}},
+			"text": {"type": "string"},
+			"labels": {"$ref": "#/$defs/labels"}
+		},
+		"allOf": [
+			{"properties": {"numbers": {"type": "array", "items": {"type": "integer"}}}},
+			true
+		],
+		"$defs": {"labels": {"type": "object", "additionalProperties": {"type": "string"}}},
+		"default": {"properties": {"x-mcp-header": "default data"}},
+		"examples": [{"allOf": [{"x-mcp-header": "example data"}]}]
+	}`
+	for i, expected := range []string{`{"properties":{"text":{"type":"string"}},"type":"object"}`, projectedRegistered, projectedRegistered} {
+		var want map[string]any
+		must(t, json.Unmarshal([]byte(expected), &want))
+		if got := listed.Tools[i].InputSchema; !reflect.DeepEqual(got, want) {
+			t.Fatalf("%s input schema: got %#v, want %#v", listed.Tools[i].Name, got, want)
+		}
+	}
+	registered, err := svc.ResolveTool(ctx, alice, "virtual", "stable.versioned")
 	must(t, err)
-	if string(input) != `{"properties":{"text":{"type":"string"}},"type":"object"}` {
-		t.Fatalf("unexpected projected input schema: %s", input)
+	if registered.InputSchema != registeredSchema || string(command.inputSchema) != registeredSchema {
+		t.Fatalf("listing modified source schemas: registry=%s command=%s", registered.InputSchema, command.inputSchema)
 	}
 	direct := propagator.Extract(ctx, propagation.HeaderCarrier(http.Header{
 		"Traceparent": {fixtureTraceParent},
@@ -182,8 +243,38 @@ func TestStreamableHTTPProjectsAndCallsOnlyAuthorizedAliases(t *testing.T) {
 	}
 }
 
+func assertHeaderRefreshAttempt(t *testing.T, req *http.Request, status int, attempt int32, wantArguments string) {
+	t.Helper()
+	body, err := req.GetBody()
+	if err != nil {
+		t.Errorf("reading tool attempt %d: %v", attempt, err)
+		return
+	}
+	defer func() { _ = body.Close() }()
+	var call struct {
+		Params mcp.CallToolParamsRaw
+	}
+	if err := json.NewDecoder(body).Decode(&call); err != nil || call.Params.Name != "z-echo" || string(call.Params.Arguments) != wantArguments {
+		t.Errorf("tool attempt %d changed the arguments: %+v, err=%v", attempt, call.Params, err)
+	}
+	if req.Header.Get("Mcp-Protocol-Version") != modernProtocol || req.Header.Get("Mcp-Name") != "z-echo" {
+		t.Errorf("tool attempt %d has unexpected standard headers: %v", attempt, req.Header)
+	}
+	for name := range req.Header {
+		if strings.HasPrefix(name, "Mcp-Param-") && (attempt == 1 || name != "Mcp-Param-Text") {
+			t.Errorf("tool attempt %d has unexpected parameter header %q", attempt, name)
+		}
+	}
+	if attempt == 1 && status != http.StatusBadRequest {
+		t.Errorf("unmirrored tool attempt returned HTTP %d, want 400", status)
+	}
+	if values := req.Header.Values("Mcp-Param-Text"); attempt == 2 && (status != http.StatusOK || len(values) != 1 || values[0] != "hello") {
+		t.Errorf("refreshed tool attempt returned HTTP %d with header values %v", status, values)
+	}
+}
+
 func TestReauthorizeUpstreamAfterHandshake(t *testing.T) {
-	for _, operation := range []string{"revoke-direct", "revoke-alias", "rebind-alias"} {
+	for _, operation := range []string{"revoke-direct", "revoke-alias", "rebind-alias", "revoke-during-header-refresh"} {
 		t.Run(operation, func(t *testing.T) {
 			ctx := t.Context()
 			actor := identity.Actor{Namespace: "namespace", Principal: identity.Principal{SubjectID: "alice", Kind: identity.User}}
@@ -195,44 +286,60 @@ func TestReauthorizeUpstreamAfterHandshake(t *testing.T) {
 			bind := func(rev string) error {
 				return svc.PutVirtualServer(ctx, actor, gateway.VirtualServer{ID: "catalog", Tools: []gateway.ToolBinding{{Alias: "published", CapabilityID: "lookup", Revision: rev}}})
 			}
-			var handshakes, calls atomic.Int32
-			upstream := mcp.NewServer(&mcp.Implementation{Name: "provider"}, nil)
+			var handshakes, refreshes, calls atomic.Int32
+			upstream := mcp.NewServer(&mcp.Implementation{Name: "provider"}, &mcp.ServerOptions{SupportedProtocolVersions: []string{modernProtocol}})
+			if operation == "revoke-during-header-refresh" {
+				upstream.AddTool(&mcp.Tool{Name: "lookup", InputSchema: json.RawMessage(`{"type":"object","properties":{"value":{"type":"string","x-mcp-header":"Value"}}}`)},
+					func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+						return &mcp.CallToolResult{StructuredContent: map[string]string{"output": "unexpected"}}, nil
+					})
+			}
 			upstream.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
 				return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
-					if method == "initialize" {
-						var changeErr error
-						if operation == "rebind-alias" {
-							changeErr = bind("r2")
-						} else {
-							changeErr = svc.SetGrant(ctx, actor, grant, false)
-						}
-						if changeErr != nil {
-							return nil, changeErr
-						}
+					switch method {
+					case "server/discover":
 						handshakes.Add(1)
-					}
-					if method == "tools/call" {
+						switch operation {
+						case "rebind-alias":
+							if err := bind("r2"); err != nil {
+								return nil, err
+							}
+						case "revoke-alias", "revoke-direct":
+							if err := svc.SetGrant(ctx, actor, grant, false); err != nil {
+								return nil, err
+							}
+						}
+					case "tools/list":
+						refreshes.Add(1)
+						if err := svc.SetGrant(ctx, actor, grant, false); err != nil {
+							return nil, err
+						}
+					case "tools/call":
 						calls.Add(1)
 					}
 					return next(ctx, method, req)
 				}
 			})
-			server := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return upstream }, &mcp.StreamableHTTPOptions{JSONResponse: true}))
-			t.Cleanup(server.Close)
+			server := serveMCPFixture(t, upstream)
 			must(t, svc.PutUpstream(ctx, actor, gateway.Upstream{ID: "peer", Protocol: gateway.MCP, Endpoint: server.URL}))
 			for _, rev := range []string{"r1", "r2"} {
 				must(t, svc.PutCapability(ctx, actor, gateway.Capability{ID: "lookup", Revision: rev, InputSchema: `{"type":"object"}`, OutputSchema: `{"type":"object"}`, Permission: grant.Permission, UpstreamID: "peer", UpstreamTool: "lookup", Protocol: gateway.MCP}))
 			}
 			must(t, svc.SetGrant(ctx, actor, grant, true))
 			must(t, bind("r1"))
-			if operation == "revoke-direct" {
+			var wantRefreshes int32
+			switch operation {
+			case "revoke-direct":
 				invoker := gateway.Invoker{Service: svc, Upstream: mcphttp.Adapter{}.InvokeUpstream}
 				_, err = invoker.InvokeCapability(ctx, actor, "lookup", "r1", nil)
-			} else {
+			case "revoke-during-header-refresh":
+				wantRefreshes = 1
+				_, err = mcphttp.CallTool(ctx, svc, actor, "catalog", "published", json.RawMessage(`{"value":"fixture"}`))
+			default:
 				_, err = mcphttp.CallTool(ctx, svc, actor, "catalog", "published", nil)
 			}
-			if !errors.Is(err, gateway.ErrNotFound) || handshakes.Load() != 1 || calls.Load() != 0 {
-				t.Fatalf("stale dispatch: err=%v handshakes=%d tools/call=%d", err, handshakes.Load(), calls.Load())
+			if !errors.Is(err, gateway.ErrNotFound) || handshakes.Load() != 1 || refreshes.Load() != wantRefreshes || calls.Load() != 0 {
+				t.Fatalf("stale dispatch: err=%v handshakes=%d tools/list=%d tools/call=%d", err, handshakes.Load(), refreshes.Load(), calls.Load())
 			}
 		})
 	}

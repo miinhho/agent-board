@@ -205,15 +205,15 @@ func newGatewayHTTP(shutdown fx.Shutdowner, settings resolvedSettings, service *
 	bound := new(gatewayHTTP)
 	bound.Hook = fx.Hook{
 		OnStart: func(ctx context.Context) error {
-			for _, card := range settings.cards {
-				if err := service.RegisterA2ACard(ctx, card, a2aTransport); err != nil {
-					return fmt.Errorf("register A2A Agent Card %q: %w", card.UpstreamID, err)
-				}
-			}
 			var listen net.ListenConfig
 			listener, err := listen.Listen(ctx, "tcp", cfg.HTTPListen)
 			if err != nil {
 				return err
+			}
+			for _, card := range settings.cards {
+				if err := service.RegisterA2ACard(ctx, card, a2aTransport); err != nil {
+					return errors.Join(fmt.Errorf("register A2A Agent Card %q: %w", card.UpstreamID, err), listener.Close())
+				}
 			}
 			bound.address = listener.Addr()
 			go func() {

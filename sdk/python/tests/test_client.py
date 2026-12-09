@@ -1,3 +1,4 @@
+import math
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -6,6 +7,7 @@ import grpc
 
 from agent_board import AgentBoard, RunPart
 from agent_board.execution.v1 import execution_pb2, execution_pb2_grpc
+from agent_board.gateway.v1 import gateway_pb2, gateway_pb2_grpc
 from agent_board.workspace.v1 import workspace_pb2, workspace_pb2_grpc
 
 
@@ -34,7 +36,58 @@ class WorkspacePeer(workspace_pb2_grpc.WorkspaceServiceServicer):
         context.abort(grpc.StatusCode.NOT_FOUND, "workspace does not exist")
 
 
+class GatewayPeer(gateway_pb2_grpc.GatewayServiceServicer):
+    def CallTool(self, request, context):
+        exponent = b"9" * 5000
+        number = {
+            "representable": (
+                b"[0.0E+" + exponent + b",-0e-" + exponent + b",5e-324,-5e-324]"
+            ),
+            "underflow": b"1e-400",
+            "negative-underflow": b"-0.1E-400",
+            "overflow": b"1e400",
+        }[request.alias]
+        return gateway_pb2.CallToolResponse(
+            result_json=b'{"content":[],"structuredContent":' + number + b"}"
+        )
+
+
 class AgentBoardTests(unittest.TestCase):
+    def test_gateway_tool_result_preserves_representable_floats(self):
+        with ThreadPoolExecutor() as pool:
+            server = grpc.server(pool)
+            gateway_pb2_grpc.add_GatewayServiceServicer_to_server(GatewayPeer(), server)
+            port = server.add_insecure_port("127.0.0.1:0")
+            server.start()
+            try:
+                with AgentBoard(
+                    f"127.0.0.1:{port}",
+                    "test",
+                    namespace="test",
+                    insecure=True,
+                    timeout=5,
+                ) as client:
+                    tools = client.gateway.tools
+                    values = tools.call("test", "representable", {}).structured_content
+                    smallest_subnormal = float.fromhex("0x0.0000000000001p-1022")
+                    self.assertEqual(
+                        values, [0.0, -0.0, smallest_subnormal, -smallest_subnormal]
+                    )
+                    self.assertEqual(math.copysign(1.0, values[0]), 1.0)
+                    self.assertEqual(math.copysign(1.0, values[1]), -1.0)
+                    for alias, error in [
+                        ("underflow", "underflows to zero"),
+                        ("negative-underflow", "underflows to zero"),
+                        ("overflow", "exceeds finite float range"),
+                    ]:
+                        with (
+                            self.subTest(alias=alias),
+                            self.assertRaisesRegex(ValueError, error),
+                        ):
+                            tools.call("test", alias, {})
+            finally:
+                server.stop(0).wait()
+
     def test_get_workspace_requires_resource_on_success(self):
         with ThreadPoolExecutor() as pool:
             server = grpc.server(pool)

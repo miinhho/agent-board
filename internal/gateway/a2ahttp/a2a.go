@@ -12,6 +12,8 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
@@ -50,7 +52,86 @@ func newHandler(svc *gateway.Service, capabilityID string, resolve gateway.Princ
 	return ingress.Authenticate(resolve, func(ctx context.Context, p identity.Actor) error {
 		_, err := svc.ResolveA2A(ctx, p, capabilityID)
 		return err
-	}, captureMessageData(handler)), nil
+	}, requireVersion(captureMessageData(handler))), nil
+}
+
+func requireVersion(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		versions := r.Header.Values(a2a.SvcParamVersion)
+		if len(versions) == 0 {
+			for key, values := range r.URL.Query() {
+				if strings.EqualFold(key, a2a.SvcParamVersion) {
+					versions = append(versions, values...)
+				}
+			}
+		}
+		// Missing and empty versions mean 0.3, which this endpoint does not serve.
+		if r.Method != http.MethodPost || len(versions) == 1 && supportsVersion(versions[0]) {
+			next.ServeHTTP(w, r)
+			return
+		}
+
+		// Authenticate already caps the body. Check EOF as well as the envelope
+		// so trailing bytes cannot bypass that cap or JSON-RPC validation.
+		defer func() { _ = r.Body.Close() }()
+		dec := json.NewDecoder(r.Body)
+		var req struct {
+			JSONRPC string
+			Method  string
+			ID      rpcRequestID
+		}
+		code, rpcErr := -32009, a2a.ErrVersionNotSupported
+		dec.UseNumber()
+		if err := dec.Decode(&req); err != nil {
+			var typeErr *json.UnmarshalTypeError
+			if errors.As(err, &typeErr) || errors.Is(err, a2a.ErrInvalidParams) {
+				code, rpcErr = -32602, a2a.ErrInvalidParams
+			} else {
+				code, rpcErr = -32700, a2a.ErrParseError
+			}
+			req.ID = nil
+		} else if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+			code, rpcErr, req.ID = -32700, a2a.ErrParseError, nil
+		} else if len(req.ID) != 0 && strings.ContainsRune("{[tf", rune(req.ID[0])) {
+			code, rpcErr, req.ID = -32600, a2a.ErrInvalidRequest, nil
+		} else if req.JSONRPC != "2.0" || req.Method == "" {
+			code, rpcErr = -32600, a2a.ErrInvalidRequest
+		}
+
+		// Keep the caller's ID verbatim, including integers beyond float64 precision.
+		type rpcError struct {
+			Code    int    `json:"code"`
+			Message string `json:"message"`
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(struct {
+			JSONRPC string          `json:"jsonrpc"`
+			ID      json.RawMessage `json:"id"`
+			Error   rpcError        `json:"error"`
+		}{"2.0", json.RawMessage(req.ID), rpcError{code, rpcErr.Error()}})
+	})
+}
+
+func supportsVersion(version string) bool {
+	suffix, matches := strings.CutPrefix(version, string(a2a.Version))
+	if !matches || suffix == "" {
+		return matches
+	}
+	patch, ok := strings.CutPrefix(suffix, ".")
+	return ok && patch != "" && (len(patch) == 1 || patch[0] != '0') && strings.Trim(patch, "0123456789") == ""
+}
+
+type rpcRequestID json.RawMessage
+
+func (id *rpcRequestID) UnmarshalJSON(raw []byte) error {
+	if b := raw[0]; b == '-' || b >= '0' && b <= '9' {
+		// Like the SDK, reject numeric overflow during the first decode,
+		// before checking for trailing data. Keep accepted numbers verbatim.
+		if _, err := strconv.ParseFloat(string(raw), 64); err != nil {
+			return a2a.ErrInvalidParams
+		}
+	}
+	return (*json.RawMessage)(id).UnmarshalJSON(raw)
 }
 
 func projectMessage(req *a2a.SendMessageRequest) (*a2a.SendMessageRequest, error) {
@@ -321,6 +402,8 @@ func publicError(err error) error {
 		return a2a.ErrPushNotificationNotSupported
 	case errors.Is(err, a2a.ErrUnsupportedOperation):
 		return a2a.ErrUnsupportedOperation
+	case errors.Is(err, a2a.ErrUnsupportedContentType):
+		return a2a.ErrUnsupportedContentType
 	default:
 		return a2a.ErrInternalError
 	}

@@ -22,6 +22,7 @@ COMMON = {
     ],
     "execution": [
         "TestServerStore/{}/lease_recovery",
+        "TestServerStore/{}/buffered_wake_and_deadline_stop",
         "TestServerStore/{}/reservations_and_receipts",
         "TestServerStore/{}/cron",
         "TestServerStore/{}/busy_run",
@@ -57,6 +58,7 @@ MODELS = {
     ("inbox", "TestInboxRapidOracle"),
     ("inbox", "TestInboxRapidScopedOracle"),
     ("execution", "TestExecutionModel"),
+    ("execution", "TestExecutionModelReclaimsBufferedWait"),
     ("execution", "TestRecurringScheduleModel"),
     ("execution", "TestNamespaceReservationModel"),
 }

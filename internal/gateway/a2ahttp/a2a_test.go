@@ -112,6 +112,10 @@ func TestSendMessageScopesForwardingAndRevocation(t *testing.T) {
 		t.Helper()
 		r := httptest.NewRequest(http.MethodPost, "/a2a", strings.NewReader(fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":%q,"params":%s}`, method, params)))
 		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("A2A-Version", "1.0")
+		if method == "SendStreamingMessage" {
+			r.Header.Set("Accept", "text/event-stream")
+		}
 		r.Header.Set("Authorization", "Bearer fixture-only")
 		r.Header.Set("Cookie", "session=fixture-only")
 		r.Header.Set("X-Tenant", "other")
@@ -132,7 +136,18 @@ func TestSendMessageScopesForwardingAndRevocation(t *testing.T) {
 				Error  *struct{ Code int }
 				Result json.RawMessage
 			}
-			must(t, json.Unmarshal(w.Body.Bytes(), &response))
+			body := w.Body.Bytes()
+			if method == "SendStreamingMessage" {
+				if !strings.HasPrefix(w.Header().Get("Content-Type"), "text/event-stream") {
+					t.Fatalf("expected SSE, got %s", body)
+				}
+				_, event, ok := strings.Cut(string(body), "\ndata: ")
+				if !ok {
+					t.Fatalf("expected an SSE error event, got %s", body)
+				}
+				body = []byte(strings.TrimSpace(event))
+			}
+			must(t, json.Unmarshal(body, &response))
 			if response.Error == nil && rpcCode != 0 || response.Error != nil && (response.Error.Code != rpcCode || response.Result != nil) {
 				t.Fatalf("%s expected RPC code %d: %s", method, rpcCode, w.Body)
 			}
@@ -147,6 +162,7 @@ func TestSendMessageScopesForwardingAndRevocation(t *testing.T) {
 	invoke(alice, "SendMessage", `{"message":{"messageId":"caller-id","role":"ROLE_USER","parts":[{"text":"hello"}],"taskId":"task"}}`, http.StatusOK, -32001)
 	overflow := strings.Replace(params, "1.7976931348623157e308", "1.7976931348623159e308", 1)
 	invoke(alice, "SendMessage", overflow, http.StatusOK, -32602)
+	invoke(alice, "SendStreamingMessage", overflow, http.StatusOK, -32602)
 	if len(calls) != 0 {
 		t.Fatal("rejected requests reached the upstream")
 	}
@@ -349,6 +365,7 @@ func TestSendMessageBoundsUpstreamReply(t *testing.T) {
 			const body = `{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{"message":{"messageId":"caller","role":"ROLE_USER","parts":[{"text":"hello"}]}}}`
 			r := httptest.NewRequest(http.MethodPost, "/a2a", strings.NewReader(body))
 			r.Header.Set("Content-Type", "application/json")
+			r.Header.Set("A2A-Version", "1.0")
 			w := httptest.NewRecorder()
 			handler.ServeHTTP(w, r)
 			var response struct {

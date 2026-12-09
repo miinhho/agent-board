@@ -125,6 +125,7 @@ func TestCommandRoutesPersistAndCheckLiveEligibility(t *testing.T) {
 type recordingCommand struct {
 	actor              identity.Actor
 	target             gateway.CommandTarget
+	inputSchema        json.RawMessage
 	described, invoked atomic.Int32
 	denied             bool
 	onDescribe         func() error
@@ -140,7 +141,11 @@ func (c *recordingCommand) Describe(_ context.Context, actor identity.Actor, bin
 			return nil, err
 		}
 	}
-	return &gateway.Definition{Description: "format text", InputSchema: json.RawMessage(`{"type":"object"}`)}, nil
+	schema := c.inputSchema
+	if schema == nil {
+		schema = json.RawMessage(`{"type":"object"}`)
+	}
+	return &gateway.Definition{Description: "format text", InputSchema: schema}, nil
 }
 
 func (c *recordingCommand) Invoke(_ context.Context, actor identity.Actor, binding gateway.CommandBinding, args json.RawMessage) (*gateway.InvocationResult, error) {

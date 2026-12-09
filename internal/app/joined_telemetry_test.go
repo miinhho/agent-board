@@ -149,6 +149,7 @@ func TestGatewayInboxOTLP(t *testing.T) {
 		r, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/a2a", strings.NewReader(send))
 		mustWork(t, err)
 		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("A2A-Version", "1.0")
 		addJoinedHeaders(r, token)
 		resp, err := http.DefaultClient.Do(r)
 		mustWork(t, err)

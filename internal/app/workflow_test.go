@@ -98,18 +98,24 @@ func TestExecutionWaitpointAcrossBindings(t *testing.T) {
 			if tc.remoteInbox {
 				checkInboxWorkloadMismatch(t, ownerCtx, inbox, otherToken, otherWorker, worker)
 			}
-			_, err := inbox.Subscribe(consumerCtx, &inboxv1.SubscribeRequest{Namespace: namespace, Topic: "signal", SubscriptionId: "task-sub"})
-			mustWork(t, err)
 			created, err := workspace.CreateWorkspace(ownerCtx, &workspacev1.CreateWorkspaceRequest{Namespace: namespace, OperationId: "create-workspace"})
 			mustWork(t, err)
 			workspaceID := created.GetWorkspace().GetId()
 			checkInvalidWorkspaceDelegation(t, consumerCtx, workspace, cfg.WorkspaceDelegation, user, worker, workspaceID, &providerCalls)
 			argv := []string{"program", "literal arg"}
-			task, err := execution.CreateTask(ownerCtx, &executionv1.CreateTaskRequest{Namespace: namespace, OperationId: "task", Spec: &executionv1.TaskSpec{
+			subscription := strings.Repeat("ø", 512)
+			request := &executionv1.CreateTaskRequest{Namespace: namespace, OperationId: "task", Spec: &executionv1.TaskSpec{
 				WorkspaceId: workspaceID, Argv: argv,
 				Schedule:             &executionv1.Schedule{Kind: executionv1.ScheduleKind_SCHEDULE_KIND_MANUAL},
-				SignalSubscriptionId: "task-sub", SignalPublisher: &executionv1.Publisher{SubjectId: user.SubjectID, Kind: string(identity.User)},
-			}})
+				SignalSubscriptionId: subscription + "x", SignalPublisher: &executionv1.Publisher{SubjectId: user.SubjectID, Kind: string(identity.User)},
+			}}
+			if _, err := execution.CreateTask(ownerCtx, request); status.Code(err) != codes.InvalidArgument {
+				t.Fatalf("task accepted an unregistrable subscription ID: %v", err)
+			}
+			request.Spec.SignalSubscriptionId = subscription
+			task, err := execution.CreateTask(ownerCtx, request)
+			mustWork(t, err)
+			_, err = inbox.Subscribe(consumerCtx, &inboxv1.SubscribeRequest{Namespace: namespace, Topic: "signal", SubscriptionId: subscription})
 			mustWork(t, err)
 			const runTraceID, runTraceState = "0123456789abcdef0123456789abcdef", "vendor=admission"
 			startCtx := metadata.AppendToOutgoingContext(ownerCtx, "traceparent", "00-"+runTraceID+"-0123456789abcdef-01",
@@ -137,7 +143,7 @@ func TestExecutionWaitpointAcrossBindings(t *testing.T) {
 				mustWork(t, err)
 				_, err = inbox.Publish(ownerCtx, publication)
 				mustWork(t, err)
-				awaitSignalAck(t, ctx, cfg.database("inbox"), namespace, "task-sub", publication.GetMessageId())
+				awaitSignalAck(t, ctx, cfg.database("inbox"), namespace, subscription, publication.GetMessageId())
 			}
 			if tc.signalFirst {
 				publish()

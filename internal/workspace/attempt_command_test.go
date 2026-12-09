@@ -9,6 +9,61 @@ import (
 	"github.com/miinhho/agent-board/internal/workspace"
 )
 
+func TestStopAttemptDuringEndpointResolutionPreventsSubmission(t *testing.T) {
+	runWorkspaceStores(t, func(t *testing.T, db storeFixture) {
+		ctx := testContext(t)
+		resolving := make(chan struct{}, 1)
+		release := make(chan struct{})
+		var launches atomic.Int32
+		mux := http.NewServeMux()
+		mux.HandleFunc("POST "+lifecycleURL, func(w http.ResponseWriter, _ *http.Request) {
+			writeSandbox(t, w, http.StatusCreated, "Running", time.Now().Add(time.Minute))
+		})
+		mux.HandleFunc("GET "+endpointURL, func(w http.ResponseWriter, r *http.Request) {
+			select {
+			case resolving <- struct{}{}:
+			default:
+			}
+			select {
+			case <-release:
+				writeJSON(t, w, http.StatusOK, map[string]string{"endpoint": "http://" + r.Host + "/execd"})
+			case <-r.Context().Done():
+			}
+		})
+		mux.HandleFunc("POST /execd/command", func(w http.ResponseWriter, _ *http.Request) {
+			launches.Add(1)
+			writeEvent(t, w, `{"type":"execution_complete","exit_code":0}`)
+		})
+		provider := newProvider(t, mux)
+		_, runner := db.service(t, provider)
+		_, stopper := db.service(t, provider)
+		space, err := runner.Create(ctx, owner, workspace.CreateRequest{OperationID: "shared"})
+		requireError(t, err, nil)
+		command := workspace.Command{Argv: []string{"app"}, AttemptID: "resolving"}
+		done := make(chan error, 1)
+		go func() {
+			_, err := runner.Run(ctx, owner, space.ID, command)
+			done <- err
+		}()
+		select {
+		case <-resolving:
+		case <-ctx.Done():
+			t.Fatal("command did not reach endpoint resolution")
+		}
+		confirmed, err := stopper.StopAttempt(ctx, owner, space.ID, command.AttemptID)
+		close(release)
+		if err != nil || !confirmed {
+			t.Errorf("stop during endpoint resolution = %t, %v; want confirmed no-start", confirmed, err)
+		}
+		if err := <-done; err == nil || ctx.Err() != nil {
+			t.Errorf("stopped attempt returned %v (context: %v); want launch rejection", err, ctx.Err())
+		}
+		if got := launches.Load(); got != 0 {
+			t.Errorf("execd received %d command submissions after pre-submit stop", got)
+		}
+	})
+}
+
 func TestAttemptCommandFenceAndHandleSurviveRestart(t *testing.T) {
 	runWorkspaceStores(t, testAttemptCommandFenceAndHandleSurviveRestart)
 }
