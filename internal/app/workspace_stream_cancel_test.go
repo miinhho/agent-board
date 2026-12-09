@@ -48,7 +48,7 @@ func TestCancelRunCancelsWorkspaceProviderStream(t *testing.T) {
 			ownerToken, workerToken := strings.Repeat("u", 32), strings.Repeat("w", 32)
 			cfg := serviceSettings{
 				DataDir: t.TempDir(), Gateway: &gatewaySettings{}, Inbox: &inboxSettings{},
-				Workspace: &workspaceSettings{URL: provider.URL, DefaultImage: "test:image", DefaultTTL: "4m"},
+				Workspace: &workspaceSettings{URL: provider.URL, AllowLoopbackHTTP: true, DefaultImage: "test:image", DefaultTTL: "4m"},
 				Execution: &executionSettings{Workloads: map[string]map[string]workload{
 					owner.TenantID: {owner.SubjectID: {SubjectID: worker.SubjectID, Token: workerToken}},
 				}},

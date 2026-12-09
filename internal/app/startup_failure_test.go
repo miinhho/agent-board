@@ -43,7 +43,7 @@ func TestGraphFailureClosesAcquiredGatewayStore(t *testing.T) {
 func TestInvalidWorkspacePolicyLeavesUnusedStoreAvailable(t *testing.T) {
 	settings := serviceSettings{
 		DataDir:     t.TempDir(),
-		Workspace:   &workspaceSettings{Provider: "opensandbox", URL: "http://127.0.0.1:1", DefaultImage: "template", DefaultTTL: "30s"},
+		Workspace:   &workspaceSettings{Provider: "opensandbox", URL: "http://127.0.0.1:1", AllowLoopbackHTTP: true, DefaultImage: "template", DefaultTTL: "30s"},
 		Credentials: []auth.Credential{{Token: strings.Repeat("t", 32), Principal: identity.Principal{Kind: identity.User, TenantID: "tenant", SubjectID: "user"}}},
 	}
 	configured, err := configuredOptions(Config{Role: Workspace, Listen: "127.0.0.1:0", ConfigFile: writeTestSettings(t, settings)})

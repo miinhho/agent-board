@@ -47,7 +47,7 @@ func TestApprovedCommandSchemaReferencesAtStartup(t *testing.T) {
 			cfg := serviceSettings{
 				DataDir: t.TempDir(), Credentials: []auth.Credential{{Token: strings.Repeat("u", 32),
 					Principal: identity.Principal{TenantID: "tenant", SubjectID: "owner", Kind: identity.User}}},
-				Workspace: &workspaceSettings{URL: "http://127.0.0.1:1", DefaultImage: "unused", Commands: []workspaceCommandSettings{{
+				Workspace: &workspaceSettings{URL: "http://127.0.0.1:1", AllowLoopbackHTTP: true, DefaultImage: "unused", Commands: []workspaceCommandSettings{{
 					Policy: policy, Image: "image@sha256:" + strings.Repeat("a", 64), Argv: []string{"program"},
 				}}},
 			}

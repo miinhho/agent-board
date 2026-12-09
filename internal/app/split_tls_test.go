@@ -106,7 +106,7 @@ func checkSplitTLSFlow(t *testing.T, dir string, fixtureRoots *x509.CertPool, fa
 	ownerToken, workerToken := rand.Text()+rand.Text(), rand.Text()+rand.Text()
 	settings := serviceSettings{
 		DataDir: t.TempDir(), Inbox: &inboxSettings{},
-		Workspace: &workspaceSettings{URL: provider.URL, DefaultImage: "test:image"},
+		Workspace: &workspaceSettings{URL: provider.URL, AllowLoopbackHTTP: true, DefaultImage: "test:image"},
 		Execution: &executionSettings{Workloads: map[string]map[string]workload{
 			owner.TenantID: {owner.SubjectID: {SubjectID: worker.SubjectID, Token: workerToken}},
 		}},

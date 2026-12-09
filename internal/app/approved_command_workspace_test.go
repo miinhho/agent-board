@@ -82,7 +82,7 @@ func checkWorkspaceApprovedCommand(t *testing.T, tlsDir string) {
 		DataDir: t.TempDir(), CommandDelegation: secret, WorkspaceDelegation: rawSecret,
 		Credentials: []auth.Credential{{Token: userToken, Principal: owner}, {Token: workerToken, Principal: worker}},
 		Gateway:     &gatewaySettings{Operators: []identity.Principal{owner}},
-		Workspace: &workspaceSettings{URL: provider.URL, DefaultImage: "unused", Commands: []workspaceCommandSettings{{
+		Workspace: &workspaceSettings{URL: provider.URL, AllowLoopbackHTTP: true, DefaultImage: "unused", Commands: []workspaceCommandSettings{{
 			Policy: policy, Image: image, Argv: []string{"/usr/bin/approved"},
 		}}},
 	}

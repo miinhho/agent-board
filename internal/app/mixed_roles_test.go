@@ -20,7 +20,7 @@ func TestGatewayWorkspaceWithoutInboxOrExecution(t *testing.T) {
 		DataDir:     t.TempDir(),
 		Credentials: []auth.Credential{{Token: token, Principal: identity.Principal{Kind: identity.User, TenantID: "t", SubjectID: "u"}}},
 		Gateway:     &gatewaySettings{},
-		Workspace:   &workspaceSettings{URL: "http://127.0.0.1:1", DefaultImage: "test:image"},
+		Workspace:   &workspaceSettings{URL: "http://127.0.0.1:1", AllowLoopbackHTTP: true, DefaultImage: "test:image"},
 		Inbox:       &inboxSettings{LeaseDuration: "ignore disabled config"},
 		Execution:   &executionSettings{InboxAddress: "ignore disabled config"},
 	}

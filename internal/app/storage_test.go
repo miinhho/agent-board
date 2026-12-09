@@ -148,7 +148,7 @@ func testDatabaseRestart(t *testing.T, driver string) {
 	cfg := serviceSettings{
 		Credentials: []auth.Credential{{Token: ownerToken, Principal: owner}, {Token: workerToken, Principal: worker}},
 		Gateway:     &gatewaySettings{Database: newDB(), Operators: []identity.Principal{owner}},
-		Workspace:   &workspaceSettings{Database: newDB(), URL: provider.URL, DefaultImage: "test:image"},
+		Workspace:   &workspaceSettings{Database: newDB(), URL: provider.URL, AllowLoopbackHTTP: true, DefaultImage: "test:image"},
 		Inbox:       &inboxSettings{Database: newDB(), LeaseDuration: "350ms"},
 		Execution: &executionSettings{Database: newDB(), Workloads: map[string]map[string]workload{
 			owner.TenantID: {owner.SubjectID: {SubjectID: worker.SubjectID, Token: workerToken}},

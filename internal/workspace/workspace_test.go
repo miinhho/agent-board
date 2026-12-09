@@ -291,7 +291,7 @@ func newProvider(t *testing.T, handler http.Handler) *opensandbox.Provider {
 	t.Helper()
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
-	provider, err := opensandbox.New(opensandbox.Config{URL: server.URL, APIKey: providerKey})
+	provider, err := opensandbox.New(opensandbox.Config{URL: server.URL, APIKey: providerKey, AllowLoopbackHTTP: true})
 	if err != nil {
 		t.Fatal(err)
 	}

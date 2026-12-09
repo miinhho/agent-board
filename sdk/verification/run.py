@@ -199,7 +199,11 @@ def main(command):
                 "credentials": [{"token": token, "principal": user}, {"token": worker_token, "principal": worker}],
                 "gateway": {"operators": [user]},
                 "inbox": {},
-                "workspace": {"url": f"http://127.0.0.1:{sandbox.server_port}", "default_image": IMAGE},
+                "workspace": {
+                    "url": f"http://127.0.0.1:{sandbox.server_port}",
+                    "allow_loopback_http": True,
+                    "default_image": IMAGE,
+                },
                 "execution": {"workloads": {TENANT: {USER: {"subject_id": WORKER, "token": worker_token}}}},
             }), encoding="utf-8")
             # Discard ambient telemetry exporters so the fixture cannot send to a real collector.
