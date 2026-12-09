@@ -7,12 +7,21 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/miinhho/agent-board/internal/execution"
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/inbox"
 	"github.com/miinhho/agent-board/internal/workspace"
 )
+
+// Each role gets one budget for opening, migrating, and binding its store
+// during Fx graph construction, before lifecycle start deadlines apply.
+type databaseStartupTimeout time.Duration
+
+func (d databaseStartupTimeout) context() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), time.Duration(d))
+}
 
 type databaseSettings struct {
 	Driver string `json:"driver"`

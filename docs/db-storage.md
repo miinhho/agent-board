@@ -27,8 +27,10 @@ Use the same `database` shape under `gateway` or `workspace`. Keep the rest
 of the [service configuration](../internal/app/settings.go), including
 credentials and split-role addresses. Only enabled SQLite roles require
 `data_dir`. Explicit `"driver": "sqlite"` also uses `data_dir`; do not supply
-a DSN. A connection or schema error prevents the role from starting. It never
-falls back to another store.
+a DSN. A role must connect, initialize its schema, and bind any stored
+Workspace provider within the database startup deadline. Errors and timeouts
+stop startup rather than falling back to another store. Check database locks
+and connectivity before retrying a timed-out deployment.
 
 Provision PostgreSQL databases with `UTF8` database encoding so they can
 store all valid text, including Workspace operation IDs. A role rejects
@@ -89,7 +91,9 @@ From the repository root, with Docker Compose and Bash installed:
 
 ```sh
 docker compose -f scripts/db-test.compose.yml up -d --wait
-bash scripts/db-test-env.sh go test -count=1 -v -run '^TestServerDatabaseRestartAfterLostAck$' ./internal/app
+bash scripts/db-test-env.sh go test -count=1 -v \
+  -run '^Test(ServerDatabaseRestartAfterLostAck|LockedPostgresDatabaseFailsRoleStartupAndAllowsRetry)$' \
+  ./internal/app
 docker compose -f scripts/db-test.compose.yml down -v
 ```
 
@@ -105,3 +109,8 @@ The restart check withholds the first Inbox ACK until shutdown, reopens all
 four roles on the same databases, and waits for the original delivery with a
 new lease. It checks that Execution retains the single completed Run and that
 Gateway's registration and Workspace's sandbox binding remain usable.
+
+The locked-startup check holds Gateway's migration lock and Workspace's
+provider row lock in separate PostgreSQL sessions. It checks that each role
+reports a deadline error without binding its listener and starts once the lock
+is released.
