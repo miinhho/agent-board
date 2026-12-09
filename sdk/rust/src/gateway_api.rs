@@ -1,0 +1,452 @@
+use serde::Deserialize;
+use serde_json::{Map, Value};
+
+use crate::{Result, gateway::v1 as wire, transport::Transport};
+use wire::gateway_service_client::GatewayServiceClient;
+
+/// A JSON object, with lossless JSON numbers through serde_json's arbitrary precision support.
+pub type JsonObject = Map<String, Value>;
+
+#[derive(Clone)]
+pub struct Gateway(pub(crate) Transport);
+
+#[derive(Clone)]
+pub struct Tools(Transport);
+
+#[derive(Clone)]
+pub struct Capabilities(Transport);
+
+/// Gateway registry and grant operations. Grouping these APIs does not grant operator access.
+#[derive(Clone)]
+pub struct GatewayAdmin(Transport);
+
+#[derive(Clone)]
+pub struct Upstreams(Transport);
+
+#[derive(Clone)]
+pub struct CapabilityRegistry(Transport);
+
+#[derive(Clone)]
+pub struct VirtualServers(Transport);
+
+#[derive(Clone)]
+pub struct Grants(Transport);
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolResult {
+    /// MCP content blocks, including their protocol-specific properties.
+    #[serde(default, deserialize_with = "deserialize_content")]
+    pub content: Vec<Value>,
+    pub structured_content: Option<Value>,
+    #[serde(default)]
+    pub is_error: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Invocation {
+    pub output: Value,
+    pub failed: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Protocol {
+    Unspecified,
+    Mcp,
+    A2a,
+    Unknown(i32),
+}
+
+impl From<i32> for Protocol {
+    fn from(value: i32) -> Self {
+        match wire::Protocol::try_from(value) {
+            Ok(wire::Protocol::Unspecified) => Self::Unspecified,
+            Ok(wire::Protocol::Mcp) => Self::Mcp,
+            Ok(wire::Protocol::A2a) => Self::A2a,
+            Err(_) => Self::Unknown(value),
+        }
+    }
+}
+
+impl From<Protocol> for i32 {
+    fn from(value: Protocol) -> Self {
+        match value {
+            Protocol::Unspecified => wire::Protocol::Unspecified as i32,
+            Protocol::Mcp => wire::Protocol::Mcp as i32,
+            Protocol::A2a => wire::Protocol::A2a as i32,
+            Protocol::Unknown(value) => value,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Upstream {
+    pub id: String,
+    pub endpoint: String,
+    pub protocol: Protocol,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandTarget {
+    pub id: String,
+    pub revision: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Capability {
+    pub id: String,
+    pub revision: String,
+    pub upstream_id: String,
+    pub upstream_tool: String,
+    pub permission: String,
+    pub description: String,
+    pub protocol: Protocol,
+    pub command: Option<CommandTarget>,
+    pub input_schema: Option<Value>,
+    pub output_schema: Option<Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolBinding {
+    pub alias: String,
+    pub capability_id: String,
+    pub revision: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VirtualServer {
+    pub id: String,
+    pub tools: Vec<ToolBinding>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Grant {
+    pub principal_kind: String,
+    pub subject_id: String,
+    pub permission: String,
+}
+
+impl Gateway {
+    pub fn tools(&self) -> Tools {
+        Tools(self.0.clone())
+    }
+
+    pub fn capabilities(&self) -> Capabilities {
+        Capabilities(self.0.clone())
+    }
+
+    pub fn admin(&self) -> GatewayAdmin {
+        GatewayAdmin(self.0.clone())
+    }
+}
+
+impl GatewayAdmin {
+    pub fn upstreams(&self) -> Upstreams {
+        Upstreams(self.0.clone())
+    }
+
+    pub fn capabilities(&self) -> CapabilityRegistry {
+        CapabilityRegistry(self.0.clone())
+    }
+
+    pub fn virtual_servers(&self) -> VirtualServers {
+        VirtualServers(self.0.clone())
+    }
+
+    pub fn grants(&self) -> Grants {
+        Grants(self.0.clone())
+    }
+}
+
+impl Tools {
+    pub async fn list(&self, virtual_server_id: &str) -> Result<Vec<ToolBinding>> {
+        Ok(self
+            .0
+            .call(
+                None,
+                wire::ListToolsRequest {
+                    virtual_server_id: virtual_server_id.into(),
+                },
+                |channel, request| async move {
+                    GatewayServiceClient::new(channel).list_tools(request).await
+                },
+            )
+            .await?
+            .tools
+            .into_iter()
+            .map(Into::into)
+            .collect())
+    }
+
+    pub async fn call(
+        &self,
+        virtual_server_id: &str,
+        alias: &str,
+        arguments: &JsonObject,
+    ) -> Result<ToolResult> {
+        let result = self
+            .0
+            .call(
+                None,
+                wire::CallToolRequest {
+                    virtual_server_id: virtual_server_id.into(),
+                    alias: alias.into(),
+                    arguments_json: serde_json::to_vec(arguments)?,
+                },
+                |channel, request| async move {
+                    GatewayServiceClient::new(channel).call_tool(request).await
+                },
+            )
+            .await?;
+        Ok(serde_json::from_slice(&result.result_json)?)
+    }
+}
+
+impl Capabilities {
+    pub async fn invoke(&self, id: &str, revision: &str, input: &JsonObject) -> Result<Invocation> {
+        let result = self
+            .0
+            .call(
+                None,
+                wire::InvokeCapabilityRequest {
+                    capability_id: id.into(),
+                    revision: revision.into(),
+                    input_json: serde_json::to_vec(input)?,
+                },
+                |channel, request| async move {
+                    GatewayServiceClient::new(channel)
+                        .invoke_capability(request)
+                        .await
+                },
+            )
+            .await?;
+        Ok(Invocation {
+            output: serde_json::from_slice(&result.output_json)?,
+            failed: result.failed,
+        })
+    }
+}
+
+impl Upstreams {
+    pub async fn put(&self, upstream: Upstream) -> Result<()> {
+        self.0
+            .call(
+                None,
+                wire::PutUpstreamRequest {
+                    upstream: Some(wire::Upstream {
+                        id: upstream.id,
+                        endpoint: upstream.endpoint,
+                        protocol: upstream.protocol.into(),
+                    }),
+                },
+                |channel, request| async move {
+                    GatewayServiceClient::new(channel)
+                        .put_upstream(request)
+                        .await
+                },
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Lists upstreams for the operator's tenant. This requires operator access.
+    pub async fn list(&self) -> Result<Vec<Upstream>> {
+        Ok(self
+            .0
+            .call(
+                None,
+                wire::ListUpstreamsRequest {},
+                |channel, request| async move {
+                    GatewayServiceClient::new(channel)
+                        .list_upstreams(request)
+                        .await
+                },
+            )
+            .await?
+            .upstreams
+            .into_iter()
+            .map(|upstream| Upstream {
+                id: upstream.id,
+                endpoint: upstream.endpoint,
+                protocol: upstream.protocol.into(),
+            })
+            .collect())
+    }
+}
+
+impl CapabilityRegistry {
+    pub async fn put(&self, capability: Capability) -> Result<()> {
+        self.0
+            .call(
+                None,
+                wire::PutCapabilityRequest {
+                    capability: Some(wire::Capability {
+                        id: capability.id,
+                        revision: capability.revision,
+                        upstream_id: capability.upstream_id,
+                        upstream_tool: capability.upstream_tool,
+                        permission: capability.permission,
+                        description: capability.description,
+                        protocol: capability.protocol.into(),
+                        command: capability.command.map(|command| wire::CommandTarget {
+                            id: command.id,
+                            revision: command.revision,
+                        }),
+                        input_schema_json: encode_schema(capability.input_schema)?,
+                        output_schema_json: encode_schema(capability.output_schema)?,
+                    }),
+                },
+                |channel, request| async move {
+                    GatewayServiceClient::new(channel)
+                        .put_capability(request)
+                        .await
+                },
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Lists only capabilities discoverable by the current principal.
+    pub async fn list(&self) -> Result<Vec<Capability>> {
+        self.0
+            .call(
+                None,
+                wire::ListCapabilitiesRequest {},
+                |channel, request| async move {
+                    GatewayServiceClient::new(channel)
+                        .list_capabilities(request)
+                        .await
+                },
+            )
+            .await?
+            .capabilities
+            .into_iter()
+            .map(|capability| {
+                Ok(Capability {
+                    id: capability.id,
+                    revision: capability.revision,
+                    upstream_id: capability.upstream_id,
+                    upstream_tool: capability.upstream_tool,
+                    permission: capability.permission,
+                    description: capability.description,
+                    protocol: capability.protocol.into(),
+                    command: capability.command.map(|command| CommandTarget {
+                        id: command.id,
+                        revision: command.revision,
+                    }),
+                    input_schema: decode_schema(&capability.input_schema_json)?,
+                    output_schema: decode_schema(&capability.output_schema_json)?,
+                })
+            })
+            .collect()
+    }
+}
+
+impl VirtualServers {
+    pub async fn put(&self, server: VirtualServer) -> Result<()> {
+        self.0
+            .call(
+                None,
+                wire::PutVirtualServerRequest {
+                    virtual_server: Some(wire::VirtualServer {
+                        id: server.id,
+                        tools: server
+                            .tools
+                            .into_iter()
+                            .map(|binding| wire::ToolBinding {
+                                alias: binding.alias,
+                                capability_id: binding.capability_id,
+                                revision: binding.revision,
+                            })
+                            .collect(),
+                    }),
+                },
+                |channel, request| async move {
+                    GatewayServiceClient::new(channel)
+                        .put_virtual_server(request)
+                        .await
+                },
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Returns discoverable virtual-server IDs, not an inventory of all configured servers.
+    pub async fn list(&self) -> Result<Vec<String>> {
+        Ok(self
+            .0
+            .call(
+                None,
+                wire::ListVirtualServersRequest {},
+                |channel, request| async move {
+                    GatewayServiceClient::new(channel)
+                        .list_virtual_servers(request)
+                        .await
+                },
+            )
+            .await?
+            .ids)
+    }
+}
+
+impl Grants {
+    pub async fn allow(&self, grant: Grant) -> Result<()> {
+        self.set_grant(grant, true).await
+    }
+
+    pub async fn revoke(&self, grant: Grant) -> Result<()> {
+        self.set_grant(grant, false).await
+    }
+
+    async fn set_grant(&self, grant: Grant, allowed: bool) -> Result<()> {
+        self.0
+            .call(
+                None,
+                wire::SetGrantRequest {
+                    grant: Some(wire::Grant {
+                        principal_kind: grant.principal_kind,
+                        subject_id: grant.subject_id,
+                        permission: grant.permission,
+                    }),
+                    allowed,
+                },
+                |channel, request| async move {
+                    GatewayServiceClient::new(channel).set_grant(request).await
+                },
+            )
+            .await?;
+        Ok(())
+    }
+}
+
+impl From<wire::ToolBinding> for ToolBinding {
+    fn from(binding: wire::ToolBinding) -> Self {
+        Self {
+            alias: binding.alias,
+            capability_id: binding.capability_id,
+            revision: binding.revision,
+        }
+    }
+}
+
+fn encode_schema(schema: Option<Value>) -> Result<Vec<u8>> {
+    Ok(schema
+        .as_ref()
+        .map(serde_json::to_vec)
+        .transpose()?
+        .unwrap_or_default())
+}
+
+fn decode_schema(schema: &[u8]) -> Result<Option<Value>> {
+    if schema.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(serde_json::from_slice(schema)?))
+    }
+}
+
+fn deserialize_content<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<Value>, D::Error> {
+    Ok(Option::deserialize(deserializer)?.unwrap_or_default())
+}

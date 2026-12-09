@@ -1,4 +1,28 @@
 include!("generated/mod.rs");
 
 mod client;
-pub use client::{Client, RunPart};
+mod error;
+mod execution_api;
+mod gateway_api;
+mod inbox_api;
+mod transport;
+mod types;
+mod workspaces;
+
+pub use client::AgentBoard;
+pub use error::{Error, Result};
+pub use execution_api::{
+    Attempt, Execution, Run, RunIdPage, RunPart, Runs, Schedule, ScheduleKind, SignalPublisher,
+    Task, TaskSpec, Tasks, WaitOptions, Worker,
+};
+pub use gateway_api::{
+    Capabilities, Capability, CapabilityRegistry, CommandTarget, Gateway, GatewayAdmin, Grant,
+    Grants, Invocation, JsonObject, Protocol, ToolBinding, ToolResult, Tools, Upstream, Upstreams,
+    VirtualServer, VirtualServers,
+};
+pub use inbox_api::{Delivery, Inbox, Publisher};
+pub use transport::{
+    AgentBoardOptions, ConnectionOptions, Credential, RoleOptions, TlsIdentity, TlsOptions, Trust,
+};
+pub use types::Timestamp;
+pub use workspaces::{TemporaryError, Workspace, Workspaces};
