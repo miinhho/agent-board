@@ -1,5 +1,6 @@
 """Run a native SDK consumer against a fresh, loopback-only Agent Board."""
 
+from contextlib import contextmanager
 import datetime as dt
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -15,6 +16,7 @@ import tempfile
 import threading
 import zipfile
 import time
+from urllib.parse import parse_qs, urlsplit
 
 
 HERE = Path(__file__).resolve().parent
@@ -41,26 +43,42 @@ def sandbox_fixture(expiry, started, disconnected):
 
         def hold_command(self):
             request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            if request.get("argv") == ["sdk-finish"]:
+            argv = request.get("argv")
+            watched = argv == ["sdk-cancel"]
+            finish = argv == ["sdk-finish"]
+            if argv == ["sdk-wait-once"]:
+                env = request.get("env", {})
+                run_id, attempt_id = env.get("AGENT_BOARD_RUN_ID"), env.get("AGENT_BOARD_ATTEMPT_ID")
+                if not run_id or not attempt_id:
+                    self.send_error(400, "worker fixture requires the Run and Attempt identity")
+                    return
+                with worker_ready:
+                    attempts = worker_attempts.setdefault(run_id, set())
+                    attempts.add(attempt_id)
+                    worker_ready.notify_all()
+                    finish = len(attempts) > 1
+            elif not (watched or finish):
+                self.send_error(400, "unexpected test command")
+                return
+            if finish:
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
                 self.end_headers()
                 self.wfile.write(b'data: {"type":"execution_complete","exit_code":0}\n\n')
                 return
-            if request.get("argv") != ["sdk-cancel"]:
-                self.send_error(400, "unexpected test command")
-                return
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.end_headers()
-            started.set()
-            deadline = time.monotonic() + 6
+            if watched:
+                started.set()
+            deadline = time.monotonic() + (6 if watched else 25)
             try:
                 while time.monotonic() < deadline:
                     self.wfile.write(b": running\n\n")
                     time.sleep(.02)
             except ConnectionError:
-                disconnected.set()
+                if watched:
+                    disconnected.set()
 
         def do_POST(self):
             if self.path == "/execd/command":
@@ -81,6 +99,18 @@ def sandbox_fixture(expiry, started, disconnected):
         def do_GET(self):
             if self.path == "/__verify/run-started":
                 self.send_response(204 if started.wait(4) else 504)
+                self.end_headers()
+                return
+            route = urlsplit(self.path)
+            if route.path == "/__verify/worker-started":
+                query = parse_qs(route.query)
+                run_id = query.get("run_id", [""])[0]
+                attempt_id = query.get("attempt_id", [""])[0]
+                with worker_ready:
+                    ready = worker_ready.wait_for(
+                        lambda: attempt_id in worker_attempts.get(run_id, ()), timeout=4,
+                    )
+                self.send_response(204 if ready else 504)
                 self.end_headers()
                 return
             if self.path == "/execd/ping":
@@ -116,6 +146,8 @@ def sandbox_fixture(expiry, started, disconnected):
 
     lock = threading.Lock()
     sandbox_ids = set()
+    worker_attempts = {}
+    worker_ready = threading.Condition(lock)
     return ThreadingHTTPServer(("127.0.0.1", 0), Sandbox)
 
 
@@ -127,6 +159,34 @@ def read_startup(process, ready, logs):
         if match:
             ready.put(match[1])
     ready.put(None)
+
+
+@contextmanager
+def running_server(binary, role, config, env):
+    with config.with_suffix(".log").open("w+", encoding="utf-8") as logs, subprocess.Popen(
+        [str(binary), "-role", role, "-listen", "127.0.0.1:0", "-config", str(config)],
+        env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        encoding="utf-8", errors="replace",
+    ) as process:
+        ready = queue.SimpleQueue()
+        drain = threading.Thread(target=read_startup, args=(process, ready, logs), daemon=True)
+        drain.start()
+        try:
+            endpoint = ready.get(timeout=15)
+            if endpoint is None:
+                raise RuntimeError(f"Agent Board ({role}) exited before listening")
+            yield endpoint.replace("127.0.0.1:", "localhost:")
+        finally:
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+            drain.join()
+            if sys.exc_info()[0] is not None:
+                logs.seek(0)
+                sys.stderr.write(logs.read())
 
 
 def tls_files(directory):
@@ -188,55 +248,51 @@ def main(command):
         seed = directory / ("seed.exe" if os.name == "nt" else "seed")
         subprocess.run(["go", "build", "-o", str(seed), str(HERE / "seed.go")], cwd=ROOT, env=build_env, check=True)
         started, disconnected = threading.Event(), threading.Event()
-        with sandbox_fixture(expires_at, started, disconnected) as sandbox, (
-            directory / "server.log"
-        ).open("w+", encoding="utf-8") as logs:
+        with sandbox_fixture(expires_at, started, disconnected) as sandbox:
             threading.Thread(target=sandbox.serve_forever, daemon=True).start()
-            config = directory / "config.json"
-            config.write_text(json.dumps({
-                "tls": tls_files(directory),
-                "data_dir": str(directory / "data"),
-                "credentials": [{"token": token, "principal": user}, {"token": worker_token, "principal": worker}],
-                "gateway": {"operators": [user]},
-                "inbox": {},
-                "workspace": {"url": f"http://127.0.0.1:{sandbox.server_port}", "default_image": IMAGE},
-                "execution": {"workloads": {TENANT: {USER: {"subject_id": WORKER, "token": worker_token}}}},
-            }), encoding="utf-8")
-            # Discard ambient telemetry exporters so the fixture cannot send to a real collector.
-            server_env = {key: value for key, value in os.environ.items() if not key.startswith("OTEL_")}
-            with subprocess.Popen([str(binary), "-role", "all", "-listen", "127.0.0.1:0", "-config", str(config)],
-                                  env=server_env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                  text=True, encoding="utf-8", errors="replace") as server:
-                ready = queue.SimpleQueue()
-                drain = threading.Thread(target=read_startup, args=(server, ready, logs), daemon=True)
-                drain.start()
-                try:
-                    endpoint = ready.get(timeout=15)
-                    if endpoint is None:
-                        raise RuntimeError("Agent Board exited before listening")
-                    env = {**build_env, "AGENT_BOARD_SDK_ENDPOINT": endpoint.replace("127.0.0.1:", "localhost:"),
+            try:
+                base = {"tls": tls_files(directory), "credentials": [
+                    {"token": token, "principal": user}, {"token": worker_token, "principal": worker},
+                ], "inbox": {}}
+                config, inbox_config = directory / "config.json", directory / "inbox.json"
+                inbox_config.write_text(json.dumps({**base, "data_dir": str(directory / "inbox-data")}), encoding="utf-8")
+                config.write_text(json.dumps({
+                    **base, "data_dir": str(directory / "data"), "gateway": {"operators": [user]},
+                    "workspace": {
+                        "url": f"http://127.0.0.1:{sandbox.server_port}", "default_image": IMAGE,
+                        "allow_loopback_http": True,
+                    },
+                    "execution": {"workloads": {TENANT: {USER: {"subject_id": WORKER, "token": worker_token}}}},
+                }), encoding="utf-8")
+                # Discard ambient telemetry exporters rather than sending to a real collector.
+                server_env = {key: value for key, value in os.environ.items() if not key.startswith("OTEL_")}
+                with (
+                    running_server(binary, "all", config, server_env) as endpoint,
+                    running_server(binary, "inbox", inbox_config, server_env) as inbox_endpoint,
+                ):
+                    env = {**build_env, "AGENT_BOARD_SDK_ENDPOINT": endpoint,
+                           "AGENT_BOARD_SDK_INBOX_ENDPOINT": inbox_endpoint,
                            "AGENT_BOARD_SDK_CA": str(directory / "ca.pem"), "AGENT_BOARD_SDK_TOKEN": token,
                            "AGENT_BOARD_SDK_WORKLOAD_TOKEN": worker_token,
                            "AGENT_BOARD_SDK_EXPIRY_SECONDS": str(int(expiry.timestamp())),
                            "AGENT_BOARD_SDK_EXPIRY_NANOS": str(expiry.microsecond * 1000),
-                           "AGENT_BOARD_SDK_COMMAND_STARTED_URL": f"http://127.0.0.1:{sandbox.server_port}/__verify/run-started"}
+                           "AGENT_BOARD_SDK_COMMAND_STARTED_URL": f"http://127.0.0.1:{sandbox.server_port}/__verify/run-started",
+                           "AGENT_BOARD_SDK_WORKER_STARTED_URL": f"http://127.0.0.1:{sandbox.server_port}/__verify/worker-started"}
                     with subprocess.Popen([str(seed)], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as fixture:
                         try:
                             env.update(json.loads(fixture.stdout.readline()))
                             subprocess.run(command or go_command(directory, env), env=env, timeout=120, check=True)
                         finally:
                             fixture.stdin.close()
-                            fixture.wait(timeout=5)
+                            try:
+                                fixture.wait(timeout=5)
+                            except subprocess.TimeoutExpired:
+                                fixture.kill()
+                                fixture.wait()
                     if not started.is_set() or not disconnected.wait(4):
                         raise RuntimeError("consumer did not cancel the active Workspace command stream")
-                finally:
-                    server.terminate()
-                    server.wait(timeout=10)
-                    drain.join()
-                    if sys.exc_info()[0] is not None:
-                        logs.seek(0)
-                        sys.stderr.write(logs.read())
-                    sandbox.shutdown()
+            finally:
+                sandbox.shutdown()
 
 
 if __name__ == "__main__":

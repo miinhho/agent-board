@@ -42,14 +42,22 @@ func main() {
 		Text string `json:"text"`
 	}
 	mcp.AddTool(tools, &mcp.Tool{Name: "echo"}, func(_ context.Context, _ *mcp.CallToolRequest, input Echo) (*mcp.CallToolResult, Echo, error) {
-		return nil, input, nil
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: input.Text}}}, input, nil
+	})
+	mcp.AddTool(tools, &mcp.Tool{Name: "fail"}, func(_ context.Context, _ *mcp.CallToolRequest, _ Echo) (*mcp.CallToolResult, Echo, error) {
+		return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: "fixture tool failure"}}}, Echo{}, nil
 	})
 	upstream := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return tools }, nil))
 	defer upstream.Close()
 	registry := gw.NewGatewayServiceClient(conn)
 	schema := []byte(`{"type":"object"}`)
 	must(registry.PutUpstream(ctx, &gw.PutUpstreamRequest{Upstream: &gw.Upstream{Id: "sdk-upstream", Endpoint: upstream.URL, Protocol: gw.Protocol_PROTOCOL_MCP}}))
-	must(registry.PutCapability(ctx, &gw.PutCapabilityRequest{Capability: &gw.Capability{Id: "echo", Revision: "r1", UpstreamId: "sdk-upstream", Protocol: gw.Protocol_PROTOCOL_MCP, UpstreamTool: "echo", Permission: "echo", InputSchemaJson: schema, OutputSchemaJson: schema}}))
+	server := &gw.VirtualServer{Id: "sdk-tools"}
+	for _, name := range []string{"echo", "fail"} {
+		must(registry.PutCapability(ctx, &gw.PutCapabilityRequest{Capability: &gw.Capability{Id: name, Revision: "r1", UpstreamId: "sdk-upstream", Protocol: gw.Protocol_PROTOCOL_MCP, UpstreamTool: name, Permission: "echo", InputSchemaJson: schema, OutputSchemaJson: schema}}))
+		server.Tools = append(server.Tools, &gw.ToolBinding{Alias: name, CapabilityId: name, Revision: "r1"})
+	}
+	must(registry.PutVirtualServer(ctx, &gw.PutVirtualServerRequest{VirtualServer: server}))
 	must(registry.SetGrant(ctx, &gw.SetGrantRequest{Grant: &gw.Grant{PrincipalKind: "user", SubjectId: "sdk-consumer", Permission: "echo"}, Allowed: true}))
 	space := must(ws.NewWorkspaceServiceClient(conn).CreateWorkspace(ctx, &ws.CreateWorkspaceRequest{OperationId: "fixture-space"})).GetWorkspace().GetId()
 	execution := ex.NewExecutionServiceClient(conn)
