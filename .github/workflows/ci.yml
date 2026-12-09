@@ -3,6 +3,11 @@ name: Core
 on:
   workflow_dispatch:
   pull_request:
+    paths-ignore:
+      - README.md
+      - CONTRIBUTING.md
+      - 'docs/**/*.md'
+      - 'sdk/*/README.md'
   push:
     branches: [main]
 

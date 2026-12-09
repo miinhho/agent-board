@@ -21,10 +21,13 @@ When a Rapid model diagnoses a replay file in a failed run, download that run's
 preserving their paths relative to the repository; unrelated failures do not
 produce a replay artifact.
 
-Every pull request and push to `main` runs six checks: `core`, one packaged
-consumer per SDK, and `e2e`. If a required check fails, fix that job before
-merging. The end-to-end workflow can also be run manually; it provisions a
-disposable K3s cluster for real OpenSandbox cancellation and restart.
+Pushes to `main` and pull requests that change more than documentation run
+`core`, one packaged consumer per SDK, and `e2e`. The
+[workflow path filters](../.github/workflows/ci.yml) define which
+documentation-only pull requests skip these checks. Run relevant checks
+manually if your documentation change needs runtime verification. The
+end-to-end workflow provisions a disposable K3s cluster for real OpenSandbox
+cancellation and restart.
 
 ## Replay a domain history
 
