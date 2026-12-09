@@ -1,8 +1,14 @@
 import { Server, ServerCredentials, status } from "@grpc/grpc-js";
 import { expect, onTestFinished, test } from "vitest";
-import { Client, execution, gateway, inbox, RunPart } from "../../src/index.js";
+import {
+	AgentBoard,
+	execution,
+	gateway,
+	inbox,
+	workspace,
+} from "../../src/index.js";
 
-async function connectPeer(peer: Server): Promise<Client> {
+async function connectPeer(peer: Server): Promise<AgentBoard> {
 	onTestFinished(() => peer.forceShutdown());
 	const port = await new Promise<number>((resolve, reject) => {
 		peer.bindAsync(
@@ -14,7 +20,11 @@ async function connectPeer(peer: Server): Promise<Client> {
 			},
 		);
 	});
-	const client = Client.insecure(`127.0.0.1:${port}`, "test-token");
+	const client = new AgentBoard({
+		address: `127.0.0.1:${port}`,
+		tls: false,
+		token: "test-token",
+	});
 	onTestFinished(() => client.close());
 	return client;
 }
@@ -32,14 +42,16 @@ test("capability failure resolves with its payload, while a gRPC failure rejects
 		},
 	} satisfies Pick<gateway.GatewayServiceServer, "invokeCapability">);
 	const client = await connectPeer(peer);
-	const input = Buffer.from("{}");
+	const input = {};
 
-	await expect(client.invokeCapability("known", "r1", input)).resolves.toEqual({
+	await expect(
+		client.gateway.capabilities.invoke("known", "r1", input),
+	).resolves.toEqual({
 		failed: true,
-		outputJson: failure,
+		output: { error: "invalid input" },
 	});
 	await expect(
-		client.invokeCapability("unknown", "r1", input),
+		client.gateway.capabilities.invoke("unknown", "r1", input),
 	).rejects.toMatchObject({
 		code: status.NOT_FOUND,
 		details: "unknown capability",
@@ -61,8 +73,8 @@ test("claim distinguishes an empty subscription from permission denied", async (
 	} satisfies Pick<inbox.InboxServiceServer, "claim">);
 	const client = await connectPeer(peer);
 
-	await expect(client.claim("empty")).resolves.toBeUndefined();
-	await expect(client.claim("private")).rejects.toMatchObject({
+	await expect(client.inbox.claim("empty")).resolves.toBeUndefined();
+	await expect(client.inbox.claim("private")).rejects.toMatchObject({
 		code: status.PERMISSION_DENIED,
 		details: "not your subscription",
 	});
@@ -83,10 +95,148 @@ test("breaking from readRun cancels the still-open RPC before closing the client
 	const client = await connectPeer(peer);
 
 	let received: Buffer | undefined;
-	for await (const chunk of client.readRun("run-1", RunPart.RUN_PART_INPUT)) {
+	for await (const chunk of client.execution.runs.read("run-1", "input")) {
 		received = chunk;
 		break;
 	}
 	await cancelled;
 	expect(received).toEqual(bytes);
+});
+
+test("Gateway rejects unsafe JSON numbers without sending lossy arguments", async () => {
+	const peer = new Server();
+	peer.addService(gateway.GatewayServiceService, {
+		callTool({ request }, reply) {
+			const response =
+				request.alias === "overflow"
+					? '{"content":[],"structuredContent":{"large":9007199254740993}}'
+					: '{"content":[],"structuredContent":{"tiny":1e-400}}';
+			reply(null, { resultJson: Buffer.from(response) });
+		},
+	} satisfies Pick<gateway.GatewayServiceServer, "callTool">);
+	const {
+		gateway: { tools },
+	} = await connectPeer(peer);
+	await expect(
+		tools.call("demo", "ignored", {
+			overflow: Number.MAX_SAFE_INTEGER + 1,
+		}),
+	).rejects.toThrow(RangeError);
+	await expect(tools.call("demo", "overflow", {})).rejects.toMatchObject({
+		code: status.DATA_LOSS,
+	});
+	await expect(tools.call("demo", "underflow", {})).rejects.toMatchObject({
+		code: status.DATA_LOSS,
+	});
+});
+
+test("wait surfaces a stream failure even after receiving bytes for a terminal Run", async () => {
+	const peer = new Server();
+	peer.addService(execution.ExecutionServiceService, {
+		getRun(_call, reply) {
+			reply({ code: status.RESOURCE_EXHAUSTED, details: "unary too large" });
+		},
+		readRun(call) {
+			const data = Buffer.from(
+				execution.Run.encode(
+					execution.Run.create({ id: "oversized", state: "succeeded" }),
+				).finish(),
+			);
+			call.write({ data }, () =>
+				call.emit("error", {
+					code: status.UNAVAILABLE,
+					details: "stream interrupted",
+				}),
+			);
+		},
+	} satisfies Pick<execution.ExecutionServiceServer, "getRun" | "readRun">);
+	const {
+		execution: { runs },
+	} = await connectPeer(peer);
+	await expect(runs.wait("oversized")).rejects.toMatchObject({
+		code: status.UNAVAILABLE,
+		details: "stream interrupted",
+	});
+});
+
+test("temporary cleanup ignores the user's aborted signal and preserves both errors", async () => {
+	const peer = new Server();
+	peer.addService(workspace.WorkspaceServiceService, {
+		createWorkspace({ request }, reply) {
+			reply(null, {
+				workspace: {
+					id: "allocated",
+					image: request.image,
+					state: "Running",
+					expiresAt: undefined,
+				},
+			});
+		},
+		deleteWorkspace({ request }, reply) {
+			reply({
+				code:
+					request.workspaceId === "allocated"
+						? status.PERMISSION_DENIED
+						: status.NOT_FOUND,
+				details: "cleanup refused",
+			});
+		},
+	} satisfies Pick<
+		workspace.WorkspaceServiceServer,
+		"createWorkspace" | "deleteWorkspace"
+	>);
+	const { workspaces } = await connectPeer(peer);
+	const controller = new AbortController();
+	const primary = new Error("work failed");
+	await expect(
+		workspaces.temporary(
+			{ operationId: "operation", image: "test" },
+			async () => {
+				controller.abort();
+				throw primary;
+			},
+			{ signal: controller.signal },
+		),
+	).rejects.toMatchObject({
+		errors: [
+			primary,
+			{ code: status.PERMISSION_DENIED, details: "cleanup refused" },
+		],
+	});
+});
+
+test("Run IDs request the next cursor only when the current page is consumed", async () => {
+	const peer = new Server();
+	const cursors: string[] = [];
+	peer.addService(execution.ExecutionServiceService, {
+		listRunIds({ request }, reply) {
+			cursors.push(request.afterRunId);
+			switch (request.afterRunId) {
+				case "":
+					reply(null, {
+						runIds: ["first", "second"],
+						nextAfterRunId: "second",
+					});
+					break;
+				case "second":
+					reply(null, { runIds: ["third"], nextAfterRunId: "third" });
+					break;
+				default:
+					reply({ code: status.INTERNAL, details: "unexpected prefetch" });
+			}
+		},
+	} satisfies Pick<execution.ExecutionServiceServer, "listRunIds">);
+	const {
+		execution: { runs },
+	} = await connectPeer(peer);
+	const ids = runs.ids("task", { pageSize: 2 });
+	expect(cursors).toEqual([]);
+	const received: string[] = [];
+	for await (const id of ids) {
+		received.push(id);
+		if (id === "second") expect(cursors).toEqual([""]);
+		if (id === "third") break;
+	}
+	expect(received).toEqual(["first", "second", "third"]);
+	expect(cursors).toEqual(["", "second"]);
 });

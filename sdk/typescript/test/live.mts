@@ -1,25 +1,13 @@
 import assert from "node:assert/strict";
-import { Client, RunPart } from "@agent-board/sdk";
-import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { setTimeout as sleep } from "node:timers/promises";
 import {
-	credentials,
-	Metadata,
-	status,
-	type CallOptions,
-	type ClientUnaryCall,
-	type requestCallback,
-} from "@grpc/grpc-js";
-import {
-	ExecutionServiceClient,
-	ScheduleKind,
+	AgentBoard,
+	RpcError,
+	RpcStatus,
 	type TaskSpec,
-} from "@agent-board/sdk/execution/v1";
-import { GatewayServiceClient, Protocol } from "@agent-board/sdk/gateway/v1";
-import {
-	RunCommandRequest,
-	WorkspaceServiceClient,
-} from "@agent-board/sdk/workspace/v1";
+} from "@agent-board/sdk";
 
 function requiredEnv(name: string): string {
 	const value = process.env[name];
@@ -27,191 +15,329 @@ function requiredEnv(name: string): string {
 	return value;
 }
 
-function bearer(token: string): Metadata {
-	const headers = new Metadata();
-	headers.set("authorization", `Bearer ${token}`);
-	return headers;
-}
-
-const endpoint = requiredEnv("AGENT_BOARD_SDK_ENDPOINT");
-const userToken = requiredEnv("AGENT_BOARD_SDK_TOKEN");
-const workerToken = requiredEnv("AGENT_BOARD_SDK_WORKLOAD_TOKEN");
-const commandStartedUrl = requiredEnv("AGENT_BOARD_SDK_COMMAND_STARTED_URL");
-assert.notEqual(
-	userToken,
-	workerToken,
-	"Expected separate user and workload credentials",
-);
-const user = bearer(userToken);
-
-const channel = credentials.createSsl(
-	readFileSync(requiredEnv("AGENT_BOARD_SDK_CA")),
-);
-const client = new Client(endpoint, userToken, channel);
-const gateway = new GatewayServiceClient(endpoint, channel);
-const consumer = new Client(endpoint, workerToken, channel);
-const workspace = new WorkspaceServiceClient(endpoint, channel);
-const execution = new ExecutionServiceClient(endpoint, channel);
+const address = requiredEnv("AGENT_BOARD_SDK_ENDPOINT");
+const executionAddress = process.env.AGENT_BOARD_SDK_EXECUTION_ENDPOINT;
+const token = requiredEnv("AGENT_BOARD_SDK_TOKEN");
+const workloadToken = requiredEnv("AGENT_BOARD_SDK_WORKLOAD_TOKEN");
+const tls = readFileSync(requiredEnv("AGENT_BOARD_SDK_CA"));
+assert.notEqual(token, workloadToken);
+const options = {
+	address,
+	token,
+	tls,
+	timeoutMs: 8000,
+	roles: { execution: { address: executionAddress } },
+};
+const app = new AgentBoard(options);
+const workload = new AgentBoard({ ...options, token: workloadToken });
 const id = `ts-sdk-${randomUUID()}`;
+const { tasks, runs, worker } = app.execution;
 
-function call<Request, Response>(
-	method: (
-		request: Request,
-		metadata: Metadata,
-		options: CallOptions,
-		callback: requestCallback<Response>,
-	) => unknown,
-	request: Request,
-	metadata: Metadata = user,
-): Promise<Response> {
-	return new Promise((resolve, reject) => {
-		method(
-			request,
-			metadata,
-			{ deadline: Date.now() + 5000 },
-			(error, response) => {
-				if (error) reject(error);
-				else if (response === undefined)
-					reject(new Error("Missing unary response"));
-				else resolve(response);
-			},
-		);
-	});
+async function activeAttempt(runId: string) {
+	const deadline = Date.now() + 5000;
+	while (Date.now() < deadline) {
+		const run = await runs.get(runId, { deadline });
+		if (run.activeAttemptId) return { runId, attemptId: run.activeAttemptId };
+		await sleep(40);
+	}
+	throw new Error(`Run ${runId} did not start an attempt`);
 }
 
 try {
-	const result = await client.invokeCapability(
-		"echo",
-		"r1",
-		Buffer.from('{"text":"ts"}'),
-	);
-	assert.equal(result.failed, false);
-	assert.deepEqual(JSON.parse(result.outputJson.toString()), { text: "ts" });
-	const taskId = requiredEnv("AGENT_BOARD_SDK_TASK"),
-		first = requiredEnv("AGENT_BOARD_SDK_FIRST"),
-		second = requiredEnv("AGENT_BOARD_SDK_SECOND");
-	let page = await client.listRunIds(taskId, "", 1);
-	assert.deepEqual(page.runIds, [first]);
-	assert.ok(page.nextAfterRunId);
-	page = await client.listRunIds(taskId, page.nextAfterRunId, 1);
-	assert.deepEqual(page.runIds, [second]);
-	assert.equal(page.nextAfterRunId, "");
-	const chunks: Buffer[] = [];
-	for await (const chunk of client.readRun(first, RunPart.RUN_PART_INPUT))
-		chunks.push(chunk);
+	const { gateway } = app;
+	assert.ok((await gateway.admin.virtualServers.list()).includes("sdk-tools"));
 	assert.deepEqual(
-		Buffer.concat(chunks),
-		Buffer.alloc(65537 * 4, Buffer.from([0, 255, 128, 65])),
+		(await gateway.tools.list("sdk-tools")).map(({ alias }) => alias).sort(),
+		["echo", "fail"],
+	);
+	const echoed = await gateway.tools.call("sdk-tools", "echo", { text: "ts" });
+	assert.equal(echoed.isError, false);
+	assert.deepEqual(echoed.structuredContent, { text: "ts" });
+	assert.deepEqual(echoed.content, [{ type: "text", text: "ts" }]);
+	const failed = await gateway.tools.call("sdk-tools", "fail", { text: "ts" });
+	assert.equal(failed.isError, true);
+	assert.deepEqual(failed.content, [
+		{ type: "text", text: "fixture tool failure" },
+	]);
+	await assert.rejects(
+		gateway.tools.call("sdk-tools", "missing", {}),
+		RpcError,
+	);
+	assert.deepEqual(
+		await gateway.capabilities.invoke("echo", "r1", { text: "ts" }),
+		{ failed: false, output: { text: "ts" } },
+	);
+	const directFailure = await gateway.capabilities.invoke("fail", "r1", {
+		text: "ts",
+	});
+	assert.equal(directFailure.failed, true);
+	assert.notEqual(directFailure.output, null);
+	await assert.rejects(
+		gateway.capabilities.invoke("missing", "r1", {}),
+		RpcError,
 	);
 	const upstream = {
 		id,
 		endpoint: "http://127.0.0.1:1/mcp",
-		protocol: Protocol.PROTOCOL_MCP,
-	};
-	await call(gateway.putUpstream.bind(gateway), { upstream });
-	const { upstreams } = await call(gateway.listUpstreams.bind(gateway), {});
+		protocol: "mcp",
+	} as const;
+	await gateway.admin.upstreams.put(upstream);
 	assert.deepEqual(
-		upstreams.find((entry) => entry.id === id),
+		(await gateway.admin.upstreams.list()).find((entry) => entry.id === id),
 		upstream,
 	);
-
-	const payload = Buffer.from([0, 255, 128, 65]);
-	await consumer.subscribe(id, id);
-	await client.publish(id, id, payload);
-	await assert.rejects(client.claim(id), { code: status.PERMISSION_DENIED });
-	const delivery = await consumer.claim(id);
-	assert.ok(delivery?.lease);
-	assert.equal(delivery.lease.subscriptionId, id);
-	assert.equal(delivery.messageId, id);
-	assert.equal(delivery.publisherTenantId, "sdk-smoke");
-	assert.equal(delivery.publisherSubjectId, "sdk-consumer");
-	assert.equal(delivery.publisherKind, "user");
-	assert.deepEqual(delivery.payload, payload);
-	await consumer.ack(delivery.lease);
-	await assert.rejects(consumer.ack(delivery.lease), {
-		code: status.FAILED_PRECONDITION,
+	const schema = { type: "object" };
+	await gateway.admin.capabilities.put({
+		id,
+		permission: id,
+		revision: "r1",
+		upstreamId: "sdk-upstream",
+		upstreamTool: "echo",
+		protocol: "mcp",
+		inputSchema: schema,
+		outputSchema: schema,
 	});
-	assert.equal(await consumer.claim(id), undefined);
+	await gateway.admin.virtualServers.put({
+		id,
+		tools: [{ alias: "echo", capabilityId: id, revision: "r1" }],
+	});
+	assert.ok(!(await gateway.admin.virtualServers.list()).includes(id));
+	const grant = {
+		principalKind: "user",
+		subjectId: "sdk-consumer",
+		permission: id,
+	};
+	await gateway.admin.grants.allow(grant);
+	try {
+		assert.ok((await gateway.admin.virtualServers.list()).includes(id));
+		const entry = (await gateway.admin.capabilities.list()).find(
+			(entry) => entry.id === id,
+		);
+		assert.deepEqual(entry?.inputSchema, schema);
+		assert.deepEqual(entry?.outputSchema, schema);
+		assert.deepEqual(
+			(await gateway.tools.call(id, "echo", { text: "granted" }))
+				.structuredContent,
+			{ text: "granted" },
+		);
+	} finally {
+		await gateway.admin.grants.revoke(grant);
+	}
+	assert.ok(!(await gateway.admin.virtualServers.list()).includes(id));
+	assert.ok(
+		!(await gateway.admin.capabilities.list()).some((entry) => entry.id === id),
+	);
+
+	const splitAddress = requiredEnv("AGENT_BOARD_SDK_INBOX_ENDPOINT");
+	const split = new AgentBoard({
+		...options,
+		roles: {
+			inbox: { address: splitAddress, token: workloadToken },
+		},
+	});
+	const original = new AgentBoard({
+		...options,
+		roles: { inbox: { address: splitAddress } },
+	});
+	try {
+		const payload = Buffer.from([0, 255, 128, 65]);
+		await split.inbox.subscribe(id, id);
+		await assert.rejects(workload.inbox.claim(id), {
+			code: RpcStatus.NOT_FOUND,
+		});
+		await original.inbox.publish(id, id, payload);
+		await assert.rejects(original.inbox.claim(id), {
+			code: RpcStatus.PERMISSION_DENIED,
+		});
+		const delivery = await split.inbox.claim(id);
+		assert.ok(delivery);
+		assert.equal(delivery.subscriptionId, id);
+		assert.equal(delivery.messageId, id);
+		assert.equal(delivery.publisherTenantId, "sdk-smoke");
+		assert.equal(delivery.publisherSubjectId, "sdk-consumer");
+		assert.equal(delivery.publisherKind, "user");
+		assert.deepEqual(delivery.payload, payload);
+		await delivery.ack();
+		await assert.rejects(delivery.ack(), {
+			code: RpcStatus.FAILED_PRECONDITION,
+		});
+		await original.inbox.publish(id, `${id}-reject`, payload);
+		const rejected = await split.inbox.claim(id);
+		assert.equal(rejected?.messageId, `${id}-reject`);
+		await rejected.reject("not accepted");
+		assert.equal(await split.inbox.claim(id), undefined);
+		assert.deepEqual(
+			await split.gateway.capabilities.invoke("echo", "r1", { text: "split" }),
+			{ failed: false, output: { text: "split" } },
+		);
+	} finally {
+		original.close();
+		split.close();
+	}
+
+	const seededTask = requiredEnv("AGENT_BOARD_SDK_TASK");
+	const first = requiredEnv("AGENT_BOARD_SDK_FIRST");
+	const second = requiredEnv("AGENT_BOARD_SDK_SECOND");
+	const page = await runs.listIds(seededTask, { pageSize: 1 });
+	assert.deepEqual(page.runIds, [first]);
+	assert.ok(page.nextAfterRunId);
+	assert.deepEqual(
+		await runs.listIds(seededTask, {
+			pageSize: 1,
+			afterRunId: page.nextAfterRunId,
+		}),
+		{ runIds: [second], nextAfterRunId: "" },
+	);
+	const traversed = [];
+	for await (const runId of runs.ids(seededTask, { pageSize: 1 }))
+		traversed.push(runId);
+	assert.deepEqual(traversed, [first, second]);
+	const chunks: Buffer[] = [];
+	for await (const chunk of runs.read(first, "input")) chunks.push(chunk);
+	assert.deepEqual(
+		Buffer.concat(chunks),
+		Buffer.alloc(65537 * 4, Buffer.from([0, 255, 128, 65])),
+	);
 
 	const image = "sdk:fixture";
-	const { workspace: created } = await call(
-		workspace.createWorkspace.bind(workspace),
-		{
-			operationId: id,
-			image,
-			ttl: { seconds: 120n, nanos: 0 },
-		},
-	);
-	assert.ok(created?.id);
-	const ref = { workspaceId: created.id };
-	const getWorkspace = workspace.getWorkspace.bind(workspace);
+	const space = await app.workspaces.create({
+		operationId: id,
+		image,
+		ttl: { seconds: 120n, nanos: 0 },
+	});
 	try {
-		const persisted = await client.getWorkspace(ref.workspaceId);
-		assert.equal(persisted?.id, ref.workspaceId);
+		const persisted = await app.workspaces.get(space.id);
 		assert.equal(persisted.image, image);
 		assert.equal(persisted.state, "Running");
-
-		const spec: TaskSpec = {
-			...ref,
-			argv: ["sdk-smoke-do-not-run"],
-			schedule: {
-				kind: ScheduleKind.SCHEDULE_KIND_MANUAL,
-				at: undefined,
-				every: undefined,
-				cron: "",
-			},
-			signalSubscriptionId: "",
-			signalPublisher: undefined,
-			runTimeout: undefined,
-			attemptTimeout: undefined,
-			retryDelay: undefined,
-			maxFailures: 1,
-		};
-		const { task } = await call(execution.createTask.bind(execution), {
-			operationId: id,
-			spec,
-		});
-		assert.ok(task?.id);
-		const { task: persistedTask } = await call(
-			execution.getTask.bind(execution),
-			{ taskId: task.id },
+		assert.equal(
+			await app.workspaces.run(space.id, ["sdk-finish"], {
+				env: { SDK_TEST: "yes" },
+			}),
+			0,
 		);
-		assert.equal(persistedTask?.id, task.id);
-		assert.equal(persistedTask.spec?.workspaceId, spec.workspaceId);
-		assert.deepEqual(persistedTask.spec.argv, spec.argv);
-		assert.equal(persistedTask.spec.schedule?.kind, spec.schedule?.kind);
-		assert.equal(persistedTask.initialRunId, "");
-
-		let command!: ClientUnaryCall;
-		const completion = new Promise<status | undefined>((resolve) => {
-			command = workspace.runCommand(
-				RunCommandRequest.create({ ...ref, argv: ["sdk-cancel"] }),
-				user,
-				{ deadline: Date.now() + 10000 },
-				(error) => resolve(error?.code),
-			);
+		const abortController = new AbortController();
+		const command = app.workspaces.run(space.id, ["sdk-cancel"], {
+			signal: abortController.signal,
 		});
 		try {
-			const started = await fetch(commandStartedUrl, {
-				signal: AbortSignal.timeout(5000),
-			});
 			assert.equal(
-				started.status,
+				(
+					await fetch(requiredEnv("AGENT_BOARD_SDK_COMMAND_STARTED_URL"), {
+						signal: AbortSignal.timeout(5000),
+					})
+				).status,
 				204,
-				"Expected the fixture to observe the command start",
 			);
 		} finally {
-			command.cancel();
+			abortController.abort();
+			await assert.rejects(command, { code: RpcStatus.CANCELLED });
 		}
-		assert.equal(await completion, status.CANCELLED);
+
+		const spec: TaskSpec = {
+			workspaceId: space.id,
+			argv: ["sdk-cancel"],
+			schedule: { kind: "manual" },
+			maxFailures: 1,
+		};
+		const cancelTask = await tasks.create(id, spec);
+		const found = await tasks.get(cancelTask.id);
+		assert.equal(found.spec.workspaceId, space.id);
+		assert.deepEqual(found.spec.argv, spec.argv);
+		assert.equal(found.spec.schedule?.kind, "manual");
+		const toCancel = await runs.start(cancelTask.id, id, Buffer.from("cancel"));
+		await activeAttempt(toCancel.id);
+		const temporaryApp = new AgentBoard(options);
+		try {
+			await assert.rejects(
+				temporaryApp.execution.runs.wait(toCancel.id, {
+					deadline: Date.now() + 100,
+				}),
+				{ code: RpcStatus.DEADLINE_EXCEEDED },
+			);
+		} finally {
+			temporaryApp.close();
+		}
+		assert.equal((await runs.get(toCancel.id)).state, "running");
+		assert.equal((await runs.cancel(toCancel.id)).state, "canceled");
+
+		const topic = `${id}-signal`;
+		await workload.inbox.subscribe(topic, topic);
+		const task = await tasks.create(topic, {
+			...spec,
+			argv: ["sdk-wait-once"],
+			signalSubscriptionId: topic,
+			signalPublisher: { kind: "user", subjectId: "sdk-consumer" },
+		});
+		const input = Buffer.alloc(2 * 1024 * 1024 + 1, 0xa5);
+		const checkpoint = Buffer.alloc(2 * 1024 * 1024, 0x9c);
+		const run = await runs.start(task.id, topic, input);
+		const attempt = await activeAttempt(run.id);
+		const workerStarted = new URL(
+			requiredEnv("AGENT_BOARD_SDK_WORKER_STARTED_URL"),
+		);
+		workerStarted.searchParams.set("run_id", attempt.runId);
+		workerStarted.searchParams.set("attempt_id", attempt.attemptId);
+		assert.equal(
+			(await fetch(workerStarted, { signal: AbortSignal.timeout(5000) }))
+				.status,
+			204,
+		);
+		await assert.rejects(
+			workload.execution.worker.checkpoint(
+				attempt,
+				Buffer.from("wrong principal"),
+			),
+			{ code: RpcStatus.PERMISSION_DENIED },
+		);
+		await worker.checkpoint(attempt, checkpoint);
+		await worker.prepareWait(attempt, "sdk-wake");
+		await worker.park(attempt, "sdk-wake");
+		await assert.rejects(runs.get(run.id), {
+			code: RpcStatus.RESOURCE_EXHAUSTED,
+		});
+		await assert.rejects(runs.wait(run.id, { maxSnapshotBytes: 256 * 1024 }), {
+			code: RpcStatus.RESOURCE_EXHAUSTED,
+			details: "Run snapshot exceeds maxSnapshotBytes",
+		});
+		const snapshot = runs.read(run.id, "checkpoint");
+		assert.deepEqual(
+			(await snapshot.next()).value,
+			checkpoint.subarray(0, 256 * 1024),
+		);
+		await snapshot.return(undefined);
+		await app.inbox.publish(
+			topic,
+			topic,
+			Buffer.from(
+				JSON.stringify({
+					run_id: run.id,
+					wait_key: "sdk-wake",
+					payload: { ready: true },
+				}),
+			),
+		);
+		const completed = await runs.wait(run.id, { pollIntervalMs: 50 });
+		assert.equal(completed.id, run.id);
+		assert.equal(completed.state, "succeeded");
+		assert.equal(completed.exitCode, 0);
+		assert.deepEqual(completed.input, input);
+		assert.deepEqual(completed.checkpoint, checkpoint);
+		assert.deepEqual(JSON.parse(completed.signalPayload.toString()), {
+			ready: true,
+		});
+		const attempts = await runs.listAttempts(run.id);
+		assert.equal(attempts.length, 2);
+		assert.ok(attempts.some(({ id }) => id === attempt.attemptId));
+		await assert.rejects(worker.prepareWait(attempt, "sdk-wake"), {
+			code: RpcStatus.FAILED_PRECONDITION,
+		});
 	} finally {
-		await call(workspace.deleteWorkspace.bind(workspace), ref);
+		await app.workspaces.delete(space.id);
 	}
-	await assert.rejects(call(getWorkspace, ref), { code: status.NOT_FOUND });
+	await assert.rejects(app.workspaces.get(space.id), {
+		code: RpcStatus.NOT_FOUND,
+	});
 } finally {
-	client.close();
-	gateway.close();
-	consumer.close();
-	workspace.close();
-	execution.close();
+	app.close();
+	workload.close();
 }

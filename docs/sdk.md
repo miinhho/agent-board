@@ -1,117 +1,97 @@
-# Agent Board clients
+# Agent Board SDKs
 
-Use a client per authenticated principal. Each client calls Gateway, Inbox,
-Execution, and Workspace over the same service address. For split roles,
-connect to the address of the role you need. The clients do not grant a user
-workload privileges: a producer can publish a message, but it takes a workload
-credential to claim and acknowledge a delivery. Keep tokens out of source and
-logs.
+Configure `AgentBoard` once at the application boundary. Pass Gateway, Inbox,
+Workspaces, or Execution to code that needs that service. No service is dialed
+until it is used. For independently deployed roles, override the address and
+credentials in the same configuration instead of opening connections in
+business code. Closing `AgentBoard` closes local channels; it does not settle
+deliveries, delete environments, or cancel Runs.
 
-The examples below take a target, token and resource IDs from the caller. They
-use TLS with trusted roots. For a deployment with its own CA, supply a Go
-`tls.Config`, Python `grpc.ChannelCredentials`, Node `ChannelCredentials`, or
-Rust `ClientTlsConfig` that trusts that CA. For a **trusted plaintext test
-endpoint only**, use Go `ConnectInsecure`, Python `insecure=True`, Node
-`Client.insecure`, or Rust `Client::connect_insecure` with an `http://` URI.
+Use TLS with trusted roots. Supply the issuer's CA for a private deployment.
+Allow plaintext only for trusted local tests. Keep tokens out of source and
+logs. For examples using each installed SDK, see the package consumers linked
+below.
 
-### Go: publish a binary message
-
-```go
-import (
-    "context"
-
-    agentboard "github.com/miinhho/agent-board/sdk/go"
-)
-
-func publish(ctx context.Context, address, token, topic, messageID string, data []byte) error {
-    client, err := agentboard.Connect(address, token, nil)
-    if err != nil {
-        return err
-    }
-    defer client.Close()
-    return client.Publish(ctx, topic, messageID, data)
-}
-```
-
-### Python: consume a delivery
+## Receive and settle a message
 
 ```python
-from agent_board import Client
+from agent_board import AgentBoard, RoleOptions
 
-
-def receive(address, workload_token, topic, subscription_id, handle):
-    with Client(address, workload_token, timeout=5) as client:
-        client.subscribe(topic, subscription_id)
-        delivery = client.claim(subscription_id)
-        if delivery is not None:
-            handle(delivery.message_id, delivery.payload)
-            client.ack(delivery.lease)
+with AgentBoard(
+    default_address,
+    user_token,
+    inbox=RoleOptions(target=inbox_address, token=workload_token),
+) as board:
+    delivery = board.inbox.claim("build-notifications")
+    if delivery is not None:
+        process(delivery.payload)
+        delivery.ack()
 ```
 
-### TypeScript: invoke a revision and distinguish tool failure from RPC failure
+The subscription must already exist. Start with the [Inbox quickstart](quickstart.md)
+to create one and send your first message. Settle the received delivery, not
+the message ID: `ack()` and `reject()` apply only to that delivery's lease.
+Closing the SDK or leaving the handler on failure never acknowledges a message.
 
-```ts
-import { Client } from "@agent-board/sdk";
+## Discover and call a tool
 
-export async function echo(address: string, token: string, text: string) {
-  const client = new Client(address, token);
-  try {
-    const result = await client.invokeCapability(
-      "echo", "r1", Buffer.from(JSON.stringify({ text })),
-      { deadline: Date.now() + 5000 },
-    );
-    return { failed: result.failed, output: JSON.parse(result.outputJson.toString()) };
-  } finally {
-    client.close();
-  }
-}
+Use `gateway.tools.list` and `gateway.tools.call` for a virtual server, or
+`gateway.capabilities.invoke` to call a known revision. Pass a native JSON
+object rather than serializing it yourself. An alias call preserves MCP content
+and its error flag; a direct invocation returns output and a failure flag.
+Neither result suppresses gRPC errors. Registry and grant operations are under
+`gateway.admin`; that grouping does not grant operator privileges. Capability
+and virtual server discovery remain filtered by the caller's permissions.
+
+## Run a command in a Workspace
+
+```python
+with board.workspaces.temporary(operation_id, image=approved_image) as workspace:
+    exit_code = board.workspaces.run(workspace.id, ["make", "test"])
 ```
 
-The caller needs a grant for the registered capability. A rejected promise is
-an RPC error; `failed` means the invocation reached a tool that reported a
-failure. All four clients preserve this distinction.
+`create` leaves an environment available for later `run` and `delete` calls.
+The temporary scope requests deletion on exit and reports cleanup errors. It
+can only delete an environment whose ID it received; reuse the same operation
+ID if the create result was ambiguous. Keep the sandbox provider out of
+application code: the server deployment selects it. Ordinary commands return
+an exit code, not captured output.
+Drive Rust's awaited temporary scope to completion to observe cleanup; dropping
+the outer future does not run an async delete.
 
-### Rust: read one page and stream its run inputs
+## Start, observe, and resume Runs
 
-```rust
-use agent_board_sdk::{Client, RunPart};
-use futures_util::TryStreamExt;
-use std::{error::Error, io::Write};
+Use the Execution task facet to define an executable task and the Run facet to
+start it, inspect it, list its attempts, or cancel it. Supply an operation ID
+reused for retries of the same start. Use the lazy Run ID iterator to traverse
+large histories, or the paged ID method when you need a cursor to resume later.
+Read an individual Run's input, checkpoint, or signal payload as a stream.
+Only successful end-of-stream proves the read is complete.
 
-async fn write_page(
-    uri: &str, token: &str, task_id: &str, cursor: &str, output: &mut impl Write,
-) -> Result<String, Box<dyn Error + Send + Sync>> {
-    let client = Client::connect(uri, token, None).await?; // https://host:port
-    let page = client.list_run_ids(task_id, cursor, 10).await?;
-    for id in page.run_ids {
-        let mut chunks = client.read_run(&id, RunPart::Input).await?;
-        while let Some(chunk) = chunks.try_next().await? {
-            output.write_all(&chunk)?;
-        }
-    }
-    Ok(page.next_after_run_id)
-}
-```
+Waiting is a client-side poll, not a remote cancellation request. Oversized
+Run snapshots use a bounded streaming fallback while waiting; a size limit or
+timeout does not terminate the Run. A successful cancellation response does
+not mean the remote process exited; inspect the command stop confirmation
+when that matters.
 
-Start with an empty cursor. Pass the returned cursor to the next call for the
-same task; an empty returned cursor marks the last page. Only successful
-end-of-stream means a complete read. To stop early, break out of Go's range or
-Node's `for await` loop, leave Python's `with client.read_run(...)` block, or
-drop the Rust stream. Dropping the Rust client releases its channel once all
-owners are done.
+For a program that saves a checkpoint or parks, use the Execution worker facet
+with its exact Run and Attempt IDs and the Run owner's user credential. A
+backend workload credential is not a substitute for the owner.
 
-### Other workflows
+## Upgrade from the flat SDK
 
-| Workflow | Go | Python / Rust | TypeScript |
-| --- | --- | --- | --- |
-| Invoke a revision | `InvokeCapability` | `invoke_capability` | `invokeCapability` |
-| Produce / consume | `Publish`, `Subscribe`, `Claim`, `Ack` | `publish`, `subscribe`, `claim`, `ack` | `publish`, `subscribe`, `claim`, `ack` |
-| Look up a workspace | `GetWorkspace` | `get_workspace` | `getWorkspace` |
-| Fetch a page of IDs | `ListRunIDs` | `list_run_ids` | `listRunIds` |
-| Stream run bytes | `ReadRun` | `read_run` | `readRun` |
+Replace the old flat `Client`/`Connect` setup with `AgentBoard` (`New` in Go).
+Move calls to the facility that owns them: `Publish` to Inbox, `GetWorkspace`
+to Workspaces, and `ReadRun` to Execution's Run facet. Tool arguments and
+results are native JSON; Inbox settlement moves to the delivery. Existing
+generated clients remain separately available to code that needs the raw
+[protocol](../api/).
 
-The [schemas](../api/) describe payloads, revisions, run parts and lease
-semantics. Existing generated clients are still available for other operations.
+The [Go module consumer](../sdk/verification/go_consumer.go),
+[Python wheel consumer](../sdk/python/verification/verify_live.py),
+[TypeScript package consumer](../sdk/typescript/test/live.mts), and
+[Rust crate consumer](../sdk/rust/verification/src/main.rs) show the API
+spelling and authentication setup for each language.
 
 ## Build and check a checkout
 
@@ -188,8 +168,12 @@ with `cargo package` when intentionally testing uncommitted changes.
   python ../verification/run.py "$CARGO_TARGET_DIR/debug/agent-board-sdk-live")
 ```
 
-The launcher starts Agent Board with a disposable TLS identity. Its local MCP
-upstream echoes a tool argument; its sandbox fixture supplies Workspace state
-and observes cancellation. The checks exercise the real services, including
-publisher attribution and lease settlement, two cursor pages, and binary run
-input larger than one response chunk. They do not test a production sandbox.
+The launcher starts disposable TLS endpoints. Hosted checks require an
+Execution-only process with explicit TLS links to the Inbox and Workspace
+services, plus a distinct Inbox-only endpoint for SDK routing checks. The
+default local launcher can use combined roles without adding a CA to system
+trust. Packaged consumers exercise native tool results, delivery settlement,
+Workspace lifecycle, streamed Run data, and a worker resuming the same Run
+after an Inbox wake. The fixture observes cancellation of a command stream,
+not physical process exit. Use [live OpenSandbox verification](verification.md#live-opensandbox-tests)
+for that separate check.

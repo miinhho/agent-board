@@ -7,16 +7,22 @@ if not __debug__:
 
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from importlib.resources import files
 from importlib.util import find_spec
 
 import grpc
 from typing_extensions import assert_type
 
+from agent_board import AgentBoard, RoleOptions, Run, ToolResult
 from agent_board.execution.v1 import execution_pb2, execution_pb2_grpc
 from agent_board.gateway.v1 import gateway_pb2, gateway_pb2_grpc
 from agent_board.inbox.v1 import inbox_pb2, inbox_pb2_grpc
 from agent_board.workspace.v1 import workspace_pb2, workspace_pb2_grpc
+
+TOOL_RESULT = (
+    b'{"content":[{"type":"text","text":"ok"}],"structuredContent":{"ok":true}}'
+)
 
 
 def wire_reply(expected: bytes, response: bytes) -> grpc.RpcMethodHandler[bytes, bytes]:
@@ -95,8 +101,66 @@ async def verify_gateway(target: str) -> None:
         )
         assert (
             assert_type(response, gateway_pb2.CallToolResponse).result_json
-            == b'{"ok":true}'
+            == TOOL_RESULT
         )
+
+
+def verify_native(agent: AgentBoard) -> None:
+    run = assert_type(agent.execution.runs.start("task", "op", b"\x00\xff\x80"), Run)
+    assert (run.id, run.task_id, run.input, run.exit_code) == (
+        "run",
+        "task",
+        b"\x00\xff\x80",
+        0,
+    )
+    tool = assert_type(agent.gateway.tools.call("public", "tool", {"x": 1}), ToolResult)
+    assert tool.content == ({"type": "text", "text": "ok"},)
+    assert not tool.is_error and tool.structured_content == {"ok": True}
+    assert (
+        assert_type(
+            agent.workspaces.run("space", ["echo", "x"], env={"TOKEN": "fixed"}), int
+        )
+        == 23
+    )
+    try:
+        agent.inbox.publish("signals", "duplicate", b"\x00\x80\xff")
+    except grpc.RpcError as error:
+        assert isinstance(error, grpc.Call)
+        assert error.code() == grpc.StatusCode.ALREADY_EXISTS
+        assert error.details() == "duplicate message"
+    else:
+        raise AssertionError("duplicate publish should fail")
+
+
+def stop_peer(server: grpc.Server) -> None:
+    server.stop(0).wait(timeout=5)
+
+
+def verify_split(
+    services: tuple[tuple[str, str, grpc.RpcMethodHandler[bytes, bytes]], ...],
+) -> None:
+    with ThreadPoolExecutor(max_workers=1) as workers, ExitStack() as peers:
+        targets = []
+        for service, method, handler in services:
+            server = grpc.server(workers)
+            server.add_generic_rpc_handlers(
+                (grpc.method_handlers_generic_handler(service, {method: handler}),)
+            )
+            port = server.add_insecure_port("127.0.0.1:0")
+            server.start()
+            peers.callback(stop_peer, server)
+            targets.append(f"127.0.0.1:{port}")
+        execution, gateway, inbox, workspaces = targets
+        with AgentBoard(
+            gateway,
+            "test",
+            insecure=True,
+            timeout=5,
+            execution=RoleOptions(target=execution),
+            inbox=RoleOptions(target=inbox),
+            workspaces=RoleOptions(target=workspaces),
+        ) as agent:
+            verify_native(agent)
 
 
 def main() -> None:
@@ -120,7 +184,7 @@ def main() -> None:
             "CallTool",
             wire_reply(
                 b'\x0a\x06public\x12\x04tool\x1a\x07{"x":1}',
-                b'\x0a\x0b{"ok":true}',
+                bytes((10, len(TOOL_RESULT))) + TOOL_RESULT,
             ),
         ),
         (
@@ -156,7 +220,10 @@ def main() -> None:
             asyncio.run(verify_gateway(target))
         finally:
             server.stop(0).wait(timeout=5)
-    print("Installed wheel: four namespaced gRPC clients verified")
+    verify_split(services)
+    print(
+        "Installed wheel: typed services, split routing and namespaced gRPC bindings verified"
+    )
 
 
 if __name__ == "__main__":

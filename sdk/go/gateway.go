@@ -1,0 +1,273 @@
+package agentboard
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+
+	wire "github.com/miinhho/agent-board/gen/go/gateway/v1"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+// Gateway exposes tool discovery, invocation and registry operations. The
+// server applies grants to discovery and checks operator authority for writes.
+type Gateway struct {
+	Tools        GatewayTools
+	Capabilities GatewayCapabilities
+	Admin        GatewayAdmin
+	role         role
+}
+
+// GatewayTools discovers and invokes aliases on virtual servers.
+type GatewayTools struct{ role *role }
+
+// GatewayCapabilities invokes capabilities directly by ID and revision.
+type GatewayCapabilities struct{ role *role }
+
+// GatewayAdmin groups registry operations but does not confer authority.
+// Upstream inventory is operator-gated; the other lists are caller-filtered.
+type GatewayAdmin struct {
+	Upstreams      Upstreams
+	Capabilities   CapabilityRegistry
+	VirtualServers VirtualServers
+	Grants         Grants
+}
+
+type Upstreams struct{ role *role }
+type CapabilityRegistry struct{ role *role }
+type VirtualServers struct{ role *role }
+type Grants struct{ role *role }
+
+func (g *Gateway) initFacets() {
+	r := &g.role
+	g.Tools = GatewayTools{r}
+	g.Capabilities = GatewayCapabilities{r}
+	g.Admin = GatewayAdmin{
+		Upstreams: Upstreams{r}, Capabilities: CapabilityRegistry{r},
+		VirtualServers: VirtualServers{r}, Grants: Grants{r},
+	}
+}
+
+// JSON is a JSON object. Decoded numbers use json.Number so integer values need
+// not round through float64. Use json.Number for exact numeric literals in inputs.
+type JSON = map[string]any
+
+type Protocol int32
+
+const (
+	ProtocolMCP Protocol = 1
+	ProtocolA2A Protocol = 2
+)
+
+type Upstream struct {
+	ID, Endpoint string
+	Protocol     Protocol
+}
+
+type CommandTarget struct{ ID, Revision string }
+
+type Capability struct {
+	ID, Revision, UpstreamID, UpstreamTool, Permission, Description string
+	Protocol                                                        Protocol
+	Command                                                         *CommandTarget
+	InputSchema, OutputSchema                                       JSON
+}
+
+type ToolBinding struct{ Alias, CapabilityID, Revision string }
+
+type VirtualServer struct {
+	ID    string
+	Tools []ToolBinding
+}
+
+type Grant struct{ PrincipalKind, SubjectID, Permission string }
+
+type ToolResult struct {
+	Content           []JSON `json:"content"`
+	StructuredContent any    `json:"structuredContent"`
+	IsError           bool   `json:"isError"`
+}
+
+type CapabilityResult struct {
+	Output any
+	Failed bool
+}
+
+func encodeObject(value JSON) ([]byte, error) {
+	if value == nil {
+		return []byte("{}"), nil
+	}
+	return encodeJSON(value)
+}
+
+func encodeJSON(value any) ([]byte, error) {
+	data, err := json.Marshal(value)
+	if err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "invalid JSON input: %v", err)
+	}
+	return data, nil
+}
+
+func decodeJSON(data []byte, dest any) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	if err := decoder.Decode(dest); err != nil {
+		return status.Errorf(codes.Internal, "invalid JSON response: %v", err)
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		return status.Error(codes.Internal, "invalid JSON response: trailing data")
+	}
+	return nil
+}
+
+func (g *GatewayTools) List(ctx context.Context, virtualServerID string) ([]ToolBinding, error) {
+	res, err := unary(ctx, *g.role, wire.NewGatewayServiceClient, wire.GatewayServiceClient.ListTools, &wire.ListToolsRequest{VirtualServerId: virtualServerID})
+	if err != nil {
+		return nil, err
+	}
+	return mapSlice(res.GetTools(), func(tool *wire.ToolBinding) ToolBinding {
+		return ToolBinding{Alias: tool.GetAlias(), CapabilityID: tool.GetCapabilityId(), Revision: tool.GetRevision()}
+	}), nil
+}
+
+// Call preserves a tool's MCP isError independently of RPC errors.
+func (g *GatewayTools) Call(ctx context.Context, virtualServerID, alias string, arguments JSON) (*ToolResult, error) {
+	data, err := encodeObject(arguments)
+	if err != nil {
+		return nil, err
+	}
+	res, err := unary(ctx, *g.role, wire.NewGatewayServiceClient, wire.GatewayServiceClient.CallTool, &wire.CallToolRequest{VirtualServerId: virtualServerID, Alias: alias, ArgumentsJson: data})
+	if err != nil {
+		return nil, err
+	}
+	var value *ToolResult
+	if err := decodeJSON(res.GetResultJson(), &value); err != nil {
+		return nil, err
+	}
+	if value == nil {
+		return nil, status.Error(codes.Internal, "missing MCP tool result")
+	}
+	return value, nil
+}
+
+// Invoke preserves a tool-reported failure independently of RPC errors.
+func (g *GatewayCapabilities) Invoke(ctx context.Context, id, revision string, input JSON) (*CapabilityResult, error) {
+	data, err := encodeObject(input)
+	if err != nil {
+		return nil, err
+	}
+	res, err := unary(ctx, *g.role, wire.NewGatewayServiceClient, wire.GatewayServiceClient.InvokeCapability, &wire.InvokeCapabilityRequest{CapabilityId: id, Revision: revision, InputJson: data})
+	if err != nil {
+		return nil, err
+	}
+	value := &CapabilityResult{Failed: res.GetFailed()}
+	if err := decodeJSON(res.GetOutputJson(), &value.Output); err != nil {
+		return nil, err
+	}
+	return value, nil
+}
+
+func (g *Upstreams) Put(ctx context.Context, upstream Upstream) error {
+	_, err := unary(ctx, *g.role, wire.NewGatewayServiceClient, wire.GatewayServiceClient.PutUpstream, &wire.PutUpstreamRequest{Upstream: &wire.Upstream{Id: upstream.ID, Endpoint: upstream.Endpoint, Protocol: wire.Protocol(upstream.Protocol)}})
+	return err
+}
+
+// List lists the tenant's upstreams and requires operator authority.
+func (g *Upstreams) List(ctx context.Context) ([]Upstream, error) {
+	res, err := unary(ctx, *g.role, wire.NewGatewayServiceClient, wire.GatewayServiceClient.ListUpstreams, &wire.ListUpstreamsRequest{})
+	if err != nil {
+		return nil, err
+	}
+	return mapSlice(res.GetUpstreams(), func(u *wire.Upstream) Upstream {
+		return Upstream{ID: u.GetId(), Endpoint: u.GetEndpoint(), Protocol: Protocol(u.GetProtocol())}
+	}), nil
+}
+
+func (g *CapabilityRegistry) Put(ctx context.Context, capability Capability) error {
+	c := &wire.Capability{Id: capability.ID, Revision: capability.Revision, UpstreamId: capability.UpstreamID, UpstreamTool: capability.UpstreamTool,
+		Permission: capability.Permission, Description: capability.Description, Protocol: wire.Protocol(capability.Protocol)}
+	if capability.Command != nil {
+		c.Command = &wire.CommandTarget{Id: capability.Command.ID, Revision: capability.Command.Revision}
+	}
+	var err error
+	if capability.InputSchema != nil {
+		c.InputSchemaJson, err = encodeJSON(capability.InputSchema)
+		if err != nil {
+			return err
+		}
+	}
+	if capability.OutputSchema != nil {
+		c.OutputSchemaJson, err = encodeJSON(capability.OutputSchema)
+		if err != nil {
+			return err
+		}
+	}
+	_, err = unary(ctx, *g.role, wire.NewGatewayServiceClient, wire.GatewayServiceClient.PutCapability, &wire.PutCapabilityRequest{Capability: c})
+	return err
+}
+
+// List lists the capabilities visible to the configured principal.
+func (g *CapabilityRegistry) List(ctx context.Context) ([]Capability, error) {
+	res, err := unary(ctx, *g.role, wire.NewGatewayServiceClient, wire.GatewayServiceClient.ListCapabilities, &wire.ListCapabilitiesRequest{})
+	if err != nil {
+		return nil, err
+	}
+	items := res.GetCapabilities()
+	out := make([]Capability, len(items))
+	for i, item := range items {
+		c := Capability{ID: item.GetId(), Revision: item.GetRevision(), UpstreamID: item.GetUpstreamId(), UpstreamTool: item.GetUpstreamTool(),
+			Permission: item.GetPermission(), Description: item.GetDescription(), Protocol: Protocol(item.GetProtocol())}
+		if cmd := item.GetCommand(); cmd != nil {
+			c.Command = &CommandTarget{ID: cmd.GetId(), Revision: cmd.GetRevision()}
+		}
+		if data := item.GetInputSchemaJson(); len(data) != 0 {
+			if err := decodeJSON(data, &c.InputSchema); err != nil {
+				return nil, err
+			}
+		}
+		if data := item.GetOutputSchemaJson(); len(data) != 0 {
+			if err := decodeJSON(data, &c.OutputSchema); err != nil {
+				return nil, err
+			}
+		}
+		out[i] = c
+	}
+	return out, nil
+}
+
+func (g *VirtualServers) Put(ctx context.Context, server VirtualServer) error {
+	tools := mapSlice(server.Tools, func(tool ToolBinding) *wire.ToolBinding {
+		return &wire.ToolBinding{Alias: tool.Alias, CapabilityId: tool.CapabilityID, Revision: tool.Revision}
+	})
+	_, err := unary(ctx, *g.role, wire.NewGatewayServiceClient, wire.GatewayServiceClient.PutVirtualServer, &wire.PutVirtualServerRequest{VirtualServer: &wire.VirtualServer{Id: server.ID, Tools: tools}})
+	return err
+}
+
+// List returns discoverable IDs, not an administrative inventory.
+func (g *VirtualServers) List(ctx context.Context) ([]string, error) {
+	res, err := unary(ctx, *g.role, wire.NewGatewayServiceClient, wire.GatewayServiceClient.ListVirtualServers, &wire.ListVirtualServersRequest{})
+	return res.GetIds(), err
+}
+
+func (g *Grants) Allow(ctx context.Context, grant Grant) error {
+	return g.set(ctx, grant, true)
+}
+
+func (g *Grants) Revoke(ctx context.Context, grant Grant) error {
+	return g.set(ctx, grant, false)
+}
+
+func (g *Grants) set(ctx context.Context, grant Grant, allowed bool) error {
+	_, err := unary(ctx, *g.role, wire.NewGatewayServiceClient, wire.GatewayServiceClient.SetGrant, &wire.SetGrantRequest{Grant: &wire.Grant{PrincipalKind: grant.PrincipalKind, SubjectId: grant.SubjectID, Permission: grant.Permission}, Allowed: allowed})
+	return err
+}
+
+func mapSlice[T, U any](values []T, f func(T) U) []U {
+	out := make([]U, len(values))
+	for i, v := range values {
+		out[i] = f(v)
+	}
+	return out
+}

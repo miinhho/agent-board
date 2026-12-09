@@ -1,4 +1,5 @@
 use std::{
+    collections::HashMap,
     env,
     error::Error,
     io::{self, BufRead, BufReader, Write},
@@ -7,30 +8,19 @@ use std::{
 };
 
 use agent_board_sdk::{
-    Client, RunPart,
-    execution::v1::{
-        CreateTaskRequest, GetTaskRequest, Schedule, ScheduleKind, TaskSpec,
-        execution_service_client::ExecutionServiceClient,
-    },
-    gateway::v1::{
-        ListUpstreamsRequest, Protocol, PutUpstreamRequest, Upstream,
-        gateway_service_client::GatewayServiceClient,
-    },
-    workspace::v1::{
-        CreateWorkspaceRequest, DeleteWorkspaceRequest, RunCommandRequest,
-        workspace_service_client::WorkspaceServiceClient,
-    },
+    AgentBoard, AgentBoardOptions, ConnectionOptions, Credential, Error as SdkError, Gateway,
+    Grant, Inbox, Protocol, RunPart, Runs, Schedule, ScheduleKind, SignalPublisher, TaskSpec,
+    TemporaryError, Timestamp, TlsOptions, ToolBinding, Upstream, VirtualServer, WaitOptions,
+    Workspaces,
 };
 use futures_util::TryStreamExt;
-use tonic::{Code, Request, metadata::AsciiMetadataValue, transport::Endpoint};
+use serde_json::{Value, json};
+use tokio::time::Instant;
+use tonic::Code;
 
-fn authenticated<T>(token: &AsciiMetadataValue, message: T) -> Request<T> {
-    let mut request = Request::new(message);
-    request
-        .metadata_mut()
-        .insert("authorization", token.clone());
-    request
-}
+type Check = Result<(), Box<dyn Error + Send + Sync>>;
+const PAYLOAD: &[u8] = &[0, 255, 128, 10];
+const POLL_INTERVAL: Duration = Duration::from_millis(25);
 
 fn wait_for_command_start(url: &str) -> io::Result<()> {
     let (authority, path) = url
@@ -58,207 +48,542 @@ fn wait_for_command_start(url: &str) -> io::Result<()> {
     Ok(())
 }
 
-#[tokio::main(flavor = "current_thread")]
-async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
-    let endpoint = env::var("AGENT_BOARD_SDK_ENDPOINT")?;
-    let user = format!("Bearer {}", env::var("AGENT_BOARD_SDK_TOKEN")?).parse()?;
-
-    let tls = tonic::transport::ClientTlsConfig::new().ca_certificate(
-        tonic::transport::Certificate::from_pem(std::fs::read(env::var("AGENT_BOARD_SDK_CA")?)?),
+async fn verify_gateway(gateway: Gateway, config: &ConnectionOptions) -> Check {
+    let anonymous = AgentBoard::new(ConnectionOptions {
+        credential: Credential::Anonymous,
+        ..config.clone()
+    })?;
+    assert_eq!(
+        anonymous
+            .gateway()
+            .admin()
+            .upstreams()
+            .list()
+            .await
+            .unwrap_err()
+            .code(),
+        Some(Code::Unauthenticated)
     );
-    let uri = format!("https://{endpoint}");
-    let client =
-        Client::connect(&uri, &env::var("AGENT_BOARD_SDK_TOKEN")?, Some(tls.clone())).await?;
-    let result = client
-        .invoke_capability("echo", "r1", br#"{"text":"rust"}"#.to_vec())
+    let untrusted = AgentBoard::new(ConnectionOptions {
+        tls: TlsOptions::default(),
+        ..config.clone()
+    })?;
+    assert!(
+        untrusted
+            .gateway()
+            .admin()
+            .upstreams()
+            .list()
+            .await
+            .is_err()
+    );
+    let upstream = Upstream {
+        id: "rust-upstream".into(),
+        endpoint: "https://example.invalid/mcp".into(),
+        protocol: Protocol::Mcp,
+    };
+    let admin = gateway.admin();
+    let tools = gateway.tools();
+    let capabilities = gateway.capabilities();
+    admin.upstreams().put(upstream.clone()).await?;
+    assert!(admin.upstreams().list().await?.contains(&upstream));
+    assert!(
+        admin
+            .virtual_servers()
+            .list()
+            .await?
+            .iter()
+            .any(|id| id == "sdk-tools")
+    );
+    assert!(
+        tools
+            .list("sdk-tools")
+            .await?
+            .iter()
+            .any(|tool| tool.alias == "echo"
+                && tool.capability_id == "echo"
+                && tool.revision == "r1")
+    );
+    let mut echo = admin
+        .capabilities()
+        .list()
+        .await?
+        .into_iter()
+        .find(|capability| capability.id == "echo" && capability.revision == "r1")
+        .expect("the explicitly granted capability should be discoverable");
+    echo.id = "rust-echo".into();
+    echo.permission = "rust-echo-permission".into();
+    admin.capabilities().put(echo).await?;
+    admin
+        .virtual_servers()
+        .put(VirtualServer {
+            id: "rust-tools".into(),
+            tools: vec![ToolBinding {
+                alias: "rust-echo".into(),
+                capability_id: "rust-echo".into(),
+                revision: "r1".into(),
+            }],
+        })
         .await?;
-    assert!(!result.failed);
-    assert_eq!(result.output_json, br#"{"text":"rust"}"#);
+    let grant = Grant {
+        principal_kind: "user".into(),
+        subject_id: "sdk-consumer".into(),
+        permission: "rust-echo-permission".into(),
+    };
+    admin.grants().allow(grant.clone()).await?;
+    assert!(
+        admin
+            .virtual_servers()
+            .list()
+            .await?
+            .iter()
+            .any(|id| id == "rust-tools")
+    );
+    admin.grants().revoke(grant).await?;
+    assert!(
+        !admin
+            .virtual_servers()
+            .list()
+            .await?
+            .iter()
+            .any(|id| id == "rust-tools")
+    );
+    let input = json!({"text": "rust"});
+    let arguments = input.as_object().unwrap();
+    let alias = tools.call("sdk-tools", "echo", arguments).await?;
+    assert!(!alias.is_error);
+    assert_eq!(alias.structured_content, Some(input.clone()));
+    assert!(alias.content.iter().any(|block| block["type"] == "text"));
+    let direct = capabilities.invoke("echo", "r1", arguments).await?;
+    assert!(!direct.failed);
+    assert_eq!(direct.output, input);
+    let failed_alias = tools.call("sdk-tools", "fail", arguments).await?;
+    assert!(failed_alias.is_error);
+    assert!(
+        failed_alias
+            .content
+            .iter()
+            .any(|block| block["text"] == "fixture tool failure")
+    );
+    let failed_direct = capabilities.invoke("fail", "r1", arguments).await?;
+    assert!(failed_direct.failed);
+    assert!(failed_direct.output.is_object());
+    assert_eq!(
+        tools
+            .call("sdk-tools", "absent", arguments)
+            .await
+            .unwrap_err()
+            .code(),
+        Some(Code::NotFound)
+    );
+    assert_eq!(
+        capabilities
+            .invoke("absent", "r1", arguments)
+            .await
+            .unwrap_err()
+            .code(),
+        Some(Code::NotFound)
+    );
+    println!(
+        "Gateway: TLS and bearer enforcement, discovery, alias/direct results, and RPC failures"
+    );
+    Ok(())
+}
+
+async fn verify_inbox(sender: Inbox, consumer: Inbox) -> Check {
+    let (topic, subscription) = ("rust-topic", "rust-subscription");
+    consumer.subscribe(topic, subscription).await?;
+    assert!(consumer.claim(subscription).await?.is_none());
+    sender.publish(topic, "rust-ack", PAYLOAD.to_vec()).await?;
+    let delivery = consumer
+        .claim(subscription)
+        .await?
+        .expect("missing published delivery");
+    assert_eq!(delivery.message_id, "rust-ack");
+    assert_eq!(delivery.payload, PAYLOAD);
+    assert_eq!(delivery.publisher.tenant_id, "sdk-smoke");
+    assert_eq!(delivery.publisher.subject_id, "sdk-consumer");
+    assert_eq!(delivery.publisher.kind, "user");
+    assert_eq!(delivery.subscription_id(), subscription);
+    assert!(!delivery.delivery_id().is_empty() && delivery.expires_at().is_some());
+    delivery.ack().await?;
+    assert_eq!(
+        delivery.ack().await.unwrap_err().code(),
+        Some(Code::FailedPrecondition)
+    );
+    sender
+        .publish(topic, "rust-reject", PAYLOAD.to_vec())
+        .await?;
+    let delivery = consumer
+        .claim(subscription)
+        .await?
+        .expect("missing delivery to reject");
+    assert_eq!(delivery.message_id, "rust-reject");
+    delivery.reject("intentionally rejected").await?;
+    assert_eq!(
+        delivery
+            .reject("second rejection")
+            .await
+            .unwrap_err()
+            .code(),
+        Some(Code::FailedPrecondition)
+    );
+    assert!(consumer.claim(subscription).await?.is_none());
+    println!(
+        "Inbox: binary delivery, verified publisher, acknowledgment, rejection, and stale lease"
+    );
+    Ok(())
+}
+
+async fn verify_seeded_history(runs: &Runs) -> Check {
     let task_id = env::var("AGENT_BOARD_SDK_TASK")?;
     let first = env::var("AGENT_BOARD_SDK_FIRST")?;
     let second = env::var("AGENT_BOARD_SDK_SECOND")?;
-    let page = client.list_run_ids(&task_id, "", 1).await?;
-    assert_eq!(page.run_ids, [first.as_str()]);
-    assert!(!page.next_after_run_id.is_empty());
-    let page = client
-        .list_run_ids(&task_id, &page.next_after_run_id, 1)
-        .await?;
+    let ids: Vec<String> = runs.ids(&task_id, 1).try_collect().await?;
+    assert_eq!(ids, [first.as_str(), second.as_str()]);
+    let page = runs.list_ids(&task_id, Some(&first), 1).await?;
     assert_eq!(page.run_ids, [second]);
-    assert!(page.next_after_run_id.is_empty());
-    let mut chunks = client.read_run(&first, RunPart::Input).await?;
+    assert!(page.next_after_run_id.is_none());
+    let mut chunks = std::pin::pin!(runs.read(&first, RunPart::Input).await?);
     let mut input = Vec::new();
     while let Some(chunk) = chunks.try_next().await? {
         input.extend(chunk);
     }
     assert_eq!(input, [0, 255, 128, 65].repeat(65537));
-    let consumer = Client::connect(
-        &uri,
-        &env::var("AGENT_BOARD_SDK_WORKLOAD_TOKEN")?,
-        Some(tls.clone()),
-    )
-    .await?;
-    let channel = Endpoint::from_shared(uri)?
-        .tls_config(tls)?
-        .connect_timeout(Duration::from_secs(5))
-        .timeout(Duration::from_secs(5))
-        .connect()
-        .await?;
+    assert_eq!(runs.get(&first).await?.input, input);
+    let runs = runs.list(&task_id).await?;
+    assert_eq!(runs.len(), 2);
+    assert_eq!(runs[0].input, input);
+    Ok(())
+}
 
-    let mut gateway = GatewayServiceClient::new(channel.clone());
-    let denied = gateway
-        .list_upstreams(ListUpstreamsRequest {})
-        .await
-        .unwrap_err();
-    assert_eq!(denied.code(), Code::Unauthenticated);
-    let upstream = Upstream {
-        id: "rust-upstream".into(),
-        endpoint: "https://example.invalid/mcp".into(),
-        protocol: Protocol::Mcp.into(),
-    };
-    gateway
-        .put_upstream(authenticated(
-            &user,
-            PutUpstreamRequest {
-                upstream: Some(upstream.clone()),
-            },
-        ))
-        .await?;
-    let listed = gateway
-        .list_upstreams(authenticated(&user, ListUpstreamsRequest {}))
-        .await?
-        .into_inner()
-        .upstreams;
-    assert!(
-        listed.contains(&upstream),
-        "Gateway did not return the saved upstream"
-    );
-    println!("Gateway: authenticated upstream round-trip and Unauthenticated status");
-
-    let (topic, subscription, message) = ("rust-topic", "rust-subscription", "rust-message");
-    let payload = [0x00, 0xff, 0x80, 0x0a];
-    consumer.subscribe(topic, subscription).await?;
-    client.publish(topic, message, payload.to_vec()).await?;
-    let delivery = consumer
-        .claim(subscription)
-        .await?
-        .expect("Inbox did not return the published delivery");
-    assert_eq!(delivery.message_id, message);
-    assert_eq!(delivery.payload, payload);
-    assert_eq!(delivery.publisher_tenant_id, "sdk-smoke");
-    assert_eq!(delivery.publisher_subject_id, "sdk-consumer");
-    assert_eq!(delivery.publisher_kind, "user");
-    let lease = delivery.lease.expect("Inbox delivery has no lease");
-    assert_eq!(lease.subscription_id, subscription);
-    assert!(!lease.delivery_id.is_empty() && !lease.token.is_empty() && lease.expires_at.is_some());
-    consumer.ack(lease.clone()).await?;
-    let stale = consumer.ack(lease).await.unwrap_err();
-    assert_eq!(stale.code(), Code::FailedPrecondition);
-    assert!(consumer.claim(subscription).await?.is_none());
-    println!("Inbox: raw bytes, publisher, acknowledgment, and stale lease status");
-
-    let mut workspace = WorkspaceServiceClient::new(channel.clone());
-    let space = workspace
-        .create_workspace(authenticated(
-            &user,
-            CreateWorkspaceRequest {
-                operation_id: "rust-workspace".into(),
-                ..Default::default()
-            },
-        ))
-        .await?
-        .into_inner()
-        .workspace
-        .expect("Workspace create did not return a workspace");
-    assert!(!space.id.is_empty());
+async fn verify_workspaces(workspaces: &Workspaces, config: &ConnectionOptions) -> Check {
+    let space = workspaces.create("rust-workspace", None, None).await?;
     assert_eq!(space.image, "sdk:fixture");
     assert_eq!(space.state, "Running");
     assert_eq!(
         space.expires_at,
-        Some(prost_types::Timestamp {
+        Some(Timestamp {
             seconds: env::var("AGENT_BOARD_SDK_EXPIRY_SECONDS")?.parse()?,
             nanos: env::var("AGENT_BOARD_SDK_EXPIRY_NANOS")?.parse()?,
         })
     );
-    let workspace_id = space.id.clone();
-    assert_eq!(client.get_workspace(&workspace_id).await?, space);
-    println!("Workspace: fixture-backed create/get and exact expiry timestamp");
-
-    let mut execution = ExecutionServiceClient::new(channel);
-    let kind = ScheduleKind::Manual.into();
-    let argv = ["sdk-program".to_owned(), "argument with spaces".to_owned()];
-    let timeout = prost_types::Duration {
-        seconds: 37,
-        nanos: 123_000_000,
-    };
-    let task = execution
-        .create_task(authenticated(
-            &user,
-            CreateTaskRequest {
-                operation_id: "rust-task".into(),
-                spec: Some(TaskSpec {
-                    workspace_id: workspace_id.clone(),
-                    argv: argv.to_vec(),
-                    schedule: Some(Schedule {
-                        kind,
-                        ..Default::default()
-                    }),
-                    run_timeout: Some(timeout),
-                    ..Default::default()
-                }),
-            },
-        ))
-        .await?
-        .into_inner()
-        .task
-        .expect("Execution create did not return a task");
-    assert!(!task.id.is_empty());
-    assert!(task.initial_run_id.is_empty());
-    let spec = task.spec.as_ref().expect("Execution task has no spec");
-    assert_eq!(spec.workspace_id, workspace_id);
-    assert_eq!(spec.argv, argv);
-    assert_eq!(spec.run_timeout, Some(timeout));
+    assert_eq!(workspaces.get(&space.id).await?, space);
     assert_eq!(
-        spec.schedule.as_ref().map(|schedule| schedule.kind),
-        Some(kind)
+        workspaces
+            .run(&space.id, vec!["sdk-finish".into()], HashMap::new())
+            .await?,
+        0
     );
-    let fetched = execution
-        .get_task(authenticated(
-            &user,
-            GetTaskRequest {
-                task_id: task.id.clone(),
-            },
-        ))
-        .await?
-        .into_inner();
-    assert_eq!(fetched.task, Some(task));
-    println!("Execution: manual task and precise timeout round-trip");
-
     let started_url = env::var("AGENT_BOARD_SDK_COMMAND_STARTED_URL")?;
-    let command = authenticated(
-        &user,
-        RunCommandRequest {
-            workspace_id: workspace_id.clone(),
-            argv: vec!["sdk-cancel".into()],
-            ..Default::default()
-        },
-    );
-    let mut command_client = workspace.clone();
-    let command_task = tokio::spawn(async move { command_client.run_command(command).await });
+    let command_client = workspaces.clone();
+    let workspace_id = space.id.clone();
+    let command_task = tokio::spawn(async move {
+        command_client
+            .run(&workspace_id, vec!["sdk-cancel".into()], HashMap::new())
+            .await
+    });
     tokio::task::spawn_blocking(move || wait_for_command_start(&started_url)).await??;
     command_task.abort();
-    let cancelled = command_task
-        .await
-        .expect_err("Workspace RunCommand finished before cancellation");
     assert!(
-        cancelled.is_cancelled(),
-        "Workspace RunCommand task was not cancelled: {cancelled}"
+        command_task
+            .await
+            .expect_err("RunCommand finished before cancellation")
+            .is_cancelled()
     );
-    println!("Workspace: aborted in-flight RunCommand");
-    workspace
-        .delete_workspace(authenticated(
-            &user,
-            DeleteWorkspaceRequest { workspace_id },
-        ))
+    workspaces.delete(&space.id).await?;
+    assert_eq!(
+        workspaces.get(&space.id).await.unwrap_err().code(),
+        Some(Code::NotFound)
+    );
+    let temporary_id = workspaces
+        .temporary("rust-temporary", None, None, async |space| {
+            assert_eq!(
+                workspaces
+                    .run(&space.id, vec!["sdk-finish".into()], HashMap::new())
+                    .await?,
+                0
+            );
+            Ok::<_, SdkError>(space.id.clone())
+        })
         .await?;
+    assert_eq!(
+        workspaces.get(&temporary_id).await.unwrap_err().code(),
+        Some(Code::NotFound)
+    );
+    let closed = AgentBoard::new(config.clone())?;
+    let mut cleanup_id = None;
+    let failure = closed
+        .workspaces()
+        .temporary("rust-temporary-closed", None, None, async |space| {
+            cleanup_id = Some(space.id.clone());
+            closed.close();
+            Err::<(), _>(io::Error::other("operation failure"))
+        })
+        .await
+        .unwrap_err();
+    assert!(matches!(failure, TemporaryError::OperationAndCleanup {
+        operation, cleanup: SdkError::Closed,
+    } if operation.to_string() == "operation failure"));
+    let cleanup_id = cleanup_id.expect("operation never received a Workspace");
+    assert_eq!(workspaces.get(&cleanup_id).await?.id, cleanup_id);
+    workspaces.delete(&cleanup_id).await?;
+    println!(
+        "Workspaces: fixture-backed create/get/run/delete, awaited cleanup, and in-flight cancellation"
+    );
+    Ok(())
+}
+
+async fn active_attempt(runs: &Runs, run_id: &str) -> Result<String, SdkError> {
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while Instant::now() < deadline {
+        let run = runs.get(run_id).await?;
+        if let Some(id) = run.active_attempt_id {
+            return Ok(id);
+        }
+        assert!(!run.is_terminal(), "Run stopped before starting an Attempt");
+        tokio::time::sleep(POLL_INTERVAL).await;
+    }
+    Err(SdkError::DeadlineExceeded)
+}
+
+async fn verify_execution(
+    app: &AgentBoard,
+    config: &ConnectionOptions,
+    workload: &AgentBoard,
+    inbox_endpoint: &str,
+    execution_endpoint: &str,
+) -> Check {
+    let execution = app.execution();
+    let tasks = execution.tasks();
+    let runs = execution.runs();
+    verify_seeded_history(&runs).await?;
+    let (topic, subscription) = ("rust-wake", "rust-wake-subscription");
+    let consumer = workload.inbox();
+    consumer.subscribe(topic, subscription).await?;
+    // Start from a role-only default address so a forgotten override cannot pass.
+    let mut session_options = AgentBoardOptions::from(ConnectionOptions {
+        endpoint: inbox_endpoint.into(),
+        ..config.clone()
+    });
+    session_options.workspaces.endpoint = Some(config.endpoint.clone());
+    session_options.execution.endpoint = Some(execution_endpoint.into());
+    let session = AgentBoard::new(session_options)?;
+    let workspace = session
+        .workspaces()
+        .create("rust-execution-workspace", None, None)
+        .await?;
+    let spec = TaskSpec {
+        workspace_id: workspace.id.clone(),
+        argv: vec!["sdk-finish".into(), "argument with spaces".into()],
+        schedule: Some(Schedule {
+            kind: ScheduleKind::Manual,
+            ..Schedule::default()
+        }),
+        run_timeout: Some(Duration::new(37, 123_000_000)),
+        ..TaskSpec::default()
+    };
+    let definition = tasks.create("rust-task", spec.clone()).await?;
+    assert_eq!(definition.initial_run_id, None);
+    assert_eq!(definition.spec.workspace_id, spec.workspace_id);
+    assert_eq!(definition.spec.argv, spec.argv);
+    assert_eq!(definition.spec.run_timeout, spec.run_timeout);
+    assert_eq!(
+        definition.spec.schedule.as_ref().unwrap().kind,
+        ScheduleKind::Manual
+    );
+    assert_eq!(tasks.get(&definition.id).await?, definition);
+    let worker_spec = TaskSpec {
+        argv: vec!["sdk-wait-once".into()],
+        signal_subscription_id: subscription.into(),
+        signal_publisher: Some(SignalPublisher {
+            subject_id: "sdk-consumer".into(),
+            kind: "user".into(),
+        }),
+        ..spec
+    };
+    let worker_task = tasks
+        .create("rust-worker-task", worker_spec.clone())
+        .await?;
+    assert_eq!(
+        worker_task.spec.signal_subscription_id,
+        worker_spec.signal_subscription_id
+    );
+    assert_eq!(
+        worker_task.spec.signal_publisher,
+        worker_spec.signal_publisher
+    );
+    assert_eq!(
+        tasks.create("rust-worker-task", worker_spec).await?,
+        worker_task
+    );
+
+    let input = vec![0xa5; (2 << 20) + 1];
+    let checkpoint = vec![0x3b; 2 << 20];
+    let session_runs = session.execution().runs();
+    let run = session_runs
+        .start(&worker_task.id, "rust-worker-run", input.clone())
+        .await?;
+    let attempt = active_attempt(&runs, &run.id).await?;
+    let start_url = format!(
+        "{}?run_id={}&attempt_id={}",
+        env::var("AGENT_BOARD_SDK_WORKER_STARTED_URL")?,
+        run.id,
+        attempt
+    );
+    tokio::task::spawn_blocking(move || wait_for_command_start(&start_url)).await??;
+    let fast = WaitOptions {
+        timeout: Duration::from_millis(100),
+        poll_interval: POLL_INTERVAL,
+        ..WaitOptions::default()
+    };
+    let local_wait = session_runs.wait(&run.id, fast).await.unwrap_err();
+    assert!(
+        matches!(local_wait, SdkError::DeadlineExceeded)
+            || local_wait.code() == Some(Code::DeadlineExceeded)
+    );
+    session.close();
+    assert!(matches!(
+        session_runs.get(&run.id).await,
+        Err(SdkError::Closed)
+    ));
+    assert_eq!(app.workspaces().get(&workspace.id).await?, workspace);
+    assert_eq!(
+        runs.get(&run.id).await?.active_attempt_id.as_deref(),
+        Some(attempt.as_str())
+    );
+    let wrong = workload.execution().worker(&run.id, &attempt);
+    assert_eq!(
+        wrong.checkpoint(vec![1]).await.unwrap_err().code(),
+        Some(Code::PermissionDenied)
+    );
+    let worker = execution.worker(&run.id, &attempt);
+    worker.checkpoint(checkpoint.clone()).await?;
+    let oversized = runs.get(&run.id).await.unwrap_err();
+    assert!(matches!(
+        oversized.code(),
+        Some(Code::OutOfRange | Code::ResourceExhausted)
+    ));
+    let cap = WaitOptions {
+        max_snapshot_bytes: 1 << 20,
+        ..WaitOptions::default()
+    };
+    assert!(
+        matches!(runs.wait(&run.id, cap).await, Err(SdkError::SnapshotTooLarge { limit }) if limit == cap.max_snapshot_bytes)
+    );
+    assert!(
+        runs.list_attempts(&run.id)
+            .await?
+            .iter()
+            .any(|item| item.id == attempt && item.state == "running")
+    );
+    worker.prepare_wait("sdk-wake").await?;
+    worker.park("sdk-wake").await?;
+    let mut partial = Box::pin(runs.read(&run.id, RunPart::Checkpoint).await?);
+    let first_chunk = partial.try_next().await?.expect("empty checkpoint stream");
+    assert!(!first_chunk.is_empty() && first_chunk.len() < checkpoint.len());
+    assert_eq!(first_chunk, checkpoint[..first_chunk.len()]);
+    drop(partial);
+    app.inbox()
+        .publish(
+            topic,
+            "rust-wake-message",
+            serde_json::to_vec(&json!({
+                "run_id": run.id, "wait_key": "sdk-wake", "payload": {"ready": true},
+            }))?,
+        )
+        .await?;
+    let done = runs
+        .wait(
+            &run.id,
+            WaitOptions {
+                timeout: Duration::from_secs(10),
+                poll_interval: POLL_INTERVAL,
+                ..WaitOptions::default()
+            },
+        )
+        .await?;
+    assert_eq!(
+        (done.id.as_str(), done.state.as_str(), done.exit_code),
+        (run.id.as_str(), "succeeded", Some(0))
+    );
+    assert_eq!(done.input, input);
+    assert_eq!(done.checkpoint, checkpoint);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&done.signal_payload)?,
+        json!({"ready": true})
+    );
+    let attempts = runs.list_attempts(&run.id).await?;
+    assert!(
+        attempts
+            .iter()
+            .any(|item| item.id == attempt && item.state == "waiting")
+    );
+    assert!(
+        attempts
+            .iter()
+            .any(|item| item.id != attempt && item.state == "succeeded")
+    );
+    assert_eq!(
+        worker.checkpoint(vec![2]).await.unwrap_err().code(),
+        Some(Code::FailedPrecondition)
+    );
+
+    let canceled = runs
+        .start(&worker_task.id, "rust-cancel-run", vec![])
+        .await?;
+    assert_eq!(runs.cancel(&canceled.id).await?.state, "canceled");
+    assert_eq!(runs.get(&canceled.id).await?.state, "canceled");
+    app.workspaces().delete(&workspace.id).await?;
+    println!(
+        "Execution: task round-trip, ordered ID paging, raw streaming, worker wake, oversize fallback/cap, and explicit cancel"
+    );
+    Ok(())
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Check {
+    let mut config = ConnectionOptions::new(
+        format!("https://{}", env::var("AGENT_BOARD_SDK_ENDPOINT")?),
+        env::var("AGENT_BOARD_SDK_TOKEN")?,
+    );
+    config.tls = TlsOptions::custom_ca(std::fs::read(env::var("AGENT_BOARD_SDK_CA")?)?);
+    config.timeout = Duration::from_secs(5);
+    let execution_endpoint = match env::var("AGENT_BOARD_SDK_EXECUTION_ENDPOINT") {
+        Ok(endpoint) => format!("https://{endpoint}"),
+        Err(env::VarError::NotPresent) => config.endpoint.clone(),
+        Err(error) => return Err(error.into()),
+    };
+    let with_execution = |config| {
+        let mut options = AgentBoardOptions::from(config);
+        options.execution.endpoint = Some(execution_endpoint.clone());
+        options
+    };
+    let mut options = with_execution(config.clone());
+    let mut worker_options = with_execution(ConnectionOptions {
+        credential: Credential::Bearer(env::var("AGENT_BOARD_SDK_WORKLOAD_TOKEN")?),
+        ..config.clone()
+    });
+    let app = AgentBoard::new(with_execution(config.clone()))?;
+    let workload = AgentBoard::new(with_execution(worker_options.default.clone()))?;
+    let endpoint = format!("https://{}", env::var("AGENT_BOARD_SDK_INBOX_ENDPOINT")?);
+    assert_ne!(endpoint, config.endpoint);
+    options.inbox.endpoint = Some(endpoint.clone());
+    worker_options.inbox.endpoint = Some(endpoint.clone());
+    let split = AgentBoard::new(options)?;
+    let split_workload = AgentBoard::new(worker_options)?;
+    verify_gateway(split.gateway(), &config).await?;
+    verify_inbox(split.inbox(), split_workload.inbox()).await?;
+    assert_eq!(
+        workload
+            .inbox()
+            .claim("rust-subscription")
+            .await
+            .unwrap_err()
+            .code(),
+        Some(Code::NotFound)
+    );
+    verify_workspaces(&split.workspaces(), &config).await?;
+    verify_execution(&app, &config, &workload, &endpoint, &execution_endpoint).await?;
     Ok(())
 }

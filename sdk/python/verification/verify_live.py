@@ -8,21 +8,28 @@ if not __debug__:
 import json
 import os
 from pathlib import Path
+from time import monotonic, sleep
+from urllib.parse import urlencode
 from urllib.request import urlopen
 from uuid import uuid4
 
 import grpc
 
-from agent_board import Client, RunPart
-from agent_board.execution.v1 import execution_pb2, execution_pb2_grpc
-from agent_board.gateway.v1 import gateway_pb2, gateway_pb2_grpc
-from agent_board.inbox.v1 import inbox_pb2, inbox_pb2_grpc
-from agent_board.workspace.v1 import workspace_pb2, workspace_pb2_grpc
+from agent_board import (
+    AgentBoard,
+    Protocol,
+    Publisher,
+    RoleOptions,
+    RunPart,
+    RunSizeLimitError,
+    TaskSpec,
+    Upstream,
+)
 
 
-def expect_status(expected, rpc, request, **options):
+def expect_status(expected, rpc, *args, **options):
     try:
-        rpc(request, **options)
+        rpc(*args, **options)
     except grpc.RpcError as error:
         if error.code() != expected:
             raise
@@ -30,150 +37,268 @@ def expect_status(expected, rpc, request, **options):
         raise AssertionError(f"RPC succeeded; expected {expected.name}")
 
 
+def verify_gateway(agent: AgentBoard, consumer: AgentBoard, prefix: str) -> None:
+    gateway = agent.gateway
+    arguments = {"text": "python"}
+    result = gateway.capabilities.invoke("echo", "r1", arguments)
+    assert not result.failed and result.output == arguments
+    alias = gateway.tools.call("sdk-tools", "echo", arguments)
+    assert (
+        not alias.is_error and alias.structured_content == arguments and alias.content
+    )
+    assert any(block.get("type") == "text" for block in alias.content), alias
+    failed = gateway.capabilities.invoke("fail", "r1", arguments)
+    assert failed.failed and failed.output is not None, failed
+    failed_alias = gateway.tools.call("sdk-tools", "fail", arguments)
+    assert failed_alias.is_error and failed_alias.content, failed_alias
+    expect_status(
+        grpc.StatusCode.NOT_FOUND, gateway.tools.call, "sdk-tools", "missing", {}
+    )
+    expect_status(
+        grpc.StatusCode.NOT_FOUND, gateway.capabilities.invoke, "missing", "r1", {}
+    )
+    assert "sdk-tools" in gateway.admin.virtual_servers.list()
+    assert {binding.alias for binding in gateway.tools.list("sdk-tools")} >= {
+        "echo",
+        "fail",
+    }
+    assert {item.id for item in gateway.admin.capabilities.list()} >= {"echo", "fail"}
+    upstream = Upstream(
+        f"{prefix}-upstream", "https://example.invalid/mcp", Protocol.MCP
+    )
+    expect_status(
+        grpc.StatusCode.PERMISSION_DENIED,
+        consumer.gateway.admin.upstreams.put,
+        upstream,
+    )
+    expect_status(
+        grpc.StatusCode.PERMISSION_DENIED, consumer.gateway.admin.upstreams.list
+    )
+    gateway.admin.upstreams.put(upstream)
+    assert upstream in gateway.admin.upstreams.list()
+
+
+def verify_inbox(agent: AgentBoard, consumer: AgentBoard, prefix: str) -> None:
+    topic, subscription, message_id = (
+        f"{prefix}-{suffix}" for suffix in ("topic", "sub", "msg")
+    )
+    consumer.inbox.subscribe(topic, subscription)
+    payload = b"\x00\xff\x80sdk\x00"
+    agent.inbox.publish(topic, message_id, payload)
+    expect_status(grpc.StatusCode.PERMISSION_DENIED, agent.inbox.claim, subscription)
+    delivery = consumer.inbox.claim(subscription)
+    assert delivery is not None
+    assert (delivery.message_id, delivery.payload) == (message_id, payload), delivery
+    assert (
+        delivery.publisher_tenant_id,
+        delivery.publisher_subject_id,
+        delivery.publisher_kind,
+    ) == ("sdk-smoke", "sdk-consumer", "user"), delivery
+    assert delivery.lease.subscription_id == subscription, delivery.lease
+    delivery.ack()
+    expect_status(grpc.StatusCode.FAILED_PRECONDITION, delivery.ack)
+    assert consumer.inbox.claim(subscription) is None, "ACK did not empty subscription"
+    agent.inbox.publish(topic, f"{message_id}-reject", payload)
+    delivery = consumer.inbox.claim(subscription)
+    assert delivery is not None and delivery.message_id == f"{message_id}-reject"
+    delivery.reject("fixture rejection")
+    expect_status(grpc.StatusCode.FAILED_PRECONDITION, delivery.reject, "stale")
+    assert consumer.inbox.claim(subscription) is None, (
+        "reject did not empty subscription"
+    )
+
+
+def active_attempt(agent: AgentBoard, run_id: str) -> str:
+    deadline = monotonic() + 10
+    while monotonic() < deadline:
+        run = agent.execution.runs.get(run_id)
+        if run.active_attempt_id:
+            return run.active_attempt_id
+        assert not run.terminal, run.state
+        sleep(0.05)
+    raise AssertionError(f"Run {run_id} never started an attempt")
+
+
+def verify_execution(
+    agent: AgentBoard,
+    consumer: AgentBoard,
+    space: str,
+    prefix: str,
+    user_token: str,
+    workload_token: str,
+) -> None:
+    execution = agent.execution
+    runs = execution.runs
+    task_id, first, second = (
+        os.environ["AGENT_BOARD_SDK_" + key] for key in ("TASK", "FIRST", "SECOND")
+    )
+    page = runs.list_ids(task_id, page_size=1)
+    assert page.run_ids == (first,) and page.next_after_run_id
+    page = runs.list_ids(task_id, after=page.next_after_run_id, page_size=1)
+    assert page.run_ids == (second,) and not page.next_after_run_id
+    assert tuple(runs.ids(task_id, page_size=1)) == (first, second)
+    with runs.read(first, RunPart.INPUT) as chunks:
+        assert b"".join(chunks) == bytes([0, 255, 128, 65]) * 65537
+
+    spec = TaskSpec(space, ("program", "literal argument"))
+    task = execution.tasks.create(f"{prefix}-task", spec)
+    assert task.id and not task.initial_run_id, task
+    stored = execution.tasks.get(task.id)
+    assert stored == task and stored.spec.workspace_id == spec.workspace_id, stored
+    assert stored.spec.argv == spec.argv and stored.spec.schedule == spec.schedule, (
+        stored
+    )
+    assert not runs.list(task.id)
+
+    topic, subscription = f"{prefix}-signals", f"{prefix}-worker"
+    consumer.inbox.subscribe(topic, subscription)
+    program = execution.tasks.create(
+        f"{prefix}-program",
+        TaskSpec(
+            space,
+            ("sdk-wait-once",),
+            signal_subscription_id=subscription,
+            signal_publisher=Publisher("sdk-consumer", "user"),
+        ),
+    )
+    payload = b"x" * (2 * 1024 * 1024 + 1)
+    checkpoint = b"k" * (2 * 1024 * 1024)
+    run = runs.start(program.id, f"{prefix}-run", payload)
+    assert run.task_id == program.id and run.input == payload
+    attempt = active_attempt(agent, run.id)
+    wait_for_worker(run.id, attempt)
+    wrong = execution.worker(run.id, attempt, token=workload_token)
+    expect_status(
+        grpc.StatusCode.PERMISSION_DENIED, wrong.checkpoint, b"must not write"
+    )
+    worker = execution.worker(run.id, attempt, token=user_token)
+    worker.checkpoint(checkpoint)
+    worker.prepare_wait("sdk-wake")
+    worker.park("sdk-wake")
+    expect_status(grpc.StatusCode.RESOURCE_EXHAUSTED, runs.get, run.id)
+    try:
+        runs.wait(run.id, timeout=3, max_bytes=1024)
+    except RunSizeLimitError as error:
+        assert error.run_id == run.id and error.limit == 1024
+    else:
+        raise AssertionError("oversized Run passed the capped wait")
+    try:
+        runs.wait(run.id, timeout=0.25, poll_interval=0.05)
+    except TimeoutError:
+        pass
+    except grpc.RpcError as error:
+        assert (
+            isinstance(error, grpc.Call)
+            and error.code() == grpc.StatusCode.DEADLINE_EXCEEDED
+        )
+    else:
+        raise AssertionError("unwoken Run already terminal")
+    assert runs.attempts(run.id)[0].id == attempt
+    agent.inbox.publish(
+        topic,
+        f"{prefix}-wake",
+        json.dumps(
+            {"run_id": run.id, "wait_key": "sdk-wake", "payload": {"ready": True}}
+        ).encode(),
+    )
+    done = runs.wait(run.id, timeout=15, poll_interval=0.05)
+    assert (done.id, done.state, done.exit_code) == (run.id, "succeeded", 0), done.state
+    assert done.input == payload and done.checkpoint == checkpoint
+    assert json.loads(done.signal_payload) == {"ready": True}
+    attempts = runs.attempts(run.id)
+    assert (
+        len(attempts) == 2 and attempts[0].id == attempt and attempts[1].id != attempt
+    ), attempts
+    expect_status(grpc.StatusCode.FAILED_PRECONDITION, worker.checkpoint, b"stale")
+
+    cancel = runs.start(program.id, f"{prefix}-canceled")
+    wait_for_worker(cancel.id, active_attempt(agent, cancel.id))
+    assert runs.cancel(cancel.id).state == "canceled"
+    assert runs.get(cancel.id).state == "canceled"
+
+
+def wait_for_worker(run_id: str, attempt_id: str) -> None:
+    query = urlencode({"run_id": run_id, "attempt_id": attempt_id})
+    with urlopen(
+        f"{os.environ['AGENT_BOARD_SDK_WORKER_STARTED_URL']}?{query}", timeout=5
+    ) as barrier:
+        assert barrier.status == 204
+
+
 def main() -> None:
     endpoint = os.environ["AGENT_BOARD_SDK_ENDPOINT"]
     user_token = os.environ["AGENT_BOARD_SDK_TOKEN"]
-    worker_token = os.environ["AGENT_BOARD_SDK_WORKLOAD_TOKEN"]
-    assert user_token != worker_token, (
+    workload_token = os.environ["AGENT_BOARD_SDK_WORKLOAD_TOKEN"]
+    assert user_token != workload_token, (
         "Inbox producer and consumer need distinct credentials"
     )
-    user = {"metadata": (("authorization", f"Bearer {user_token}"),), "timeout": 5}
-    worker = {"metadata": (("authorization", f"Bearer {worker_token}"),), "timeout": 5}
     prefix = f"python-{uuid4().hex}"
-
-    credentials = grpc.ssl_channel_credentials(
-        Path(os.environ["AGENT_BOARD_SDK_CA"]).read_bytes()
-    )
+    roots = Path(os.environ["AGENT_BOARD_SDK_CA"]).read_bytes()
     with (
-        Client(endpoint, user_token, credentials=credentials, timeout=5) as client,
-        Client(endpoint, worker_token, credentials=credentials, timeout=5) as consumer,
-        grpc.secure_channel(endpoint, credentials) as channel,
+        AgentBoard(
+            endpoint,
+            user_token,
+            root_certificates=roots,
+            timeout=5,
+            execution=RoleOptions(
+                target=os.environ.get("AGENT_BOARD_SDK_EXECUTION_ENDPOINT")
+            ),
+        ) as agent,
+        AgentBoard(
+            endpoint, workload_token, root_certificates=roots, timeout=5
+        ) as consumer,
     ):
-        result = client.invoke_capability("echo", "r1", b'{"text":"python"}')
-        assert not result.failed and json.loads(result.output_json) == {
-            "text": "python"
-        }
-        task_id, first, second = (
-            os.environ["AGENT_BOARD_SDK_" + key] for key in ("TASK", "FIRST", "SECOND")
-        )
-        page = client.list_run_ids(task_id, page_size=1)
-        assert list(page.run_ids) == [first] and page.next_after_run_id
-        page = client.list_run_ids(task_id, after=page.next_after_run_id, page_size=1)
-        assert list(page.run_ids) == [second] and not page.next_after_run_id
-        with client.read_run(first, RunPart.RUN_PART_INPUT) as chunks:
-            assert b"".join(chunks) == bytes([0, 255, 128, 65]) * 65537
-        gateway = gateway_pb2_grpc.GatewayServiceStub(channel)
-        upstream = gateway_pb2.Upstream(
-            id=f"{prefix}-upstream",
-            endpoint="https://example.invalid/mcp",
-            protocol=gateway_pb2.PROTOCOL_MCP,
-        )
-        request = gateway_pb2.PutUpstreamRequest(upstream=upstream)
-        expect_status(
-            grpc.StatusCode.PERMISSION_DENIED, gateway.PutUpstream, request, **worker
-        )
-        gateway.PutUpstream(request, **user)
-        listing = gateway.ListUpstreams(gateway_pb2.ListUpstreamsRequest(), **user)
-        assert upstream in listing.upstreams, listing
+        verify_gateway(agent, consumer, prefix)
+        verify_inbox(agent, consumer, prefix)
+        split_inbox = os.environ.get("AGENT_BOARD_SDK_INBOX_ENDPOINT")
+        if split_inbox:
+            with (
+                AgentBoard(
+                    endpoint,
+                    user_token,
+                    root_certificates=roots,
+                    timeout=5,
+                    inbox=RoleOptions(target=split_inbox),
+                ) as split_agent,
+                AgentBoard(
+                    split_inbox, workload_token, root_certificates=roots, timeout=5
+                ) as split_consumer,
+            ):
+                verify_inbox(split_agent, split_consumer, f"{prefix}-split")
+                assert split_agent.gateway.capabilities.invoke(
+                    "echo", "r1", {"text": "split"}
+                ).output == {
+                    "text": "split",
+                }
 
-        inbox = inbox_pb2_grpc.InboxServiceStub(channel)
-        topic, subscription, message_id = (
-            f"{prefix}-{suffix}" for suffix in ("topic", "sub", "msg")
-        )
-        consumer.subscribe(topic, subscription)
-        payload = b"\x00\xff\x80sdk\x00"
-        client.publish(topic, message_id, payload)
-        claim = inbox_pb2.ClaimRequest(subscription_id=subscription)
-        expect_status(grpc.StatusCode.PERMISSION_DENIED, inbox.Claim, claim, **user)
-        delivery = consumer.claim(subscription)
-        assert delivery is not None
-        assert (delivery.message_id, delivery.payload) == (message_id, payload), (
-            delivery
-        )
-        assert (
-            delivery.publisher_tenant_id,
-            delivery.publisher_subject_id,
-            delivery.publisher_kind,
-        ) == (
-            "sdk-smoke",
-            "sdk-consumer",
-            "user",
-        ), delivery
-        assert delivery.lease.subscription_id == subscription, delivery.lease
-        ack = inbox_pb2.AckRequest(lease=delivery.lease)
-        consumer.ack(delivery.lease)
-        expect_status(grpc.StatusCode.FAILED_PRECONDITION, inbox.Ack, ack, **worker)
-        assert consumer.claim(subscription) is None, "ACK did not empty subscription"
-
-        workspace = workspace_pb2_grpc.WorkspaceServiceStub(channel)
-        created = workspace.CreateWorkspace(
-            workspace_pb2.CreateWorkspaceRequest(operation_id=f"{prefix}-workspace"),
-            **user,
-        ).workspace
-        assert created.id, created
-        get_workspace = workspace_pb2.GetWorkspaceRequest(workspace_id=created.id)
-        try:
-            assert (created.image, created.state) == ("sdk:fixture", "Running"), created
-            assert created.HasField("expires_at"), created
-            assert (created.expires_at.seconds, created.expires_at.nanos) == (
+        with agent.workspaces.temporary(f"{prefix}-workspace") as space:
+            assert (space.image, space.state) == ("sdk:fixture", "Running"), space
+            assert space.expires_at is not None, space
+            assert (space.expires_at.seconds, space.expires_at.nanos) == (
                 int(os.environ["AGENT_BOARD_SDK_EXPIRY_SECONDS"]),
                 int(os.environ["AGENT_BOARD_SDK_EXPIRY_NANOS"]),
-            ), created
-            found = client.get_workspace(created.id)
-            assert found == created, found
-
-            execution = execution_pb2_grpc.ExecutionServiceStub(channel)
-            spec = execution_pb2.TaskSpec(
-                workspace_id=created.id,
-                argv=["program", "literal argument"],
-                schedule=execution_pb2.Schedule(
-                    kind=execution_pb2.SCHEDULE_KIND_MANUAL
-                ),
+            ), space
+            assert agent.workspaces.get(space.id) == space
+            assert agent.workspaces.run(space.id, ["sdk-finish"]) == 0
+            verify_execution(
+                agent, consumer, space.id, prefix, user_token, workload_token
             )
-            task = execution.CreateTask(
-                execution_pb2.CreateTaskRequest(
-                    operation_id=f"{prefix}-task", spec=spec
-                ),
-                **user,
-            ).task
-            assert task.id and not task.initial_run_id, task
-            stored = execution.GetTask(
-                execution_pb2.GetTaskRequest(task_id=task.id), **user
-            ).task
-            assert stored == task, stored
-            assert stored.spec.workspace_id == spec.workspace_id, stored
-            assert (
-                list(stored.spec.argv) == list(spec.argv)
-                and stored.spec.schedule.kind == spec.schedule.kind
-            ), stored
 
-            pending = workspace.RunCommand.future(
-                workspace_pb2.RunCommandRequest(
-                    workspace_id=created.id, argv=["sdk-cancel"]
-                ),
-                **user,
-            )
-            try:
+            with agent.workspaces.command(space.id, ["sdk-cancel"]) as pending:
                 with urlopen(
                     os.environ["AGENT_BOARD_SDK_COMMAND_STARTED_URL"], timeout=5
                 ) as barrier:
                     assert barrier.status == 204
-            finally:
-                canceled = pending.cancel()
-            assert canceled, "active Workspace command could not be canceled"
-            try:
-                pending.result()
-            except grpc.FutureCancelledError:
-                pass
-            else:
-                raise AssertionError("canceled Workspace command returned a result")
-        finally:
-            workspace.DeleteWorkspace(
-                workspace_pb2.DeleteWorkspaceRequest(workspace_id=created.id), **user
-            )
-        expect_status(
-            grpc.StatusCode.NOT_FOUND, workspace.GetWorkspace, get_workspace, **user
-        )
+                assert pending.cancel(), (
+                    "active Workspace command could not be canceled"
+                )
+                try:
+                    pending.result()
+                except grpc.FutureCancelledError:
+                    pass
+                else:
+                    raise AssertionError("canceled Workspace command returned a result")
+        expect_status(grpc.StatusCode.NOT_FOUND, agent.workspaces.get, space.id)
 
     print(
         "Installed Python SDK: live Gateway, Inbox, Workspace, and Execution verified"
