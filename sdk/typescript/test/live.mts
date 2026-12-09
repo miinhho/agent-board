@@ -250,7 +250,7 @@ try {
 		assert.equal((await runs.cancel(toCancel.id)).state, "canceled");
 
 		const topic = `${id}-signal`;
-		await app.inbox.subscribe(topic, topic);
+		await workload.inbox.subscribe(topic, topic);
 		const task = await tasks.create(topic, {
 			...spec,
 			argv: ["sdk-wait-once"],
