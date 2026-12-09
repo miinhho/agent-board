@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -29,7 +30,22 @@ func TestStreamableHTTPProjectsAndCallsOnlyAuthorizedAliases(t *testing.T) {
 	ctx := t.Context()
 	propagator := propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{})
 	const upstreamSchema = `{"type":"object","properties":{"text":{"type":"string","x-mcp-header":"Text"}}}`
-	const registeredSchema = `{"type":"object","x-mcp-header":"Root","properties":{"nested":{"type":"object","properties":{"count":{"type":"integer","minimum":7,"x-mcp-header":"Count"}}},"text":{"type":"string","\u0078-mcp-header":"Text"}},"examples":[{"x-mcp-header":"example data"}]}`
+	const registeredSchema = `{
+		"type": "object",
+		"x-mcp-header": "Root",
+		"properties": {
+			"nested": {"type": "object", "properties": {"count": {"type": "integer", "minimum": 7, "x-mcp-header": "Count"}}},
+			"text": {"type": "string", "\u0078-mcp-header": "Text"},
+			"labels": {"$ref": "#/$defs/labels"}
+		},
+		"allOf": [
+			{"properties": {"numbers": {"type": "array", "items": {"type": "integer", "x-mcp-header": "Item"}}}},
+			true
+		],
+		"$defs": {"labels": {"type": "object", "x-mcp-header": "Labels", "additionalProperties": {"type": "string", "x-mcp-header": "Label"}}},
+		"default": {"properties": {"x-mcp-header": "default data"}},
+		"examples": [{"allOf": [{"x-mcp-header": "example data"}]}]
+	}`
 	const hello = `{"text":"hello"}`
 	var upstreamRequests, calls, callAttempts, refreshes atomic.Int32
 	upstream := mcp.NewServer(&mcp.Implementation{Name: "fixture", Version: "1"}, &mcp.ServerOptions{PageSize: 1, SupportedProtocolVersions: []string{modernProtocol}})
@@ -167,12 +183,26 @@ func TestStreamableHTTPProjectsAndCallsOnlyAuthorizedAliases(t *testing.T) {
 	if len(listed.Tools) != 3 || listed.Tools[0].Name != "stable.echo" || listed.Tools[0].Description != "fixture z-echo" || listed.Tools[1].Name != "stable.format" || listed.Tools[1].Description != "format text" || listed.Tools[2].Name != "stable.versioned" {
 		t.Fatalf("unexpected tools from paginated upstream: %+v", listed.Tools)
 	}
-	const projectedRegistered = `{"examples":[{"x-mcp-header":"example data"}],"properties":{"nested":{"properties":{"count":{"minimum":7,"type":"integer"}},"type":"object"},"text":{"type":"string"}},"type":"object"}`
+	const projectedRegistered = `{
+		"type": "object",
+		"properties": {
+			"nested": {"type": "object", "properties": {"count": {"type": "integer", "minimum": 7}}},
+			"text": {"type": "string"},
+			"labels": {"$ref": "#/$defs/labels"}
+		},
+		"allOf": [
+			{"properties": {"numbers": {"type": "array", "items": {"type": "integer"}}}},
+			true
+		],
+		"$defs": {"labels": {"type": "object", "additionalProperties": {"type": "string"}}},
+		"default": {"properties": {"x-mcp-header": "default data"}},
+		"examples": [{"allOf": [{"x-mcp-header": "example data"}]}]
+	}`
 	for i, expected := range []string{`{"properties":{"text":{"type":"string"}},"type":"object"}`, projectedRegistered, projectedRegistered} {
-		input, err := json.Marshal(listed.Tools[i].InputSchema)
-		must(t, err)
-		if string(input) != expected {
-			t.Fatalf("%s input schema: got %s, want %s", listed.Tools[i].Name, input, expected)
+		var want map[string]any
+		must(t, json.Unmarshal([]byte(expected), &want))
+		if got := listed.Tools[i].InputSchema; !reflect.DeepEqual(got, want) {
+			t.Fatalf("%s input schema: got %#v, want %#v", listed.Tools[i].Name, got, want)
 		}
 	}
 	registered, err := svc.ResolveTool(ctx, alice, "virtual", "stable.versioned")

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"slices"
 	"sync"
 
 	"github.com/miinhho/agent-board/internal/gateway"
@@ -241,31 +242,63 @@ func projectInputSchema(schema any) any {
 
 // Dynamic aliases do not participate in SDK parameter-header validation. Copy
 // only the schema nodes we change so these annotations stay on their sources.
-func withoutParameterHeaders(node map[string]any) map[string]any {
+func withoutParameterHeaders(schema any) map[string]any {
+	node, _ := schema.(map[string]any)
 	var projected map[string]any
 	if _, ok := node["x-mcp-header"]; ok {
 		projected = maps.Clone(node)
 		delete(projected, "x-mcp-header")
 	}
-	// Only properties reachable from the root declare mirrored arguments.
-	properties, _ := node["properties"].(map[string]any)
-	var cleanProperties map[string]any
-	for name, property := range properties {
-		child, _ := property.(map[string]any)
-		if cleanChild := withoutParameterHeaders(child); cleanChild != nil {
-			if cleanProperties == nil {
-				cleanProperties = maps.Clone(properties)
+	for keyword, value := range node {
+		if clean := projectSubschemas(keyword, value); clean != nil {
+			if projected == nil {
+				projected = maps.Clone(node)
 			}
-			cleanProperties[name] = cleanChild
+			projected[keyword] = clean
 		}
-	}
-	if cleanProperties != nil {
-		if projected == nil {
-			projected = maps.Clone(node)
-		}
-		projected["properties"] = cleanProperties
 	}
 	return projected
+}
+
+func projectSubschemas(keyword string, value any) any {
+	// Match the MCP SDK's schema placements, including earlier JSON Schema
+	// drafts. Do not descend into instance values such as default or examples.
+	switch keyword {
+	case "properties", "$defs", "definitions", "dependencies", "dependentSchemas", "patternProperties":
+		schemas, _ := value.(map[string]any)
+		var projected map[string]any
+		for name, schema := range schemas {
+			if clean := withoutParameterHeaders(schema); clean != nil {
+				if projected == nil {
+					projected = maps.Clone(schemas)
+				}
+				projected[name] = clean
+			}
+		}
+		if projected != nil {
+			return projected
+		}
+	case "additionalItems", "additionalProperties", "allOf", "anyOf", "contains",
+		"contentSchema", "else", "if", "items", "not", "oneOf", "prefixItems",
+		"propertyNames", "then", "unevaluatedItems", "unevaluatedProperties":
+		if schemas, ok := value.([]any); ok {
+			var projected []any
+			for i, schema := range schemas {
+				if clean := withoutParameterHeaders(schema); clean != nil {
+					if projected == nil {
+						projected = slices.Clone(schemas)
+					}
+					projected[i] = clean
+				}
+			}
+			if projected != nil {
+				return projected
+			}
+		} else if clean := withoutParameterHeaders(value); clean != nil {
+			return clean
+		}
+	}
+	return nil
 }
 
 func (a Adapter) fetchDefinitions(ctx context.Context, endpoint string, wanted map[string]*mcp.Tool) error {
