@@ -30,6 +30,12 @@ credentials and split-role addresses. Only enabled SQLite roles require
 a DSN. A connection or schema error prevents the role from starting. It never
 falls back to another store.
 
+Each enabled role has a 10-second database initialization deadline covering
+connection, schema setup, and (for Workspace) provider binding. If a database
+lock prevents initialization, the process exits without serving traffic. Check
+for a competing initialization or database transaction, then retry after the
+lock is released.
+
 Use separate databases and accounts per component and shard. Grant each
 account DDL rights for its schema initialization and upgrades, and read/write
 access for normal operation. It does not need permission to create databases.
@@ -81,7 +87,9 @@ From the repository root, with Docker Compose and Bash installed:
 
 ```sh
 docker compose -f scripts/db-test.compose.yml up -d --wait
-bash scripts/db-test-env.sh go test -count=1 -v -run '^TestServerDatabaseRestartAfterLostAck$' ./internal/app
+bash scripts/db-test-env.sh go test -count=1 -v \
+  -run '^Test(ServerDatabaseRestartAfterLostAck|LockedPostgresDatabaseFailsRoleStartupAndAllowsRetry)$' \
+  ./internal/app
 docker compose -f scripts/db-test.compose.yml down -v
 ```
 
@@ -97,3 +105,8 @@ The restart check withholds the first Inbox ACK until shutdown, reopens all
 four roles on the same databases, and waits for the original delivery with a
 new lease. It checks that Execution retains the single completed Run and that
 Gateway's registration and Workspace's sandbox binding remain usable.
+
+The locked-startup check holds Gateway's migration lock and Workspace's
+provider row lock in separate PostgreSQL sessions. It checks that each role
+reports a deadline error without binding its listener and starts once the lock
+is released.

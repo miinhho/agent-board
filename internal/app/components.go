@@ -90,6 +90,7 @@ func configuredOptions(cfg Config) (fx.Option, error) {
 	return fx.Options(
 		base,
 		fx.Supply(resources),
+		fx.Supply(databaseStartupTimeout(10 * time.Second)),
 		fx.ErrorHook(resources),
 		fx.Provide(newAppTelemetry),
 		fx.Decorate(func(tel *telemetry) (*grpc.Server, error) {
@@ -115,10 +116,12 @@ func registerReadiness(lifecycle fx.Lifecycle, transport *transport) {
 func gatewayModule(settings serviceSettings, secured *auth.Credentials, delegation *auth.Delegation) fx.Option {
 	cfg := settings.Gateway
 	return fx.Module("gateway",
-		fx.Provide(func(lifecycle fx.Lifecycle, resources *buildResources) (*gateway.Service, error) {
-			store, err := settings.openGatewayStore(context.Background())
+		fx.Provide(func(lifecycle fx.Lifecycle, resources *buildResources, timeout databaseStartupTimeout) (*gateway.Service, error) {
+			ctx, cancel := timeout.context()
+			defer cancel()
+			store, err := settings.openGatewayStore(ctx)
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("open Gateway database: %w", err)
 			}
 			resources.own(lifecycle, func(context.Context) error { return store.Close() })
 			return gateway.NewService(store, func(actor identity.Principal) bool {
@@ -278,7 +281,7 @@ func startComponents(components componentStarts) {
 func workspaceModule(settings serviceSettings, delegation, commandDelegation *auth.Delegation) fx.Option {
 	cfg := settings.Workspace
 	return fx.Module("workspace",
-		fx.Provide(func(lifecycle fx.Lifecycle, resources *buildResources) (*workspace.Service, *workspaceCommands, error) {
+		fx.Provide(func(lifecycle fx.Lifecycle, resources *buildResources, timeout databaseStartupTimeout) (*workspace.Service, *workspaceCommands, error) {
 			name, provider, err := cfg.provider()
 			if err != nil {
 				return nil, nil, err
@@ -291,9 +294,11 @@ func workspaceModule(settings serviceSettings, delegation, commandDelegation *au
 			if err != nil {
 				return nil, nil, err
 			}
-			store, err := settings.openWorkspaceStore(context.Background())
+			ctx, cancel := timeout.context()
+			defer cancel()
+			store, err := settings.openWorkspaceStore(ctx)
 			if err != nil {
-				return nil, nil, err
+				return nil, nil, fmt.Errorf("open Workspace database: %w", err)
 			}
 			service, err := workspace.NewService(store, provider, workspace.Config{DefaultImage: cfg.DefaultImage, AllowedImages: cfg.AllowedImages, DefaultTTL: ttl, MaxTTL: maxTTL})
 			if err != nil {
@@ -302,7 +307,9 @@ func workspaceModule(settings serviceSettings, delegation, commandDelegation *au
 			commands, err := newWorkspaceCommands(service, cfg.Commands, commandDelegation)
 			if err == nil {
 				// Invalid local policy must not pin a previously unused store.
-				err = store.SetProvider(context.Background(), name)
+				if pinErr := store.SetProvider(ctx, name); pinErr != nil {
+					err = fmt.Errorf("pin Workspace provider: %w", pinErr)
+				}
 			}
 			if err != nil {
 				service.StopObservers()
@@ -325,14 +332,16 @@ func workspaceModule(settings serviceSettings, delegation, commandDelegation *au
 
 func inboxModule(settings serviceSettings) fx.Option {
 	return fx.Module("inbox",
-		fx.Provide(func(lifecycle fx.Lifecycle, resources *buildResources) (*inbox.Service, error) {
+		fx.Provide(func(lifecycle fx.Lifecycle, resources *buildResources, timeout databaseStartupTimeout) (*inbox.Service, error) {
 			lease, err := parseConfiguredDuration(settings.Inbox.LeaseDuration, 30*time.Second)
 			if err != nil {
 				return nil, err
 			}
-			store, err := settings.openInboxStore(context.Background())
+			ctx, cancel := timeout.context()
+			defer cancel()
+			store, err := settings.openInboxStore(ctx)
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("open Inbox database: %w", err)
 			}
 			service, err := inbox.NewService(store, lease)
 			if err != nil {
@@ -364,7 +373,7 @@ type executionProcess struct {
 
 func executionModule(settings serviceSettings, delegation *auth.Delegation) fx.Option {
 	return fx.Module("execution",
-		fx.Provide(func(targets executionTargets) (*executionProcess, error) {
+		fx.Provide(func(targets executionTargets, timeout databaseStartupTimeout) (*executionProcess, error) {
 			cfg := settings.Execution
 			tel := targets.Telemetry
 			inboxIsRemote, remoteWorkspace := targets.Inbox == nil, targets.Workspace == nil
@@ -423,12 +432,14 @@ func executionModule(settings serviceSettings, delegation *auth.Delegation) fx.O
 				}
 				runner.remote = workspacev1.NewWorkspaceServiceClient(workspaceConnection)
 			}
-			service, err := settings.openExecutionService(context.Background(), execution.Config{
+			ctx, cancel := timeout.context()
+			defer cancel()
+			service, err := settings.openExecutionService(ctx, execution.Config{
 				Runner: runner, InboxFor: inboxFor, DecodeSignal: decodeSignal, MaxConcurrent: cfg.MaxConcurrent,
 				Tracer: tracer, ObserveSignal: observeSignal,
 			})
 			if err != nil {
-				return nil, errors.Join(err, closeConnections())
+				return nil, errors.Join(fmt.Errorf("open Execution database: %w", err), closeConnections())
 			}
 			started := false
 			targets.Resources.own(targets.Lifecycle, func(context.Context) error {

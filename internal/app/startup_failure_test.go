@@ -1,13 +1,18 @@
 package app
 
 import (
+	"context"
 	"errors"
+	"net"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/platform/auth"
+	"github.com/miinhho/agent-board/internal/platform/dbtest"
 	"github.com/miinhho/agent-board/internal/platform/identity"
+	"github.com/miinhho/agent-board/internal/platform/serverdb"
 	"github.com/miinhho/agent-board/internal/workspace"
 	"go.uber.org/fx"
 )
@@ -37,6 +42,94 @@ func TestGraphFailureClosesAcquiredGatewayStore(t *testing.T) {
 	}
 	if _, err := acquired.ListCapabilities(t.Context(), actor); err == nil || !strings.Contains(err.Error(), "database is closed") {
 		t.Fatalf("Gateway store remained usable after graph failure: %v", err)
+	}
+}
+
+func TestLockedPostgresDatabaseFailsRoleStartupAndAllowsRetry(t *testing.T) {
+	for _, tc := range []struct {
+		role      Role
+		lockSQL   string
+		wantStage string
+	}{
+		{Gateway, `SELECT pg_advisory_xact_lock(1150154945, 1)`, "initialize gateway schema"},
+		{Workspace, `SELECT name FROM workspace_provider WHERE slot = 1 FOR UPDATE`, "pin Workspace provider"},
+	} {
+		t.Run(string(tc.role), func(t *testing.T) {
+			dsn := dbtest.DSN(t, "postgres")
+			settings := serviceSettings{
+				Credentials: []auth.Credential{{Token: strings.Repeat("t", 32), Principal: identity.Principal{Kind: identity.User, TenantID: "tenant", SubjectID: "user"}}},
+			}
+			database := &databaseSettings{Driver: "postgres", DSN: dsn}
+			if tc.role == Gateway {
+				settings.Gateway = &gatewaySettings{Database: database}
+			} else {
+				settings.Workspace = &workspaceSettings{Database: database, Provider: "opensandbox", URL: "http://127.0.0.1:1", DefaultImage: "template"}
+				// Install the schema without pinning a provider, so the row lock
+				// can block the pin rather than initial schema creation.
+				store, err := workspace.OpenServerStore(t.Context(), "postgres", dsn)
+				mustWork(t, err)
+				mustWork(t, store.Close())
+			}
+			db, err := serverdb.Open(t.Context(), "postgres", dsn)
+			mustWork(t, err)
+			t.Cleanup(func() { mustWork(t, db.Close()) })
+
+			listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+			mustWork(t, err)
+			cfg := Config{Role: tc.role, Listen: listener.Addr().String(), ConfigFile: writeTestSettings(t, settings)}
+			mustWork(t, listener.Close())
+			launch := func(extra ...fx.Option) error {
+				configured, err := configuredOptions(cfg)
+				mustWork(t, err)
+				application := fx.New(configured, fx.NopLogger, fx.Options(extra...))
+				ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+				defer cancel()
+				if err := application.Start(ctx); err != nil {
+					return err
+				}
+				t.Cleanup(func() {
+					ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+					defer cancel()
+					mustWork(t, application.Stop(ctx))
+				})
+				return nil
+			}
+
+			// The independent lock outlives the startup deadline, but releases
+			// automatically if a regression causes startup to wait indefinitely.
+			guard, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			lock, err := db.BeginTx(guard, nil)
+			mustWork(t, err)
+			defer lock.Rollback()
+			_, err = lock.ExecContext(guard, tc.lockSQL)
+			mustWork(t, err)
+
+			timeout := databaseStartupTimeout(500 * time.Millisecond)
+			start := time.Now()
+			err = launch(fx.Replace(timeout))
+			if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), tc.wantStage) {
+				t.Fatalf("locked startup: got %v, want deadline exceeded during %s", err, tc.wantStage)
+			}
+			if elapsed := time.Since(start); elapsed > 3*time.Second {
+				t.Fatalf("locked startup took %v with a %v database deadline", elapsed, time.Duration(timeout))
+			}
+			listener, err = (&net.ListenConfig{}).Listen(t.Context(), "tcp", cfg.Listen)
+			mustWork(t, err)
+			mustWork(t, listener.Close())
+			mustWork(t, lock.Rollback())
+
+			mustWork(t, launch())
+			if tc.role == Workspace {
+				ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+				defer cancel()
+				var provider string
+				mustWork(t, db.QueryRowContext(ctx, `SELECT name FROM workspace_provider WHERE slot = 1`).Scan(&provider))
+				if provider != "opensandbox" {
+					t.Fatalf("Workspace pinned provider %q after retry, want opensandbox", provider)
+				}
+			}
+		})
 	}
 }
 
