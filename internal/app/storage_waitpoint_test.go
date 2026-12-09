@@ -26,20 +26,46 @@ type signalReceipt struct {
 	taskID, messageID, runID, waitKey, payload string
 }
 
-func (r signalReceipt) check(ctx context.Context, db *sql.DB, driver string) error {
-	query := `SELECT run_id, wait_key, payload_hash FROM execution_receipts WHERE task_id = ? AND message_id = ?`
+type waitpointSnapshot struct {
+	state, waitKey               string
+	checkpoint, signal           []byte
+	receiptRunID, receiptWaitKey sql.NullString
+	receiptPayloadHash           []byte
+}
+
+// One non-locking statement sees the original Run and receipt in the same
+// committed snapshot, including when the receipt does not exist yet.
+func (r signalReceipt) snapshot(ctx context.Context, db *sql.DB, driver string) (waitpointSnapshot, error) {
+	filter := `q.message_id = ? WHERE r.task_id = ? AND r.id = ?`
 	if driver == "postgres" {
-		query = `SELECT run_id, wait_key, payload_hash FROM execution_receipts WHERE task_id = $1 AND message_id = $2`
+		filter = `q.message_id = $1 WHERE r.task_id = $2 AND r.id = $3`
 	}
 	messageKey := sha256.Sum256([]byte(r.messageID))
-	var runID, waitKey string
-	var hash []byte
-	if err := db.QueryRowContext(ctx, query, []byte(r.taskID), messageKey[:]).Scan(&runID, &waitKey, &hash); err != nil {
+	var s waitpointSnapshot
+	err := db.QueryRowContext(ctx, `SELECT r.status, r.wait_key, r.checkpoint, r.signal, q.run_id, q.wait_key, q.payload_hash
+		FROM execution_runs r LEFT JOIN execution_receipts q ON q.task_id = r.task_id AND `+filter,
+		messageKey[:], []byte(r.taskID), []byte(r.runID)).
+		Scan(&s.state, &s.waitKey, &s.checkpoint, &s.signal, &s.receiptRunID, &s.receiptWaitKey, &s.receiptPayloadHash)
+	return s, err
+}
+
+func (r signalReceipt) checkWake(ctx context.Context, db *sql.DB, driver, checkpoint string) error {
+	s, err := r.snapshot(ctx, db, driver)
+	if err != nil {
 		return err
 	}
 	wantHash := sha256.Sum256([]byte(r.payload))
-	if runID != r.runID || waitKey != r.waitKey || !bytes.Equal(hash, wantHash[:]) {
-		return fmt.Errorf("incorrect receipt: run=%q wait=%q payload hash=%x", runID, waitKey, hash)
+	if !s.receiptRunID.Valid || s.receiptRunID.String != r.runID || s.receiptWaitKey.String != r.waitKey ||
+		!bytes.Equal(s.receiptPayloadHash, wantHash[:]) {
+		return fmt.Errorf("incorrect receipt: run=%v wait=%v payload hash=%x", s.receiptRunID, s.receiptWaitKey, s.receiptPayloadHash)
+	}
+	switch s.state {
+	case "queued", "running", "succeeded":
+	default:
+		return fmt.Errorf("original Run did not wake: state=%q", s.state)
+	}
+	if s.waitKey != r.waitKey || string(s.checkpoint) != checkpoint || string(s.signal) != r.payload {
+		return fmt.Errorf("incorrect wake: wait=%q checkpoint=%q signal=%q", s.waitKey, s.checkpoint, s.signal)
 	}
 	return nil
 }

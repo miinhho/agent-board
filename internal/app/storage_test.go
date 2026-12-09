@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"net"
@@ -329,7 +328,7 @@ func testDatabaseWaitpoint(t *testing.T, driver string) {
 			case ackEntered <- struct{}{}:
 			default:
 			}
-			err := receipt.check(ackCtx, execDB, driver)
+			err := receipt.checkWake(ackCtx, execDB, driver, checkpoint)
 			select {
 			case observed <- err:
 			default:
@@ -343,8 +342,11 @@ func testDatabaseWaitpoint(t *testing.T, driver string) {
 			Payload: fmt.Appendf(nil, `{"run_id":%q,"wait_key":%q,"payload":%s}`, runID, key, payload)})
 		mustWork(t, err)
 		awaitReceiptBlocked(t, ctx, blocked, ackEntered)
-		if err := receipt.check(ctx, execDB, driver); !errors.Is(err, sql.ErrNoRows) {
-			t.Fatalf("receipt visible or unreadable while its write was blocked: %v", err)
+		snapshot, err := receipt.snapshot(ctx, execDB, driver)
+		mustWork(t, err)
+		if snapshot.receiptRunID.Valid || snapshot.state != "waiting" || snapshot.waitKey != key ||
+			string(snapshot.checkpoint) != checkpoint || len(snapshot.signal) != 0 {
+			t.Fatalf("receipt or wake became visible while INSERT was blocked: %+v", snapshot)
 		}
 		select {
 		case <-ackEntered:
@@ -356,7 +358,7 @@ func testDatabaseWaitpoint(t *testing.T, driver string) {
 		select {
 		case err := <-observed:
 			if err != nil {
-				t.Fatalf("ACK arrived without the committed signal receipt: %v", err)
+				t.Fatalf("ACK arrived without the committed receipt and Run wake: %v", err)
 			}
 		case <-ctx.Done():
 			t.Fatal("no ACK arrived after releasing the receipt write")
