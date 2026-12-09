@@ -30,11 +30,13 @@ credentials and split-role addresses. Only enabled SQLite roles require
 a DSN. A connection or schema error prevents the role from starting. It never
 falls back to another store.
 
-Each enabled role has a 10-second database initialization deadline covering
-connection, schema setup, and (for Workspace) provider binding. If a database
-lock prevents initialization, the process exits without serving traffic. Check
-for a competing initialization or database transaction, then retry after the
-lock is released.
+Provision PostgreSQL databases with `UTF8` database encoding so they can
+store all valid text, including Workspace operation IDs. A role rejects
+other database encodings before initializing its schema. Roles use `UTF8`
+client encoding on every connection, even if the DSN selects a different
+client encoding. This does not change the database encoding. To use an
+existing non-UTF8 database's data, move it to a `UTF8` database before
+pointing the role at it.
 
 Use separate databases and accounts per component and shard. Grant each
 account DDL rights for its schema initialization and upgrades, and read/write

@@ -19,7 +19,11 @@ func (s *sqlStore) CheckpointAttempt(ctx context.Context, actor identity.Princip
 		if err != nil {
 			return err
 		}
-		if !active(r, attemptID, clockTime(s.now())) {
+		now, err := s.currentTime(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if !active(r, attemptID, now) {
 			return ErrStaleAttempt
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE execution_runs SET checkpoint = ? WHERE id = ?`, payload, tx.value(runID))
@@ -35,7 +39,11 @@ func (s *sqlStore) PrepareWait(ctx context.Context, actor identity.Principal, ru
 		if err != nil {
 			return err
 		}
-		if !active(r, attemptID, clockTime(s.now())) {
+		now, err := s.currentTime(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if !active(r, attemptID, now) {
 			return ErrStaleAttempt
 		}
 		var subscription string
@@ -66,7 +74,11 @@ func (s *sqlStore) ParkAttempt(ctx context.Context, actor identity.Principal, ru
 		if err != nil {
 			return err
 		}
-		parked, err = s.park(ctx, tx, r, attemptID, key, nil, clockTime(s.now()))
+		now, err := s.currentTime(ctx, tx)
+		if err != nil {
+			return err
+		}
+		parked, err = s.park(ctx, tx, r, attemptID, key, nil, now)
 		return err
 	})
 	return parked, err
@@ -132,7 +144,10 @@ func (s *sqlStore) CancelRun(ctx context.Context, actor identity.Principal, id s
 			}
 			return nil
 		}
-		now := clockTime(s.now())
+		now, err := s.currentTime(ctx, tx)
+		if err != nil {
+			return err
+		}
 		if !now.Before(r.Deadline) {
 			if err := expireRun(ctx, tx, r, now); err != nil {
 				return err
@@ -236,7 +251,10 @@ func (s *sqlStore) CompleteAttempt(ctx context.Context, input AttemptInput, resu
 		if err != nil {
 			return err
 		}
-		now := clockTime(s.now())
+		now, err := s.currentTime(ctx, tx)
+		if err != nil {
+			return err
+		}
 		id := input.Attempt.ID
 		if !active(r, id, now) {
 			return ErrStaleAttempt
