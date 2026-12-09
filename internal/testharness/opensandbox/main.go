@@ -195,10 +195,8 @@ func (f *fixture) startAndDeploy(ctx context.Context, script, charts string) err
 	cmd.Env = append(os.Environ(),
 		"OPEN_SANDBOX_SCRATCH="+f.scratch,
 		"OPEN_SANDBOX_RUN="+f.run,
-		"OPEN_SANDBOX_NETWORK_ID="+bridge.ID,
 		"OPEN_SANDBOX_CONTROL="+gateway.String(),
 		"OPEN_SANDBOX_NODE_ID="+nodeID,
-		"OPEN_SANDBOX_API="+f.api,
 		"OPEN_SANDBOX_GUEST="+f.guest,
 	)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr

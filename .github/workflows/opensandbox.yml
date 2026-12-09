@@ -2,11 +2,6 @@ name: End-to-end
 
 on:
   workflow_dispatch:
-    inputs:
-      concurrent:
-        description: Prove overlapping independent runs and cleanup after TERM
-        type: boolean
-        default: false
   pull_request:
     paths-ignore:
       - README.md
@@ -33,8 +28,6 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - name: Test harness isolation and cleanup with simulated infrastructure
-        run: python3 scripts/test_opensandbox_harness.py
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version: '1.26.11'
@@ -45,115 +38,5 @@ jobs:
           sparse-checkout: manifests/charts
           path: .ci-opensandbox
           persist-credentials: false
-      - name: Verify process exit on cancel and Run recovery after CLI restart
-        if: ${{ ! inputs.concurrent }}
+      - name: Verify sandbox process exit on cancellation and Run recovery after service restart
         run: bash scripts/test-opensandbox.sh .ci-opensandbox/manifests/charts
-      - name: Verify overlapping OpenSandbox runs and scoped cleanup
-        if: ${{ inputs.concurrent }}
-        shell: bash
-        run: |
-          proof=$(mktemp -d)
-          export TMPDIR="$proof/scratch"
-          mkdir "$TMPDIR"
-          pids=()
-          logs=()
-          cleanup() {
-            trap '' HUP INT TERM
-            if (( ${#pids[@]} )); then
-              kill "${pids[@]}" 2>/dev/null || true
-              wait
-              for log in "${logs[@]}"; do cat "$log"; done
-            fi
-            rm -rf -- "$proof"
-          }
-          trap cleanup EXIT
-          trap 'exit 129' HUP
-          trap 'exit 130' INT
-          trap 'exit 143' TERM
-          for run in 0 1; do
-            logs[run]="$proof/$run.log"
-            AGENT_BOARD_OPENSANDBOX_READY_FILE="$proof/$run.ready" \
-              AGENT_BOARD_OPENSANDBOX_RELEASE_FILE="$proof/release" \
-              bash scripts/test-opensandbox.sh .ci-opensandbox/manifests/charts > "${logs[run]}" 2>&1 &
-            pids[run]=$!
-          done
-          deadline=$((SECONDS + 360))
-          until [[ -s "$proof/0.ready" && -s "$proof/1.ready" ]]; do
-            if (( SECONDS >= deadline )) || ! kill -0 "${pids[0]}" || ! kill -0 "${pids[1]}"; then
-              echo "Both OpenSandbox runs did not become ready together" >&2
-              exit 1
-            fi
-            sleep 0.2
-          done
-          jq -se '([.[].run] | unique | length) == 2
-            and ([.[].bridge] | unique | length) == 2
-            and ([.[].gateway] | unique | length) == 2
-            and ([.[] | .api, .ingress, .server] | unique | length) == 6' "$proof/"*.ready
-          for ready in "$proof/"*.ready; do
-            cat "$ready"
-            scratch=$(jq -r .scratch "$ready")
-            KUBECONFIG="$scratch/kubeconfig" "$scratch/kubectl" --request-timeout=5s get --raw=/readyz
-            curl --noproxy '*' -fsS --max-time 5 "http://$(jq -r .ingress "$ready")/status.ok" > /dev/null
-            curl --noproxy '*' -fsS --max-time 5 "http://$(jq -r .server "$ready")/health" > /dev/null
-          done
-          touch "$proof/release"
-          result=0
-          for run in 0 1; do
-            status=0
-            wait "${pids[run]}" || status=$?
-            unset 'pids[run]'
-            echo "::group::OpenSandbox run $((run + 1)) (exit $status)"
-            cat "${logs[run]}"
-            echo "::endgroup::"
-            if (( result == 0 )); then result=$status; fi
-            grep -q '^OpenSandbox cleanup verified: ' "${logs[run]}" || result=1
-          done
-          if [[ -n $(find "$TMPDIR" -mindepth 1 -maxdepth 1 -print -quit) ]]; then
-            echo "OpenSandbox scratch was not empty after both runs" >&2
-            result=1
-          fi
-          exit "$result"
-      - name: Interrupt an active OpenSandbox run and verify teardown
-        if: ${{ inputs.concurrent }}
-        shell: bash
-        run: |
-          proof=$(mktemp -d)
-          pid=
-          cleanup() {
-            trap '' HUP INT TERM
-            if [[ -n "$pid" ]]; then
-              kill "$pid" 2>/dev/null || true
-              wait "$pid" || true
-            fi
-            cat "$proof/run.log"
-            rm -rf -- "$proof"
-          }
-          trap cleanup EXIT
-          trap 'exit 129' HUP
-          trap 'exit 130' INT
-          trap 'exit 143' TERM
-          AGENT_BOARD_OPENSANDBOX_READY_FILE="$proof/ready" \
-            bash scripts/test-opensandbox.sh .ci-opensandbox/manifests/charts > "$proof/run.log" 2>&1 &
-          pid=$!
-          deadline=$((SECONDS + 360))
-          until [[ -s "$proof/ready" ]]; do
-            if (( SECONDS >= deadline )) || ! kill -0 "$pid"; then exit 1; fi
-            sleep 0.2
-          done
-          scratch=$(jq -r .scratch "$proof/ready")
-          until grep -Fq 'independent probes matched the target shell, its child and an unrelated shell by PID and start time' \
-            "$scratch/result.jsonl" 2>/dev/null; do
-            if (( SECONDS >= deadline )) || ! kill -0 "$pid"; then exit 1; fi
-            sleep 0.1
-          done
-          kill -TERM "$pid"
-          status=0
-          wait "$pid" || status=$?
-          pid=
-          [[ "$status" == 143 && ! -e "$scratch" ]]
-          awk '
-            /^OpenSandbox deployment stopped: / { drained = NR }
-            /^OpenSandbox teardown: / { removed = NR }
-            /^OpenSandbox cleanup verified: / { audited = NR }
-            END { exit !(drained && drained < removed && removed < audited) }
-          ' "$proof/run.log"

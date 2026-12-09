@@ -7,7 +7,7 @@ Choose a check based on what you need to verify:
 | Which sequence of operations broke a domain rule | [Replay a Rapid history](#replay-a-domain-history) |
 | Whether TLS, the SQLite writer guard, an installed SDK, or telemetry works | [Verify a specific integration](#verify-a-specific-integration) |
 | Whether a lost acknowledgment can cause a duplicate resume after restart | [Database recovery](#database-recovery) |
-| Whether a sandbox process actually exits, or a Run resumes after a CLI restart | [Live OpenSandbox tests](#live-opensandbox-tests) |
+| Whether a sandbox process exits on cancellation, or a Run resumes after the Agent Board service restarts | [Live OpenSandbox tests](#live-opensandbox-tests) |
 
 When [CI skips a documentation-only PR](../.github/workflows/ci.yml), run the
 relevant check manually if the instructions depend on runtime behavior.
