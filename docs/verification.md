@@ -21,10 +21,8 @@ run and replay its minimized `.fail` file with the command below.
 `integrated-acceptance` checks the result of each applicable job. A docs-only
 change skips service tests; a change to one SDK runs that language's packaged
 consumer; shared service changes run the database and sandbox contracts too.
-The [CubeSandbox job](../.github/workflows/cubesandbox.yml) builds a pinned
-guest template on an ephemeral KVM host. The [OpenSandbox job](../.github/workflows/opensandbox.yml)
-uses a disposable K3s cluster. Both exercise real guests and can also be run
-manually. Do not run the CubeSandbox host installer on a developer workstation.
+The [OpenSandbox job](../.github/workflows/opensandbox.yml) uses a disposable
+K3s cluster to exercise real guests. It can also be run manually.
 
 ## Replay a domain history
 
