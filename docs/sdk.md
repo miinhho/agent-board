@@ -131,20 +131,30 @@ go test ./sdk/go
 python sdk/verification/run.py
 ```
 
-**Python** — build and install a wheel in a fresh virtual environment. On
-Windows use its `Scripts` directory in place of `bin`.
+**Python** — for everyday SDK changes, use a virtual environment and run Ruff
+and pytest against the checkout. On Windows, the virtual environment uses
+`Scripts` instead of `bin`.
 
 ```sh
 (cd sdk/python &&
   python -m venv .venv && . .venv/bin/activate &&
-  python -m pip wheel --no-deps --wheel-dir dist . &&
-  wheel=$(echo dist/agent_board-*.whl) &&
-  python -m pip install -c requirements-codegen.txt "${wheel}[dev,typing]" &&
-  ruff format &&
-  ruff check &&
-  python -m unittest test_client &&
-  python -I verify_installed.py &&
-  python ../verification/run.py python -I verify_live.py)
+  python -m pip install -e '.[dev]' &&
+  ruff format --check && ruff check && python -m pytest)
+```
+
+To verify the distribution rather than the source tree, install a freshly
+built wheel into a separate environment and run its isolated client checks:
+
+```sh
+(cd sdk/python &&
+  scratch=$(mktemp -d) &&
+  trap 'rm -rf "$scratch"' EXIT &&
+  python -m venv "$scratch/consumer" && . "$scratch/consumer/bin/activate" &&
+  python -m pip wheel --no-deps --wheel-dir "$scratch" . &&
+  set -- "$scratch"/agent_board-*.whl &&
+  python -m pip install -c requirements-codegen.txt "$1[typing]" &&
+  python -I verification/verify_installed.py &&
+  python ../verification/run.py python -I verification/verify_live.py)
 ```
 
 **TypeScript** — the test installs the npm tarball in a temporary consumer,
