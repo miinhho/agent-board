@@ -63,7 +63,7 @@ func TestLockedPostgresDatabaseFailsRoleStartupAndAllowsRetry(t *testing.T) {
 			if tc.role == Gateway {
 				settings.Gateway = &gatewaySettings{Database: database}
 			} else {
-				settings.Workspace = &workspaceSettings{Database: database, Provider: "opensandbox", URL: "http://127.0.0.1:1", DefaultImage: "template"}
+				settings.Workspace = &workspaceSettings{Database: database, Provider: "opensandbox", URL: "http://127.0.0.1:1", AllowLoopbackHTTP: true, DefaultImage: "template"}
 				// Install the schema without pinning a provider, so the row lock
 				// can block the pin rather than initial schema creation.
 				store, err := workspace.OpenServerStore(t.Context(), "postgres", dsn)
