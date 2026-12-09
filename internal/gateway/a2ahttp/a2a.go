@@ -50,7 +50,48 @@ func newHandler(svc *gateway.Service, capabilityID string, resolve gateway.Princ
 	return ingress.Authenticate(resolve, func(ctx context.Context, p identity.Actor) error {
 		_, err := svc.ResolveA2A(ctx, p, capabilityID)
 		return err
-	}, captureMessageData(handler)), nil
+	}, requireVersion(captureMessageData(handler))), nil
+}
+
+func requireVersion(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		versions := r.Header.Values(a2a.SvcParamVersion)
+		if len(versions) == 0 {
+			versions = r.URL.Query()[a2a.SvcParamVersion]
+		}
+		// Missing and empty versions mean 0.3, which this endpoint does not serve.
+		if r.Method != http.MethodPost || len(versions) == 1 && versions[0] == string(a2a.Version) {
+			next.ServeHTTP(w, r)
+			return
+		}
+
+		// Keep the caller's ID verbatim, including integers beyond float64 precision.
+		var req struct {
+			ID json.RawMessage
+		}
+		defer func() { _ = r.Body.Close() }()
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			req.ID = nil
+		}
+		if len(req.ID) == 0 || req.ID[0] == '{' || req.ID[0] == '[' || req.ID[0] == 't' || req.ID[0] == 'f' {
+			req.ID = json.RawMessage("null")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(struct {
+			JSONRPC string          `json:"jsonrpc"`
+			ID      json.RawMessage `json:"id"`
+			Error   struct {
+				Code    int    `json:"code"`
+				Message string `json:"message"`
+			} `json:"error"`
+		}{
+			JSONRPC: "2.0", ID: req.ID,
+			Error: struct {
+				Code    int    `json:"code"`
+				Message string `json:"message"`
+			}{-32009, a2a.ErrVersionNotSupported.Error()},
+		})
+	})
 }
 
 func projectMessage(req *a2a.SendMessageRequest) (*a2a.SendMessageRequest, error) {
@@ -321,6 +362,8 @@ func publicError(err error) error {
 		return a2a.ErrPushNotificationNotSupported
 	case errors.Is(err, a2a.ErrUnsupportedOperation):
 		return a2a.ErrUnsupportedOperation
+	case errors.Is(err, a2a.ErrUnsupportedContentType):
+		return a2a.ErrUnsupportedContentType
 	default:
 		return a2a.ErrInternalError
 	}

@@ -112,6 +112,7 @@ func TestSendMessageScopesForwardingAndRevocation(t *testing.T) {
 		t.Helper()
 		r := httptest.NewRequest(http.MethodPost, "/a2a", strings.NewReader(fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":%q,"params":%s}`, method, params)))
 		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("A2A-Version", "1.0")
 		r.Header.Set("Authorization", "Bearer fixture-only")
 		r.Header.Set("Cookie", "session=fixture-only")
 		r.Header.Set("X-Tenant", "other")
@@ -349,6 +350,7 @@ func TestSendMessageBoundsUpstreamReply(t *testing.T) {
 			const body = `{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{"message":{"messageId":"caller","role":"ROLE_USER","parts":[{"text":"hello"}]}}}`
 			r := httptest.NewRequest(http.MethodPost, "/a2a", strings.NewReader(body))
 			r.Header.Set("Content-Type", "application/json")
+			r.Header.Set("A2A-Version", "1.0")
 			w := httptest.NewRecorder()
 			handler.ServeHTTP(w, r)
 			var response struct {

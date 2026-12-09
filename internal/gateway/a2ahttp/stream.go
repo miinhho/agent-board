@@ -110,9 +110,9 @@ func (h *messageEndpoint) stream(ctx context.Context, s taskScope, method string
 	defer cancel()
 	client := *h.upstream
 	client.Timeout = 0
-	timer := time.AfterFunc(upstreamhttp.Timeout, cancel)
+	startup := time.AfterFunc(h.upstream.Timeout, cancel)
+	defer startup.Stop()
 	resp, id, err := requestRPC(upstream, &client, s.route.Endpoint, method, params, "text/event-stream")
-	timer.Stop()
 	if err != nil {
 		yield(nil, publicError(err))
 		return
@@ -122,8 +122,6 @@ func (h *messageEndpoint) stream(ctx context.Context, s taskScope, method string
 	if media != "text/event-stream" || resp.StatusCode != http.StatusOK {
 		err = a2a.ErrInternalError
 		if media == "application/json" {
-			timer.Reset(upstreamhttp.Timeout)
-			defer timer.Stop()
 			if b, e := boundedBody(resp.Body); e == nil {
 				_, e = decodeReply[wireEvent](b, id, resp.StatusCode)
 				if e != nil {
@@ -192,8 +190,8 @@ func (h *messageEndpoint) stream(ctx context.Context, s taskScope, method string
 			if u, ok := ev.(*a2a.TaskStatusUpdateEvent); ok {
 				state = u.Status.State
 				if state.Terminal() {
-					timer.Reset(upstreamhttp.Timeout)
-					defer timer.Stop()
+					snapshot := time.AfterFunc(upstreamhttp.Timeout, cancel)
+					defer snapshot.Stop()
 				}
 			}
 		}
@@ -201,7 +199,13 @@ func (h *messageEndpoint) stream(ctx context.Context, s taskScope, method string
 			yield(nil, err)
 			return
 		}
-		first = false
+		if first {
+			if !startup.Stop() {
+				yield(nil, a2a.ErrInternalError)
+				return
+			}
+			first = false
+		}
 		if !yield(ev, nil) || done {
 			return
 		}

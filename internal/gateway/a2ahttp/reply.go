@@ -106,6 +106,8 @@ func decodeReply[T any](body []byte, id string, status int) (*T, error) {
 			return nil, a2a.ErrPushNotificationNotSupported
 		case -32004:
 			return nil, a2a.ErrUnsupportedOperation
+		case -32005:
+			return nil, a2a.ErrUnsupportedContentType
 		default:
 			return nil, errors.New("unsuccessful A2A reply")
 		}
