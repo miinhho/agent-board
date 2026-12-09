@@ -19,6 +19,9 @@ coverage.xml
 *.coverprofile
 profile.cov
 
+# Python bytecode caches
+__pycache__/
+
 # Dependency directories (remove the comment below to include it)
 # vendor/
 
