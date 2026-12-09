@@ -39,6 +39,12 @@ func TestStreamStartupBoundsFirstProtocolEvent(t *testing.T) {
 		select {
 		case <-r.Context().Done():
 		case <-time.After(2 * startup):
+			if r.URL.Path == "/missing-snapshot" {
+				_, _ = fmt.Fprintf(w, "data: {\"jsonrpc\":\"2.0\",\"id\":%q,\"result\":{\"statusUpdate\":{\"taskId\":\"remote\",\"contextId\":\"context\",\"status\":{\"state\":\"TASK_STATE_COMPLETED\"}}}}\n\n", req.ID)
+				w.(http.Flusher).Flush()
+				<-r.Context().Done()
+				return
+			}
 			_, _ = fmt.Fprintf(w, "data: {\"jsonrpc\":\"2.0\",\"id\":%q,\"result\":{"+task+"}}\n\n", req.ID, "TASK_STATE_COMPLETED")
 		}
 	}))
@@ -59,7 +65,7 @@ func TestStreamStartupBoundsFirstProtocolEvent(t *testing.T) {
 		_, err := svc.ResolveA2A(ctx, p, "agent")
 		return err
 	}, captureMessageData(a2asrv.NewJSONRPCHandler(endpoint)))
-	for _, path := range []string{"/stall", "/healthy"} {
+	for _, path := range []string{"/stall", "/healthy", "/missing-snapshot"} {
 		t.Run(path[1:], func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 			defer cancel()
@@ -85,6 +91,11 @@ func TestStreamStartupBoundsFirstProtocolEvent(t *testing.T) {
 				var reply struct{ Error struct{ Code int } }
 				if err := json.Unmarshal(w.Body.Bytes(), &reply); err != nil || reply.Error.Code != -32603 {
 					t.Fatalf("expected startup error, got %s (%v)", got, err)
+				}
+			} else if path == "/missing-snapshot" {
+				terminal := strings.Index(got, `"statusUpdate"`)
+				if terminal < 0 || !strings.Contains(got[terminal:], `"code":-32603`) {
+					t.Fatalf("expected terminal status and a snapshot timeout, got %s", got)
 				}
 			} else if !strings.Contains(got, "TASK_STATE_WORKING") || !strings.Contains(got, "TASK_STATE_COMPLETED") || strings.Contains(got, `"error"`) {
 				t.Fatalf("established stream did not complete cleanly: %s", got)

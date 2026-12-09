@@ -427,10 +427,12 @@ func TestA2AVersionAdmission(t *testing.T) {
 		{name: "empty", header: []string{""}, query: "?A2A-Version=1.0", id: "9007199254740993"},
 		{name: "old", header: []string{"0.3"}, id: "42"},
 		{name: "future", header: []string{"1.1"}, query: "?A2A-Version=1.0", id: "null"},
-		{name: "patch", header: []string{"1.0.0"}, id: `"caller"`},
+		{name: "patch", header: []string{"1.0.0"}, id: `"caller"`, allowed: true},
 		{name: "duplicate", header: []string{"1.0", "1.0"}, id: `"caller"`},
-		{name: "current", header: []string{"1.0"}, query: "?A2A-Version=0.3", id: "42", allowed: true},
-		{name: "query fallback", query: "?A2A-Version=1.0", id: `"caller"`, allowed: true},
+		{name: "current", header: []string{"1.0"}, query: "?A2A-Version=0.3&a2a-version=1.1", id: "42", allowed: true},
+		{name: "query fallback", query: "?a2a-version=1.0", id: `"caller"`, allowed: true},
+		{name: "duplicate query", query: "?a2a-version=1.0&a2a-version=1.0", id: `"caller"`},
+		{name: "mixed duplicate query", query: "?a2a-version=1.0&A2A-Version=1.1", id: `"caller"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := httptest.NewRequest(http.MethodPost, "/agent"+tc.query, strings.NewReader(fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"method":"SendMessage","params":%s}`, tc.id, sendParams)))
@@ -471,6 +473,7 @@ func TestA2AVersionAdmission(t *testing.T) {
 		{"oversized object", envelope[:len(envelope)-1] + `,"padding":"` + strings.Repeat("x", ceiling) + `"}`, "null", -32700},
 		{"trailing value", envelope + ` {}`, "null", -32700},
 		{"invalid envelope", `{"jsonrpc":"1.0","id":"caller","method":"SendMessage"}`, `"caller"`, -32600},
+		{"overflow ID", `{"jsonrpc":"2.0","id":1e400,"method":"SendMessage"}`, "null", -32602},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := httptest.NewRequest(http.MethodPost, "/agent", io.NopCloser(strings.NewReader(tc.body)))

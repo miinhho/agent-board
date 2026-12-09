@@ -109,8 +109,9 @@ func (h *messageEndpoint) stream(ctx context.Context, s taskScope, method string
 	upstream, cancel := context.WithCancel(upstreamhttp.StreamContext(ctx))
 	defer cancel()
 	client := *h.upstream
+	timeout := client.Timeout
 	client.Timeout = 0
-	startup := time.AfterFunc(h.upstream.Timeout, cancel)
+	startup := time.AfterFunc(timeout, cancel)
 	defer startup.Stop()
 	resp, id, err := requestRPC(upstream, &client, s.route.Endpoint, method, params, "text/event-stream")
 	if err != nil {
@@ -165,11 +166,15 @@ func (h *messageEndpoint) stream(ctx context.Context, s taskScope, method string
 			}
 		}
 		done := false
+		var unbound *a2a.Task
 		switch v := ev.(type) {
 		case *a2a.Task:
-			if !first && !v.Status.State.Terminal() && !interrupted(v.Status.State) {
+			switch {
+			case !first && !v.Status.State.Terminal() && !interrupted(v.Status.State), s.id == "" && v.ID == "":
 				err = a2a.ErrInternalError
-			} else {
+			case s.id == "":
+				unbound = v
+			default:
 				err = h.mapTask(ctx, &s, v)
 			}
 			state = v.Status.State
@@ -190,7 +195,7 @@ func (h *messageEndpoint) stream(ctx context.Context, s taskScope, method string
 			if u, ok := ev.(*a2a.TaskStatusUpdateEvent); ok {
 				state = u.Status.State
 				if state.Terminal() {
-					snapshot := time.AfterFunc(upstreamhttp.Timeout, cancel)
+					snapshot := time.AfterFunc(timeout, cancel)
 					defer snapshot.Stop()
 				}
 			}
@@ -205,6 +210,14 @@ func (h *messageEndpoint) stream(ctx context.Context, s taskScope, method string
 				return
 			}
 			first = false
+		}
+		// A valid initial event ends upstream startup, even if writing the
+		// owner-scoped task binding takes longer than the startup allowance.
+		if unbound != nil {
+			if err := h.mapTask(ctx, &s, unbound); err != nil {
+				yield(nil, err)
+				return
+			}
 		}
 		if !yield(ev, nil) || done {
 			return

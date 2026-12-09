@@ -12,6 +12,8 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
@@ -57,10 +59,14 @@ func requireVersion(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		versions := r.Header.Values(a2a.SvcParamVersion)
 		if len(versions) == 0 {
-			versions = r.URL.Query()[a2a.SvcParamVersion]
+			for key, values := range r.URL.Query() {
+				if strings.EqualFold(key, a2a.SvcParamVersion) {
+					versions = append(versions, values...)
+				}
+			}
 		}
 		// Missing and empty versions mean 0.3, which this endpoint does not serve.
-		if r.Method != http.MethodPost || len(versions) == 1 && versions[0] == string(a2a.Version) {
+		if r.Method != http.MethodPost || len(versions) == 1 && supportsVersion(versions[0]) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -75,6 +81,7 @@ func requireVersion(next http.Handler) http.Handler {
 			ID      json.RawMessage
 		}
 		code, rpcErr := -32009, a2a.ErrVersionNotSupported
+		dec.UseNumber()
 		if err := dec.Decode(&req); err != nil {
 			var typeErr *json.UnmarshalTypeError
 			if errors.As(err, &typeErr) {
@@ -85,8 +92,8 @@ func requireVersion(next http.Handler) http.Handler {
 			req.ID = nil
 		} else if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 			code, rpcErr, req.ID = -32700, a2a.ErrParseError, nil
-		} else if len(req.ID) != 0 && bytes.ContainsRune([]byte("{[tf"), rune(req.ID[0])) {
-			code, rpcErr, req.ID = -32600, a2a.ErrInvalidRequest, nil
+		} else if idCode, idErr := validateRPCID(req.ID); idErr != nil {
+			code, rpcErr, req.ID = idCode, idErr, nil
 		} else if req.JSONRPC != "2.0" || req.Method == "" {
 			code, rpcErr = -32600, a2a.ErrInvalidRequest
 		}
@@ -103,6 +110,34 @@ func requireVersion(next http.Handler) http.Handler {
 			Error   rpcError        `json:"error"`
 		}{"2.0", req.ID, rpcError{code, rpcErr.Error()}})
 	})
+}
+
+func supportsVersion(version string) bool {
+	suffix, matches := strings.CutPrefix(version, string(a2a.Version))
+	if !matches || suffix == "" {
+		return matches
+	}
+	patch, ok := strings.CutPrefix(suffix, ".")
+	return ok && patch != "" && (len(patch) == 1 || patch[0] != '0') && strings.Trim(patch, "0123456789") == ""
+}
+
+func validateRPCID(id json.RawMessage) (int, error) {
+	if len(id) == 0 {
+		return 0, nil
+	}
+	switch id[0] {
+	case '"', 'n':
+		return 0, nil // string or null
+	case '{', '[', 't', 'f':
+		return -32600, a2a.ErrInvalidRequest
+	default:
+		// The SDK decodes numbers as float64. Enforce its range without rounding
+		// the raw token used in the error response.
+		if _, err := strconv.ParseFloat(string(id), 64); err != nil {
+			return -32602, a2a.ErrInvalidParams
+		}
+		return 0, nil
+	}
 }
 
 func projectMessage(req *a2a.SendMessageRequest) (*a2a.SendMessageRequest, error) {
