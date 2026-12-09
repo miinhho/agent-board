@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Exercise the shell harness with synthetic tools and real loopback listeners."""
+"""Exercise the Bash/owner seam with a synthetic owner and real loopback forwards."""
 
 import http.server
 import json
 import os
 from pathlib import Path
 import shutil
+import secrets
 import signal
 import socket
 import subprocess
@@ -20,18 +21,109 @@ CANCEL_CASE = "TestLiveOpenSandboxCancelRunProcess"
 WAITPOINT_CASE = "TestLiveOpenSandboxWaitpointAcrossRestart"
 COMBINED_CASE = f"{WAITPOINT_CASE}/split=false"
 SPLIT_CASE = f"{WAITPOINT_CASE}/split=true"
-CONTROL_IP = "127.0.0.2"
 SERVER = "opensandbox-server"
 INGRESS = "opensandbox-ingress-gateway"
+
+
+def require_closed(endpoint):
+    host, port = endpoint.read_text().split(":")
+    try:
+        with socket.create_connection((host, int(port)), timeout=1):
+            raise AssertionError(f"{endpoint.name} listener survived")
+    except ConnectionRefusedError:
+        pass
+
+
+def owner(args):
+    scratch, script, charts = args
+    scratch = Path(scratch)
+    state = Path(os.environ["FIXTURE_STATE"])
+    mode = os.environ["FIXTURE_MODE"]
+    run = "ab-open-" + secrets.token_hex(12)
+    node = secrets.token_hex(32)
+    bridge = secrets.token_hex(32)
+    gateway = {"two": "127.0.0.3"}.get(state.name, "127.0.0.2")
+    guest = f"agent-board-opensandbox-waitpoint:{run}"
+    (state / "cluster-name").write_text(run)
+    (state / "gateway").write_text(gateway)
+    image = state / "guest-image"
+    cluster = state / "cluster"
+    network = state / "network"
+    volume = state / "volume"
+    child = None
+
+    def forward_term(*_):
+        if child is not None:
+            child.terminate()
+
+    signal.signal(signal.SIGTERM, forward_term)
+    try:
+        if mode == "existing-image":
+            image.write_text(guest)
+            print("refusing to replace existing guest tag", file=sys.stderr)
+            return 1
+        network.write_text(bridge)
+        if mode == "existing":
+            (state / "foreign-node").write_text(run)
+            print("refusing to use existing cluster", file=sys.stderr)
+            return 1
+        cluster.write_text(node)
+        volume.write_text(secrets.token_hex(32))
+        if mode == "partial-create":
+            return 23
+        with socket.socket() as api:
+            api.bind(("127.0.0.1", 0))
+            api.listen()
+            host, port = api.getsockname()
+            address = f"{host}:{port}"
+            (state / "api").write_text(address)
+            kubeconfig = scratch / "kubeconfig"
+            kubeconfig.write_text(f"https://{address}")
+            kubeconfig.chmod(0o600)
+            child = subprocess.Popen(["bash", script, "--deploy", charts], env={
+                **os.environ, "OPEN_SANDBOX_SCRATCH": str(scratch),
+                "OPEN_SANDBOX_RUN": run, "OPEN_SANDBOX_NETWORK_ID": bridge,
+                "OPEN_SANDBOX_CONTROL": gateway, "OPEN_SANDBOX_NODE_ID": node,
+                "OPEN_SANDBOX_API": address, "OPEN_SANDBOX_GUEST": guest,
+            })
+            status = child.wait()
+            # Check the shell has actually stopped its children before
+            # releasing the API socket or tearing down the fake infrastructure.
+            if mode == "signal":
+                assert (state / "test-stopped").is_file()
+            for service in (INGRESS, SERVER):
+                endpoint = state / service
+                if endpoint.exists():
+                    require_closed(endpoint)
+    finally:
+        cleanup_failed = False
+        if cluster.exists():
+            (state / "cluster-delete-attempted").touch()
+            if mode in {"fail-both", "fail-delete"}:
+                print("could not terminate K3s node", file=sys.stderr)
+                cleanup_failed = True
+            else:
+                cluster.unlink()
+            volume.unlink()
+            (state / "node-archive").unlink(missing_ok=True)
+        if network.exists():
+            (state / "network-delete-attempted").touch()
+            if mode == "fail-both":
+                print("could not remove owned bridge", file=sys.stderr)
+                cleanup_failed = True
+            else:
+                network.unlink()
+        if mode != "existing-image":
+            image.unlink(missing_ok=True)
+        shutil.rmtree(scratch)
+    return status or int(cleanup_failed)
 
 
 def stub(tool, args):
     state = Path(os.environ["FIXTURE_STATE"])
     mode = os.environ["FIXTURE_MODE"]
-    kubeconfig = Path(os.environ["KUBECONFIG"])
+    kubeconfig = Path(os.environ.get("KUBECONFIG", ""))
     cluster = state / "cluster"
-    network = state / "network"
-    volume = state / "volume"
     image = state / "guest-image"
     node_archive = state / "node-archive"
     imported = state / "guest-imported"
@@ -45,13 +137,14 @@ def stub(tool, args):
         return f"{state.name}/{service}"
 
     def connected():
-        assert kubeconfig.read_text() == os.environ["FIXTURE_API_URL"], "Kubernetes API URL points to the wrong run"
+        assert kubeconfig.read_text() == "https://" + (state / "api").read_text(), "Kubernetes API URL points to the wrong run"
+        assert kubeconfig.stat().st_mode & 0o077 == 0
 
     def guest_tag():
         return f"agent-board-opensandbox-waitpoint:{(state / 'cluster-name').read_text()}"
 
     def server_node():
-        return f"k3d-{cluster.read_text()}-server-0"
+        return cluster.read_text()
 
     def verify_tls(purpose, address):
         ca, cert, key = (Path(os.environ[f"AGENT_BOARD_TEST_{purpose}_{field}"]) for field in ("CA", "CERT", "KEY"))
@@ -75,45 +168,13 @@ def stub(tool, args):
             helm = Path(args[args.index("-C") + 1]) / "helm"
             shutil.copyfile(__file__, helm)
             helm.chmod(0o700)
-        case "docker", ["ps", "-aq", "--filter", label]:
-            assert label.startswith("label=k3d.cluster=ab-open-")
-            (state / "cluster-name").write_text(label.rsplit("=", 1)[1])
-            if mode == "existing":
-                print("pre-existing")
-        case "docker", ["network", "create", "--label", label, name]:
-            assert name == "k3d-" + (state / "cluster-name").read_text()
-            network.write_text(f"{name}\n{label}")
-        case "docker", ["network", "inspect", "--format", _, name]:
-            assert name == network.read_text().splitlines()[0]
-            print(CONTROL_IP)
-        case "docker", ["network", "ls", "-q", "--filter", name, "--filter", label]:
-            expected_name, expected_label = network.read_text().splitlines()
-            assert name == f"name=^{expected_name}$" and label == f"label={expected_label}"
-            print(state.name)
-        case "docker", ["network", "rm", network_id]:
-            assert network_id == state.name
-            (state / "network-delete-attempted").touch()
-            if mode == "fail-both":
-                return 43
-            network.unlink()
-        case "docker", ["volume", "ls", "-q", "--filter", name, "--filter", label]:
-            owner = (state / "cluster-name").read_text()
-            assert name == f"name=^k3d-{owner}-images$" and label == f"label=k3d.cluster={owner}"
-            if volume.exists():
-                print(volume.read_text())
-        case "docker", ["volume", "rm", name]:
-            assert name == volume.read_text()
-            volume.unlink()
-        case "docker", ["port", node, "6443/tcp"]:
-            assert node == server_node()
-            print(os.environ["FIXTURE_API_URL"].removeprefix("https://"))
         case "docker", ["exec", node, "crictl", "pull", _]:
             assert node == server_node()
         case "docker", ["buildx", "build", "--load", "--platform", "linux/amd64", "--build-arg", base, "--label", label, "--tag", tag, directory]:
             assert base == "BASE_IMAGE=" + os.environ["AGENT_BOARD_TEST_CANCEL_IMAGE"]
             assert label == f"agent-board.opensandbox-test={(state / 'cluster-name').read_text()}"
             assert tag == guest_tag()
-            assert not cluster.exists(), "guest preparation should not create a cluster"
+            assert cluster.is_file() and (state / "api-ready").is_file()
             build_context = Path(directory)
             assert {item.name for item in build_context.iterdir()} == {
                 "Dockerfile", "control-ca.pem", "execution.binpb", "grpcurl", "waitpoint.sh"
@@ -122,17 +183,6 @@ def stub(tool, args):
             image.write_text(tag)
             if mode == "build-fails":
                 return 46
-        case "docker", ["image", "ls", "-q", "--filter", reference, *filters]:
-            assert reference == f"reference={guest_tag()}"
-            if filters:
-                assert filters == ["--filter", f"label=agent-board.opensandbox-test={(state / 'cluster-name').read_text()}"]
-            elif mode == "existing-image":
-                image.write_text(guest_tag())
-            if image.exists():
-                print("synthetic-image-id")
-        case "docker", ["image", "rm", tag]:
-            assert tag == guest_tag() == image.read_text()
-            image.unlink()
         case "docker", ["image", "save", "--output", archive, tag]:
             connected()
             assert tag == guest_tag() == image.read_text()
@@ -156,30 +206,11 @@ def stub(tool, args):
                 transient.touch()
                 return 48
             (state / "guest-available").touch()
-        case "k3d", ["cluster", "create", name, *flags]:
-            assert flags[flags.index("--api-port") + 1] == "127.0.0.1:0"
-            assert flags[flags.index("--network") + 1] == network.read_text().splitlines()[0]
-            volume.write_text(f"k3d-{name}-images")
-            if mode == "partial-create":
-                return 23
-            cluster.write_text(name)
-        case "k3d", ["cluster", "delete", name]:
-            assert name == (state / "cluster-name").read_text()
-            assert os.environ["XDG_CONFIG_HOME"] == str(kubeconfig.parent)
-            (state / "cluster-delete-attempted").touch()
-            if mode in {"fail-both", "fail-delete"}:
-                return 42
-            cluster.unlink(missing_ok=True)
-            node_archive.unlink(missing_ok=True)
-            if mode != "partial-create":
-                volume.unlink()
-        case "k3d", ["kubeconfig", "get", name]:
-            assert name == cluster.read_text()
-            print("https://127.0.0.1:0")
-        case "kubectl", ["config", "set-cluster", name, server]:
-            assert name == f"k3d-{cluster.read_text()}"
-            kubeconfig.write_text(server.removeprefix("--server="))
+        case "kubectl", ["--request-timeout=5s", "get", "--raw=/readyz"]:
             connected()
+            host, port = (state / "api").read_text().split(":")
+            with socket.create_connection((host, int(port)), timeout=1):
+                (state / "api-ready").touch()
         case "kubectl", ["-n", _, "port-forward", "--address", address, service, mapping]:
             connected()
             assert address == "127.0.0.1" and mapping == ":80"
@@ -219,7 +250,9 @@ def stub(tool, args):
         case "kubectl", _:
             connected()
             if args[2:3] == ["create"]:
-                assert sys.stdin.read() == os.environ["AGENT_BOARD_TEST_OPENSANDBOX_KEY"]
+                key, = [arg.removeprefix("--from-file=api-key=") for arg in args if arg.startswith("--from-file=api-key=")]
+                assert Path(key).read_text() == os.environ["AGENT_BOARD_TEST_OPENSANDBOX_KEY"]
+                assert Path(key).stat().st_mode & 0o077 == 0
         case "helm", ["-n", _, "install", "server", *flags]:
             connected()
             host, = [arg.split("=", 1)[1] for arg in flags if arg.startswith("server.gateway.host=")]
@@ -228,6 +261,10 @@ def stub(tool, args):
             (state / "ingress-advertised").write_text(host)
         case "helm", _:
             connected()
+            assert (state / "api-ready").is_file() and (state / "guest-available").is_file()
+        case "go", ["build", "-o", binary, "./internal/testharness/opensandbox"]:
+            shutil.copyfile(__file__, binary)
+            Path(binary).chmod(0o700)
         case "go", ["build", "-o", binary, "./cmd/agent-board"]:
             assert binary == os.environ["AGENT_BOARD_TEST_BINARY"]
             Path(binary).touch(mode=0o700)
@@ -240,11 +277,11 @@ def stub(tool, args):
             assert f"^({CANCEL_CASE}|{WAITPOINT_CASE})$" in flags and "-json" in flags
             assert (state / "guest-available").is_file()
             assert os.environ["AGENT_BOARD_TEST_WAITPOINT_IMAGE"] == "docker.io/library/" + guest_tag()
-            assert os.access(os.environ["AGENT_BOARD_TEST_BINARY"], os.X_OK)
-            assert os.environ["AGENT_BOARD_TEST_CONTROL_HOST"] == os.environ["AGENT_BOARD_TEST_CONTROL_BIND_HOST"] == CONTROL_IP
+            gateway = (state / "gateway").read_text()
+            assert os.environ["AGENT_BOARD_TEST_CONTROL_HOST"] == os.environ["AGENT_BOARD_TEST_CONTROL_BIND_HOST"] == gateway
             assert len(os.environ["AGENT_BOARD_TEST_PROGRAM_TOKEN"]) == 64
             assert os.environ["AGENT_BOARD_TEST_PROGRAM_TOKEN"] != os.environ["AGENT_BOARD_TEST_OPENSANDBOX_KEY"]
-            verify_tls("CONTROL", CONTROL_IP)
+            verify_tls("CONTROL", gateway)
             verify_tls("INTERNAL", "127.0.0.1")
             assert os.environ["AGENT_BOARD_TEST_OPENSANDBOX_ALLOW_LOOPBACK_HTTP"] == "true"
             url = os.environ["AGENT_BOARD_TEST_OPENSANDBOX_URL"]
@@ -259,8 +296,6 @@ def stub(tool, args):
 
                 signal.signal(signal.SIGTERM, interrupted)
             (state / "test-ready").touch()
-            if mode == "concurrent":
-                wait_for(state / "release")
             if mode == "signal":
                 signal.pause()
             cancel_action = {"fail-both": "fail", "skip": "skip"}.get(mode, "pass")
@@ -302,19 +337,19 @@ class HarnessTest(unittest.TestCase):
         state.mkdir()
         scratch = state / "scratch"
         scratch.mkdir()
-        api = self.enterContext(socket.socket())
-        api.bind(("127.0.0.1", 0))
-        api.listen()
-        api_port = api.getsockname()[1]
+        env = {**os.environ, "FIXTURE_STATE": str(state), "FIXTURE_MODE": mode, "TMPDIR": str(scratch),
+               "PATH": f"{self.bin}:{os.environ['PATH']}"}
+        if mode == "concurrent":
+            env.update(AGENT_BOARD_OPENSANDBOX_READY_FILE=str(state / "ready.json"),
+                       AGENT_BOARD_OPENSANDBOX_RELEASE_FILE=str(self.root / "release"))
         process = subprocess.Popen(
             ["bash", Path(__file__).resolve().with_name("test-opensandbox.sh"), self.root / "charts"],
             cwd=Path(__file__).resolve().parents[1],
-            env={**os.environ, "FIXTURE_STATE": str(state), "FIXTURE_MODE": mode, "TMPDIR": str(scratch),
-                 "PATH": f"{self.bin}:{os.environ['PATH']}", "FIXTURE_API_URL": f"https://127.0.0.1:{api_port}"},
+            env=env,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True,
         )
         self.addCleanup(self.stop, process)
-        return state, process, api_port
+        return state, process
 
     @staticmethod
     def stop(process):
@@ -336,99 +371,107 @@ class HarnessTest(unittest.TestCase):
         self.assertEqual((state / "network").exists(), not network_removed, output)
         self.assertFalse((state / "volume").exists(), output)
         self.assertEqual((state / "guest-image").exists(), not image_removed, output)
-        for service in (SERVER, INGRESS):
+        for service in ("api", INGRESS, SERVER):
             endpoint = state / service
             if endpoint.exists():
-                host, port = endpoint.read_text().split(":")
-                with self.assertRaises(ConnectionRefusedError), socket.create_connection((host, int(port)), timeout=1):
-                    self.fail(f"{service} forward survived cleanup")
+                require_closed(endpoint)
         return output
 
     def test_concurrent_runs_have_distinct_live_endpoints(self):
         runs = [self.launch(name, "concurrent") for name in ("one", "two")]
-        endpoints, clusters = set(), set()
-        for state, process, api_port in runs:
-            wait_for(state / "test-ready", process)
-            endpoints.add(api_port)
-            endpoints.update(int((state / service).read_text().split(":")[1]) for service in (INGRESS, SERVER))
-            clusters.add((state / "cluster").read_text())
+        endpoints, bridges, gateways = set(), set(), set()
+        for state, process in runs:
+            marker = state / "ready.json"
+            wait_for(marker, process)
+            ready = json.loads(marker.read_text())
+            self.assertFalse((state / "test-ready").exists(), "ran before the shared release")
+            self.assertEqual(ready["bridge"], (state / "network").read_text())
+            self.assertEqual(ready["gateway"], (state / "gateway").read_text())
+            for key, service in (("api", "api"), ("ingress", INGRESS), ("server", SERVER)):
+                self.assertEqual(ready[key], (state / service).read_text())
+                host, port = ready[key].split(":")
+                with socket.create_connection((host, int(port)), timeout=1):
+                    endpoints.add(ready[key])
+            bridges.add(ready["bridge"])
+            gateways.add(ready["gateway"])
         self.assertEqual(len(endpoints), 6)
-        self.assertEqual(len(clusters), 2)
-        for state, _, _ in runs:
-            (state / "release").touch()
-        for state, process, _ in runs:
+        self.assertEqual(len(bridges), 2)
+        self.assertEqual(len(gateways), 2)
+        (self.root / "release").touch()
+        for state, process in runs:
             self.assertIn("fixture result: pass", self.check_result(state, process, 0))
 
     def test_cleanup_failures_do_not_mask_test_failure_or_skip_remaining_cleanup(self):
-        state, process, _ = self.launch("both", "fail-both")
+        state, process = self.launch("both", "fail-both")
         output = self.check_result(state, process, 31, cluster_removed=False, network_removed=False)
         self.assertIn("fixture result: fail", output)
-        self.assertRegex(output, r"could not delete k3d cluster .+ \(exit 42\)")
-        self.assertRegex(output, r"could not remove network .+ \(exit 43\)")
+        self.assertIn("could not terminate K3s node", output)
+        self.assertIn("could not remove owned bridge", output)
         self.assertTrue((state / "network-delete-attempted").exists())
 
     def test_cleanup_failure_fails_an_otherwise_passing_run(self):
-        state, process, _ = self.launch("passing", "fail-delete")
-        output = self.check_result(state, process, 42, cluster_removed=False)
+        state, process = self.launch("passing", "fail-delete")
+        output = self.check_result(state, process, 1, cluster_removed=False)
         self.assertIn("fixture result: pass", output)
-        self.assertIn("could not delete k3d cluster", output)
+        self.assertIn("could not terminate K3s node", output)
 
     def test_partial_cluster_create_releases_its_network_and_volume(self):
-        state, process, _ = self.launch("partial", "partial-create")
+        state, process = self.launch("partial", "partial-create")
         self.check_result(state, process, 23)
         self.assertTrue((state / "cluster-delete-attempted").exists())
         self.assertTrue((state / "network-delete-attempted").exists())
 
     def test_existing_cluster_is_not_deleted(self):
-        state, process, _ = self.launch("existing", "existing")
+        state, process = self.launch("existing", "existing")
         output = self.check_result(state, process, 1)
         self.assertIn("refusing to use existing cluster", output)
         self.assertFalse((state / "cluster-delete-attempted").exists())
+        self.assertTrue((state / "foreign-node").exists())
 
     def test_second_forward_failure_drains_first_forward(self):
-        state, process, _ = self.launch("forward", "forward-fails")
+        state, process = self.launch("forward", "forward-fails")
         output = self.check_result(state, process, 1)
         self.assertIn("port-forward for opensandbox-server did not bind loopback", output)
         self.assertIn("synthetic port-forward failure", output)
         self.assertFalse((state / "test-ready").exists())
 
     def test_term_stops_test_and_cleans_up(self):
-        state, process, _ = self.launch("term", "signal")
+        state, process = self.launch("term", "signal")
         wait_for(state / "test-ready", process)
         process.terminate()
         self.check_result(state, process, 143)
         self.assertTrue((state / "test-stopped").exists())
 
     def test_skipped_physical_check_is_not_success(self):
-        state, process, _ = self.launch("skipped", "skip")
+        state, process = self.launch("skipped", "skip")
         output = self.check_result(state, process, 1)
         self.assertIn(f"{CANCEL_CASE} did not pass", output)
 
     def test_skipped_split_leaf_is_not_hidden_by_passing_waitpoint_parent(self):
-        state, process, _ = self.launch("skip-split", "skip-split")
+        state, process = self.launch("skip-split", "skip-split")
         output = self.check_result(state, process, 1)
         self.assertIn(f"fixture result: pass {WAITPOINT_CASE}\n", output)
         self.assertIn(f"{SPLIT_CASE} did not pass", output)
 
     def test_absent_split_leaf_is_not_hidden_by_passing_waitpoint_parent(self):
-        state, process, _ = self.launch("absent-split", "absent-split")
+        state, process = self.launch("absent-split", "absent-split")
         output = self.check_result(state, process, 1)
         self.assertIn(f"fixture result: pass {WAITPOINT_CASE}\n", output)
         self.assertIn(f"{SPLIT_CASE} did not pass", output)
 
-    def test_guest_build_failure_cleans_image_and_network_without_starting_cluster(self):
-        state, process, _ = self.launch("build", "build-fails")
+    def test_guest_build_failure_releases_started_fixture_and_owned_image(self):
+        state, process = self.launch("build", "build-fails")
         self.check_result(state, process, 46)
-        self.assertFalse((state / "cluster-delete-attempted").exists())
+        self.assertTrue((state / "cluster-delete-attempted").exists())
         self.assertTrue((state / "network-delete-attempted").exists())
 
     def test_existing_guest_image_is_not_deleted(self):
-        state, process, _ = self.launch("existing-image", "existing-image")
+        state, process = self.launch("existing-image", "existing-image")
         output = self.check_result(state, process, 1, image_removed=False)
         self.assertIn("refusing to replace existing guest tag", output)
 
     def test_successful_import_without_guest_image_in_cri_fails_before_scenarios(self):
-        state, process, _ = self.launch("missing-cri-image", "missing-cri-image")
+        state, process = self.launch("missing-cri-image", "missing-cri-image")
         output = self.check_result(state, process, 48)
         self.assertIn("through CRI after import", output)
         self.assertTrue((state / "guest-imported").exists())
@@ -437,7 +480,7 @@ class HarnessTest(unittest.TestCase):
         self.assertFalse((state / "test-ready").exists())
 
     def test_guest_import_waits_for_delayed_cri_visibility(self):
-        state, process, _ = self.launch("delayed-cri-image", "delayed-cri-image")
+        state, process = self.launch("delayed-cri-image", "delayed-cri-image")
         self.check_result(state, process, 0)
         self.assertTrue((state / "guest-delayed").exists())
         self.assertTrue((state / "test-ready").exists())
@@ -447,5 +490,7 @@ if __name__ == "__main__":
     tool = Path(sys.argv[0]).name
     if tool == "test_opensandbox_harness.py":
         unittest.main()
+    elif tool == "opensandbox-owner":
+        sys.exit(owner(sys.argv[1:]))
     else:
         sys.exit(stub(tool, sys.argv[1:]))

@@ -11,10 +11,10 @@ import (
 	"github.com/miinhho/agent-board/internal/platform/serverdb"
 )
 
-//go:embed mysql.sql
+//go:embed schema/mysql.sql
 var mysqlSchema string
 
-//go:embed postgres.sql
+//go:embed schema/postgres.sql
 var postgresSchema string
 
 // OpenServerStore opens or initializes Execution in a MySQL or PostgreSQL database.

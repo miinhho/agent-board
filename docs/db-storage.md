@@ -99,23 +99,20 @@ cross-engine conversion, or replication between shards.
 
 ## Verify against disposable servers
 
-From the repository root, with Docker Compose and Bash installed:
+From the repository root, with a local Docker daemon, Go, and Bash:
 
 ```sh
-docker compose -f scripts/db-test.compose.yml up -d --wait
-bash scripts/db-test-env.sh go test -count=1 -v \
+bash scripts/test-databases.sh -- go test -count=1 -v \
   -run '^Test(ServerDatabaseRestartAfterLostAck|LockedPostgresDatabaseFailsRoleStartupAndAllowsRetry)$' \
   ./internal/app
-docker compose -f scripts/db-test.compose.yml down -v
 ```
 
-The fixtures bind MySQL 8.4 and PostgreSQL 17 to random loopback ports. The
-wrapper exports `AGENT_BOARD_TEST_MYSQL_DSN` and `AGENT_BOARD_TEST_POSTGRES_DSN`
-to the test process. Use it for the component storage tests as well. Tests
-create a fresh database per case and drop it during cleanup. When using other
-disposable servers, set those variables to administrative DSNs with create/drop
-database permission. Use a URL for PostgreSQL. An unset variable skips that
-engine. Never use production accounts for these tests.
+Testcontainers starts one MySQL 8.4 and one PostgreSQL 17 instance for the
+command, bound to random loopback ports. Each test still creates and drops
+its own database. For other disposable servers, pass administrative DSNs
+with create/drop permissions through `AGENT_BOARD_TEST_MYSQL_DSN` and
+`AGENT_BOARD_TEST_POSTGRES_DSN`. Use a URL for PostgreSQL. An unset variable
+skips that engine. Never use production credentials.
 
 The restart check withholds the first Inbox ACK until shutdown, reopens all
 four roles on the same databases, and waits for the original delivery with a

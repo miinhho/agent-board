@@ -15,8 +15,8 @@ import (
 	"github.com/robfig/cron/v3"
 )
 
-//go:embed schema.sql
-var schema string
+//go:embed schema/sqlite.sql
+var sqliteSchema string
 
 type sqlStore struct {
 	queries
@@ -42,7 +42,7 @@ func OpenSQLiteStore(ctx context.Context, path string) (Store, error) {
 	if path == "" || path == ":memory:" {
 		return nil, ErrInvalid
 	}
-	db, err := schemainit.OpenSQLite(ctx, path, "execution", schema)
+	db, err := schemainit.OpenSQLite(ctx, path, "execution", sqliteSchema)
 	if err != nil {
 		return nil, err
 	}
