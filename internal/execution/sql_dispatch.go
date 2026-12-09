@@ -35,7 +35,16 @@ type WakeBackoff struct {
 }
 
 func (s *sqlStore) NextWake(ctx context.Context, capacity int, canClaim bool, backoff WakeBackoff) (time.Time, error) {
-	now := micros(s.now())
+	due, _, err := s.nextWake(ctx, capacity, canClaim, backoff)
+	return due, err
+}
+
+func (s *sqlStore) nextWake(ctx context.Context, capacity int, canClaim bool, backoff WakeBackoff) (time.Time, time.Time, error) {
+	sampled, err := s.currentTime(ctx, s.queries)
+	if err != nil {
+		return time.Time{}, time.Time{}, err
+	}
+	now := micros(sampled)
 	// Successful passes may leave a bounded backlog ready to run now.
 	// Only suppress overdue wakes for a failed pass, not its future wakes
 	// or work from the other passes.
@@ -54,23 +63,27 @@ func (s *sqlStore) NextWake(ctx context.Context, capacity int, canClaim bool, ba
 	schedule, claim, expiry := after(backoff.Schedule), after(backoff.Claim), after(backoff.Reconcile)
 	due, err := find(visibleWake, schedule, claim, expiry, math.MaxInt64)
 	if err != nil || s.driver == "" || !due.Valid || due.Int64 > now {
-		return instant(due.Int64), err
+		return instant(due.Int64), sampled, err
 	}
 	// Only currently eligible work has to be lockable. A peer holding a future
 	// timer now can release it before its due time.
 	due, err = find(availableWake, schedule, claim, expiry, now)
 	if err != nil || due.Valid {
-		return instant(due.Int64), err
+		return instant(due.Int64), sampled, err
 	}
 	due, err = find(visibleWake, now, now, now, math.MaxInt64)
 	if err != nil {
-		return time.Time{}, err
+		return time.Time{}, sampled, err
 	}
-	retry := clockTime(s.now()).Add(lockedWorkRetry)
+	latest, err := s.currentTime(ctx, s.queries)
+	if err != nil {
+		return time.Time{}, sampled, err
+	}
+	retry := latest.Add(lockedWorkRetry)
 	if !due.Valid || due.Int64 > micros(retry) {
-		return retry, nil
+		return retry, sampled, nil
 	}
-	return instant(due.Int64), nil
+	return instant(due.Int64), sampled, nil
 }
 
 const lockedWorkRetry = 50 * time.Millisecond
@@ -93,7 +106,8 @@ func nextWakeQuery(lock string) string {
 
 type ClaimedAttempt struct {
 	AttemptInput
-	TraceContext string
+	TraceContext  string
+	localDeadline time.Time // Monotonic deadline for a lease granted by the database.
 }
 
 func (s *sqlStore) Claim(ctx context.Context, capacity int, commandTracked bool) (ClaimedAttempt, error) {
@@ -106,7 +120,10 @@ func (s *sqlStore) Claim(ctx context.Context, capacity int, commandTracked bool)
 				return err
 			}
 		}
-		now := clockTime(s.now())
+		now, err := s.currentTime(ctx, tx)
+		if err != nil {
+			return err
+		}
 		r, err := scanRun(tx.QueryRowContext(ctx, runView+runnable+` AND r.ready_at <= ? ORDER BY r.ready_at, r.id LIMIT 1`+tx.lock("r", true),
 			micros(now), capacity, micros(now)))
 		if errors.Is(err, ErrNotFound) {
@@ -118,6 +135,20 @@ func (s *sqlStore) Claim(ctx context.Context, capacity int, commandTracked bool)
 		task, err := ownerTask(ctx, tx, r.Owner, r.TaskID)
 		if err != nil {
 			return err
+		}
+		var sampledAt time.Time
+		if s.now == nil {
+			// Start the lease after both the capacity and Run locks. A
+			// candidate selected just before its Run deadline may now be due
+			// for reconciliation rather than dispatch.
+			sampledAt = time.Now()
+			now, err = s.currentTime(ctx, tx)
+			if err != nil {
+				return err
+			}
+			if !now.Before(r.Deadline) {
+				return nil
+			}
 		}
 		end := clockTime(now.Add(task.Spec.AttemptTimeout))
 		if r.Deadline.Before(end) {
@@ -134,6 +165,9 @@ func (s *sqlStore) Claim(ctx context.Context, capacity int, commandTracked bool)
 		}
 		r.Status, r.ActiveAttemptID, r.AttemptCount, r.ExitCode, r.Error = RunRunning, a.ID, a.Number, nil, ""
 		input = ClaimedAttempt{AttemptInput: AttemptInput{Run: r.Run, Attempt: a, Spec: task.Spec}, TraceContext: r.traceContext}
+		if !sampledAt.IsZero() {
+			input.localDeadline = sampledAt.Add(end.Sub(now))
+		}
 		return nil
 	})
 	return input, err
@@ -141,10 +175,19 @@ func (s *sqlStore) Claim(ctx context.Context, capacity int, commandTracked bool)
 
 func (s *sqlStore) Reconcile(ctx context.Context) error {
 	return s.write(ctx, func(tx queries) error {
-		now := clockTime(s.now())
+		now, err := s.currentTime(ctx, tx)
+		if err != nil {
+			return err
+		}
 		runs, err := overdueRuns(ctx, tx, micros(now))
 		if err != nil {
 			return err
+		}
+		if s.now == nil && len(runs) != 0 {
+			now, err = s.currentTime(ctx, tx)
+			if err != nil {
+				return err
+			}
 		}
 		for _, r := range runs {
 			if !now.Before(r.Deadline) {
@@ -190,7 +233,10 @@ func overdueRuns(ctx context.Context, tx queries, now int64) ([]storedRun, error
 
 func (s *sqlStore) ScheduleOccurrences(ctx context.Context, origin RunOrigin) error {
 	return s.write(ctx, func(tx queries) error {
-		now := clockTime(s.now())
+		now, err := s.currentTime(ctx, tx)
+		if err != nil {
+			return err
+		}
 		rows, err := tx.QueryContext(ctx, `SELECT id, next_at FROM execution_tasks WHERE next_at <> 0 AND next_at <= ? ORDER BY next_at, id LIMIT 32`+tx.lock("", true), micros(now))
 		if err != nil {
 			return err

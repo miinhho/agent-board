@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/miinhho/agent-board/internal/platform/serverdb"
 )
@@ -24,7 +23,7 @@ func OpenServerStore(ctx context.Context, driver, dsn string) (Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &sqlStore{queries: queries{conn: db, driver: driver}, db: db, now: time.Now}
+	s := &sqlStore{queries: queries{conn: db, driver: driver}, db: db}
 	var migrateErr error
 	if driver == "postgres" {
 		migrateErr = s.write(ctx, func(tx queries) error {
