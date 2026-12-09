@@ -27,8 +27,10 @@ Use the same `database` shape under `gateway` or `workspace`. Keep the rest
 of the [service configuration](../internal/app/settings.go), including
 credentials and split-role addresses. Only enabled SQLite roles require
 `data_dir`. Explicit `"driver": "sqlite"` also uses `data_dir`; do not supply
-a DSN. A connection or schema error prevents the role from starting. It never
-falls back to another store.
+a DSN. A role must connect, initialize its schema, and bind any stored
+Workspace provider within the database startup deadline. Errors and timeouts
+stop startup rather than falling back to another store. Check database locks
+and connectivity before retrying a timed-out deployment.
 
 Provision PostgreSQL databases with `UTF8` database encoding so they can
 store all valid text, including Workspace operation IDs. A role rejects
