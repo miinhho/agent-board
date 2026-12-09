@@ -1,36 +1,33 @@
 # Agent Board
 
-Agent Board runs programs you supply and gives them a way to call tools, exchange
-messages, and resume work after an interruption. It is a headless service: you
-bring the program, its model or other dependencies, and any sandbox infrastructure.
-There is no chat UI or built-in agent deciding what to do next.
+Agent Board is a backend for applications that need controlled access to tools
+and other agents, durable messaging, or scheduled work in sandboxes. Your
+application decides what to do; Agent Board provides the services that carry
+out those operations. It does not provide a chat UI or choose models, prompts,
+or next steps.
 
 **Get started:** [Deliver a message with Inbox](docs/quickstart.md) using one
 local service, SQLite, and the Python SDK. No sandbox is needed.
 
-## Choose the roles your program needs
+## Choose the roles you need
 
 | Role | Use it to |
 | --- | --- |
-| Gateway | Grant clients access to registered tools and route MCP or A2A requests to approved backends. |
-| Inbox | Publish messages to a namespace's topics and deliver them to durable subscriptions with claim and acknowledgment. |
-| Workspace | Create an isolated environment from an image and run commands in it through a sandbox provider. |
-| Execution | Schedule Tasks, inspect their Runs and Attempts, and wake waiting programs with Inbox messages. |
+| Gateway | Control which callers can discover and invoke registered tools. Serve MCP tools and route A2A messages to approved agent backends. |
+| Inbox | Publish messages to topics and let consumers claim and acknowledge deliveries from durable subscriptions. |
+| Workspace | Create and delete sandbox environments and run commands in them through a separately deployed OpenSandbox provider. |
+| Execution | Run commands as Tasks on demand, on a schedule, or on an event. Track Runs and Attempts, and let programs save checkpoints and continue in a new Attempt after an Inbox signal. |
 
-Enable only the roles the deployment needs. Roles can run in one process or
-separately at their own addresses. Every resource request selects a namespace;
-the receiving service checks the authenticated principal's membership there.
-See [Operations](docs/operation.md) for configuration, TLS, and workload credentials.
-
-Workspace uses OpenSandbox, which you deploy separately. Roles use SQLite by
-default; see [database setup and cutover](docs/db-storage.md) for supported
-engines and what to do with databases from before namespace support.
+Run only the roles you need, in one process or as separate services.
+Namespaces let projects reuse resource names without sharing access. gRPC
+requests name a namespace; public MCP and A2A routes use the namespace assigned
+in configuration. See [Operations](docs/operation.md) for access and deployment
+setup, and [Database setup](docs/db-storage.md) for storage options.
 
 ## SDKs
 
-Use the [Go, Python, TypeScript, or Rust SDK](docs/sdk.md) to discover and call
-tools, deliver messages, run commands in a Workspace, or start and observe
-durable Runs. Configure the SDK once and use only the services you need. The
-generated gRPC clients remain available for the full [protocol](api/).
+Use the [Go, Python, TypeScript, or Rust SDK](docs/sdk.md) to call the roles
+your application uses. Configure a client per namespace. For direct gRPC
+integration, see the [service definitions](api/).
 
 See [Contributing](CONTRIBUTING.md) to work on Agent Board itself.
