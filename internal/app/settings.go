@@ -55,7 +55,6 @@ type gatewaySettings struct {
 type workspaceSettings struct {
 	Database      *databaseSettings          `json:"database,omitempty"`
 	Provider      string                     `json:"provider"`
-	Cube          *cubeSettings              `json:"cube"`
 	URL           string                     `json:"url"`
 	APIKey        string                     `json:"api_key"`
 	DefaultImage  string                     `json:"default_image"`
