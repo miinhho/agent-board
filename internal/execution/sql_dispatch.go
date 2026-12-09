@@ -137,16 +137,17 @@ func (s *sqlStore) Claim(ctx context.Context, capacity int, commandTracked bool)
 			return err
 		}
 		var sampledAt time.Time
-		if s.now == nil {
-			// Start the lease after both the capacity and Run locks. A
-			// candidate selected just before its Run deadline may now be due
-			// for reconciliation rather than dispatch.
-			sampledAt = time.Now()
+		if tx.driver != "" {
+			// Start the lease only after both locks and recheck the window:
+			// the wall clock can move in either direction during selection.
+			if s.now == nil {
+				sampledAt = time.Now()
+			}
 			now, err = s.currentTime(ctx, tx)
 			if err != nil {
 				return err
 			}
-			if !now.Before(r.Deadline) {
+			if now.Before(r.ReadyAt) || !now.Before(r.Deadline) {
 				return nil
 			}
 		}
@@ -183,7 +184,7 @@ func (s *sqlStore) Reconcile(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if s.now == nil && len(runs) != 0 {
+		if tx.driver != "" && len(runs) != 0 {
 			now, err = s.currentTime(ctx, tx)
 			if err != nil {
 				return err
@@ -194,6 +195,11 @@ func (s *sqlStore) Reconcile(ctx context.Context) error {
 				if err := expireRun(ctx, tx, r, now); err != nil {
 					return err
 				}
+				continue
+			}
+			// The Run was overdue when selected, but the clock may have moved
+			// back before either deadline by the time the locks were acquired.
+			if r.Status != RunRunning || now.Before(r.attemptEnds) {
 				continue
 			}
 			const reason = "attempt lease expired"

@@ -123,6 +123,87 @@ func TestServerLeaseClock(t *testing.T) {
 	}
 }
 
+func TestServerLeaseClockRechecksLockedRows(t *testing.T) {
+	for _, driver := range []string{"mysql", "postgres"} {
+		t.Run(driver, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			dsn := dbtest.DSN(t, driver)
+			store, err := OpenServerStore(ctx, driver, dsn)
+			check(t, err)
+			t.Cleanup(func() { check(t, store.Close()) })
+			observer, err := OpenServerStore(ctx, driver, dsn)
+			check(t, err)
+			t.Cleanup(func() { check(t, observer.Close()) })
+			worker, peer := store.(*sqlStore), observer.(*sqlStore)
+
+			worker.now = func() time.Time { return time.Date(2030, 1, 7, 9, 0, 0, 0, time.UTC) }
+			task, err := worker.CreateTask(ctx, testOwner, "step", spec(), nil)
+			check(t, err)
+			run, err := worker.StartRun(ctx, testOwner, task.ID, "running", nil, nil)
+			check(t, err)
+			// Force a clock step between the two samples. The independent pool
+			// verifies the real Run row is unlocked at selection time and locked
+			// when the transaction takes its final clock reading.
+			step := func(selection, locked time.Time, ids ...string) {
+				sample := 0
+				worker.now = func() time.Time {
+					sample++
+					for _, id := range ids {
+						var found string
+						err := peer.QueryRowContext(ctx, `SELECT id FROM execution_runs WHERE id = ? FOR UPDATE SKIP LOCKED`, peer.value(id)).Scan(&found)
+						switch sample {
+						case 1:
+							check(t, err)
+						case 2:
+							wantError(t, err, sql.ErrNoRows)
+						default:
+							t.Fatalf("unexpected clock sample %d", sample)
+						}
+					}
+					if sample == 1 {
+						return selection
+					}
+					return locked
+				}
+				t.Cleanup(func() {
+					if sample != 2 {
+						t.Errorf("operation took %d clock samples, want 2", sample)
+					}
+				})
+			}
+			for _, at := range []time.Time{run.ReadyAt.Add(-time.Microsecond), run.Deadline} {
+				step(run.ReadyAt, at, run.ID)
+				claim, err := worker.Claim(ctx, 1, false)
+				check(t, err)
+				if claim.Attempt.ID != "" {
+					t.Fatalf("claimed a Run outside its window at %s: %+v", at, claim)
+				}
+			}
+			worker.now = func() time.Time { return run.ReadyAt }
+			claim, err := worker.Claim(ctx, 1, false)
+			check(t, err)
+			if claim.Run.ID != run.ID || claim.Attempt.Number != 1 {
+				t.Fatalf("invalid first claim: %+v", claim)
+			}
+			queued, err := worker.StartRun(ctx, testOwner, task.ID, "queued", nil, nil)
+			check(t, err)
+			step(queued.Deadline, claim.Attempt.Deadline.Add(-time.Microsecond), run.ID, queued.ID)
+			check(t, worker.Reconcile(ctx))
+			attempts, err := worker.ListAttempts(ctx, testOwner, run.ID)
+			check(t, err)
+			if len(attempts) != 1 || attempts[0].ID != claim.Attempt.ID || attempts[0].Status != AttemptRunning {
+				t.Fatalf("attempt expired after clock stepped back: %+v", attempts)
+			}
+			after, err := worker.GetRun(ctx, testOwner, queued.ID)
+			check(t, err)
+			if after.Status != RunQueued {
+				t.Fatalf("Run expired after clock stepped back: %+v", after)
+			}
+		})
+	}
+}
+
 func waitForLeaseClockBlock(t *testing.T, ctx context.Context, holder *sqlStore, lock *sql.Tx) {
 	t.Helper()
 	pidQuery := `SELECT pg_backend_pid()`
