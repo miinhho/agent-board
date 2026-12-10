@@ -23,6 +23,15 @@ var mysqlSchema string
 //go:embed postgres.sql
 var postgresSchema string
 
+const postgresPublicationIndex = `CREATE INDEX inbox_publication_deliveries ON inbox_deliveries (message_seq, id);`
+
+const postgresPublicationIndexExists = `SELECT EXISTS (
+	SELECT 1 FROM pg_catalog.pg_indexes WHERE schemaname = pg_catalog.current_schema()
+	AND tablename = 'inbox_deliveries' AND indexname = 'inbox_publication_deliveries'
+)`
+
+const postgresInitLock = `SELECT pg_advisory_xact_lock(1933787456, 1)`
+
 type dialect int
 
 const (
@@ -48,6 +57,11 @@ func OpenServerStore(ctx context.Context, driver, dsn string) (*ServerStore, err
 		_ = db.Close()
 		return nil, fmt.Errorf("initialize inbox database: %w", err)
 	}
+	if s.dialect == postgres {
+		if err := ensurePublicationIndex(ctx, db, postgresPublicationIndexExists, postgresPublicationIndex, postgresInitLock); err != nil {
+			return nil, errors.Join(fmt.Errorf("initialize inbox publication index: %w", err), db.Close())
+		}
+	}
 	return s, nil
 }
 
@@ -56,9 +70,9 @@ func (s *ServerStore) Close() error { return s.db.Close() }
 func (s *ServerStore) initSchema(ctx context.Context, driver string) error {
 	schema := mysqlSchema
 	if s.dialect == postgres {
-		schema = postgresSchema
+		schema = postgresSchema + postgresPublicationIndex
 	}
-	return schemainit.InitServer(ctx, s.db, driver, "inbox", `SELECT pg_advisory_xact_lock(1933787456, 1)`, func(conn schemainit.Conn) error {
+	return schemainit.InitServer(ctx, s.db, driver, "inbox", postgresInitLock, func(conn schemainit.Conn) error {
 		for statement := range strings.SplitSeq(schema, ";") {
 			if statement = strings.TrimSpace(statement); statement != "" {
 				if _, err := conn.ExecContext(ctx, statement); err != nil {
@@ -68,6 +82,38 @@ func (s *ServerStore) initSchema(ctx context.Context, driver string) error {
 		}
 		return nil
 	})
+}
+
+func ensurePublicationIndex(ctx context.Context, db *sql.DB, existsSQL, createSQL, lockSQL string) error {
+	var exists bool
+	if err := db.QueryRowContext(ctx, existsSQL).Scan(&exists); err != nil || exists {
+		return err
+	}
+	var options *sql.TxOptions
+	if lockSQL != "" {
+		options = &sql.TxOptions{Isolation: sql.LevelReadCommitted}
+	}
+	// SQLite's pool uses BEGIN IMMEDIATE. PostgreSQL takes the same advisory
+	// lock as role initialization before rechecking and building the index.
+	tx, err := db.BeginTx(ctx, options)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if lockSQL != "" {
+		if _, err := tx.ExecContext(ctx, lockSQL); err != nil {
+			return err
+		}
+	}
+	if err := tx.QueryRowContext(ctx, existsSQL).Scan(&exists); err != nil {
+		return err
+	}
+	if !exists {
+		if _, err := tx.ExecContext(ctx, createSQL); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // Bind constant SQL once, keeping dialect details out of the transaction logic.
