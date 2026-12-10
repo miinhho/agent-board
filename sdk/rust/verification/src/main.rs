@@ -7,12 +7,13 @@ use std::{
     time::Duration,
 };
 
+use agent_board_sdk::workspace::v1::WorkspaceSummary as WireWorkspaceSummary;
 use agent_board_sdk::{
     AgentBoard, AgentBoardOptions, Capability, CommandTarget, ConnectionOptions, Credential,
     Error as SdkError, Gateway, Grant, Inbox, ManagedMcpTarget, ManagedMcpTargetKind, Protocol,
     RunPart, Runs, Schedule, ScheduleKind, SignalPublisher, TaskSpec, TemporaryError, Timestamp,
-    TlsOptions, ToolBinding, Upstream, VirtualServer, WaitOptions, WorkspaceListOptions,
-    WorkspaceSummary, Workspaces,
+    TlsOptions, ToolBinding, Upstream, VirtualServer, WaitOptions, WorkspaceInspectOptions,
+    WorkspaceListOptions, WorkspaceProviderObservationStatus, WorkspaceSummary, Workspaces,
 };
 use futures_util::TryStreamExt;
 use serde_json::{Value, json};
@@ -22,6 +23,13 @@ use tonic::Code;
 type Check = Result<(), Box<dyn Error + Send + Sync>>;
 const PAYLOAD: &[u8] = &[0, 255, 128, 10];
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
+
+// Old raw consumers can still construct a summary without inspection fields.
+const _: WireWorkspaceSummary = WireWorkspaceSummary {
+    id: String::new(),
+    image: String::new(),
+    recorded_expires_at: None,
+};
 
 fn wait_for_command_start(url: &str) -> io::Result<()> {
     let (authority, path) = url
@@ -417,6 +425,25 @@ async fn verify_workspaces(workspaces: &Workspaces, config: &ConnectionOptions) 
         })
     );
     assert_eq!(workspaces.get(&space.id).await?, space);
+    let observe = WorkspaceInspectOptions {
+        observe_provider: true,
+    };
+    let inspected = workspaces.inspect(&space.id, observe).await?;
+    assert_eq!(inspected.workspace.id, space.id);
+    assert_eq!(inspected.workspace.image, space.image);
+    assert_eq!(inspected.workspace.recorded_expires_at, space.expires_at);
+    assert!(!inspected.workspace.deletion_recorded);
+    assert!(inspected.binding_read_at.is_some());
+    assert_eq!(
+        inspected.provider_observation.status,
+        WorkspaceProviderObservationStatus::Present
+    );
+    assert!(inspected.provider_observation.checked_at.is_some());
+    assert_eq!(inspected.provider_observation.provider_state, space.state);
+    assert_eq!(
+        inspected.provider_observation.provider_expires_at,
+        space.expires_at
+    );
     let seeded = env::var("AGENT_BOARD_SDK_WORKSPACE")?;
     let options = WorkspaceListOptions {
         page_size: 1,
@@ -477,6 +504,22 @@ async fn verify_workspaces(workspaces: &Workspaces, config: &ConnectionOptions) 
         workspaces.get(&space.id).await.unwrap_err().code(),
         Some(Code::NotFound)
     );
+    let recorded = workspaces.inspect(&space.id, Default::default()).await?;
+    assert_eq!(recorded.workspace.id, space.id);
+    assert!(recorded.workspace.deletion_recorded);
+    assert_eq!(recorded.workspace.recorded_expires_at, space.expires_at);
+    assert_eq!(
+        recorded.provider_observation.status,
+        WorkspaceProviderObservationStatus::NotQueried
+    );
+    assert_eq!(recorded.provider_observation.checked_at, None);
+    let observed = workspaces.inspect(&space.id, observe).await?;
+    assert_eq!(observed.workspace, recorded.workspace);
+    assert_eq!(
+        observed.provider_observation.status,
+        WorkspaceProviderObservationStatus::Absent
+    );
+    assert!(observed.provider_observation.checked_at.is_some());
     let remaining = workspaces.list(WorkspaceListOptions::default()).await?;
     assert_eq!(
         remaining

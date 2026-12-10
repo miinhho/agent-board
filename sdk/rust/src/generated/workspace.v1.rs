@@ -76,6 +76,57 @@ pub struct WorkspaceSummary {
     #[prost(message, optional, tag = "3")]
     pub recorded_expires_at: ::core::option::Option<::prost_types::Timestamp>,
 }
+/// The durable binding returned by exact inspection, including recorded deletion.
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct WorkspaceInspectionBinding {
+    #[prost(string, tag = "1")]
+    pub id: ::prost::alloc::string::String,
+    #[prost(string, tag = "2")]
+    pub image: ::prost::alloc::string::String,
+    #[prost(message, optional, tag = "3")]
+    pub recorded_expires_at: ::core::option::Option<::prost_types::Timestamp>,
+    /// Agent Board recorded deletion. This does not establish provider absence or process exit.
+    #[prost(bool, tag = "4")]
+    pub deletion_recorded: bool,
+}
+/// Inspects an exact owner-scoped binding, including expired and deleted bindings.
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct InspectWorkspaceRequest {
+    #[prost(string, tag = "1")]
+    pub workspace_id: ::prost::alloc::string::String,
+    /// Defaults to a DB-only read. Set to make one check of the bound provider resource.
+    #[prost(bool, tag = "2")]
+    pub observe_provider: bool,
+    #[prost(string, tag = "100")]
+    pub namespace: ::prost::alloc::string::String,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct InspectWorkspaceResponse {
+    #[prost(message, optional, tag = "1")]
+    pub workspace: ::core::option::Option<WorkspaceInspectionBinding>,
+    /// When the binding was read. The later provider observation is not atomic with this read.
+    #[prost(message, optional, tag = "2")]
+    pub binding_read_at: ::core::option::Option<::prost_types::Timestamp>,
+    #[prost(message, optional, tag = "3")]
+    pub provider_observation: ::core::option::Option<WorkspaceProviderObservation>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct WorkspaceProviderObservation {
+    #[prost(enumeration = "WorkspaceProviderObservationStatus", tag = "1")]
+    pub status: i32,
+    /// When a provider attempt finished. Absent when the provider was not queried.
+    #[prost(message, optional, tag = "2")]
+    pub checked_at: ::core::option::Option<::prost_types::Timestamp>,
+    /// The provider's state and expiry are reported only for a present resource.
+    #[prost(string, tag = "3")]
+    pub provider_state: ::prost::alloc::string::String,
+    #[prost(message, optional, tag = "4")]
+    pub provider_expires_at: ::core::option::Option<::prost_types::Timestamp>,
+}
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ListWorkspacesRequest {
@@ -144,6 +195,46 @@ pub struct StopAttemptCommandRequest {
 pub struct StopAttemptCommandResponse {
     #[prost(bool, tag = "1")]
     pub confirmed: bool,
+}
+#[allow(clippy::all)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum WorkspaceProviderObservationStatus {
+    Unspecified = 0,
+    Present = 1,
+    Absent = 2,
+    Unavailable = 3,
+    NotQueried = 4,
+}
+impl WorkspaceProviderObservationStatus {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "WORKSPACE_PROVIDER_OBSERVATION_STATUS_UNSPECIFIED",
+            Self::Present => "WORKSPACE_PROVIDER_OBSERVATION_STATUS_PRESENT",
+            Self::Absent => "WORKSPACE_PROVIDER_OBSERVATION_STATUS_ABSENT",
+            Self::Unavailable => "WORKSPACE_PROVIDER_OBSERVATION_STATUS_UNAVAILABLE",
+            Self::NotQueried => "WORKSPACE_PROVIDER_OBSERVATION_STATUS_NOT_QUERIED",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "WORKSPACE_PROVIDER_OBSERVATION_STATUS_UNSPECIFIED" => {
+                Some(Self::Unspecified)
+            }
+            "WORKSPACE_PROVIDER_OBSERVATION_STATUS_PRESENT" => Some(Self::Present),
+            "WORKSPACE_PROVIDER_OBSERVATION_STATUS_ABSENT" => Some(Self::Absent),
+            "WORKSPACE_PROVIDER_OBSERVATION_STATUS_UNAVAILABLE" => {
+                Some(Self::Unavailable)
+            }
+            "WORKSPACE_PROVIDER_OBSERVATION_STATUS_NOT_QUERIED" => Some(Self::NotQueried),
+            _ => None,
+        }
+    }
 }
 /// Generated client implementations.
 pub mod workspace_service_client {
@@ -285,6 +376,32 @@ pub mod workspace_service_client {
             req.extensions_mut()
                 .insert(
                     GrpcMethod::new("workspace.v1.WorkspaceService", "GetWorkspace"),
+                );
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn inspect_workspace(
+            &mut self,
+            request: impl tonic::IntoRequest<super::InspectWorkspaceRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::InspectWorkspaceResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/workspace.v1.WorkspaceService/InspectWorkspace",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new("workspace.v1.WorkspaceService", "InspectWorkspace"),
                 );
             self.inner.unary(req, path, codec).await
         }

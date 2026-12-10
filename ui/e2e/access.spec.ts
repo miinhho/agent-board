@@ -23,6 +23,8 @@ test("Access: deny a member of another namespace the same existing Sandbox deep 
   await page.goto(detail);
   const allowed = page.getByRole("region", { name: "Sandbox details", exact: true });
   await expect(heading(allowed, workspace)).toBeVisible();
+  await expect(text(allowed, "Not checked")).toBeVisible();
+  await button(allowed, "Check provider").press("Enter");
   await expect(text(allowed, "Running")).toBeVisible();
 
   await signIn(guestPage, consoleURL, guest);

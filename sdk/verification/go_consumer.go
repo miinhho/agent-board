@@ -44,6 +44,15 @@ func main() {
 	check(app.Workspaces.Delete(ctx, space.ID))
 	_, err := app.Workspaces.Get(ctx, space.ID)
 	require(status.Code(err) == codes.NotFound, "Workspace deleted resource status: %v", err)
+	recorded := must(app.Workspaces.Inspect(ctx, space.ID, agentboard.WorkspaceInspectOptions{}))
+	require(recorded.Workspace.ID == space.ID && recorded.Workspace.DeletionRecorded &&
+		recorded.Workspace.RecordedExpiresAt.Equal(space.ExpiresAt) &&
+		recorded.ProviderObservation.Status == agentboard.WorkspaceProviderNotQueried &&
+		recorded.ProviderObservation.CheckedAt.IsZero(), "DB-only inspection after deletion: %+v", recorded)
+	observed := must(app.Workspaces.Inspect(ctx, space.ID, agentboard.WorkspaceInspectOptions{ObserveProvider: true}))
+	require(observed.Workspace == recorded.Workspace &&
+		observed.ProviderObservation.Status == agentboard.WorkspaceProviderAbsent &&
+		!observed.ProviderObservation.CheckedAt.IsZero(), "provider observation after deletion: %+v", observed)
 	remaining := must(app.Workspaces.List(ctx, agentboard.WorkspaceListOptions{}))
 	require(len(remaining.Workspaces) == 1 && remaining.Workspaces[0].ID == os.Getenv("AGENT_BOARD_SDK_WORKSPACE") &&
 		remaining.NextAfterWorkspaceID == "", "Workspace list after deletion: %+v", remaining)
@@ -214,6 +223,13 @@ func workspace(ctx context.Context, workspaces *agentboard.Workspaces) *agentboa
 	nanos := must(strconv.ParseInt(os.Getenv("AGENT_BOARD_SDK_EXPIRY_NANOS"), 10, 32))
 	require(space.ID != "" && *space == *got && space.Image == "sdk:fixture" && space.State == "Running" &&
 		space.ExpiresAt.Equal(time.Unix(seconds, nanos)), "Workspace returned incorrect image, state, or timestamp: create=%+v get=%+v", space, got)
+	inspected := must(workspaces.Inspect(ctx, space.ID, agentboard.WorkspaceInspectOptions{ObserveProvider: true}))
+	observation := inspected.ProviderObservation
+	require(inspected.Workspace.ID == space.ID && inspected.Workspace.Image == space.Image &&
+		!inspected.Workspace.DeletionRecorded && inspected.Workspace.RecordedExpiresAt.Equal(space.ExpiresAt) &&
+		!inspected.BindingReadAt.IsZero() && !observation.CheckedAt.Before(inspected.BindingReadAt) &&
+		observation.Status == agentboard.WorkspaceProviderPresent && observation.ProviderState == space.State &&
+		observation.ProviderExpiresAt.Equal(space.ExpiresAt), "Workspace inspection: %+v", inspected)
 	page := must(workspaces.List(ctx, agentboard.WorkspaceListOptions{PageSize: 1}))
 	require(len(page.Workspaces) == 1 && page.NextAfterWorkspaceID == page.Workspaces[0].ID,
 		"Workspace first page: %+v", page)

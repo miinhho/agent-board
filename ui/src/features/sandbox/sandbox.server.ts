@@ -3,13 +3,12 @@ import type { AgentBoard } from "@agent-board/sdk";
 import { createServerOnlyFn } from "@tanstack/react-start";
 import { getRequest } from "@tanstack/react-start/server";
 import { createHash } from "node:crypto";
-import { rpcResult, withScopedApi, withScopedUser } from "../../server/session.server";
-import type { CreateAttempt, DeleteRequest, SandboxSearch } from "./sandbox-input";
+import { withScopedApi, withScopedUser } from "../../server/session.server";
+import type { CreateAttempt, DeleteRequest, InspectRequest, SandboxSearch } from "./sandbox-input";
 import type {
   CreateResult,
   DeleteResult,
   ReferenceScan,
-  SandboxBinding,
   SandboxDetail,
   SandboxPage,
   TaskReference,
@@ -73,29 +72,6 @@ function taskReferences(namespace: string | undefined, workspaceId: string) {
   });
 }
 
-async function recordedBinding(
-  client: AgentBoard["workspaces"],
-  signal: AbortSignal,
-  id: string,
-): Promise<SandboxBinding | null> {
-  // Start just before this ID's prefix rather than walking unrelated inventory pages.
-  const target = Buffer.from(id);
-  const deadline = Date.now() + scanTimeoutMs;
-  let afterWorkspaceId = id.replace(/.$/su, "") || undefined;
-  do {
-    const page = await client.list({ afterWorkspaceId, pageSize: scanPageSize, signal, deadline });
-    const found = page.workspaces.find((workspace) => workspace.id === id);
-    if (found) return found;
-    const next = page.nextAfterWorkspaceId;
-    if (!next || Buffer.compare(Buffer.from(next), target) >= 0) return null;
-    if (afterWorkspaceId && Buffer.compare(Buffer.from(next), Buffer.from(afterWorkspaceId)) <= 0) {
-      throw new RpcError(RpcStatus.DATA_LOSS, "Workspace did not advance the inventory cursor");
-    }
-    afterWorkspaceId = next;
-  } while (afterWorkspaceId);
-  return null;
-}
-
 export const loadSandbox = createServerOnlyFn(async (search: SandboxSearch) => {
   const { namespace, workspace } = search;
   if (search.create) {
@@ -111,13 +87,7 @@ export const loadSandbox = createServerOnlyFn(async (search: SandboxSearch) => {
     return { mode: "list" as const, ...page };
   }
   const [workspaceResult, execution] = await Promise.all([
-    workspaceApi(namespace, async (client, signal) => {
-      const [binding, observation] = await Promise.all([
-        rpcResult(() => recordedBinding(client, signal, workspace)),
-        rpcResult(() => client.get(workspace, { signal })),
-      ]);
-      return { binding, observation };
-    }),
+    workspaceApi(namespace, (client, signal) => client.inspect(workspace, { signal })),
     taskReferences(namespace, workspace),
   ]);
   const { session, result } = workspaceResult;
@@ -126,8 +96,7 @@ export const loadSandbox = createServerOnlyFn(async (search: SandboxSearch) => {
     execution.session.state === "signed-in" &&
     session.user.subject !== execution.session.user.subject;
   const value: SandboxDetail = {
-    binding: result.ok ? result.value.binding : result,
-    observation: result.ok ? result.value.observation : result,
+    inspection: result,
     references: differentSubject
       ? { complete: false, tasks: [], reason: "denied" }
       : execution.references,
@@ -138,6 +107,19 @@ export const loadSandbox = createServerOnlyFn(async (search: SandboxSearch) => {
 async function allowScope() {
   return { ok: true, value: null } as const;
 }
+
+export const observeSandbox = createServerOnlyFn(async (request: InspectRequest) => {
+  const { namespace, subject, workspace } = request;
+  const scope = await withScopedUser<null, never>(namespace, allowScope);
+  if (!scope.result.ok) return scope.result;
+  if (scope.session.state !== "signed-in" || scope.session.user.subject !== subject) {
+    return { ok: false, reason: "denied" } as const;
+  }
+  const { result } = await workspaceApi(namespace, (client, signal) =>
+    client.inspect(workspace, { signal, observeProvider: true }),
+  );
+  return result;
+});
 
 export const createSandbox = createServerOnlyFn(
   async (attempt: CreateAttempt): Promise<CreateResult> => {

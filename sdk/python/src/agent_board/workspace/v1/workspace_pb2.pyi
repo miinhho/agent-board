@@ -9,6 +9,7 @@ from google.protobuf import duration_pb2 as _duration_pb2
 from google.protobuf import message as _message
 from google.protobuf import timestamp_pb2 as _timestamp_pb2
 from google.protobuf.internal import containers as _containers
+from google.protobuf.internal import enum_type_wrapper as _enum_type_wrapper
 import builtins as _builtins
 import sys
 import typing as _typing
@@ -19,6 +20,27 @@ else:
     from typing_extensions import TypeAlias as _TypeAlias, Never as _Never
 
 DESCRIPTOR: _descriptor.FileDescriptor
+
+class _WorkspaceProviderObservationStatus:
+    ValueType = _typing.NewType("ValueType", _builtins.int)
+    V: _TypeAlias = ValueType  # noqa: Y015
+
+class _WorkspaceProviderObservationStatusEnumTypeWrapper(_enum_type_wrapper._EnumTypeWrapper[_WorkspaceProviderObservationStatus.ValueType], _builtins.type):
+    DESCRIPTOR: _descriptor.EnumDescriptor
+    WORKSPACE_PROVIDER_OBSERVATION_STATUS_UNSPECIFIED: _WorkspaceProviderObservationStatus.ValueType  # 0
+    WORKSPACE_PROVIDER_OBSERVATION_STATUS_PRESENT: _WorkspaceProviderObservationStatus.ValueType  # 1
+    WORKSPACE_PROVIDER_OBSERVATION_STATUS_ABSENT: _WorkspaceProviderObservationStatus.ValueType  # 2
+    WORKSPACE_PROVIDER_OBSERVATION_STATUS_UNAVAILABLE: _WorkspaceProviderObservationStatus.ValueType  # 3
+    WORKSPACE_PROVIDER_OBSERVATION_STATUS_NOT_QUERIED: _WorkspaceProviderObservationStatus.ValueType  # 4
+
+class WorkspaceProviderObservationStatus(_WorkspaceProviderObservationStatus, metaclass=_WorkspaceProviderObservationStatusEnumTypeWrapper): ...
+
+WORKSPACE_PROVIDER_OBSERVATION_STATUS_UNSPECIFIED: WorkspaceProviderObservationStatus.ValueType  # 0
+WORKSPACE_PROVIDER_OBSERVATION_STATUS_PRESENT: WorkspaceProviderObservationStatus.ValueType  # 1
+WORKSPACE_PROVIDER_OBSERVATION_STATUS_ABSENT: WorkspaceProviderObservationStatus.ValueType  # 2
+WORKSPACE_PROVIDER_OBSERVATION_STATUS_UNAVAILABLE: WorkspaceProviderObservationStatus.ValueType  # 3
+WORKSPACE_PROVIDER_OBSERVATION_STATUS_NOT_QUERIED: WorkspaceProviderObservationStatus.ValueType  # 4
+Global___WorkspaceProviderObservationStatus: _TypeAlias = WorkspaceProviderObservationStatus  # noqa: Y015
 
 @_typing.final
 class InvokeApprovedCommandRequest(_message.Message):
@@ -231,6 +253,129 @@ class WorkspaceSummary(_message.Message):
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 
 Global___WorkspaceSummary: _TypeAlias = WorkspaceSummary  # noqa: Y015
+
+@_typing.final
+class WorkspaceInspectionBinding(_message.Message):
+    """The durable binding returned by exact inspection, including recorded deletion."""
+
+    DESCRIPTOR: _descriptor.Descriptor
+
+    ID_FIELD_NUMBER: _builtins.int
+    IMAGE_FIELD_NUMBER: _builtins.int
+    RECORDED_EXPIRES_AT_FIELD_NUMBER: _builtins.int
+    DELETION_RECORDED_FIELD_NUMBER: _builtins.int
+    id: _builtins.str
+    image: _builtins.str
+    deletion_recorded: _builtins.bool
+    """Agent Board recorded deletion. This does not establish provider absence or process exit."""
+    @_builtins.property
+    def recorded_expires_at(self) -> _timestamp_pb2.Timestamp: ...
+    def __init__(
+        self,
+        *,
+        id: _builtins.str = ...,
+        image: _builtins.str = ...,
+        recorded_expires_at: _timestamp_pb2.Timestamp | None = ...,
+        deletion_recorded: _builtins.bool = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["recorded_expires_at", b"recorded_expires_at"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["deletion_recorded", b"deletion_recorded", "id", b"id", "image", b"image", "recorded_expires_at", b"recorded_expires_at"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___WorkspaceInspectionBinding: _TypeAlias = WorkspaceInspectionBinding  # noqa: Y015
+
+@_typing.final
+class InspectWorkspaceRequest(_message.Message):
+    """Inspects an exact owner-scoped binding, including expired and deleted bindings."""
+
+    DESCRIPTOR: _descriptor.Descriptor
+
+    WORKSPACE_ID_FIELD_NUMBER: _builtins.int
+    OBSERVE_PROVIDER_FIELD_NUMBER: _builtins.int
+    NAMESPACE_FIELD_NUMBER: _builtins.int
+    workspace_id: _builtins.str
+    observe_provider: _builtins.bool
+    """Defaults to a DB-only read. Set to make one check of the bound provider resource."""
+    namespace: _builtins.str
+    def __init__(
+        self,
+        *,
+        workspace_id: _builtins.str = ...,
+        observe_provider: _builtins.bool = ...,
+        namespace: _builtins.str = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["namespace", b"namespace", "observe_provider", b"observe_provider", "workspace_id", b"workspace_id"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___InspectWorkspaceRequest: _TypeAlias = InspectWorkspaceRequest  # noqa: Y015
+
+@_typing.final
+class InspectWorkspaceResponse(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    WORKSPACE_FIELD_NUMBER: _builtins.int
+    BINDING_READ_AT_FIELD_NUMBER: _builtins.int
+    PROVIDER_OBSERVATION_FIELD_NUMBER: _builtins.int
+    @_builtins.property
+    def workspace(self) -> Global___WorkspaceInspectionBinding: ...
+    @_builtins.property
+    def binding_read_at(self) -> _timestamp_pb2.Timestamp:
+        """When the binding was read. The later provider observation is not atomic with this read."""
+
+    @_builtins.property
+    def provider_observation(self) -> Global___WorkspaceProviderObservation: ...
+    def __init__(
+        self,
+        *,
+        workspace: Global___WorkspaceInspectionBinding | None = ...,
+        binding_read_at: _timestamp_pb2.Timestamp | None = ...,
+        provider_observation: Global___WorkspaceProviderObservation | None = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["binding_read_at", b"binding_read_at", "provider_observation", b"provider_observation", "workspace", b"workspace"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["binding_read_at", b"binding_read_at", "provider_observation", b"provider_observation", "workspace", b"workspace"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___InspectWorkspaceResponse: _TypeAlias = InspectWorkspaceResponse  # noqa: Y015
+
+@_typing.final
+class WorkspaceProviderObservation(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    STATUS_FIELD_NUMBER: _builtins.int
+    CHECKED_AT_FIELD_NUMBER: _builtins.int
+    PROVIDER_STATE_FIELD_NUMBER: _builtins.int
+    PROVIDER_EXPIRES_AT_FIELD_NUMBER: _builtins.int
+    status: Global___WorkspaceProviderObservationStatus.ValueType
+    provider_state: _builtins.str
+    """The provider's state and expiry are reported only for a present resource."""
+    @_builtins.property
+    def checked_at(self) -> _timestamp_pb2.Timestamp:
+        """When a provider attempt finished. Absent when the provider was not queried."""
+
+    @_builtins.property
+    def provider_expires_at(self) -> _timestamp_pb2.Timestamp: ...
+    def __init__(
+        self,
+        *,
+        status: Global___WorkspaceProviderObservationStatus.ValueType = ...,
+        checked_at: _timestamp_pb2.Timestamp | None = ...,
+        provider_state: _builtins.str = ...,
+        provider_expires_at: _timestamp_pb2.Timestamp | None = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["checked_at", b"checked_at", "provider_expires_at", b"provider_expires_at"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["checked_at", b"checked_at", "provider_expires_at", b"provider_expires_at", "provider_state", b"provider_state", "status", b"status"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___WorkspaceProviderObservation: _TypeAlias = WorkspaceProviderObservation  # noqa: Y015
 
 @_typing.final
 class ListWorkspacesRequest(_message.Message):

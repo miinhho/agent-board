@@ -17,11 +17,14 @@ from typing_extensions import assert_type
 from agent_board import (
     AgentBoard,
     CommandTarget,
+    Instant,
     ManagedMcpTarget,
     McpUpstreamTarget,
     RoleOptions,
     Run,
     ToolResult,
+    WorkspaceInspection,
+    WorkspaceProviderObservationStatus,
 )
 from agent_board.execution.v1 import execution_pb2, execution_pb2_grpc
 from agent_board.gateway.v1 import gateway_pb2, gateway_pb2_grpc
@@ -142,6 +145,21 @@ def verify_native(agent: AgentBoard) -> None:
         )
         == 23
     )
+    inspection = assert_type(
+        agent.workspaces.inspect("space", observe_provider=True), WorkspaceInspection
+    )
+    seconds = 9007199254740993
+    assert (
+        inspection.workspace.id == "space" and inspection.workspace.image == "fixture"
+    )
+    assert inspection.workspace.deletion_recorded
+    assert inspection.workspace.recorded_expires_at == Instant(seconds, 11)
+    assert inspection.binding_read_at == Instant(seconds, 12)
+    assert (
+        inspection.provider_observation.status
+        is WorkspaceProviderObservationStatus.UNKNOWN
+    )
+    assert inspection.provider_observation.checked_at == Instant(seconds, 13)
     try:
         agent.inbox.publish("signals", "duplicate", b"\x00\x80\xff")
     except grpc.RpcError as error:
@@ -234,6 +252,17 @@ def main() -> None:
                 b"\x0a\x05space\x12\x04echo\x12\x01x\x1a\x0e\x0a\x05TOKEN\x12\x05fixed"
                 + NAMESPACE_WIRE,
                 b"\x08\x17",
+            ),
+        ),
+        (
+            "workspace.v1.WorkspaceService",
+            "InspectWorkspace",
+            wire_reply(
+                b"\x0a\x05space\x10\x01" + NAMESPACE_WIRE,
+                bytes.fromhex(
+                    "0a1f0a0573706163651207666978747572651a0b088180808080808010100b2001"
+                    "120b088180808080808010100c1a0f084d120b088180808080808010100d"
+                ),
             ),
         ),
     )

@@ -27,6 +27,40 @@ type WorkspaceSummary struct {
 	RecordedExpiresAt time.Time
 }
 
+type WorkspaceBinding struct {
+	WorkspaceSummary
+	// DeletionRecorded does not establish provider absence or process exit.
+	DeletionRecorded bool
+}
+
+type WorkspaceInspectOptions struct {
+	ObserveProvider bool
+}
+
+type WorkspaceInspection struct {
+	Workspace WorkspaceBinding
+	// BindingReadAt is independent of any later provider observation.
+	BindingReadAt       time.Time
+	ProviderObservation WorkspaceProviderObservation
+}
+
+type WorkspaceProviderObservationStatus string
+
+const (
+	WorkspaceProviderNotQueried  WorkspaceProviderObservationStatus = "not_queried"
+	WorkspaceProviderPresent     WorkspaceProviderObservationStatus = "present"
+	WorkspaceProviderAbsent      WorkspaceProviderObservationStatus = "absent"
+	WorkspaceProviderUnavailable WorkspaceProviderObservationStatus = "unavailable"
+	WorkspaceProviderUnknown     WorkspaceProviderObservationStatus = "unknown"
+)
+
+type WorkspaceProviderObservation struct {
+	Status            WorkspaceProviderObservationStatus
+	CheckedAt         time.Time
+	ProviderState     string
+	ProviderExpiresAt time.Time
+}
+
 type WorkspaceListOptions struct {
 	AfterWorkspaceID string
 	PageSize         int32
@@ -61,6 +95,54 @@ func (w *Workspaces) Get(ctx context.Context, id string) (*Workspace, error) {
 	return workspaceValue(res.GetWorkspace())
 }
 
+// Inspect reads an exact recorded binding, including expired and deleted
+// bindings. By default it does not query the provider.
+func (w *Workspaces) Inspect(ctx context.Context, id string, options WorkspaceInspectOptions) (*WorkspaceInspection, error) {
+	res, err := unary(ctx, w.role, wire.NewWorkspaceServiceClient, wire.WorkspaceServiceClient.InspectWorkspace, &wire.InspectWorkspaceRequest{
+		Namespace: w.role.namespace, WorkspaceId: id, ObserveProvider: options.ObserveProvider,
+	})
+	if err != nil {
+		return nil, err
+	}
+	space := res.GetWorkspace()
+	if space.GetId() == "" {
+		return nil, status.Error(codes.Internal, "InspectWorkspace response omitted its resource ID")
+	}
+	return &WorkspaceInspection{
+		Workspace: WorkspaceBinding{
+			WorkspaceSummary: WorkspaceSummary{
+				ID:                space.GetId(),
+				Image:             space.GetImage(),
+				RecordedExpiresAt: timestamp(space.GetRecordedExpiresAt()),
+			},
+			DeletionRecorded: space.GetDeletionRecorded(),
+		},
+		BindingReadAt:       timestamp(res.GetBindingReadAt()),
+		ProviderObservation: workspaceObservationValue(res.GetProviderObservation()),
+	}, nil
+}
+
+func workspaceObservationValue(value *wire.WorkspaceProviderObservation) WorkspaceProviderObservation {
+	result := WorkspaceProviderObservation{Status: WorkspaceProviderUnknown}
+	if value == nil {
+		return result
+	}
+	switch value.GetStatus() {
+	case wire.WorkspaceProviderObservationStatus_WORKSPACE_PROVIDER_OBSERVATION_STATUS_NOT_QUERIED:
+		result.Status = WorkspaceProviderNotQueried
+	case wire.WorkspaceProviderObservationStatus_WORKSPACE_PROVIDER_OBSERVATION_STATUS_PRESENT:
+		result.Status = WorkspaceProviderPresent
+	case wire.WorkspaceProviderObservationStatus_WORKSPACE_PROVIDER_OBSERVATION_STATUS_ABSENT:
+		result.Status = WorkspaceProviderAbsent
+	case wire.WorkspaceProviderObservationStatus_WORKSPACE_PROVIDER_OBSERVATION_STATUS_UNAVAILABLE:
+		result.Status = WorkspaceProviderUnavailable
+	}
+	result.CheckedAt = timestamp(value.GetCheckedAt())
+	result.ProviderState = value.GetProviderState()
+	result.ProviderExpiresAt = timestamp(value.GetProviderExpiresAt())
+	return result
+}
+
 // List fetches a page of recorded Workspace bindings in the configured namespace.
 func (w *Workspaces) List(ctx context.Context, options WorkspaceListOptions) (WorkspacePage, error) {
 	res, err := unary(ctx, w.role, wire.NewWorkspaceServiceClient, wire.WorkspaceServiceClient.ListWorkspaces, &wire.ListWorkspacesRequest{
@@ -71,9 +153,13 @@ func (w *Workspaces) List(ctx context.Context, options WorkspaceListOptions) (Wo
 	}
 	spaces := make([]WorkspaceSummary, len(res.GetWorkspaces()))
 	for i, space := range res.GetWorkspaces() {
-		spaces[i] = WorkspaceSummary{ID: space.GetId(), Image: space.GetImage(), RecordedExpiresAt: timestamp(space.GetRecordedExpiresAt())}
+		spaces[i] = workspaceSummaryValue(space)
 	}
 	return WorkspacePage{Workspaces: spaces, NextAfterWorkspaceID: res.GetNextAfterWorkspaceId()}, nil
+}
+
+func workspaceSummaryValue(space *wire.WorkspaceSummary) WorkspaceSummary {
+	return WorkspaceSummary{ID: space.GetId(), Image: space.GetImage(), RecordedExpiresAt: timestamp(space.GetRecordedExpiresAt())}
 }
 
 func (w *Workspaces) Run(ctx context.Context, id string, argv []string, env map[string]string) (int32, error) {

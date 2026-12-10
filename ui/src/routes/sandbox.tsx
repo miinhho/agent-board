@@ -78,6 +78,13 @@ function Sandbox() {
     if (router.latestLocation.href === origin) void router.invalidate();
   }
 
+  async function refreshDetails() {
+    if (router.latestLocation.href !== origin) return false;
+    // Do not reopen the delete gate on a background load acknowledgment.
+    await router.invalidate({ filter: (match) => match.routeId === Route.id, sync: true });
+    return router.latestLocation.href === origin;
+  }
+
   if (session.state !== "signed-in") {
     return (
       <main {...stylex.props(styles.page, styles.stack)}>
@@ -152,7 +159,7 @@ function Sandbox() {
                 namespace={active}
                 subject={subject}
                 workspace={workspace}
-                refresh={refresh}
+                refresh={refreshDetails}
               />
             </>
           )}

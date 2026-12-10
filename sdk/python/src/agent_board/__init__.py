@@ -58,8 +58,12 @@ from ._transport import Instant, RoleOptions
 from ._workspaces import (
     Command,
     Workspace,
+    WorkspaceBinding,
     WorkspaceCleanupError,
+    WorkspaceInspection,
     WorkspacePage,
+    WorkspaceProviderObservation,
+    WorkspaceProviderObservationStatus,
     Workspaces,
     WorkspaceSummary,
 )
@@ -117,8 +121,12 @@ __all__ = [
     "VirtualServers",
     "Worker",
     "Workspace",
+    "WorkspaceBinding",
     "WorkspaceCleanupError",
+    "WorkspaceInspection",
     "WorkspacePage",
+    "WorkspaceProviderObservation",
+    "WorkspaceProviderObservationStatus",
     "Workspaces",
     "WorkspaceSummary",
 ]
