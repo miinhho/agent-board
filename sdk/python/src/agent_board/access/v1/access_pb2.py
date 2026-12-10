@@ -22,9 +22,10 @@ _runtime_version.ValidateProtobufRuntimeVersion(
 _sym_db = _symbol_database.Default()
 
 
+from google.protobuf import timestamp_pb2 as google_dot_protobuf_dot_timestamp__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\"agent_board/access/v1/access.proto\x12\taccess.v1\"\x12\n\x10GetCallerRequest\"S\n\x11GetCallerResponse\x12\x12\n\nsubject_id\x18\x01 \x01(\t\x12\x16\n\x0eprincipal_kind\x18\x02 \x01(\t\x12\x12\n\nnamespaces\x18\x03 \x03(\t2W\n\rAccessService\x12\x46\n\tGetCaller\x12\x1b.access.v1.GetCallerRequest\x1a\x1c.access.v1.GetCallerResponseB:Z8github.com/miinhho/agent-board/gen/go/access/v1;accessv1b\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\"agent_board/access/v1/access.proto\x12\taccess.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\x12\n\x10GetCallerRequest\"\xb2\x01\n\x11GetCallerResponse\x12\x12\n\nsubject_id\x18\x01 \x01(\t\x12\x16\n\x0eprincipal_kind\x18\x02 \x01(\t\x12\x12\n\nnamespaces\x18\x03 \x03(\t\x12\x14\n\x0c\x61uthority_id\x18\x04 \x01(\t\x12\x31\n\nadmissions\x18\x05 \x03(\x0b\x32\x1d.access.v1.NamespaceAdmission\x12\x14\n\x0c\x61\x63\x63\x65ss_admin\x18\x06 \x01(\x08\"J\n\x0cPrincipalKey\x12&\n\x04kind\x18\x01 \x01(\x0e\x32\x18.access.v1.PrincipalKind\x12\x12\n\nsubject_id\x18\x02 \x01(\t\"O\n\x12NamespaceAdmission\x12\x11\n\tnamespace\x18\x01 \x01(\t\x12&\n\x04role\x18\x02 \x01(\x0e\x32\x18.access.v1.NamespaceRole\"f\n\x11PrincipalMetadata\x12*\n\tprincipal\x18\x01 \x01(\x0b\x32\x17.access.v1.PrincipalKey\x12\x0f\n\x07\x65nabled\x18\x02 \x01(\x08\x12\x14\n\x0c\x61\x63\x63\x65ss_admin\x18\x03 \x01(\x08\"s\n\nAssignment\x12*\n\tprincipal\x18\x01 \x01(\x0b\x32\x17.access.v1.PrincipalKey\x12\x11\n\tnamespace\x18\x02 \x01(\t\x12&\n\x04role\x18\x03 \x01(\x0e\x32\x18.access.v1.NamespaceRole\"\xbe\x01\n\x12\x43redentialMetadata\x12\n\n\x02id\x18\x01 \x01(\t\x12\r\n\x05label\x18\x02 \x01(\t\x12-\n\tissued_at\x18\x03 \x01(\x0b\x32\x1a.google.protobuf.Timestamp\x12.\n\nexpires_at\x18\x04 \x01(\x0b\x32\x1a.google.protobuf.Timestamp\x12.\n\nrevoked_at\x18\x05 \x01(\x0b\x32\x1a.google.protobuf.Timestamp\"Q\n\x10\x41ssignmentTarget\x12*\n\tprincipal\x18\x01 \x01(\x0b\x32\x17.access.v1.PrincipalKey\x12\x11\n\tnamespace\x18\x02 \x01(\t\"U\n\x10\x43redentialTarget\x12*\n\tprincipal\x18\x01 \x01(\x0b\x32\x17.access.v1.PrincipalKey\x12\x15\n\rcredential_id\x18\x02 \x01(\t\"\xc5\x01\n\x10ManagementTarget\x12,\n\tprincipal\x18\x01 \x01(\x0b\x32\x17.access.v1.PrincipalKeyH\x00\x12\x13\n\tnamespace\x18\x02 \x01(\tH\x00\x12\x31\n\nassignment\x18\x03 \x01(\x0b\x32\x1b.access.v1.AssignmentTargetH\x00\x12\x31\n\ncredential\x18\x04 \x01(\x0b\x32\x1b.access.v1.CredentialTargetH\x00\x42\x08\n\x06target\"\x8a\x01\n\x14ManagementReceiptKey\x12\x12\n\nrequest_id\x18\x01 \x01(\t\x12\x31\n\toperation\x18\x02 \x01(\x0e\x32\x1e.access.v1.ManagementOperation\x12+\n\x06target\x18\x03 \x01(\x0b\x32\x1b.access.v1.ManagementTarget\"\xd2\x02\n\x10ManagementResult\x12\x31\n\x0f\x61ssignment_role\x18\x01 \x01(\x0e\x32\x18.access.v1.NamespaceRole\x12\x19\n\x0c\x61\x63\x63\x65ss_admin\x18\x02 \x01(\x08H\x00\x88\x01\x01\x12\x31\n\ncredential\x18\x03 \x01(\x0b\x32\x1d.access.v1.CredentialMetadata\x12<\n\x13previous_assignment\x18\x04 \x01(\x0e\x32\x1a.access.v1.AssignmentStateH\x01\x88\x01\x01\x12=\n\x14resulting_assignment\x18\x05 \x01(\x0e\x32\x1a.access.v1.AssignmentStateH\x02\x88\x01\x01\x42\x0f\n\r_access_adminB\x16\n\x14_previous_assignmentB\x17\n\x15_resulting_assignment\"\x8c\x02\n\nAuditEvent\x12\x10\n\x08sequence\x18\x01 \x01(\x03\x12,\n\x03key\x18\x02 \x01(\x0b\x32\x1f.access.v1.ManagementReceiptKey\x12&\n\x05\x61\x63tor\x18\x03 \x01(\x0b\x32\x17.access.v1.PrincipalKey\x12/\n\x0boccurred_at\x18\x04 \x01(\x0b\x32\x1a.google.protobuf.Timestamp\x12+\n\x06result\x18\x05 \x01(\x0b\x32\x1b.access.v1.ManagementResult\x12 \n\x13\x61\x63tor_credential_id\x18\x06 \x01(\tH\x00\x88\x01\x01\x42\x16\n\x14_actor_credential_id\"O\n\x11ManagementReceipt\x12\x14\n\x0c\x61uthority_id\x18\x01 \x01(\t\x12$\n\x05\x65vent\x18\x02 \x01(\x0b\x32\x15.access.v1.AuditEvent\"X\n\x16\x43reatePrincipalRequest\x12\x12\n\nrequest_id\x18\x01 \x01(\t\x12*\n\tprincipal\x18\x02 \x01(\x0b\x32\x17.access.v1.PrincipalKey\"H\n\x17\x43reatePrincipalResponse\x12-\n\x07receipt\x18\x01 \x01(\x0b\x32\x1c.access.v1.ManagementReceipt\"Y\n\x17\x44isablePrincipalRequest\x12\x12\n\nrequest_id\x18\x01 \x01(\t\x12*\n\tprincipal\x18\x02 \x01(\x0b\x32\x17.access.v1.PrincipalKey\"I\n\x18\x44isablePrincipalResponse\x12-\n\x07receipt\x18\x01 \x01(\x0b\x32\x1c.access.v1.ManagementReceipt\"?\n\x16\x43reateNamespaceRequest\x12\x12\n\nrequest_id\x18\x01 \x01(\t\x12\x11\n\tnamespace\x18\x02 \x01(\t\"H\n\x17\x43reateNamespaceResponse\x12-\n\x07receipt\x18\x01 \x01(\x0b\x32\x1c.access.v1.ManagementReceipt\"\xae\x01\n\x14SetAssignmentRequest\x12\x12\n\nrequest_id\x18\x01 \x01(\t\x12*\n\tprincipal\x18\x02 \x01(\x0b\x32\x17.access.v1.PrincipalKey\x12\x11\n\tnamespace\x18\x03 \x01(\t\x12&\n\x04role\x18\x04 \x01(\x0e\x32\x18.access.v1.NamespaceRoleJ\x04\x08\x05\x10\x06R\x15\x65xpected_current_role\"F\n\x15SetAssignmentResponse\x12-\n\x07receipt\x18\x01 \x01(\x0b\x32\x1c.access.v1.ManagementReceipt\"\xd5\x01\n\x1dSetAssignmentIfCurrentRequest\x12\x12\n\nrequest_id\x18\x01 \x01(\t\x12*\n\tprincipal\x18\x02 \x01(\x0b\x32\x17.access.v1.PrincipalKey\x12\x11\n\tnamespace\x18\x03 \x01(\t\x12&\n\x04role\x18\x04 \x01(\x0e\x32\x18.access.v1.NamespaceRole\x12\x39\n\x15\x65xpected_current_role\x18\x05 \x01(\x0e\x32\x1a.access.v1.AssignmentState\"O\n\x1eSetAssignmentIfCurrentResponse\x12-\n\x07receipt\x18\x01 \x01(\x0b\x32\x1c.access.v1.ManagementReceipt\"l\n\x17RemoveAssignmentRequest\x12\x12\n\nrequest_id\x18\x01 \x01(\t\x12*\n\tprincipal\x18\x02 \x01(\x0b\x32\x17.access.v1.PrincipalKey\x12\x11\n\tnamespace\x18\x03 \x01(\t\"I\n\x18RemoveAssignmentResponse\x12-\n\x07receipt\x18\x01 \x01(\x0b\x32\x1c.access.v1.ManagementReceipt\"}\n\x0fSetAdminRequest\x12\x12\n\nrequest_id\x18\x01 \x01(\t\x12*\n\tprincipal\x18\x02 \x01(\x0b\x32\x17.access.v1.PrincipalKey\x12\x19\n\x0c\x61\x63\x63\x65ss_admin\x18\x03 \x01(\x08H\x00\x88\x01\x01\x42\x0f\n\r_access_admin\"A\n\x10SetAdminResponse\x12-\n\x07receipt\x18\x01 \x01(\x0b\x32\x1c.access.v1.ManagementReceipt\"\x97\x01\n\x16IssueCredentialRequest\x12\x12\n\nrequest_id\x18\x01 \x01(\t\x12*\n\tprincipal\x18\x02 \x01(\x0b\x32\x17.access.v1.PrincipalKey\x12\r\n\x05label\x18\x03 \x01(\t\x12.\n\nexpires_at\x18\x04 \x01(\x0b\x32\x1a.google.protobuf.Timestamp\"h\n\x17IssueCredentialResponse\x12-\n\x07receipt\x18\x01 \x01(\x0b\x32\x1c.access.v1.ManagementReceipt\x12\x13\n\x06\x62\x65\x61rer\x18\x02 \x01(\tH\x00\x88\x01\x01\x42\t\n\x07_bearer\"p\n\x17RevokeCredentialRequest\x12\x12\n\nrequest_id\x18\x01 \x01(\t\x12*\n\tprincipal\x18\x02 \x01(\x0b\x32\x17.access.v1.PrincipalKey\x12\x15\n\rcredential_id\x18\x03 \x01(\t\"I\n\x18RevokeCredentialResponse\x12-\n\x07receipt\x18\x01 \x01(\x0b\x32\x1c.access.v1.ManagementReceipt\"o\n\x15ListPrincipalsRequest\x12\x11\n\tnamespace\x18\x01 \x01(\t\x12\x30\n\x0f\x61\x66ter_principal\x18\x02 \x01(\x0b\x32\x17.access.v1.PrincipalKey\x12\x11\n\tpage_size\x18\x03 \x01(\x05\"\x91\x01\n\x16ListPrincipalsResponse\x12\x14\n\x0c\x61uthority_id\x18\x01 \x01(\t\x12\x30\n\nprincipals\x18\x02 \x03(\x0b\x32\x1c.access.v1.PrincipalMetadata\x12/\n\x0enext_principal\x18\x03 \x01(\x0b\x32\x17.access.v1.PrincipalKey\"C\n\x15ListNamespacesRequest\x12\x17\n\x0f\x61\x66ter_namespace\x18\x01 \x01(\t\x12\x11\n\tpage_size\x18\x02 \x01(\x05\"Z\n\x16ListNamespacesResponse\x12\x14\n\x0c\x61uthority_id\x18\x01 \x01(\t\x12\x12\n\nnamespaces\x18\x02 \x03(\t\x12\x16\n\x0enext_namespace\x18\x03 \x01(\t\"\xb3\x01\n\x13GetPrincipalRequest\x12*\n\tprincipal\x18\x01 \x01(\x0b\x32\x17.access.v1.PrincipalKey\x12\x17\n\x0f\x61\x66ter_namespace\x18\x02 \x01(\t\x12\x1c\n\x14\x61ssignment_page_size\x18\x03 \x01(\x05\x12\x1b\n\x13\x61\x66ter_credential_id\x18\x04 \x01(\t\x12\x1c\n\x14\x63redential_page_size\x18\x05 \x01(\x05\"\xf1\x01\n\x14GetPrincipalResponse\x12\x14\n\x0c\x61uthority_id\x18\x01 \x01(\t\x12/\n\tprincipal\x18\x02 \x01(\x0b\x32\x1c.access.v1.PrincipalMetadata\x12*\n\x0b\x61ssignments\x18\x03 \x03(\x0b\x32\x15.access.v1.Assignment\x12\x16\n\x0enext_namespace\x18\x04 \x01(\t\x12\x32\n\x0b\x63redentials\x18\x05 \x03(\x0b\x32\x1d.access.v1.CredentialMetadata\x12\x1a\n\x12next_credential_id\x18\x06 \x01(\t\"m\n\x13GetNamespaceRequest\x12\x11\n\tnamespace\x18\x01 \x01(\t\x12\x30\n\x0f\x61\x66ter_principal\x18\x02 \x01(\x0b\x32\x17.access.v1.PrincipalKey\x12\x11\n\tpage_size\x18\x03 \x01(\x05\"\x9c\x01\n\x14GetNamespaceResponse\x12\x14\n\x0c\x61uthority_id\x18\x01 \x01(\t\x12\x11\n\tnamespace\x18\x02 \x01(\t\x12*\n\x0b\x61ssignments\x18\x03 \x03(\x0b\x32\x15.access.v1.Assignment\x12/\n\x0enext_principal\x18\x04 \x01(\x0b\x32\x17.access.v1.PrincipalKey\"=\n\x10ListAuditRequest\x12\x16\n\x0e\x61\x66ter_sequence\x18\x01 \x01(\x03\x12\x11\n\tpage_size\x18\x02 \x01(\x05\"g\n\x11ListAuditResponse\x12\x14\n\x0c\x61uthority_id\x18\x01 \x01(\t\x12%\n\x06\x65vents\x18\x02 \x03(\x0b\x32\x15.access.v1.AuditEvent\x12\x15\n\rnext_sequence\x18\x03 \x01(\x03\"K\n\x1bGetManagementReceiptRequest\x12,\n\x03key\x18\x01 \x01(\x0b\x32\x1f.access.v1.ManagementReceiptKey\"M\n\x1cGetManagementReceiptResponse\x12-\n\x07receipt\x18\x01 \x01(\x0b\x32\x1c.access.v1.ManagementReceipt*e\n\rPrincipalKind\x12\x1e\n\x1aPRINCIPAL_KIND_UNSPECIFIED\x10\x00\x12\x17\n\x13PRINCIPAL_KIND_USER\x10\x01\x12\x1b\n\x17PRINCIPAL_KIND_WORKLOAD\x10\x02*g\n\rNamespaceRole\x12\x1e\n\x1aNAMESPACE_ROLE_UNSPECIFIED\x10\x00\x12\x19\n\x15NAMESPACE_ROLE_MEMBER\x10\x01\x12\x1b\n\x17NAMESPACE_ROLE_OPERATOR\x10\x02*\x90\x01\n\x0f\x41ssignmentState\x12 \n\x1c\x41SSIGNMENT_STATE_UNSPECIFIED\x10\x00\x12\x1f\n\x1b\x41SSIGNMENT_STATE_UNASSIGNED\x10\x01\x12\x1b\n\x17\x41SSIGNMENT_STATE_MEMBER\x10\x02\x12\x1d\n\x19\x41SSIGNMENT_STATE_OPERATOR\x10\x03*\xb1\x03\n\x13ManagementOperation\x12$\n MANAGEMENT_OPERATION_UNSPECIFIED\x10\x00\x12\"\n\x1eMANAGEMENT_OPERATION_BOOTSTRAP\x10\x01\x12)\n%MANAGEMENT_OPERATION_CREATE_PRINCIPAL\x10\x02\x12*\n&MANAGEMENT_OPERATION_DISABLE_PRINCIPAL\x10\x03\x12)\n%MANAGEMENT_OPERATION_CREATE_NAMESPACE\x10\x04\x12\'\n#MANAGEMENT_OPERATION_SET_ASSIGNMENT\x10\x05\x12*\n&MANAGEMENT_OPERATION_REMOVE_ASSIGNMENT\x10\x06\x12\"\n\x1eMANAGEMENT_OPERATION_SET_ADMIN\x10\x07\x12)\n%MANAGEMENT_OPERATION_ISSUE_CREDENTIAL\x10\x08\x12*\n&MANAGEMENT_OPERATION_REVOKE_CREDENTIAL\x10\t2W\n\rAccessService\x12\x46\n\tGetCaller\x12\x1b.access.v1.GetCallerRequest\x1a\x1c.access.v1.GetCallerResponse2\xc7\n\n\x17\x41\x63\x63\x65ssManagementService\x12X\n\x0f\x43reatePrincipal\x12!.access.v1.CreatePrincipalRequest\x1a\".access.v1.CreatePrincipalResponse\x12[\n\x10\x44isablePrincipal\x12\".access.v1.DisablePrincipalRequest\x1a#.access.v1.DisablePrincipalResponse\x12X\n\x0f\x43reateNamespace\x12!.access.v1.CreateNamespaceRequest\x1a\".access.v1.CreateNamespaceResponse\x12R\n\rSetAssignment\x12\x1f.access.v1.SetAssignmentRequest\x1a .access.v1.SetAssignmentResponse\x12m\n\x16SetAssignmentIfCurrent\x12(.access.v1.SetAssignmentIfCurrentRequest\x1a).access.v1.SetAssignmentIfCurrentResponse\x12[\n\x10RemoveAssignment\x12\".access.v1.RemoveAssignmentRequest\x1a#.access.v1.RemoveAssignmentResponse\x12\x43\n\x08SetAdmin\x12\x1a.access.v1.SetAdminRequest\x1a\x1b.access.v1.SetAdminResponse\x12X\n\x0fIssueCredential\x12!.access.v1.IssueCredentialRequest\x1a\".access.v1.IssueCredentialResponse\x12[\n\x10RevokeCredential\x12\".access.v1.RevokeCredentialRequest\x1a#.access.v1.RevokeCredentialResponse\x12U\n\x0eListPrincipals\x12 .access.v1.ListPrincipalsRequest\x1a!.access.v1.ListPrincipalsResponse\x12U\n\x0eListNamespaces\x12 .access.v1.ListNamespacesRequest\x1a!.access.v1.ListNamespacesResponse\x12O\n\x0cGetPrincipal\x12\x1e.access.v1.GetPrincipalRequest\x1a\x1f.access.v1.GetPrincipalResponse\x12O\n\x0cGetNamespace\x12\x1e.access.v1.GetNamespaceRequest\x1a\x1f.access.v1.GetNamespaceResponse\x12\x46\n\tListAudit\x12\x1b.access.v1.ListAuditRequest\x1a\x1c.access.v1.ListAuditResponse\x12g\n\x14GetManagementReceipt\x12&.access.v1.GetManagementReceiptRequest\x1a\'.access.v1.GetManagementReceiptResponseB:Z8github.com/miinhho/agent-board/gen/go/access/v1;accessv1b\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -32,10 +33,104 @@ _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'agent_board.access.v1.acces
 if not _descriptor._USE_C_DESCRIPTORS:
   _globals['DESCRIPTOR']._loaded_options = None
   _globals['DESCRIPTOR']._serialized_options = b'Z8github.com/miinhho/agent-board/gen/go/access/v1;accessv1'
-  _globals['_GETCALLERREQUEST']._serialized_start=49
-  _globals['_GETCALLERREQUEST']._serialized_end=67
-  _globals['_GETCALLERRESPONSE']._serialized_start=69
-  _globals['_GETCALLERRESPONSE']._serialized_end=152
-  _globals['_ACCESSSERVICE']._serialized_start=154
-  _globals['_ACCESSSERVICE']._serialized_end=241
+  _globals['_PRINCIPALKIND']._serialized_start=5343
+  _globals['_PRINCIPALKIND']._serialized_end=5444
+  _globals['_NAMESPACEROLE']._serialized_start=5446
+  _globals['_NAMESPACEROLE']._serialized_end=5549
+  _globals['_ASSIGNMENTSTATE']._serialized_start=5552
+  _globals['_ASSIGNMENTSTATE']._serialized_end=5696
+  _globals['_MANAGEMENTOPERATION']._serialized_start=5699
+  _globals['_MANAGEMENTOPERATION']._serialized_end=6132
+  _globals['_GETCALLERREQUEST']._serialized_start=82
+  _globals['_GETCALLERREQUEST']._serialized_end=100
+  _globals['_GETCALLERRESPONSE']._serialized_start=103
+  _globals['_GETCALLERRESPONSE']._serialized_end=281
+  _globals['_PRINCIPALKEY']._serialized_start=283
+  _globals['_PRINCIPALKEY']._serialized_end=357
+  _globals['_NAMESPACEADMISSION']._serialized_start=359
+  _globals['_NAMESPACEADMISSION']._serialized_end=438
+  _globals['_PRINCIPALMETADATA']._serialized_start=440
+  _globals['_PRINCIPALMETADATA']._serialized_end=542
+  _globals['_ASSIGNMENT']._serialized_start=544
+  _globals['_ASSIGNMENT']._serialized_end=659
+  _globals['_CREDENTIALMETADATA']._serialized_start=662
+  _globals['_CREDENTIALMETADATA']._serialized_end=852
+  _globals['_ASSIGNMENTTARGET']._serialized_start=854
+  _globals['_ASSIGNMENTTARGET']._serialized_end=935
+  _globals['_CREDENTIALTARGET']._serialized_start=937
+  _globals['_CREDENTIALTARGET']._serialized_end=1022
+  _globals['_MANAGEMENTTARGET']._serialized_start=1025
+  _globals['_MANAGEMENTTARGET']._serialized_end=1222
+  _globals['_MANAGEMENTRECEIPTKEY']._serialized_start=1225
+  _globals['_MANAGEMENTRECEIPTKEY']._serialized_end=1363
+  _globals['_MANAGEMENTRESULT']._serialized_start=1366
+  _globals['_MANAGEMENTRESULT']._serialized_end=1704
+  _globals['_AUDITEVENT']._serialized_start=1707
+  _globals['_AUDITEVENT']._serialized_end=1975
+  _globals['_MANAGEMENTRECEIPT']._serialized_start=1977
+  _globals['_MANAGEMENTRECEIPT']._serialized_end=2056
+  _globals['_CREATEPRINCIPALREQUEST']._serialized_start=2058
+  _globals['_CREATEPRINCIPALREQUEST']._serialized_end=2146
+  _globals['_CREATEPRINCIPALRESPONSE']._serialized_start=2148
+  _globals['_CREATEPRINCIPALRESPONSE']._serialized_end=2220
+  _globals['_DISABLEPRINCIPALREQUEST']._serialized_start=2222
+  _globals['_DISABLEPRINCIPALREQUEST']._serialized_end=2311
+  _globals['_DISABLEPRINCIPALRESPONSE']._serialized_start=2313
+  _globals['_DISABLEPRINCIPALRESPONSE']._serialized_end=2386
+  _globals['_CREATENAMESPACEREQUEST']._serialized_start=2388
+  _globals['_CREATENAMESPACEREQUEST']._serialized_end=2451
+  _globals['_CREATENAMESPACERESPONSE']._serialized_start=2453
+  _globals['_CREATENAMESPACERESPONSE']._serialized_end=2525
+  _globals['_SETASSIGNMENTREQUEST']._serialized_start=2528
+  _globals['_SETASSIGNMENTREQUEST']._serialized_end=2702
+  _globals['_SETASSIGNMENTRESPONSE']._serialized_start=2704
+  _globals['_SETASSIGNMENTRESPONSE']._serialized_end=2774
+  _globals['_SETASSIGNMENTIFCURRENTREQUEST']._serialized_start=2777
+  _globals['_SETASSIGNMENTIFCURRENTREQUEST']._serialized_end=2990
+  _globals['_SETASSIGNMENTIFCURRENTRESPONSE']._serialized_start=2992
+  _globals['_SETASSIGNMENTIFCURRENTRESPONSE']._serialized_end=3071
+  _globals['_REMOVEASSIGNMENTREQUEST']._serialized_start=3073
+  _globals['_REMOVEASSIGNMENTREQUEST']._serialized_end=3181
+  _globals['_REMOVEASSIGNMENTRESPONSE']._serialized_start=3183
+  _globals['_REMOVEASSIGNMENTRESPONSE']._serialized_end=3256
+  _globals['_SETADMINREQUEST']._serialized_start=3258
+  _globals['_SETADMINREQUEST']._serialized_end=3383
+  _globals['_SETADMINRESPONSE']._serialized_start=3385
+  _globals['_SETADMINRESPONSE']._serialized_end=3450
+  _globals['_ISSUECREDENTIALREQUEST']._serialized_start=3453
+  _globals['_ISSUECREDENTIALREQUEST']._serialized_end=3604
+  _globals['_ISSUECREDENTIALRESPONSE']._serialized_start=3606
+  _globals['_ISSUECREDENTIALRESPONSE']._serialized_end=3710
+  _globals['_REVOKECREDENTIALREQUEST']._serialized_start=3712
+  _globals['_REVOKECREDENTIALREQUEST']._serialized_end=3824
+  _globals['_REVOKECREDENTIALRESPONSE']._serialized_start=3826
+  _globals['_REVOKECREDENTIALRESPONSE']._serialized_end=3899
+  _globals['_LISTPRINCIPALSREQUEST']._serialized_start=3901
+  _globals['_LISTPRINCIPALSREQUEST']._serialized_end=4012
+  _globals['_LISTPRINCIPALSRESPONSE']._serialized_start=4015
+  _globals['_LISTPRINCIPALSRESPONSE']._serialized_end=4160
+  _globals['_LISTNAMESPACESREQUEST']._serialized_start=4162
+  _globals['_LISTNAMESPACESREQUEST']._serialized_end=4229
+  _globals['_LISTNAMESPACESRESPONSE']._serialized_start=4231
+  _globals['_LISTNAMESPACESRESPONSE']._serialized_end=4321
+  _globals['_GETPRINCIPALREQUEST']._serialized_start=4324
+  _globals['_GETPRINCIPALREQUEST']._serialized_end=4503
+  _globals['_GETPRINCIPALRESPONSE']._serialized_start=4506
+  _globals['_GETPRINCIPALRESPONSE']._serialized_end=4747
+  _globals['_GETNAMESPACEREQUEST']._serialized_start=4749
+  _globals['_GETNAMESPACEREQUEST']._serialized_end=4858
+  _globals['_GETNAMESPACERESPONSE']._serialized_start=4861
+  _globals['_GETNAMESPACERESPONSE']._serialized_end=5017
+  _globals['_LISTAUDITREQUEST']._serialized_start=5019
+  _globals['_LISTAUDITREQUEST']._serialized_end=5080
+  _globals['_LISTAUDITRESPONSE']._serialized_start=5082
+  _globals['_LISTAUDITRESPONSE']._serialized_end=5185
+  _globals['_GETMANAGEMENTRECEIPTREQUEST']._serialized_start=5187
+  _globals['_GETMANAGEMENTRECEIPTREQUEST']._serialized_end=5262
+  _globals['_GETMANAGEMENTRECEIPTRESPONSE']._serialized_start=5264
+  _globals['_GETMANAGEMENTRECEIPTRESPONSE']._serialized_end=5341
+  _globals['_ACCESSSERVICE']._serialized_start=6134
+  _globals['_ACCESSSERVICE']._serialized_end=6221
+  _globals['_ACCESSMANAGEMENTSERVICE']._serialized_start=6224
+  _globals['_ACCESSMANAGEMENTSERVICE']._serialized_end=7575
 # @@protoc_insertion_point(module_scope)

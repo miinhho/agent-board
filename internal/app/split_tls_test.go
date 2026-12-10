@@ -305,6 +305,15 @@ func splitTLSProvider(t *testing.T, commands chan<- workflowCommand) *httptest.S
 
 func writeSplitTLSChain(t *testing.T, dir, name string) {
 	t.Helper()
+	ca, caKey := writeTestTLSIssuer(t, dir, name)
+	writeSplitTLSLeaf(t, dir, name, "127.0.0.1", ca, caKey)
+	if name == "trusted" {
+		writeSplitTLSLeaf(t, dir, "wrong-hostname", "127.0.0.2", ca, caKey)
+	}
+}
+
+func writeTestTLSIssuer(t *testing.T, dir, name string) (*x509.Certificate, ed25519.PrivateKey) {
+	t.Helper()
 	caPub, caKey, err := ed25519.GenerateKey(rand.Reader)
 	mustWork(t, err)
 	now := time.Now()
@@ -315,10 +324,7 @@ func writeSplitTLSChain(t *testing.T, dir, name string) {
 	caDER, err := x509.CreateCertificate(rand.Reader, &ca, &ca, caPub, caKey)
 	mustWork(t, err)
 	mustWork(t, os.WriteFile(filepath.Join(dir, name+"-ca.pem"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER}), 0o600))
-	writeSplitTLSLeaf(t, dir, name, "127.0.0.1", &ca, caKey)
-	if name == "trusted" {
-		writeSplitTLSLeaf(t, dir, "wrong-hostname", "127.0.0.2", &ca, caKey)
-	}
+	return &ca, caKey
 }
 
 func writeSplitTLSLeaf(t *testing.T, dir, name, host string, ca *x509.Certificate, caKey ed25519.PrivateKey) {
@@ -326,8 +332,13 @@ func writeSplitTLSLeaf(t *testing.T, dir, name, host string, ca *x509.Certificat
 	leafPub, leafKey, err := ed25519.GenerateKey(rand.Reader)
 	mustWork(t, err)
 	leaf := x509.Certificate{
-		IPAddresses: []net.IP{net.ParseIP(host)}, NotBefore: ca.NotBefore, NotAfter: ca.NotAfter,
+		NotBefore: ca.NotBefore, NotAfter: ca.NotAfter,
 		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		leaf.IPAddresses = []net.IP{ip}
+	} else {
+		leaf.DNSNames = []string{host}
 	}
 	leafDER, err := x509.CreateCertificate(rand.Reader, &leaf, ca, leafPub, caKey)
 	mustWork(t, err)

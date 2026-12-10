@@ -16,6 +16,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     fs::create_dir_all(&output)?;
     let mut config = prost_build::Config::new();
     config.protoc_executable(protoc_bin_vendored::protoc_bin_path()?);
+    // Preserve the public traits after adding repeated NamespaceAdmission messages.
+    config.message_attribute(".access.v1.GetCallerResponse", "#[derive(Eq, Hash)]");
     tonic_prost_build::configure()
         .build_server(false)
         .out_dir(output)

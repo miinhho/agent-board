@@ -52,6 +52,13 @@ type Service<T> = new (
 type Budget = { signal?: AbortSignal; deadline: number };
 const defaultTimeoutMs = 30_000;
 
+export type Unary<T, R> = (
+	client: T,
+	metadata: Metadata,
+	budget: Budget,
+	done: requestCallback<R>,
+) => ClientUnaryCall;
+
 export function positive(value: number, name: string): number {
 	if (!Number.isSafeInteger(value) || value <= 0)
 		throw new RangeError(`${name} must be a positive safe integer`);
@@ -109,11 +116,17 @@ export class Transports {
 		);
 	}
 
+	// A profile can opt an explicit destination out of resolver-defined service
+	// policy and of both retries and hedging.
 	endpoint<T>(
 		options: Partial<EndpointOptions>,
 		namespace: string,
 		ctor: Service<T>,
 		name: string,
+		profile?: {
+			headers: Readonly<Record<string, string>>;
+			singleAttempt: true;
+		},
 	): Rpc<T> {
 		const { address, token = "", tls = true } = options;
 		const roots = typeof tls === "boolean" ? undefined : Buffer.from(tls);
@@ -135,6 +148,7 @@ export class Transports {
 					address,
 					token,
 					roots?.toString("base64") ?? tls,
+					profile?.singleAttempt ?? false,
 				]);
 				let transport = this.#channels.get(key);
 				if (!transport) {
@@ -144,6 +158,10 @@ export class Transports {
 							: credentials.createSsl(roots);
 					const channel = new Channel(address, creds, {
 						"grpc.use_local_subchannel_pool": 1,
+						...(profile?.singleAttempt && {
+							"grpc.enable_retries": 0,
+							"grpc.service_config_disable_resolution": 1,
+						}),
 					});
 					transport = { channel, creds };
 					this.#channels.set(key, transport);
@@ -157,6 +175,7 @@ export class Transports {
 			namespace,
 			timeoutMs,
 			this.#active,
+			profile?.headers,
 		);
 	}
 
@@ -177,7 +196,12 @@ export class Rpc<T> {
 		readonly namespace: string,
 		private readonly timeoutMs: number,
 		private readonly active: Set<() => void>,
+		headers?: Readonly<Record<string, string>>,
 	) {
+		if (headers) {
+			for (const [name, value] of Object.entries(headers))
+				this.#metadata.set(name, value);
+		}
 		if (token) this.#metadata.set("authorization", `Bearer ${token}`);
 	}
 
@@ -191,15 +215,7 @@ export class Rpc<T> {
 		return { deadline, signal: options?.signal };
 	}
 
-	async unary<R>(
-		issue: (
-			client: T,
-			metadata: Metadata,
-			budget: Budget,
-			done: requestCallback<R>,
-		) => ClientUnaryCall,
-		options?: CallOptions,
-	): Promise<R> {
+	async unary<R>(issue: Unary<T, R>, options?: CallOptions): Promise<R> {
 		const budget = this.budget(options);
 		assertActive(budget);
 		const { signal } = budget;

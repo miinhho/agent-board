@@ -18,10 +18,47 @@ import {
   type ServiceError,
   type UntypedServiceImplementation,
 } from "@grpc/grpc-js";
+import { Timestamp } from "../../google/protobuf/timestamp";
 
 export const protobufPackage = "access.v1";
 
 export const protobufFileName = "access/v1/access.proto";
+
+export enum PrincipalKind {
+  PRINCIPAL_KIND_UNSPECIFIED = 0,
+  PRINCIPAL_KIND_USER = 1,
+  PRINCIPAL_KIND_WORKLOAD = 2,
+  UNRECOGNIZED = -1,
+}
+
+export enum NamespaceRole {
+  NAMESPACE_ROLE_UNSPECIFIED = 0,
+  NAMESPACE_ROLE_MEMBER = 1,
+  NAMESPACE_ROLE_OPERATOR = 2,
+  UNRECOGNIZED = -1,
+}
+
+export enum AssignmentState {
+  ASSIGNMENT_STATE_UNSPECIFIED = 0,
+  ASSIGNMENT_STATE_UNASSIGNED = 1,
+  ASSIGNMENT_STATE_MEMBER = 2,
+  ASSIGNMENT_STATE_OPERATOR = 3,
+  UNRECOGNIZED = -1,
+}
+
+export enum ManagementOperation {
+  MANAGEMENT_OPERATION_UNSPECIFIED = 0,
+  MANAGEMENT_OPERATION_BOOTSTRAP = 1,
+  MANAGEMENT_OPERATION_CREATE_PRINCIPAL = 2,
+  MANAGEMENT_OPERATION_DISABLE_PRINCIPAL = 3,
+  MANAGEMENT_OPERATION_CREATE_NAMESPACE = 4,
+  MANAGEMENT_OPERATION_SET_ASSIGNMENT = 5,
+  MANAGEMENT_OPERATION_REMOVE_ASSIGNMENT = 6,
+  MANAGEMENT_OPERATION_SET_ADMIN = 7,
+  MANAGEMENT_OPERATION_ISSUE_CREDENTIAL = 8,
+  MANAGEMENT_OPERATION_REVOKE_CREDENTIAL = 9,
+  UNRECOGNIZED = -1,
+}
 
 export interface GetCallerRequest {
 }
@@ -30,6 +67,261 @@ export interface GetCallerResponse {
   subjectId: string;
   principalKind: string;
   namespaces: string[];
+  authorityId: string;
+  admissions: NamespaceAdmission[];
+  accessAdmin: boolean;
+}
+
+export interface PrincipalKey {
+  kind: PrincipalKind;
+  subjectId: string;
+}
+
+export interface NamespaceAdmission {
+  namespace: string;
+  role: NamespaceRole;
+}
+
+export interface PrincipalMetadata {
+  principal: PrincipalKey | undefined;
+  enabled: boolean;
+  accessAdmin: boolean;
+}
+
+export interface Assignment {
+  principal: PrincipalKey | undefined;
+  namespace: string;
+  role: NamespaceRole;
+}
+
+export interface CredentialMetadata {
+  id: string;
+  label: string;
+  issuedAt: Timestamp | undefined;
+  expiresAt: Timestamp | undefined;
+  revokedAt: Timestamp | undefined;
+}
+
+export interface AssignmentTarget {
+  principal: PrincipalKey | undefined;
+  namespace: string;
+}
+
+export interface CredentialTarget {
+  principal: PrincipalKey | undefined;
+  credentialId: string;
+}
+
+export interface ManagementTarget {
+  target:
+    | { $case: "principal"; value: PrincipalKey }
+    | { $case: "namespace"; value: string }
+    | { $case: "assignment"; value: AssignmentTarget }
+    | { $case: "credential"; value: CredentialTarget }
+    | undefined;
+}
+
+export interface ManagementReceiptKey {
+  requestId: string;
+  operation: ManagementOperation;
+  target: ManagementTarget | undefined;
+}
+
+export interface ManagementResult {
+  assignmentRole: NamespaceRole;
+  accessAdmin?: boolean | undefined;
+  credential:
+    | CredentialMetadata
+    | undefined;
+  /** Absent on audit events recorded before assignment transitions were retained. */
+  previousAssignment?: AssignmentState | undefined;
+  resultingAssignment?: AssignmentState | undefined;
+}
+
+export interface AuditEvent {
+  sequence: bigint;
+  key: ManagementReceiptKey | undefined;
+  actor: PrincipalKey | undefined;
+  occurredAt: Timestamp | undefined;
+  result:
+    | ManagementResult
+    | undefined;
+  /** Absent for offline bootstrap and events recorded before credential attribution. */
+  actorCredentialId?: string | undefined;
+}
+
+export interface ManagementReceipt {
+  authorityId: string;
+  event: AuditEvent | undefined;
+}
+
+export interface CreatePrincipalRequest {
+  requestId: string;
+  principal: PrincipalKey | undefined;
+}
+
+export interface CreatePrincipalResponse {
+  receipt: ManagementReceipt | undefined;
+}
+
+export interface DisablePrincipalRequest {
+  requestId: string;
+  principal: PrincipalKey | undefined;
+}
+
+export interface DisablePrincipalResponse {
+  receipt: ManagementReceipt | undefined;
+}
+
+export interface CreateNamespaceRequest {
+  requestId: string;
+  namespace: string;
+}
+
+export interface CreateNamespaceResponse {
+  receipt: ManagementReceipt | undefined;
+}
+
+export interface SetAssignmentRequest {
+  requestId: string;
+  principal: PrincipalKey | undefined;
+  namespace: string;
+  role: NamespaceRole;
+}
+
+export interface SetAssignmentResponse {
+  receipt: ManagementReceipt | undefined;
+}
+
+export interface SetAssignmentIfCurrentRequest {
+  requestId: string;
+  principal: PrincipalKey | undefined;
+  namespace: string;
+  role: NamespaceRole;
+  /** UNASSIGNED requires no current assignment. UNSPECIFIED is invalid. */
+  expectedCurrentRole: AssignmentState;
+}
+
+export interface SetAssignmentIfCurrentResponse {
+  receipt: ManagementReceipt | undefined;
+}
+
+export interface RemoveAssignmentRequest {
+  requestId: string;
+  principal: PrincipalKey | undefined;
+  namespace: string;
+}
+
+export interface RemoveAssignmentResponse {
+  receipt: ManagementReceipt | undefined;
+}
+
+export interface SetAdminRequest {
+  requestId: string;
+  principal: PrincipalKey | undefined;
+  accessAdmin?: boolean | undefined;
+}
+
+export interface SetAdminResponse {
+  receipt: ManagementReceipt | undefined;
+}
+
+export interface IssueCredentialRequest {
+  requestId: string;
+  principal: PrincipalKey | undefined;
+  label: string;
+  expiresAt: Timestamp | undefined;
+}
+
+export interface IssueCredentialResponse {
+  receipt:
+    | ManagementReceipt
+    | undefined;
+  /** Present only in the original successful response; replay is metadata-only. */
+  bearer?: string | undefined;
+}
+
+export interface RevokeCredentialRequest {
+  requestId: string;
+  principal: PrincipalKey | undefined;
+  credentialId: string;
+}
+
+export interface RevokeCredentialResponse {
+  receipt: ManagementReceipt | undefined;
+}
+
+export interface ListPrincipalsRequest {
+  /** Optional selection filter, not an authorization scope. */
+  namespace: string;
+  afterPrincipal: PrincipalKey | undefined;
+  pageSize: number;
+}
+
+export interface ListPrincipalsResponse {
+  authorityId: string;
+  principals: PrincipalMetadata[];
+  nextPrincipal: PrincipalKey | undefined;
+}
+
+export interface ListNamespacesRequest {
+  afterNamespace: string;
+  pageSize: number;
+}
+
+export interface ListNamespacesResponse {
+  authorityId: string;
+  namespaces: string[];
+  nextNamespace: string;
+}
+
+export interface GetPrincipalRequest {
+  principal: PrincipalKey | undefined;
+  afterNamespace: string;
+  assignmentPageSize: number;
+  afterCredentialId: string;
+  credentialPageSize: number;
+}
+
+export interface GetPrincipalResponse {
+  authorityId: string;
+  principal: PrincipalMetadata | undefined;
+  assignments: Assignment[];
+  nextNamespace: string;
+  credentials: CredentialMetadata[];
+  nextCredentialId: string;
+}
+
+export interface GetNamespaceRequest {
+  namespace: string;
+  afterPrincipal: PrincipalKey | undefined;
+  pageSize: number;
+}
+
+export interface GetNamespaceResponse {
+  authorityId: string;
+  namespace: string;
+  assignments: Assignment[];
+  nextPrincipal: PrincipalKey | undefined;
+}
+
+export interface ListAuditRequest {
+  afterSequence: bigint;
+  pageSize: number;
+}
+
+export interface ListAuditResponse {
+  authorityId: string;
+  events: AuditEvent[];
+  nextSequence: bigint;
+}
+
+export interface GetManagementReceiptRequest {
+  key: ManagementReceiptKey | undefined;
+}
+
+export interface GetManagementReceiptResponse {
+  receipt: ManagementReceipt | undefined;
 }
 
 function createBaseGetCallerRequest(): GetCallerRequest {
@@ -76,7 +368,7 @@ export const GetCallerRequest: MessageFns<GetCallerRequest> = {
 };
 
 function createBaseGetCallerResponse(): GetCallerResponse {
-  return { subjectId: "", principalKind: "", namespaces: [] };
+  return { subjectId: "", principalKind: "", namespaces: [], authorityId: "", admissions: [], accessAdmin: false };
 }
 
 export const GetCallerResponse: MessageFns<GetCallerResponse> = {
@@ -89,6 +381,15 @@ export const GetCallerResponse: MessageFns<GetCallerResponse> = {
     }
     for (const v of message.namespaces) {
       writer.uint32(26).string(v!);
+    }
+    if (message.authorityId !== "") {
+      writer.uint32(34).string(message.authorityId);
+    }
+    for (const v of message.admissions) {
+      NamespaceAdmission.encode(v!, writer.uint32(42).fork()).join();
+    }
+    if (message.accessAdmin !== false) {
+      writer.uint32(48).bool(message.accessAdmin);
     }
     return writer;
   },
@@ -130,6 +431,30 @@ export const GetCallerResponse: MessageFns<GetCallerResponse> = {
             message.namespaces.push(reader.string());
             continue;
           }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.authorityId = reader.string();
+            continue;
+          }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.admissions.push(NamespaceAdmission.decode(reader, reader.uint32()));
+            continue;
+          }
+          case 6: {
+            if (tag !== 48) {
+              break;
+            }
+
+            message.accessAdmin = reader.bool();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -150,6 +475,3318 @@ export const GetCallerResponse: MessageFns<GetCallerResponse> = {
     message.subjectId = object.subjectId ?? "";
     message.principalKind = object.principalKind ?? "";
     message.namespaces = object.namespaces?.map((e) => e) || [];
+    message.authorityId = object.authorityId ?? "";
+    message.admissions = object.admissions?.map((e) => NamespaceAdmission.fromPartial(e)) || [];
+    message.accessAdmin = object.accessAdmin ?? false;
+    return message;
+  },
+};
+
+function createBasePrincipalKey(): PrincipalKey {
+  return { kind: 0, subjectId: "" };
+}
+
+export const PrincipalKey: MessageFns<PrincipalKey> = {
+  encode(message: PrincipalKey, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.kind !== 0) {
+      writer.uint32(8).int32(message.kind);
+    }
+    if (message.subjectId !== "") {
+      writer.uint32(18).string(message.subjectId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): PrincipalKey {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBasePrincipalKey();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.kind = reader.int32() as any;
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.subjectId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<PrincipalKey>, I>>(base?: I): PrincipalKey {
+    return PrincipalKey.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<PrincipalKey>, I>>(object: I): PrincipalKey {
+    const message = createBasePrincipalKey();
+    message.kind = object.kind ?? 0;
+    message.subjectId = object.subjectId ?? "";
+    return message;
+  },
+};
+
+function createBaseNamespaceAdmission(): NamespaceAdmission {
+  return { namespace: "", role: 0 };
+}
+
+export const NamespaceAdmission: MessageFns<NamespaceAdmission> = {
+  encode(message: NamespaceAdmission, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.namespace !== "") {
+      writer.uint32(10).string(message.namespace);
+    }
+    if (message.role !== 0) {
+      writer.uint32(16).int32(message.role);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): NamespaceAdmission {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseNamespaceAdmission();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.role = reader.int32() as any;
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<NamespaceAdmission>, I>>(base?: I): NamespaceAdmission {
+    return NamespaceAdmission.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<NamespaceAdmission>, I>>(object: I): NamespaceAdmission {
+    const message = createBaseNamespaceAdmission();
+    message.namespace = object.namespace ?? "";
+    message.role = object.role ?? 0;
+    return message;
+  },
+};
+
+function createBasePrincipalMetadata(): PrincipalMetadata {
+  return { principal: undefined, enabled: false, accessAdmin: false };
+}
+
+export const PrincipalMetadata: MessageFns<PrincipalMetadata> = {
+  encode(message: PrincipalMetadata, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.principal !== undefined) {
+      PrincipalKey.encode(message.principal, writer.uint32(10).fork()).join();
+    }
+    if (message.enabled !== false) {
+      writer.uint32(16).bool(message.enabled);
+    }
+    if (message.accessAdmin !== false) {
+      writer.uint32(24).bool(message.accessAdmin);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): PrincipalMetadata {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBasePrincipalMetadata();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.principal = PrincipalKey.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.enabled = reader.bool();
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.accessAdmin = reader.bool();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<PrincipalMetadata>, I>>(base?: I): PrincipalMetadata {
+    return PrincipalMetadata.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<PrincipalMetadata>, I>>(object: I): PrincipalMetadata {
+    const message = createBasePrincipalMetadata();
+    message.principal = (object.principal !== undefined && object.principal !== null)
+      ? PrincipalKey.fromPartial(object.principal)
+      : undefined;
+    message.enabled = object.enabled ?? false;
+    message.accessAdmin = object.accessAdmin ?? false;
+    return message;
+  },
+};
+
+function createBaseAssignment(): Assignment {
+  return { principal: undefined, namespace: "", role: 0 };
+}
+
+export const Assignment: MessageFns<Assignment> = {
+  encode(message: Assignment, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.principal !== undefined) {
+      PrincipalKey.encode(message.principal, writer.uint32(10).fork()).join();
+    }
+    if (message.namespace !== "") {
+      writer.uint32(18).string(message.namespace);
+    }
+    if (message.role !== 0) {
+      writer.uint32(24).int32(message.role);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): Assignment {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseAssignment();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.principal = PrincipalKey.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.role = reader.int32() as any;
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<Assignment>, I>>(base?: I): Assignment {
+    return Assignment.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<Assignment>, I>>(object: I): Assignment {
+    const message = createBaseAssignment();
+    message.principal = (object.principal !== undefined && object.principal !== null)
+      ? PrincipalKey.fromPartial(object.principal)
+      : undefined;
+    message.namespace = object.namespace ?? "";
+    message.role = object.role ?? 0;
+    return message;
+  },
+};
+
+function createBaseCredentialMetadata(): CredentialMetadata {
+  return { id: "", label: "", issuedAt: undefined, expiresAt: undefined, revokedAt: undefined };
+}
+
+export const CredentialMetadata: MessageFns<CredentialMetadata> = {
+  encode(message: CredentialMetadata, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.id !== "") {
+      writer.uint32(10).string(message.id);
+    }
+    if (message.label !== "") {
+      writer.uint32(18).string(message.label);
+    }
+    if (message.issuedAt !== undefined) {
+      Timestamp.encode(message.issuedAt, writer.uint32(26).fork()).join();
+    }
+    if (message.expiresAt !== undefined) {
+      Timestamp.encode(message.expiresAt, writer.uint32(34).fork()).join();
+    }
+    if (message.revokedAt !== undefined) {
+      Timestamp.encode(message.revokedAt, writer.uint32(42).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): CredentialMetadata {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseCredentialMetadata();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.id = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.label = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.issuedAt = Timestamp.decode(reader, reader.uint32());
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.expiresAt = Timestamp.decode(reader, reader.uint32());
+            continue;
+          }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.revokedAt = Timestamp.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<CredentialMetadata>, I>>(base?: I): CredentialMetadata {
+    return CredentialMetadata.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<CredentialMetadata>, I>>(object: I): CredentialMetadata {
+    const message = createBaseCredentialMetadata();
+    message.id = object.id ?? "";
+    message.label = object.label ?? "";
+    message.issuedAt = (object.issuedAt !== undefined && object.issuedAt !== null)
+      ? Timestamp.fromPartial(object.issuedAt)
+      : undefined;
+    message.expiresAt = (object.expiresAt !== undefined && object.expiresAt !== null)
+      ? Timestamp.fromPartial(object.expiresAt)
+      : undefined;
+    message.revokedAt = (object.revokedAt !== undefined && object.revokedAt !== null)
+      ? Timestamp.fromPartial(object.revokedAt)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseAssignmentTarget(): AssignmentTarget {
+  return { principal: undefined, namespace: "" };
+}
+
+export const AssignmentTarget: MessageFns<AssignmentTarget> = {
+  encode(message: AssignmentTarget, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.principal !== undefined) {
+      PrincipalKey.encode(message.principal, writer.uint32(10).fork()).join();
+    }
+    if (message.namespace !== "") {
+      writer.uint32(18).string(message.namespace);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): AssignmentTarget {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseAssignmentTarget();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.principal = PrincipalKey.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<AssignmentTarget>, I>>(base?: I): AssignmentTarget {
+    return AssignmentTarget.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<AssignmentTarget>, I>>(object: I): AssignmentTarget {
+    const message = createBaseAssignmentTarget();
+    message.principal = (object.principal !== undefined && object.principal !== null)
+      ? PrincipalKey.fromPartial(object.principal)
+      : undefined;
+    message.namespace = object.namespace ?? "";
+    return message;
+  },
+};
+
+function createBaseCredentialTarget(): CredentialTarget {
+  return { principal: undefined, credentialId: "" };
+}
+
+export const CredentialTarget: MessageFns<CredentialTarget> = {
+  encode(message: CredentialTarget, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.principal !== undefined) {
+      PrincipalKey.encode(message.principal, writer.uint32(10).fork()).join();
+    }
+    if (message.credentialId !== "") {
+      writer.uint32(18).string(message.credentialId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): CredentialTarget {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseCredentialTarget();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.principal = PrincipalKey.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.credentialId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<CredentialTarget>, I>>(base?: I): CredentialTarget {
+    return CredentialTarget.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<CredentialTarget>, I>>(object: I): CredentialTarget {
+    const message = createBaseCredentialTarget();
+    message.principal = (object.principal !== undefined && object.principal !== null)
+      ? PrincipalKey.fromPartial(object.principal)
+      : undefined;
+    message.credentialId = object.credentialId ?? "";
+    return message;
+  },
+};
+
+function createBaseManagementTarget(): ManagementTarget {
+  return { target: undefined };
+}
+
+export const ManagementTarget: MessageFns<ManagementTarget> = {
+  encode(message: ManagementTarget, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    switch (message.target?.$case) {
+      case "principal":
+        PrincipalKey.encode(message.target.value, writer.uint32(10).fork()).join();
+        break;
+      case "namespace":
+        writer.uint32(18).string(message.target.value);
+        break;
+      case "assignment":
+        AssignmentTarget.encode(message.target.value, writer.uint32(26).fork()).join();
+        break;
+      case "credential":
+        CredentialTarget.encode(message.target.value, writer.uint32(34).fork()).join();
+        break;
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ManagementTarget {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseManagementTarget();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.target = { $case: "principal", value: PrincipalKey.decode(reader, reader.uint32()) };
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.target = { $case: "namespace", value: reader.string() };
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.target = { $case: "assignment", value: AssignmentTarget.decode(reader, reader.uint32()) };
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.target = { $case: "credential", value: CredentialTarget.decode(reader, reader.uint32()) };
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ManagementTarget>, I>>(base?: I): ManagementTarget {
+    return ManagementTarget.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ManagementTarget>, I>>(object: I): ManagementTarget {
+    const message = createBaseManagementTarget();
+    switch (object.target?.$case) {
+      case "principal": {
+        if (object.target?.value !== undefined && object.target?.value !== null) {
+          message.target = { $case: "principal", value: PrincipalKey.fromPartial(object.target.value) };
+        }
+        break;
+      }
+      case "namespace": {
+        if (object.target?.value !== undefined && object.target?.value !== null) {
+          message.target = { $case: "namespace", value: object.target.value };
+        }
+        break;
+      }
+      case "assignment": {
+        if (object.target?.value !== undefined && object.target?.value !== null) {
+          message.target = { $case: "assignment", value: AssignmentTarget.fromPartial(object.target.value) };
+        }
+        break;
+      }
+      case "credential": {
+        if (object.target?.value !== undefined && object.target?.value !== null) {
+          message.target = { $case: "credential", value: CredentialTarget.fromPartial(object.target.value) };
+        }
+        break;
+      }
+    }
+    return message;
+  },
+};
+
+function createBaseManagementReceiptKey(): ManagementReceiptKey {
+  return { requestId: "", operation: 0, target: undefined };
+}
+
+export const ManagementReceiptKey: MessageFns<ManagementReceiptKey> = {
+  encode(message: ManagementReceiptKey, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.requestId !== "") {
+      writer.uint32(10).string(message.requestId);
+    }
+    if (message.operation !== 0) {
+      writer.uint32(16).int32(message.operation);
+    }
+    if (message.target !== undefined) {
+      ManagementTarget.encode(message.target, writer.uint32(26).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ManagementReceiptKey {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseManagementReceiptKey();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.requestId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.operation = reader.int32() as any;
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.target = ManagementTarget.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ManagementReceiptKey>, I>>(base?: I): ManagementReceiptKey {
+    return ManagementReceiptKey.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ManagementReceiptKey>, I>>(object: I): ManagementReceiptKey {
+    const message = createBaseManagementReceiptKey();
+    message.requestId = object.requestId ?? "";
+    message.operation = object.operation ?? 0;
+    message.target = (object.target !== undefined && object.target !== null)
+      ? ManagementTarget.fromPartial(object.target)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseManagementResult(): ManagementResult {
+  return {
+    assignmentRole: 0,
+    accessAdmin: undefined,
+    credential: undefined,
+    previousAssignment: undefined,
+    resultingAssignment: undefined,
+  };
+}
+
+export const ManagementResult: MessageFns<ManagementResult> = {
+  encode(message: ManagementResult, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.assignmentRole !== 0) {
+      writer.uint32(8).int32(message.assignmentRole);
+    }
+    if (message.accessAdmin !== undefined) {
+      writer.uint32(16).bool(message.accessAdmin);
+    }
+    if (message.credential !== undefined) {
+      CredentialMetadata.encode(message.credential, writer.uint32(26).fork()).join();
+    }
+    if (message.previousAssignment !== undefined) {
+      writer.uint32(32).int32(message.previousAssignment);
+    }
+    if (message.resultingAssignment !== undefined) {
+      writer.uint32(40).int32(message.resultingAssignment);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ManagementResult {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseManagementResult();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.assignmentRole = reader.int32() as any;
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.accessAdmin = reader.bool();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.credential = CredentialMetadata.decode(reader, reader.uint32());
+            continue;
+          }
+          case 4: {
+            if (tag !== 32) {
+              break;
+            }
+
+            message.previousAssignment = reader.int32() as any;
+            continue;
+          }
+          case 5: {
+            if (tag !== 40) {
+              break;
+            }
+
+            message.resultingAssignment = reader.int32() as any;
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ManagementResult>, I>>(base?: I): ManagementResult {
+    return ManagementResult.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ManagementResult>, I>>(object: I): ManagementResult {
+    const message = createBaseManagementResult();
+    message.assignmentRole = object.assignmentRole ?? 0;
+    message.accessAdmin = object.accessAdmin ?? undefined;
+    message.credential = (object.credential !== undefined && object.credential !== null)
+      ? CredentialMetadata.fromPartial(object.credential)
+      : undefined;
+    message.previousAssignment = object.previousAssignment ?? undefined;
+    message.resultingAssignment = object.resultingAssignment ?? undefined;
+    return message;
+  },
+};
+
+function createBaseAuditEvent(): AuditEvent {
+  return {
+    sequence: 0n,
+    key: undefined,
+    actor: undefined,
+    occurredAt: undefined,
+    result: undefined,
+    actorCredentialId: undefined,
+  };
+}
+
+export const AuditEvent: MessageFns<AuditEvent> = {
+  encode(message: AuditEvent, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.sequence !== 0n) {
+      if (BigInt.asIntN(64, message.sequence) !== message.sequence) {
+        throw new globalThis.Error("value provided for field message.sequence of type int64 too large");
+      }
+      writer.uint32(8).int64(message.sequence);
+    }
+    if (message.key !== undefined) {
+      ManagementReceiptKey.encode(message.key, writer.uint32(18).fork()).join();
+    }
+    if (message.actor !== undefined) {
+      PrincipalKey.encode(message.actor, writer.uint32(26).fork()).join();
+    }
+    if (message.occurredAt !== undefined) {
+      Timestamp.encode(message.occurredAt, writer.uint32(34).fork()).join();
+    }
+    if (message.result !== undefined) {
+      ManagementResult.encode(message.result, writer.uint32(42).fork()).join();
+    }
+    if (message.actorCredentialId !== undefined) {
+      writer.uint32(50).string(message.actorCredentialId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): AuditEvent {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseAuditEvent();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.sequence = reader.int64() as bigint;
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.key = ManagementReceiptKey.decode(reader, reader.uint32());
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.actor = PrincipalKey.decode(reader, reader.uint32());
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.occurredAt = Timestamp.decode(reader, reader.uint32());
+            continue;
+          }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.result = ManagementResult.decode(reader, reader.uint32());
+            continue;
+          }
+          case 6: {
+            if (tag !== 50) {
+              break;
+            }
+
+            message.actorCredentialId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<AuditEvent>, I>>(base?: I): AuditEvent {
+    return AuditEvent.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<AuditEvent>, I>>(object: I): AuditEvent {
+    const message = createBaseAuditEvent();
+    message.sequence = (object.sequence !== undefined && object.sequence !== null) ? BigInt(object.sequence) : 0n;
+    message.key = (object.key !== undefined && object.key !== null)
+      ? ManagementReceiptKey.fromPartial(object.key)
+      : undefined;
+    message.actor = (object.actor !== undefined && object.actor !== null)
+      ? PrincipalKey.fromPartial(object.actor)
+      : undefined;
+    message.occurredAt = (object.occurredAt !== undefined && object.occurredAt !== null)
+      ? Timestamp.fromPartial(object.occurredAt)
+      : undefined;
+    message.result = (object.result !== undefined && object.result !== null)
+      ? ManagementResult.fromPartial(object.result)
+      : undefined;
+    message.actorCredentialId = object.actorCredentialId ?? undefined;
+    return message;
+  },
+};
+
+function createBaseManagementReceipt(): ManagementReceipt {
+  return { authorityId: "", event: undefined };
+}
+
+export const ManagementReceipt: MessageFns<ManagementReceipt> = {
+  encode(message: ManagementReceipt, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.authorityId !== "") {
+      writer.uint32(10).string(message.authorityId);
+    }
+    if (message.event !== undefined) {
+      AuditEvent.encode(message.event, writer.uint32(18).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ManagementReceipt {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseManagementReceipt();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.authorityId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.event = AuditEvent.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ManagementReceipt>, I>>(base?: I): ManagementReceipt {
+    return ManagementReceipt.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ManagementReceipt>, I>>(object: I): ManagementReceipt {
+    const message = createBaseManagementReceipt();
+    message.authorityId = object.authorityId ?? "";
+    message.event = (object.event !== undefined && object.event !== null)
+      ? AuditEvent.fromPartial(object.event)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseCreatePrincipalRequest(): CreatePrincipalRequest {
+  return { requestId: "", principal: undefined };
+}
+
+export const CreatePrincipalRequest: MessageFns<CreatePrincipalRequest> = {
+  encode(message: CreatePrincipalRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.requestId !== "") {
+      writer.uint32(10).string(message.requestId);
+    }
+    if (message.principal !== undefined) {
+      PrincipalKey.encode(message.principal, writer.uint32(18).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): CreatePrincipalRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseCreatePrincipalRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.requestId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.principal = PrincipalKey.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<CreatePrincipalRequest>, I>>(base?: I): CreatePrincipalRequest {
+    return CreatePrincipalRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<CreatePrincipalRequest>, I>>(object: I): CreatePrincipalRequest {
+    const message = createBaseCreatePrincipalRequest();
+    message.requestId = object.requestId ?? "";
+    message.principal = (object.principal !== undefined && object.principal !== null)
+      ? PrincipalKey.fromPartial(object.principal)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseCreatePrincipalResponse(): CreatePrincipalResponse {
+  return { receipt: undefined };
+}
+
+export const CreatePrincipalResponse: MessageFns<CreatePrincipalResponse> = {
+  encode(message: CreatePrincipalResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.receipt !== undefined) {
+      ManagementReceipt.encode(message.receipt, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): CreatePrincipalResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseCreatePrincipalResponse();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.receipt = ManagementReceipt.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<CreatePrincipalResponse>, I>>(base?: I): CreatePrincipalResponse {
+    return CreatePrincipalResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<CreatePrincipalResponse>, I>>(object: I): CreatePrincipalResponse {
+    const message = createBaseCreatePrincipalResponse();
+    message.receipt = (object.receipt !== undefined && object.receipt !== null)
+      ? ManagementReceipt.fromPartial(object.receipt)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseDisablePrincipalRequest(): DisablePrincipalRequest {
+  return { requestId: "", principal: undefined };
+}
+
+export const DisablePrincipalRequest: MessageFns<DisablePrincipalRequest> = {
+  encode(message: DisablePrincipalRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.requestId !== "") {
+      writer.uint32(10).string(message.requestId);
+    }
+    if (message.principal !== undefined) {
+      PrincipalKey.encode(message.principal, writer.uint32(18).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): DisablePrincipalRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseDisablePrincipalRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.requestId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.principal = PrincipalKey.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<DisablePrincipalRequest>, I>>(base?: I): DisablePrincipalRequest {
+    return DisablePrincipalRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<DisablePrincipalRequest>, I>>(object: I): DisablePrincipalRequest {
+    const message = createBaseDisablePrincipalRequest();
+    message.requestId = object.requestId ?? "";
+    message.principal = (object.principal !== undefined && object.principal !== null)
+      ? PrincipalKey.fromPartial(object.principal)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseDisablePrincipalResponse(): DisablePrincipalResponse {
+  return { receipt: undefined };
+}
+
+export const DisablePrincipalResponse: MessageFns<DisablePrincipalResponse> = {
+  encode(message: DisablePrincipalResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.receipt !== undefined) {
+      ManagementReceipt.encode(message.receipt, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): DisablePrincipalResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseDisablePrincipalResponse();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.receipt = ManagementReceipt.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<DisablePrincipalResponse>, I>>(base?: I): DisablePrincipalResponse {
+    return DisablePrincipalResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<DisablePrincipalResponse>, I>>(object: I): DisablePrincipalResponse {
+    const message = createBaseDisablePrincipalResponse();
+    message.receipt = (object.receipt !== undefined && object.receipt !== null)
+      ? ManagementReceipt.fromPartial(object.receipt)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseCreateNamespaceRequest(): CreateNamespaceRequest {
+  return { requestId: "", namespace: "" };
+}
+
+export const CreateNamespaceRequest: MessageFns<CreateNamespaceRequest> = {
+  encode(message: CreateNamespaceRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.requestId !== "") {
+      writer.uint32(10).string(message.requestId);
+    }
+    if (message.namespace !== "") {
+      writer.uint32(18).string(message.namespace);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): CreateNamespaceRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseCreateNamespaceRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.requestId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<CreateNamespaceRequest>, I>>(base?: I): CreateNamespaceRequest {
+    return CreateNamespaceRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<CreateNamespaceRequest>, I>>(object: I): CreateNamespaceRequest {
+    const message = createBaseCreateNamespaceRequest();
+    message.requestId = object.requestId ?? "";
+    message.namespace = object.namespace ?? "";
+    return message;
+  },
+};
+
+function createBaseCreateNamespaceResponse(): CreateNamespaceResponse {
+  return { receipt: undefined };
+}
+
+export const CreateNamespaceResponse: MessageFns<CreateNamespaceResponse> = {
+  encode(message: CreateNamespaceResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.receipt !== undefined) {
+      ManagementReceipt.encode(message.receipt, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): CreateNamespaceResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseCreateNamespaceResponse();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.receipt = ManagementReceipt.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<CreateNamespaceResponse>, I>>(base?: I): CreateNamespaceResponse {
+    return CreateNamespaceResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<CreateNamespaceResponse>, I>>(object: I): CreateNamespaceResponse {
+    const message = createBaseCreateNamespaceResponse();
+    message.receipt = (object.receipt !== undefined && object.receipt !== null)
+      ? ManagementReceipt.fromPartial(object.receipt)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseSetAssignmentRequest(): SetAssignmentRequest {
+  return { requestId: "", principal: undefined, namespace: "", role: 0 };
+}
+
+export const SetAssignmentRequest: MessageFns<SetAssignmentRequest> = {
+  encode(message: SetAssignmentRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.requestId !== "") {
+      writer.uint32(10).string(message.requestId);
+    }
+    if (message.principal !== undefined) {
+      PrincipalKey.encode(message.principal, writer.uint32(18).fork()).join();
+    }
+    if (message.namespace !== "") {
+      writer.uint32(26).string(message.namespace);
+    }
+    if (message.role !== 0) {
+      writer.uint32(32).int32(message.role);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SetAssignmentRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseSetAssignmentRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.requestId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.principal = PrincipalKey.decode(reader, reader.uint32());
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 32) {
+              break;
+            }
+
+            message.role = reader.int32() as any;
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<SetAssignmentRequest>, I>>(base?: I): SetAssignmentRequest {
+    return SetAssignmentRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SetAssignmentRequest>, I>>(object: I): SetAssignmentRequest {
+    const message = createBaseSetAssignmentRequest();
+    message.requestId = object.requestId ?? "";
+    message.principal = (object.principal !== undefined && object.principal !== null)
+      ? PrincipalKey.fromPartial(object.principal)
+      : undefined;
+    message.namespace = object.namespace ?? "";
+    message.role = object.role ?? 0;
+    return message;
+  },
+};
+
+function createBaseSetAssignmentResponse(): SetAssignmentResponse {
+  return { receipt: undefined };
+}
+
+export const SetAssignmentResponse: MessageFns<SetAssignmentResponse> = {
+  encode(message: SetAssignmentResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.receipt !== undefined) {
+      ManagementReceipt.encode(message.receipt, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SetAssignmentResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseSetAssignmentResponse();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.receipt = ManagementReceipt.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<SetAssignmentResponse>, I>>(base?: I): SetAssignmentResponse {
+    return SetAssignmentResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SetAssignmentResponse>, I>>(object: I): SetAssignmentResponse {
+    const message = createBaseSetAssignmentResponse();
+    message.receipt = (object.receipt !== undefined && object.receipt !== null)
+      ? ManagementReceipt.fromPartial(object.receipt)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseSetAssignmentIfCurrentRequest(): SetAssignmentIfCurrentRequest {
+  return { requestId: "", principal: undefined, namespace: "", role: 0, expectedCurrentRole: 0 };
+}
+
+export const SetAssignmentIfCurrentRequest: MessageFns<SetAssignmentIfCurrentRequest> = {
+  encode(message: SetAssignmentIfCurrentRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.requestId !== "") {
+      writer.uint32(10).string(message.requestId);
+    }
+    if (message.principal !== undefined) {
+      PrincipalKey.encode(message.principal, writer.uint32(18).fork()).join();
+    }
+    if (message.namespace !== "") {
+      writer.uint32(26).string(message.namespace);
+    }
+    if (message.role !== 0) {
+      writer.uint32(32).int32(message.role);
+    }
+    if (message.expectedCurrentRole !== 0) {
+      writer.uint32(40).int32(message.expectedCurrentRole);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SetAssignmentIfCurrentRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseSetAssignmentIfCurrentRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.requestId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.principal = PrincipalKey.decode(reader, reader.uint32());
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 32) {
+              break;
+            }
+
+            message.role = reader.int32() as any;
+            continue;
+          }
+          case 5: {
+            if (tag !== 40) {
+              break;
+            }
+
+            message.expectedCurrentRole = reader.int32() as any;
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<SetAssignmentIfCurrentRequest>, I>>(base?: I): SetAssignmentIfCurrentRequest {
+    return SetAssignmentIfCurrentRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SetAssignmentIfCurrentRequest>, I>>(
+    object: I,
+  ): SetAssignmentIfCurrentRequest {
+    const message = createBaseSetAssignmentIfCurrentRequest();
+    message.requestId = object.requestId ?? "";
+    message.principal = (object.principal !== undefined && object.principal !== null)
+      ? PrincipalKey.fromPartial(object.principal)
+      : undefined;
+    message.namespace = object.namespace ?? "";
+    message.role = object.role ?? 0;
+    message.expectedCurrentRole = object.expectedCurrentRole ?? 0;
+    return message;
+  },
+};
+
+function createBaseSetAssignmentIfCurrentResponse(): SetAssignmentIfCurrentResponse {
+  return { receipt: undefined };
+}
+
+export const SetAssignmentIfCurrentResponse: MessageFns<SetAssignmentIfCurrentResponse> = {
+  encode(message: SetAssignmentIfCurrentResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.receipt !== undefined) {
+      ManagementReceipt.encode(message.receipt, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SetAssignmentIfCurrentResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseSetAssignmentIfCurrentResponse();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.receipt = ManagementReceipt.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<SetAssignmentIfCurrentResponse>, I>>(base?: I): SetAssignmentIfCurrentResponse {
+    return SetAssignmentIfCurrentResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SetAssignmentIfCurrentResponse>, I>>(
+    object: I,
+  ): SetAssignmentIfCurrentResponse {
+    const message = createBaseSetAssignmentIfCurrentResponse();
+    message.receipt = (object.receipt !== undefined && object.receipt !== null)
+      ? ManagementReceipt.fromPartial(object.receipt)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseRemoveAssignmentRequest(): RemoveAssignmentRequest {
+  return { requestId: "", principal: undefined, namespace: "" };
+}
+
+export const RemoveAssignmentRequest: MessageFns<RemoveAssignmentRequest> = {
+  encode(message: RemoveAssignmentRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.requestId !== "") {
+      writer.uint32(10).string(message.requestId);
+    }
+    if (message.principal !== undefined) {
+      PrincipalKey.encode(message.principal, writer.uint32(18).fork()).join();
+    }
+    if (message.namespace !== "") {
+      writer.uint32(26).string(message.namespace);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): RemoveAssignmentRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseRemoveAssignmentRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.requestId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.principal = PrincipalKey.decode(reader, reader.uint32());
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<RemoveAssignmentRequest>, I>>(base?: I): RemoveAssignmentRequest {
+    return RemoveAssignmentRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<RemoveAssignmentRequest>, I>>(object: I): RemoveAssignmentRequest {
+    const message = createBaseRemoveAssignmentRequest();
+    message.requestId = object.requestId ?? "";
+    message.principal = (object.principal !== undefined && object.principal !== null)
+      ? PrincipalKey.fromPartial(object.principal)
+      : undefined;
+    message.namespace = object.namespace ?? "";
+    return message;
+  },
+};
+
+function createBaseRemoveAssignmentResponse(): RemoveAssignmentResponse {
+  return { receipt: undefined };
+}
+
+export const RemoveAssignmentResponse: MessageFns<RemoveAssignmentResponse> = {
+  encode(message: RemoveAssignmentResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.receipt !== undefined) {
+      ManagementReceipt.encode(message.receipt, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): RemoveAssignmentResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseRemoveAssignmentResponse();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.receipt = ManagementReceipt.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<RemoveAssignmentResponse>, I>>(base?: I): RemoveAssignmentResponse {
+    return RemoveAssignmentResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<RemoveAssignmentResponse>, I>>(object: I): RemoveAssignmentResponse {
+    const message = createBaseRemoveAssignmentResponse();
+    message.receipt = (object.receipt !== undefined && object.receipt !== null)
+      ? ManagementReceipt.fromPartial(object.receipt)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseSetAdminRequest(): SetAdminRequest {
+  return { requestId: "", principal: undefined, accessAdmin: undefined };
+}
+
+export const SetAdminRequest: MessageFns<SetAdminRequest> = {
+  encode(message: SetAdminRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.requestId !== "") {
+      writer.uint32(10).string(message.requestId);
+    }
+    if (message.principal !== undefined) {
+      PrincipalKey.encode(message.principal, writer.uint32(18).fork()).join();
+    }
+    if (message.accessAdmin !== undefined) {
+      writer.uint32(24).bool(message.accessAdmin);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SetAdminRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseSetAdminRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.requestId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.principal = PrincipalKey.decode(reader, reader.uint32());
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.accessAdmin = reader.bool();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<SetAdminRequest>, I>>(base?: I): SetAdminRequest {
+    return SetAdminRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SetAdminRequest>, I>>(object: I): SetAdminRequest {
+    const message = createBaseSetAdminRequest();
+    message.requestId = object.requestId ?? "";
+    message.principal = (object.principal !== undefined && object.principal !== null)
+      ? PrincipalKey.fromPartial(object.principal)
+      : undefined;
+    message.accessAdmin = object.accessAdmin ?? undefined;
+    return message;
+  },
+};
+
+function createBaseSetAdminResponse(): SetAdminResponse {
+  return { receipt: undefined };
+}
+
+export const SetAdminResponse: MessageFns<SetAdminResponse> = {
+  encode(message: SetAdminResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.receipt !== undefined) {
+      ManagementReceipt.encode(message.receipt, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SetAdminResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseSetAdminResponse();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.receipt = ManagementReceipt.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<SetAdminResponse>, I>>(base?: I): SetAdminResponse {
+    return SetAdminResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SetAdminResponse>, I>>(object: I): SetAdminResponse {
+    const message = createBaseSetAdminResponse();
+    message.receipt = (object.receipt !== undefined && object.receipt !== null)
+      ? ManagementReceipt.fromPartial(object.receipt)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseIssueCredentialRequest(): IssueCredentialRequest {
+  return { requestId: "", principal: undefined, label: "", expiresAt: undefined };
+}
+
+export const IssueCredentialRequest: MessageFns<IssueCredentialRequest> = {
+  encode(message: IssueCredentialRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.requestId !== "") {
+      writer.uint32(10).string(message.requestId);
+    }
+    if (message.principal !== undefined) {
+      PrincipalKey.encode(message.principal, writer.uint32(18).fork()).join();
+    }
+    if (message.label !== "") {
+      writer.uint32(26).string(message.label);
+    }
+    if (message.expiresAt !== undefined) {
+      Timestamp.encode(message.expiresAt, writer.uint32(34).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): IssueCredentialRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseIssueCredentialRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.requestId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.principal = PrincipalKey.decode(reader, reader.uint32());
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.label = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.expiresAt = Timestamp.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<IssueCredentialRequest>, I>>(base?: I): IssueCredentialRequest {
+    return IssueCredentialRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<IssueCredentialRequest>, I>>(object: I): IssueCredentialRequest {
+    const message = createBaseIssueCredentialRequest();
+    message.requestId = object.requestId ?? "";
+    message.principal = (object.principal !== undefined && object.principal !== null)
+      ? PrincipalKey.fromPartial(object.principal)
+      : undefined;
+    message.label = object.label ?? "";
+    message.expiresAt = (object.expiresAt !== undefined && object.expiresAt !== null)
+      ? Timestamp.fromPartial(object.expiresAt)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseIssueCredentialResponse(): IssueCredentialResponse {
+  return { receipt: undefined, bearer: undefined };
+}
+
+export const IssueCredentialResponse: MessageFns<IssueCredentialResponse> = {
+  encode(message: IssueCredentialResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.receipt !== undefined) {
+      ManagementReceipt.encode(message.receipt, writer.uint32(10).fork()).join();
+    }
+    if (message.bearer !== undefined) {
+      writer.uint32(18).string(message.bearer);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): IssueCredentialResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseIssueCredentialResponse();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.receipt = ManagementReceipt.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.bearer = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<IssueCredentialResponse>, I>>(base?: I): IssueCredentialResponse {
+    return IssueCredentialResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<IssueCredentialResponse>, I>>(object: I): IssueCredentialResponse {
+    const message = createBaseIssueCredentialResponse();
+    message.receipt = (object.receipt !== undefined && object.receipt !== null)
+      ? ManagementReceipt.fromPartial(object.receipt)
+      : undefined;
+    message.bearer = object.bearer ?? undefined;
+    return message;
+  },
+};
+
+function createBaseRevokeCredentialRequest(): RevokeCredentialRequest {
+  return { requestId: "", principal: undefined, credentialId: "" };
+}
+
+export const RevokeCredentialRequest: MessageFns<RevokeCredentialRequest> = {
+  encode(message: RevokeCredentialRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.requestId !== "") {
+      writer.uint32(10).string(message.requestId);
+    }
+    if (message.principal !== undefined) {
+      PrincipalKey.encode(message.principal, writer.uint32(18).fork()).join();
+    }
+    if (message.credentialId !== "") {
+      writer.uint32(26).string(message.credentialId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): RevokeCredentialRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseRevokeCredentialRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.requestId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.principal = PrincipalKey.decode(reader, reader.uint32());
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.credentialId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<RevokeCredentialRequest>, I>>(base?: I): RevokeCredentialRequest {
+    return RevokeCredentialRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<RevokeCredentialRequest>, I>>(object: I): RevokeCredentialRequest {
+    const message = createBaseRevokeCredentialRequest();
+    message.requestId = object.requestId ?? "";
+    message.principal = (object.principal !== undefined && object.principal !== null)
+      ? PrincipalKey.fromPartial(object.principal)
+      : undefined;
+    message.credentialId = object.credentialId ?? "";
+    return message;
+  },
+};
+
+function createBaseRevokeCredentialResponse(): RevokeCredentialResponse {
+  return { receipt: undefined };
+}
+
+export const RevokeCredentialResponse: MessageFns<RevokeCredentialResponse> = {
+  encode(message: RevokeCredentialResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.receipt !== undefined) {
+      ManagementReceipt.encode(message.receipt, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): RevokeCredentialResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseRevokeCredentialResponse();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.receipt = ManagementReceipt.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<RevokeCredentialResponse>, I>>(base?: I): RevokeCredentialResponse {
+    return RevokeCredentialResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<RevokeCredentialResponse>, I>>(object: I): RevokeCredentialResponse {
+    const message = createBaseRevokeCredentialResponse();
+    message.receipt = (object.receipt !== undefined && object.receipt !== null)
+      ? ManagementReceipt.fromPartial(object.receipt)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseListPrincipalsRequest(): ListPrincipalsRequest {
+  return { namespace: "", afterPrincipal: undefined, pageSize: 0 };
+}
+
+export const ListPrincipalsRequest: MessageFns<ListPrincipalsRequest> = {
+  encode(message: ListPrincipalsRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.namespace !== "") {
+      writer.uint32(10).string(message.namespace);
+    }
+    if (message.afterPrincipal !== undefined) {
+      PrincipalKey.encode(message.afterPrincipal, writer.uint32(18).fork()).join();
+    }
+    if (message.pageSize !== 0) {
+      writer.uint32(24).int32(message.pageSize);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ListPrincipalsRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseListPrincipalsRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.afterPrincipal = PrincipalKey.decode(reader, reader.uint32());
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.pageSize = reader.int32();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ListPrincipalsRequest>, I>>(base?: I): ListPrincipalsRequest {
+    return ListPrincipalsRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ListPrincipalsRequest>, I>>(object: I): ListPrincipalsRequest {
+    const message = createBaseListPrincipalsRequest();
+    message.namespace = object.namespace ?? "";
+    message.afterPrincipal = (object.afterPrincipal !== undefined && object.afterPrincipal !== null)
+      ? PrincipalKey.fromPartial(object.afterPrincipal)
+      : undefined;
+    message.pageSize = object.pageSize ?? 0;
+    return message;
+  },
+};
+
+function createBaseListPrincipalsResponse(): ListPrincipalsResponse {
+  return { authorityId: "", principals: [], nextPrincipal: undefined };
+}
+
+export const ListPrincipalsResponse: MessageFns<ListPrincipalsResponse> = {
+  encode(message: ListPrincipalsResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.authorityId !== "") {
+      writer.uint32(10).string(message.authorityId);
+    }
+    for (const v of message.principals) {
+      PrincipalMetadata.encode(v!, writer.uint32(18).fork()).join();
+    }
+    if (message.nextPrincipal !== undefined) {
+      PrincipalKey.encode(message.nextPrincipal, writer.uint32(26).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ListPrincipalsResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseListPrincipalsResponse();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.authorityId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.principals.push(PrincipalMetadata.decode(reader, reader.uint32()));
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.nextPrincipal = PrincipalKey.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ListPrincipalsResponse>, I>>(base?: I): ListPrincipalsResponse {
+    return ListPrincipalsResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ListPrincipalsResponse>, I>>(object: I): ListPrincipalsResponse {
+    const message = createBaseListPrincipalsResponse();
+    message.authorityId = object.authorityId ?? "";
+    message.principals = object.principals?.map((e) => PrincipalMetadata.fromPartial(e)) || [];
+    message.nextPrincipal = (object.nextPrincipal !== undefined && object.nextPrincipal !== null)
+      ? PrincipalKey.fromPartial(object.nextPrincipal)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseListNamespacesRequest(): ListNamespacesRequest {
+  return { afterNamespace: "", pageSize: 0 };
+}
+
+export const ListNamespacesRequest: MessageFns<ListNamespacesRequest> = {
+  encode(message: ListNamespacesRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.afterNamespace !== "") {
+      writer.uint32(10).string(message.afterNamespace);
+    }
+    if (message.pageSize !== 0) {
+      writer.uint32(16).int32(message.pageSize);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ListNamespacesRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseListNamespacesRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.afterNamespace = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.pageSize = reader.int32();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ListNamespacesRequest>, I>>(base?: I): ListNamespacesRequest {
+    return ListNamespacesRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ListNamespacesRequest>, I>>(object: I): ListNamespacesRequest {
+    const message = createBaseListNamespacesRequest();
+    message.afterNamespace = object.afterNamespace ?? "";
+    message.pageSize = object.pageSize ?? 0;
+    return message;
+  },
+};
+
+function createBaseListNamespacesResponse(): ListNamespacesResponse {
+  return { authorityId: "", namespaces: [], nextNamespace: "" };
+}
+
+export const ListNamespacesResponse: MessageFns<ListNamespacesResponse> = {
+  encode(message: ListNamespacesResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.authorityId !== "") {
+      writer.uint32(10).string(message.authorityId);
+    }
+    for (const v of message.namespaces) {
+      writer.uint32(18).string(v!);
+    }
+    if (message.nextNamespace !== "") {
+      writer.uint32(26).string(message.nextNamespace);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ListNamespacesResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseListNamespacesResponse();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.authorityId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.namespaces.push(reader.string());
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.nextNamespace = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ListNamespacesResponse>, I>>(base?: I): ListNamespacesResponse {
+    return ListNamespacesResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ListNamespacesResponse>, I>>(object: I): ListNamespacesResponse {
+    const message = createBaseListNamespacesResponse();
+    message.authorityId = object.authorityId ?? "";
+    message.namespaces = object.namespaces?.map((e) => e) || [];
+    message.nextNamespace = object.nextNamespace ?? "";
+    return message;
+  },
+};
+
+function createBaseGetPrincipalRequest(): GetPrincipalRequest {
+  return {
+    principal: undefined,
+    afterNamespace: "",
+    assignmentPageSize: 0,
+    afterCredentialId: "",
+    credentialPageSize: 0,
+  };
+}
+
+export const GetPrincipalRequest: MessageFns<GetPrincipalRequest> = {
+  encode(message: GetPrincipalRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.principal !== undefined) {
+      PrincipalKey.encode(message.principal, writer.uint32(10).fork()).join();
+    }
+    if (message.afterNamespace !== "") {
+      writer.uint32(18).string(message.afterNamespace);
+    }
+    if (message.assignmentPageSize !== 0) {
+      writer.uint32(24).int32(message.assignmentPageSize);
+    }
+    if (message.afterCredentialId !== "") {
+      writer.uint32(34).string(message.afterCredentialId);
+    }
+    if (message.credentialPageSize !== 0) {
+      writer.uint32(40).int32(message.credentialPageSize);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GetPrincipalRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseGetPrincipalRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.principal = PrincipalKey.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.afterNamespace = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.assignmentPageSize = reader.int32();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.afterCredentialId = reader.string();
+            continue;
+          }
+          case 5: {
+            if (tag !== 40) {
+              break;
+            }
+
+            message.credentialPageSize = reader.int32();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<GetPrincipalRequest>, I>>(base?: I): GetPrincipalRequest {
+    return GetPrincipalRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GetPrincipalRequest>, I>>(object: I): GetPrincipalRequest {
+    const message = createBaseGetPrincipalRequest();
+    message.principal = (object.principal !== undefined && object.principal !== null)
+      ? PrincipalKey.fromPartial(object.principal)
+      : undefined;
+    message.afterNamespace = object.afterNamespace ?? "";
+    message.assignmentPageSize = object.assignmentPageSize ?? 0;
+    message.afterCredentialId = object.afterCredentialId ?? "";
+    message.credentialPageSize = object.credentialPageSize ?? 0;
+    return message;
+  },
+};
+
+function createBaseGetPrincipalResponse(): GetPrincipalResponse {
+  return {
+    authorityId: "",
+    principal: undefined,
+    assignments: [],
+    nextNamespace: "",
+    credentials: [],
+    nextCredentialId: "",
+  };
+}
+
+export const GetPrincipalResponse: MessageFns<GetPrincipalResponse> = {
+  encode(message: GetPrincipalResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.authorityId !== "") {
+      writer.uint32(10).string(message.authorityId);
+    }
+    if (message.principal !== undefined) {
+      PrincipalMetadata.encode(message.principal, writer.uint32(18).fork()).join();
+    }
+    for (const v of message.assignments) {
+      Assignment.encode(v!, writer.uint32(26).fork()).join();
+    }
+    if (message.nextNamespace !== "") {
+      writer.uint32(34).string(message.nextNamespace);
+    }
+    for (const v of message.credentials) {
+      CredentialMetadata.encode(v!, writer.uint32(42).fork()).join();
+    }
+    if (message.nextCredentialId !== "") {
+      writer.uint32(50).string(message.nextCredentialId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GetPrincipalResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseGetPrincipalResponse();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.authorityId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.principal = PrincipalMetadata.decode(reader, reader.uint32());
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.assignments.push(Assignment.decode(reader, reader.uint32()));
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.nextNamespace = reader.string();
+            continue;
+          }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.credentials.push(CredentialMetadata.decode(reader, reader.uint32()));
+            continue;
+          }
+          case 6: {
+            if (tag !== 50) {
+              break;
+            }
+
+            message.nextCredentialId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<GetPrincipalResponse>, I>>(base?: I): GetPrincipalResponse {
+    return GetPrincipalResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GetPrincipalResponse>, I>>(object: I): GetPrincipalResponse {
+    const message = createBaseGetPrincipalResponse();
+    message.authorityId = object.authorityId ?? "";
+    message.principal = (object.principal !== undefined && object.principal !== null)
+      ? PrincipalMetadata.fromPartial(object.principal)
+      : undefined;
+    message.assignments = object.assignments?.map((e) => Assignment.fromPartial(e)) || [];
+    message.nextNamespace = object.nextNamespace ?? "";
+    message.credentials = object.credentials?.map((e) => CredentialMetadata.fromPartial(e)) || [];
+    message.nextCredentialId = object.nextCredentialId ?? "";
+    return message;
+  },
+};
+
+function createBaseGetNamespaceRequest(): GetNamespaceRequest {
+  return { namespace: "", afterPrincipal: undefined, pageSize: 0 };
+}
+
+export const GetNamespaceRequest: MessageFns<GetNamespaceRequest> = {
+  encode(message: GetNamespaceRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.namespace !== "") {
+      writer.uint32(10).string(message.namespace);
+    }
+    if (message.afterPrincipal !== undefined) {
+      PrincipalKey.encode(message.afterPrincipal, writer.uint32(18).fork()).join();
+    }
+    if (message.pageSize !== 0) {
+      writer.uint32(24).int32(message.pageSize);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GetNamespaceRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseGetNamespaceRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.afterPrincipal = PrincipalKey.decode(reader, reader.uint32());
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.pageSize = reader.int32();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<GetNamespaceRequest>, I>>(base?: I): GetNamespaceRequest {
+    return GetNamespaceRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GetNamespaceRequest>, I>>(object: I): GetNamespaceRequest {
+    const message = createBaseGetNamespaceRequest();
+    message.namespace = object.namespace ?? "";
+    message.afterPrincipal = (object.afterPrincipal !== undefined && object.afterPrincipal !== null)
+      ? PrincipalKey.fromPartial(object.afterPrincipal)
+      : undefined;
+    message.pageSize = object.pageSize ?? 0;
+    return message;
+  },
+};
+
+function createBaseGetNamespaceResponse(): GetNamespaceResponse {
+  return { authorityId: "", namespace: "", assignments: [], nextPrincipal: undefined };
+}
+
+export const GetNamespaceResponse: MessageFns<GetNamespaceResponse> = {
+  encode(message: GetNamespaceResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.authorityId !== "") {
+      writer.uint32(10).string(message.authorityId);
+    }
+    if (message.namespace !== "") {
+      writer.uint32(18).string(message.namespace);
+    }
+    for (const v of message.assignments) {
+      Assignment.encode(v!, writer.uint32(26).fork()).join();
+    }
+    if (message.nextPrincipal !== undefined) {
+      PrincipalKey.encode(message.nextPrincipal, writer.uint32(34).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GetNamespaceResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseGetNamespaceResponse();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.authorityId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.assignments.push(Assignment.decode(reader, reader.uint32()));
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.nextPrincipal = PrincipalKey.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<GetNamespaceResponse>, I>>(base?: I): GetNamespaceResponse {
+    return GetNamespaceResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GetNamespaceResponse>, I>>(object: I): GetNamespaceResponse {
+    const message = createBaseGetNamespaceResponse();
+    message.authorityId = object.authorityId ?? "";
+    message.namespace = object.namespace ?? "";
+    message.assignments = object.assignments?.map((e) => Assignment.fromPartial(e)) || [];
+    message.nextPrincipal = (object.nextPrincipal !== undefined && object.nextPrincipal !== null)
+      ? PrincipalKey.fromPartial(object.nextPrincipal)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseListAuditRequest(): ListAuditRequest {
+  return { afterSequence: 0n, pageSize: 0 };
+}
+
+export const ListAuditRequest: MessageFns<ListAuditRequest> = {
+  encode(message: ListAuditRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.afterSequence !== 0n) {
+      if (BigInt.asIntN(64, message.afterSequence) !== message.afterSequence) {
+        throw new globalThis.Error("value provided for field message.afterSequence of type int64 too large");
+      }
+      writer.uint32(8).int64(message.afterSequence);
+    }
+    if (message.pageSize !== 0) {
+      writer.uint32(16).int32(message.pageSize);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ListAuditRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseListAuditRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.afterSequence = reader.int64() as bigint;
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.pageSize = reader.int32();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ListAuditRequest>, I>>(base?: I): ListAuditRequest {
+    return ListAuditRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ListAuditRequest>, I>>(object: I): ListAuditRequest {
+    const message = createBaseListAuditRequest();
+    message.afterSequence = (object.afterSequence !== undefined && object.afterSequence !== null)
+      ? BigInt(object.afterSequence)
+      : 0n;
+    message.pageSize = object.pageSize ?? 0;
+    return message;
+  },
+};
+
+function createBaseListAuditResponse(): ListAuditResponse {
+  return { authorityId: "", events: [], nextSequence: 0n };
+}
+
+export const ListAuditResponse: MessageFns<ListAuditResponse> = {
+  encode(message: ListAuditResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.authorityId !== "") {
+      writer.uint32(10).string(message.authorityId);
+    }
+    for (const v of message.events) {
+      AuditEvent.encode(v!, writer.uint32(18).fork()).join();
+    }
+    if (message.nextSequence !== 0n) {
+      if (BigInt.asIntN(64, message.nextSequence) !== message.nextSequence) {
+        throw new globalThis.Error("value provided for field message.nextSequence of type int64 too large");
+      }
+      writer.uint32(24).int64(message.nextSequence);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ListAuditResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseListAuditResponse();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.authorityId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.events.push(AuditEvent.decode(reader, reader.uint32()));
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.nextSequence = reader.int64() as bigint;
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ListAuditResponse>, I>>(base?: I): ListAuditResponse {
+    return ListAuditResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ListAuditResponse>, I>>(object: I): ListAuditResponse {
+    const message = createBaseListAuditResponse();
+    message.authorityId = object.authorityId ?? "";
+    message.events = object.events?.map((e) => AuditEvent.fromPartial(e)) || [];
+    message.nextSequence = (object.nextSequence !== undefined && object.nextSequence !== null)
+      ? BigInt(object.nextSequence)
+      : 0n;
+    return message;
+  },
+};
+
+function createBaseGetManagementReceiptRequest(): GetManagementReceiptRequest {
+  return { key: undefined };
+}
+
+export const GetManagementReceiptRequest: MessageFns<GetManagementReceiptRequest> = {
+  encode(message: GetManagementReceiptRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.key !== undefined) {
+      ManagementReceiptKey.encode(message.key, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GetManagementReceiptRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseGetManagementReceiptRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.key = ManagementReceiptKey.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<GetManagementReceiptRequest>, I>>(base?: I): GetManagementReceiptRequest {
+    return GetManagementReceiptRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GetManagementReceiptRequest>, I>>(object: I): GetManagementReceiptRequest {
+    const message = createBaseGetManagementReceiptRequest();
+    message.key = (object.key !== undefined && object.key !== null)
+      ? ManagementReceiptKey.fromPartial(object.key)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseGetManagementReceiptResponse(): GetManagementReceiptResponse {
+  return { receipt: undefined };
+}
+
+export const GetManagementReceiptResponse: MessageFns<GetManagementReceiptResponse> = {
+  encode(message: GetManagementReceiptResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.receipt !== undefined) {
+      ManagementReceipt.encode(message.receipt, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GetManagementReceiptResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseGetManagementReceiptResponse();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.receipt = ManagementReceipt.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<GetManagementReceiptResponse>, I>>(base?: I): GetManagementReceiptResponse {
+    return GetManagementReceiptResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GetManagementReceiptResponse>, I>>(object: I): GetManagementReceiptResponse {
+    const message = createBaseGetManagementReceiptResponse();
+    message.receipt = (object.receipt !== undefined && object.receipt !== null)
+      ? ManagementReceipt.fromPartial(object.receipt)
+      : undefined;
     return message;
   },
 };
@@ -159,6 +3796,7 @@ export const AccessServiceService = {
   /**
    * GetCaller reports the authenticated caller and the namespaces this
    * endpoint admits them to. Resource operations still authorize separately.
+   * On the authority's own endpoint this also requires the authority pin.
    */
   getCaller: {
     path: "/access.v1.AccessService/GetCaller" as const,
@@ -175,6 +3813,7 @@ export interface AccessServiceServer extends UntypedServiceImplementation {
   /**
    * GetCaller reports the authenticated caller and the namespaces this
    * endpoint admits them to. Resource operations still authorize separately.
+   * On the authority's own endpoint this also requires the authority pin.
    */
   getCaller: handleUnaryCall<GetCallerRequest, GetCallerResponse>;
 }
@@ -183,6 +3822,7 @@ export interface AccessServiceClient extends Client {
   /**
    * GetCaller reports the authenticated caller and the namespaces this
    * endpoint admits them to. Resource operations still authorize separately.
+   * On the authority's own endpoint this also requires the authority pin.
    */
   getCaller(
     request: GetCallerRequest,
@@ -207,6 +3847,452 @@ export const AccessServiceClient = makeGenericClientConstructor(
 ) as unknown as {
   new (address: string, credentials: ChannelCredentials, options?: Partial<ClientOptions>): AccessServiceClient;
   service: typeof AccessServiceService;
+  serviceName: string;
+};
+
+/**
+ * AccessManagementService is addressed directly to the Access authority.
+ * Its administration privilege does not require any namespace assignment.
+ * Send the expected ID as x-agent-board-authority-id gRPC metadata, along with
+ * an Authorization bearer credential. A missing or wrong pin is unavailable.
+ */
+export type AccessManagementServiceService = typeof AccessManagementServiceService;
+export const AccessManagementServiceService = {
+  createPrincipal: {
+    path: "/access.v1.AccessManagementService/CreatePrincipal" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: CreatePrincipalRequest): Buffer =>
+      Buffer.from(CreatePrincipalRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): CreatePrincipalRequest => CreatePrincipalRequest.decode(value),
+    responseSerialize: (value: CreatePrincipalResponse): Buffer =>
+      Buffer.from(CreatePrincipalResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): CreatePrincipalResponse => CreatePrincipalResponse.decode(value),
+  },
+  disablePrincipal: {
+    path: "/access.v1.AccessManagementService/DisablePrincipal" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: DisablePrincipalRequest): Buffer =>
+      Buffer.from(DisablePrincipalRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): DisablePrincipalRequest => DisablePrincipalRequest.decode(value),
+    responseSerialize: (value: DisablePrincipalResponse): Buffer =>
+      Buffer.from(DisablePrincipalResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): DisablePrincipalResponse => DisablePrincipalResponse.decode(value),
+  },
+  createNamespace: {
+    path: "/access.v1.AccessManagementService/CreateNamespace" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: CreateNamespaceRequest): Buffer =>
+      Buffer.from(CreateNamespaceRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): CreateNamespaceRequest => CreateNamespaceRequest.decode(value),
+    responseSerialize: (value: CreateNamespaceResponse): Buffer =>
+      Buffer.from(CreateNamespaceResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): CreateNamespaceResponse => CreateNamespaceResponse.decode(value),
+  },
+  /** Unconditionally inserts or replaces the assignment. */
+  setAssignment: {
+    path: "/access.v1.AccessManagementService/SetAssignment" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: SetAssignmentRequest): Buffer => Buffer.from(SetAssignmentRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): SetAssignmentRequest => SetAssignmentRequest.decode(value),
+    responseSerialize: (value: SetAssignmentResponse): Buffer =>
+      Buffer.from(SetAssignmentResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): SetAssignmentResponse => SetAssignmentResponse.decode(value),
+  },
+  /**
+   * Compares the current role before writing. Never substitute SetAssignment
+   * if the addressed authority does not implement this method.
+   */
+  setAssignmentIfCurrent: {
+    path: "/access.v1.AccessManagementService/SetAssignmentIfCurrent" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: SetAssignmentIfCurrentRequest): Buffer =>
+      Buffer.from(SetAssignmentIfCurrentRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): SetAssignmentIfCurrentRequest => SetAssignmentIfCurrentRequest.decode(value),
+    responseSerialize: (value: SetAssignmentIfCurrentResponse): Buffer =>
+      Buffer.from(SetAssignmentIfCurrentResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): SetAssignmentIfCurrentResponse =>
+      SetAssignmentIfCurrentResponse.decode(value),
+  },
+  removeAssignment: {
+    path: "/access.v1.AccessManagementService/RemoveAssignment" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: RemoveAssignmentRequest): Buffer =>
+      Buffer.from(RemoveAssignmentRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): RemoveAssignmentRequest => RemoveAssignmentRequest.decode(value),
+    responseSerialize: (value: RemoveAssignmentResponse): Buffer =>
+      Buffer.from(RemoveAssignmentResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): RemoveAssignmentResponse => RemoveAssignmentResponse.decode(value),
+  },
+  setAdmin: {
+    path: "/access.v1.AccessManagementService/SetAdmin" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: SetAdminRequest): Buffer => Buffer.from(SetAdminRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): SetAdminRequest => SetAdminRequest.decode(value),
+    responseSerialize: (value: SetAdminResponse): Buffer => Buffer.from(SetAdminResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): SetAdminResponse => SetAdminResponse.decode(value),
+  },
+  issueCredential: {
+    path: "/access.v1.AccessManagementService/IssueCredential" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: IssueCredentialRequest): Buffer =>
+      Buffer.from(IssueCredentialRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): IssueCredentialRequest => IssueCredentialRequest.decode(value),
+    responseSerialize: (value: IssueCredentialResponse): Buffer =>
+      Buffer.from(IssueCredentialResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): IssueCredentialResponse => IssueCredentialResponse.decode(value),
+  },
+  revokeCredential: {
+    path: "/access.v1.AccessManagementService/RevokeCredential" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: RevokeCredentialRequest): Buffer =>
+      Buffer.from(RevokeCredentialRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): RevokeCredentialRequest => RevokeCredentialRequest.decode(value),
+    responseSerialize: (value: RevokeCredentialResponse): Buffer =>
+      Buffer.from(RevokeCredentialResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): RevokeCredentialResponse => RevokeCredentialResponse.decode(value),
+  },
+  listPrincipals: {
+    path: "/access.v1.AccessManagementService/ListPrincipals" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: ListPrincipalsRequest): Buffer =>
+      Buffer.from(ListPrincipalsRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): ListPrincipalsRequest => ListPrincipalsRequest.decode(value),
+    responseSerialize: (value: ListPrincipalsResponse): Buffer =>
+      Buffer.from(ListPrincipalsResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): ListPrincipalsResponse => ListPrincipalsResponse.decode(value),
+  },
+  listNamespaces: {
+    path: "/access.v1.AccessManagementService/ListNamespaces" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: ListNamespacesRequest): Buffer =>
+      Buffer.from(ListNamespacesRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): ListNamespacesRequest => ListNamespacesRequest.decode(value),
+    responseSerialize: (value: ListNamespacesResponse): Buffer =>
+      Buffer.from(ListNamespacesResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): ListNamespacesResponse => ListNamespacesResponse.decode(value),
+  },
+  getPrincipal: {
+    path: "/access.v1.AccessManagementService/GetPrincipal" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: GetPrincipalRequest): Buffer => Buffer.from(GetPrincipalRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): GetPrincipalRequest => GetPrincipalRequest.decode(value),
+    responseSerialize: (value: GetPrincipalResponse): Buffer =>
+      Buffer.from(GetPrincipalResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): GetPrincipalResponse => GetPrincipalResponse.decode(value),
+  },
+  getNamespace: {
+    path: "/access.v1.AccessManagementService/GetNamespace" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: GetNamespaceRequest): Buffer => Buffer.from(GetNamespaceRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): GetNamespaceRequest => GetNamespaceRequest.decode(value),
+    responseSerialize: (value: GetNamespaceResponse): Buffer =>
+      Buffer.from(GetNamespaceResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): GetNamespaceResponse => GetNamespaceResponse.decode(value),
+  },
+  listAudit: {
+    path: "/access.v1.AccessManagementService/ListAudit" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: ListAuditRequest): Buffer => Buffer.from(ListAuditRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): ListAuditRequest => ListAuditRequest.decode(value),
+    responseSerialize: (value: ListAuditResponse): Buffer => Buffer.from(ListAuditResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): ListAuditResponse => ListAuditResponse.decode(value),
+  },
+  /** A missing exact receipt leaves the original outcome unknown. */
+  getManagementReceipt: {
+    path: "/access.v1.AccessManagementService/GetManagementReceipt" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: GetManagementReceiptRequest): Buffer =>
+      Buffer.from(GetManagementReceiptRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): GetManagementReceiptRequest => GetManagementReceiptRequest.decode(value),
+    responseSerialize: (value: GetManagementReceiptResponse): Buffer =>
+      Buffer.from(GetManagementReceiptResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): GetManagementReceiptResponse => GetManagementReceiptResponse.decode(value),
+  },
+} as const;
+
+export interface AccessManagementServiceServer extends UntypedServiceImplementation {
+  createPrincipal: handleUnaryCall<CreatePrincipalRequest, CreatePrincipalResponse>;
+  disablePrincipal: handleUnaryCall<DisablePrincipalRequest, DisablePrincipalResponse>;
+  createNamespace: handleUnaryCall<CreateNamespaceRequest, CreateNamespaceResponse>;
+  /** Unconditionally inserts or replaces the assignment. */
+  setAssignment: handleUnaryCall<SetAssignmentRequest, SetAssignmentResponse>;
+  /**
+   * Compares the current role before writing. Never substitute SetAssignment
+   * if the addressed authority does not implement this method.
+   */
+  setAssignmentIfCurrent: handleUnaryCall<SetAssignmentIfCurrentRequest, SetAssignmentIfCurrentResponse>;
+  removeAssignment: handleUnaryCall<RemoveAssignmentRequest, RemoveAssignmentResponse>;
+  setAdmin: handleUnaryCall<SetAdminRequest, SetAdminResponse>;
+  issueCredential: handleUnaryCall<IssueCredentialRequest, IssueCredentialResponse>;
+  revokeCredential: handleUnaryCall<RevokeCredentialRequest, RevokeCredentialResponse>;
+  listPrincipals: handleUnaryCall<ListPrincipalsRequest, ListPrincipalsResponse>;
+  listNamespaces: handleUnaryCall<ListNamespacesRequest, ListNamespacesResponse>;
+  getPrincipal: handleUnaryCall<GetPrincipalRequest, GetPrincipalResponse>;
+  getNamespace: handleUnaryCall<GetNamespaceRequest, GetNamespaceResponse>;
+  listAudit: handleUnaryCall<ListAuditRequest, ListAuditResponse>;
+  /** A missing exact receipt leaves the original outcome unknown. */
+  getManagementReceipt: handleUnaryCall<GetManagementReceiptRequest, GetManagementReceiptResponse>;
+}
+
+export interface AccessManagementServiceClient extends Client {
+  createPrincipal(
+    request: CreatePrincipalRequest,
+    callback: (error: ServiceError | null, response: CreatePrincipalResponse) => void,
+  ): ClientUnaryCall;
+  createPrincipal(
+    request: CreatePrincipalRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: CreatePrincipalResponse) => void,
+  ): ClientUnaryCall;
+  createPrincipal(
+    request: CreatePrincipalRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: CreatePrincipalResponse) => void,
+  ): ClientUnaryCall;
+  disablePrincipal(
+    request: DisablePrincipalRequest,
+    callback: (error: ServiceError | null, response: DisablePrincipalResponse) => void,
+  ): ClientUnaryCall;
+  disablePrincipal(
+    request: DisablePrincipalRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: DisablePrincipalResponse) => void,
+  ): ClientUnaryCall;
+  disablePrincipal(
+    request: DisablePrincipalRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: DisablePrincipalResponse) => void,
+  ): ClientUnaryCall;
+  createNamespace(
+    request: CreateNamespaceRequest,
+    callback: (error: ServiceError | null, response: CreateNamespaceResponse) => void,
+  ): ClientUnaryCall;
+  createNamespace(
+    request: CreateNamespaceRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: CreateNamespaceResponse) => void,
+  ): ClientUnaryCall;
+  createNamespace(
+    request: CreateNamespaceRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: CreateNamespaceResponse) => void,
+  ): ClientUnaryCall;
+  /** Unconditionally inserts or replaces the assignment. */
+  setAssignment(
+    request: SetAssignmentRequest,
+    callback: (error: ServiceError | null, response: SetAssignmentResponse) => void,
+  ): ClientUnaryCall;
+  setAssignment(
+    request: SetAssignmentRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: SetAssignmentResponse) => void,
+  ): ClientUnaryCall;
+  setAssignment(
+    request: SetAssignmentRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: SetAssignmentResponse) => void,
+  ): ClientUnaryCall;
+  /**
+   * Compares the current role before writing. Never substitute SetAssignment
+   * if the addressed authority does not implement this method.
+   */
+  setAssignmentIfCurrent(
+    request: SetAssignmentIfCurrentRequest,
+    callback: (error: ServiceError | null, response: SetAssignmentIfCurrentResponse) => void,
+  ): ClientUnaryCall;
+  setAssignmentIfCurrent(
+    request: SetAssignmentIfCurrentRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: SetAssignmentIfCurrentResponse) => void,
+  ): ClientUnaryCall;
+  setAssignmentIfCurrent(
+    request: SetAssignmentIfCurrentRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: SetAssignmentIfCurrentResponse) => void,
+  ): ClientUnaryCall;
+  removeAssignment(
+    request: RemoveAssignmentRequest,
+    callback: (error: ServiceError | null, response: RemoveAssignmentResponse) => void,
+  ): ClientUnaryCall;
+  removeAssignment(
+    request: RemoveAssignmentRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: RemoveAssignmentResponse) => void,
+  ): ClientUnaryCall;
+  removeAssignment(
+    request: RemoveAssignmentRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: RemoveAssignmentResponse) => void,
+  ): ClientUnaryCall;
+  setAdmin(
+    request: SetAdminRequest,
+    callback: (error: ServiceError | null, response: SetAdminResponse) => void,
+  ): ClientUnaryCall;
+  setAdmin(
+    request: SetAdminRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: SetAdminResponse) => void,
+  ): ClientUnaryCall;
+  setAdmin(
+    request: SetAdminRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: SetAdminResponse) => void,
+  ): ClientUnaryCall;
+  issueCredential(
+    request: IssueCredentialRequest,
+    callback: (error: ServiceError | null, response: IssueCredentialResponse) => void,
+  ): ClientUnaryCall;
+  issueCredential(
+    request: IssueCredentialRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: IssueCredentialResponse) => void,
+  ): ClientUnaryCall;
+  issueCredential(
+    request: IssueCredentialRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: IssueCredentialResponse) => void,
+  ): ClientUnaryCall;
+  revokeCredential(
+    request: RevokeCredentialRequest,
+    callback: (error: ServiceError | null, response: RevokeCredentialResponse) => void,
+  ): ClientUnaryCall;
+  revokeCredential(
+    request: RevokeCredentialRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: RevokeCredentialResponse) => void,
+  ): ClientUnaryCall;
+  revokeCredential(
+    request: RevokeCredentialRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: RevokeCredentialResponse) => void,
+  ): ClientUnaryCall;
+  listPrincipals(
+    request: ListPrincipalsRequest,
+    callback: (error: ServiceError | null, response: ListPrincipalsResponse) => void,
+  ): ClientUnaryCall;
+  listPrincipals(
+    request: ListPrincipalsRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: ListPrincipalsResponse) => void,
+  ): ClientUnaryCall;
+  listPrincipals(
+    request: ListPrincipalsRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: ListPrincipalsResponse) => void,
+  ): ClientUnaryCall;
+  listNamespaces(
+    request: ListNamespacesRequest,
+    callback: (error: ServiceError | null, response: ListNamespacesResponse) => void,
+  ): ClientUnaryCall;
+  listNamespaces(
+    request: ListNamespacesRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: ListNamespacesResponse) => void,
+  ): ClientUnaryCall;
+  listNamespaces(
+    request: ListNamespacesRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: ListNamespacesResponse) => void,
+  ): ClientUnaryCall;
+  getPrincipal(
+    request: GetPrincipalRequest,
+    callback: (error: ServiceError | null, response: GetPrincipalResponse) => void,
+  ): ClientUnaryCall;
+  getPrincipal(
+    request: GetPrincipalRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: GetPrincipalResponse) => void,
+  ): ClientUnaryCall;
+  getPrincipal(
+    request: GetPrincipalRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: GetPrincipalResponse) => void,
+  ): ClientUnaryCall;
+  getNamespace(
+    request: GetNamespaceRequest,
+    callback: (error: ServiceError | null, response: GetNamespaceResponse) => void,
+  ): ClientUnaryCall;
+  getNamespace(
+    request: GetNamespaceRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: GetNamespaceResponse) => void,
+  ): ClientUnaryCall;
+  getNamespace(
+    request: GetNamespaceRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: GetNamespaceResponse) => void,
+  ): ClientUnaryCall;
+  listAudit(
+    request: ListAuditRequest,
+    callback: (error: ServiceError | null, response: ListAuditResponse) => void,
+  ): ClientUnaryCall;
+  listAudit(
+    request: ListAuditRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: ListAuditResponse) => void,
+  ): ClientUnaryCall;
+  listAudit(
+    request: ListAuditRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: ListAuditResponse) => void,
+  ): ClientUnaryCall;
+  /** A missing exact receipt leaves the original outcome unknown. */
+  getManagementReceipt(
+    request: GetManagementReceiptRequest,
+    callback: (error: ServiceError | null, response: GetManagementReceiptResponse) => void,
+  ): ClientUnaryCall;
+  getManagementReceipt(
+    request: GetManagementReceiptRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: GetManagementReceiptResponse) => void,
+  ): ClientUnaryCall;
+  getManagementReceipt(
+    request: GetManagementReceiptRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: GetManagementReceiptResponse) => void,
+  ): ClientUnaryCall;
+}
+
+export const AccessManagementServiceClient = makeGenericClientConstructor(
+  AccessManagementServiceService,
+  "access.v1.AccessManagementService",
+) as unknown as {
+  new (
+    address: string,
+    credentials: ChannelCredentials,
+    options?: Partial<ClientOptions>,
+  ): AccessManagementServiceClient;
+  service: typeof AccessManagementServiceService;
   serviceName: string;
 };
 

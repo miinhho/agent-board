@@ -28,6 +28,7 @@ const (
 type AccessServiceClient interface {
 	// GetCaller reports the authenticated caller and the namespaces this
 	// endpoint admits them to. Resource operations still authorize separately.
+	// On the authority's own endpoint this also requires the authority pin.
 	GetCaller(ctx context.Context, in *GetCallerRequest, opts ...grpc.CallOption) (*GetCallerResponse, error)
 }
 
@@ -55,6 +56,7 @@ func (c *accessServiceClient) GetCaller(ctx context.Context, in *GetCallerReques
 type AccessServiceServer interface {
 	// GetCaller reports the authenticated caller and the namespaces this
 	// endpoint admits them to. Resource operations still authorize separately.
+	// On the authority's own endpoint this also requires the authority pin.
 	GetCaller(context.Context, *GetCallerRequest) (*GetCallerResponse, error)
 	mustEmbedUnimplementedAccessServiceServer()
 }
@@ -118,6 +120,659 @@ var AccessService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetCaller",
 			Handler:    _AccessService_GetCaller_Handler,
+		},
+	},
+	Streams:  []grpc.StreamDesc{},
+	Metadata: "access/v1/access.proto",
+}
+
+const (
+	AccessManagementService_CreatePrincipal_FullMethodName        = "/access.v1.AccessManagementService/CreatePrincipal"
+	AccessManagementService_DisablePrincipal_FullMethodName       = "/access.v1.AccessManagementService/DisablePrincipal"
+	AccessManagementService_CreateNamespace_FullMethodName        = "/access.v1.AccessManagementService/CreateNamespace"
+	AccessManagementService_SetAssignment_FullMethodName          = "/access.v1.AccessManagementService/SetAssignment"
+	AccessManagementService_SetAssignmentIfCurrent_FullMethodName = "/access.v1.AccessManagementService/SetAssignmentIfCurrent"
+	AccessManagementService_RemoveAssignment_FullMethodName       = "/access.v1.AccessManagementService/RemoveAssignment"
+	AccessManagementService_SetAdmin_FullMethodName               = "/access.v1.AccessManagementService/SetAdmin"
+	AccessManagementService_IssueCredential_FullMethodName        = "/access.v1.AccessManagementService/IssueCredential"
+	AccessManagementService_RevokeCredential_FullMethodName       = "/access.v1.AccessManagementService/RevokeCredential"
+	AccessManagementService_ListPrincipals_FullMethodName         = "/access.v1.AccessManagementService/ListPrincipals"
+	AccessManagementService_ListNamespaces_FullMethodName         = "/access.v1.AccessManagementService/ListNamespaces"
+	AccessManagementService_GetPrincipal_FullMethodName           = "/access.v1.AccessManagementService/GetPrincipal"
+	AccessManagementService_GetNamespace_FullMethodName           = "/access.v1.AccessManagementService/GetNamespace"
+	AccessManagementService_ListAudit_FullMethodName              = "/access.v1.AccessManagementService/ListAudit"
+	AccessManagementService_GetManagementReceipt_FullMethodName   = "/access.v1.AccessManagementService/GetManagementReceipt"
+)
+
+// AccessManagementServiceClient is the client API for AccessManagementService service.
+//
+// For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
+//
+// AccessManagementService is addressed directly to the Access authority.
+// Its administration privilege does not require any namespace assignment.
+// Send the expected ID as x-agent-board-authority-id gRPC metadata, along with
+// an Authorization bearer credential. A missing or wrong pin is unavailable.
+type AccessManagementServiceClient interface {
+	CreatePrincipal(ctx context.Context, in *CreatePrincipalRequest, opts ...grpc.CallOption) (*CreatePrincipalResponse, error)
+	DisablePrincipal(ctx context.Context, in *DisablePrincipalRequest, opts ...grpc.CallOption) (*DisablePrincipalResponse, error)
+	CreateNamespace(ctx context.Context, in *CreateNamespaceRequest, opts ...grpc.CallOption) (*CreateNamespaceResponse, error)
+	// Unconditionally inserts or replaces the assignment.
+	SetAssignment(ctx context.Context, in *SetAssignmentRequest, opts ...grpc.CallOption) (*SetAssignmentResponse, error)
+	// Compares the current role before writing. Never substitute SetAssignment
+	// if the addressed authority does not implement this method.
+	SetAssignmentIfCurrent(ctx context.Context, in *SetAssignmentIfCurrentRequest, opts ...grpc.CallOption) (*SetAssignmentIfCurrentResponse, error)
+	RemoveAssignment(ctx context.Context, in *RemoveAssignmentRequest, opts ...grpc.CallOption) (*RemoveAssignmentResponse, error)
+	SetAdmin(ctx context.Context, in *SetAdminRequest, opts ...grpc.CallOption) (*SetAdminResponse, error)
+	IssueCredential(ctx context.Context, in *IssueCredentialRequest, opts ...grpc.CallOption) (*IssueCredentialResponse, error)
+	RevokeCredential(ctx context.Context, in *RevokeCredentialRequest, opts ...grpc.CallOption) (*RevokeCredentialResponse, error)
+	ListPrincipals(ctx context.Context, in *ListPrincipalsRequest, opts ...grpc.CallOption) (*ListPrincipalsResponse, error)
+	ListNamespaces(ctx context.Context, in *ListNamespacesRequest, opts ...grpc.CallOption) (*ListNamespacesResponse, error)
+	GetPrincipal(ctx context.Context, in *GetPrincipalRequest, opts ...grpc.CallOption) (*GetPrincipalResponse, error)
+	GetNamespace(ctx context.Context, in *GetNamespaceRequest, opts ...grpc.CallOption) (*GetNamespaceResponse, error)
+	ListAudit(ctx context.Context, in *ListAuditRequest, opts ...grpc.CallOption) (*ListAuditResponse, error)
+	// A missing exact receipt leaves the original outcome unknown.
+	GetManagementReceipt(ctx context.Context, in *GetManagementReceiptRequest, opts ...grpc.CallOption) (*GetManagementReceiptResponse, error)
+}
+
+type accessManagementServiceClient struct {
+	cc grpc.ClientConnInterface
+}
+
+func NewAccessManagementServiceClient(cc grpc.ClientConnInterface) AccessManagementServiceClient {
+	return &accessManagementServiceClient{cc}
+}
+
+func (c *accessManagementServiceClient) CreatePrincipal(ctx context.Context, in *CreatePrincipalRequest, opts ...grpc.CallOption) (*CreatePrincipalResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CreatePrincipalResponse)
+	err := c.cc.Invoke(ctx, AccessManagementService_CreatePrincipal_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *accessManagementServiceClient) DisablePrincipal(ctx context.Context, in *DisablePrincipalRequest, opts ...grpc.CallOption) (*DisablePrincipalResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DisablePrincipalResponse)
+	err := c.cc.Invoke(ctx, AccessManagementService_DisablePrincipal_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *accessManagementServiceClient) CreateNamespace(ctx context.Context, in *CreateNamespaceRequest, opts ...grpc.CallOption) (*CreateNamespaceResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CreateNamespaceResponse)
+	err := c.cc.Invoke(ctx, AccessManagementService_CreateNamespace_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *accessManagementServiceClient) SetAssignment(ctx context.Context, in *SetAssignmentRequest, opts ...grpc.CallOption) (*SetAssignmentResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetAssignmentResponse)
+	err := c.cc.Invoke(ctx, AccessManagementService_SetAssignment_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *accessManagementServiceClient) SetAssignmentIfCurrent(ctx context.Context, in *SetAssignmentIfCurrentRequest, opts ...grpc.CallOption) (*SetAssignmentIfCurrentResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetAssignmentIfCurrentResponse)
+	err := c.cc.Invoke(ctx, AccessManagementService_SetAssignmentIfCurrent_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *accessManagementServiceClient) RemoveAssignment(ctx context.Context, in *RemoveAssignmentRequest, opts ...grpc.CallOption) (*RemoveAssignmentResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RemoveAssignmentResponse)
+	err := c.cc.Invoke(ctx, AccessManagementService_RemoveAssignment_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *accessManagementServiceClient) SetAdmin(ctx context.Context, in *SetAdminRequest, opts ...grpc.CallOption) (*SetAdminResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetAdminResponse)
+	err := c.cc.Invoke(ctx, AccessManagementService_SetAdmin_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *accessManagementServiceClient) IssueCredential(ctx context.Context, in *IssueCredentialRequest, opts ...grpc.CallOption) (*IssueCredentialResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(IssueCredentialResponse)
+	err := c.cc.Invoke(ctx, AccessManagementService_IssueCredential_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *accessManagementServiceClient) RevokeCredential(ctx context.Context, in *RevokeCredentialRequest, opts ...grpc.CallOption) (*RevokeCredentialResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RevokeCredentialResponse)
+	err := c.cc.Invoke(ctx, AccessManagementService_RevokeCredential_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *accessManagementServiceClient) ListPrincipals(ctx context.Context, in *ListPrincipalsRequest, opts ...grpc.CallOption) (*ListPrincipalsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListPrincipalsResponse)
+	err := c.cc.Invoke(ctx, AccessManagementService_ListPrincipals_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *accessManagementServiceClient) ListNamespaces(ctx context.Context, in *ListNamespacesRequest, opts ...grpc.CallOption) (*ListNamespacesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListNamespacesResponse)
+	err := c.cc.Invoke(ctx, AccessManagementService_ListNamespaces_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *accessManagementServiceClient) GetPrincipal(ctx context.Context, in *GetPrincipalRequest, opts ...grpc.CallOption) (*GetPrincipalResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetPrincipalResponse)
+	err := c.cc.Invoke(ctx, AccessManagementService_GetPrincipal_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *accessManagementServiceClient) GetNamespace(ctx context.Context, in *GetNamespaceRequest, opts ...grpc.CallOption) (*GetNamespaceResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetNamespaceResponse)
+	err := c.cc.Invoke(ctx, AccessManagementService_GetNamespace_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *accessManagementServiceClient) ListAudit(ctx context.Context, in *ListAuditRequest, opts ...grpc.CallOption) (*ListAuditResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListAuditResponse)
+	err := c.cc.Invoke(ctx, AccessManagementService_ListAudit_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *accessManagementServiceClient) GetManagementReceipt(ctx context.Context, in *GetManagementReceiptRequest, opts ...grpc.CallOption) (*GetManagementReceiptResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetManagementReceiptResponse)
+	err := c.cc.Invoke(ctx, AccessManagementService_GetManagementReceipt_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// AccessManagementServiceServer is the server API for AccessManagementService service.
+// All implementations must embed UnimplementedAccessManagementServiceServer
+// for forward compatibility.
+//
+// AccessManagementService is addressed directly to the Access authority.
+// Its administration privilege does not require any namespace assignment.
+// Send the expected ID as x-agent-board-authority-id gRPC metadata, along with
+// an Authorization bearer credential. A missing or wrong pin is unavailable.
+type AccessManagementServiceServer interface {
+	CreatePrincipal(context.Context, *CreatePrincipalRequest) (*CreatePrincipalResponse, error)
+	DisablePrincipal(context.Context, *DisablePrincipalRequest) (*DisablePrincipalResponse, error)
+	CreateNamespace(context.Context, *CreateNamespaceRequest) (*CreateNamespaceResponse, error)
+	// Unconditionally inserts or replaces the assignment.
+	SetAssignment(context.Context, *SetAssignmentRequest) (*SetAssignmentResponse, error)
+	// Compares the current role before writing. Never substitute SetAssignment
+	// if the addressed authority does not implement this method.
+	SetAssignmentIfCurrent(context.Context, *SetAssignmentIfCurrentRequest) (*SetAssignmentIfCurrentResponse, error)
+	RemoveAssignment(context.Context, *RemoveAssignmentRequest) (*RemoveAssignmentResponse, error)
+	SetAdmin(context.Context, *SetAdminRequest) (*SetAdminResponse, error)
+	IssueCredential(context.Context, *IssueCredentialRequest) (*IssueCredentialResponse, error)
+	RevokeCredential(context.Context, *RevokeCredentialRequest) (*RevokeCredentialResponse, error)
+	ListPrincipals(context.Context, *ListPrincipalsRequest) (*ListPrincipalsResponse, error)
+	ListNamespaces(context.Context, *ListNamespacesRequest) (*ListNamespacesResponse, error)
+	GetPrincipal(context.Context, *GetPrincipalRequest) (*GetPrincipalResponse, error)
+	GetNamespace(context.Context, *GetNamespaceRequest) (*GetNamespaceResponse, error)
+	ListAudit(context.Context, *ListAuditRequest) (*ListAuditResponse, error)
+	// A missing exact receipt leaves the original outcome unknown.
+	GetManagementReceipt(context.Context, *GetManagementReceiptRequest) (*GetManagementReceiptResponse, error)
+	mustEmbedUnimplementedAccessManagementServiceServer()
+}
+
+// UnimplementedAccessManagementServiceServer must be embedded to have
+// forward compatible implementations.
+//
+// NOTE: this should be embedded by value instead of pointer to avoid a nil
+// pointer dereference when methods are called.
+type UnimplementedAccessManagementServiceServer struct{}
+
+func (UnimplementedAccessManagementServiceServer) CreatePrincipal(context.Context, *CreatePrincipalRequest) (*CreatePrincipalResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreatePrincipal not implemented")
+}
+func (UnimplementedAccessManagementServiceServer) DisablePrincipal(context.Context, *DisablePrincipalRequest) (*DisablePrincipalResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method DisablePrincipal not implemented")
+}
+func (UnimplementedAccessManagementServiceServer) CreateNamespace(context.Context, *CreateNamespaceRequest) (*CreateNamespaceResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreateNamespace not implemented")
+}
+func (UnimplementedAccessManagementServiceServer) SetAssignment(context.Context, *SetAssignmentRequest) (*SetAssignmentResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetAssignment not implemented")
+}
+func (UnimplementedAccessManagementServiceServer) SetAssignmentIfCurrent(context.Context, *SetAssignmentIfCurrentRequest) (*SetAssignmentIfCurrentResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetAssignmentIfCurrent not implemented")
+}
+func (UnimplementedAccessManagementServiceServer) RemoveAssignment(context.Context, *RemoveAssignmentRequest) (*RemoveAssignmentResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RemoveAssignment not implemented")
+}
+func (UnimplementedAccessManagementServiceServer) SetAdmin(context.Context, *SetAdminRequest) (*SetAdminResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetAdmin not implemented")
+}
+func (UnimplementedAccessManagementServiceServer) IssueCredential(context.Context, *IssueCredentialRequest) (*IssueCredentialResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method IssueCredential not implemented")
+}
+func (UnimplementedAccessManagementServiceServer) RevokeCredential(context.Context, *RevokeCredentialRequest) (*RevokeCredentialResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RevokeCredential not implemented")
+}
+func (UnimplementedAccessManagementServiceServer) ListPrincipals(context.Context, *ListPrincipalsRequest) (*ListPrincipalsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListPrincipals not implemented")
+}
+func (UnimplementedAccessManagementServiceServer) ListNamespaces(context.Context, *ListNamespacesRequest) (*ListNamespacesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListNamespaces not implemented")
+}
+func (UnimplementedAccessManagementServiceServer) GetPrincipal(context.Context, *GetPrincipalRequest) (*GetPrincipalResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetPrincipal not implemented")
+}
+func (UnimplementedAccessManagementServiceServer) GetNamespace(context.Context, *GetNamespaceRequest) (*GetNamespaceResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetNamespace not implemented")
+}
+func (UnimplementedAccessManagementServiceServer) ListAudit(context.Context, *ListAuditRequest) (*ListAuditResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListAudit not implemented")
+}
+func (UnimplementedAccessManagementServiceServer) GetManagementReceipt(context.Context, *GetManagementReceiptRequest) (*GetManagementReceiptResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetManagementReceipt not implemented")
+}
+func (UnimplementedAccessManagementServiceServer) mustEmbedUnimplementedAccessManagementServiceServer() {
+}
+func (UnimplementedAccessManagementServiceServer) testEmbeddedByValue() {}
+
+// UnsafeAccessManagementServiceServer may be embedded to opt out of forward compatibility for this service.
+// Use of this interface is not recommended, as added methods to AccessManagementServiceServer will
+// result in compilation errors.
+type UnsafeAccessManagementServiceServer interface {
+	mustEmbedUnimplementedAccessManagementServiceServer()
+}
+
+func RegisterAccessManagementServiceServer(s grpc.ServiceRegistrar, srv AccessManagementServiceServer) {
+	// If the following call panics, it indicates UnimplementedAccessManagementServiceServer was
+	// embedded by pointer and is nil.  This will cause panics if an
+	// unimplemented method is ever invoked, so we test this at initialization
+	// time to prevent it from happening at runtime later due to I/O.
+	if t, ok := srv.(interface{ testEmbeddedByValue() }); ok {
+		t.testEmbeddedByValue()
+	}
+	s.RegisterService(&AccessManagementService_ServiceDesc, srv)
+}
+
+func _AccessManagementService_CreatePrincipal_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreatePrincipalRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AccessManagementServiceServer).CreatePrincipal(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AccessManagementService_CreatePrincipal_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AccessManagementServiceServer).CreatePrincipal(ctx, req.(*CreatePrincipalRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AccessManagementService_DisablePrincipal_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DisablePrincipalRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AccessManagementServiceServer).DisablePrincipal(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AccessManagementService_DisablePrincipal_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AccessManagementServiceServer).DisablePrincipal(ctx, req.(*DisablePrincipalRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AccessManagementService_CreateNamespace_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateNamespaceRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AccessManagementServiceServer).CreateNamespace(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AccessManagementService_CreateNamespace_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AccessManagementServiceServer).CreateNamespace(ctx, req.(*CreateNamespaceRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AccessManagementService_SetAssignment_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetAssignmentRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AccessManagementServiceServer).SetAssignment(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AccessManagementService_SetAssignment_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AccessManagementServiceServer).SetAssignment(ctx, req.(*SetAssignmentRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AccessManagementService_SetAssignmentIfCurrent_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetAssignmentIfCurrentRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AccessManagementServiceServer).SetAssignmentIfCurrent(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AccessManagementService_SetAssignmentIfCurrent_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AccessManagementServiceServer).SetAssignmentIfCurrent(ctx, req.(*SetAssignmentIfCurrentRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AccessManagementService_RemoveAssignment_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RemoveAssignmentRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AccessManagementServiceServer).RemoveAssignment(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AccessManagementService_RemoveAssignment_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AccessManagementServiceServer).RemoveAssignment(ctx, req.(*RemoveAssignmentRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AccessManagementService_SetAdmin_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetAdminRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AccessManagementServiceServer).SetAdmin(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AccessManagementService_SetAdmin_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AccessManagementServiceServer).SetAdmin(ctx, req.(*SetAdminRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AccessManagementService_IssueCredential_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(IssueCredentialRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AccessManagementServiceServer).IssueCredential(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AccessManagementService_IssueCredential_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AccessManagementServiceServer).IssueCredential(ctx, req.(*IssueCredentialRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AccessManagementService_RevokeCredential_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RevokeCredentialRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AccessManagementServiceServer).RevokeCredential(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AccessManagementService_RevokeCredential_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AccessManagementServiceServer).RevokeCredential(ctx, req.(*RevokeCredentialRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AccessManagementService_ListPrincipals_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListPrincipalsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AccessManagementServiceServer).ListPrincipals(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AccessManagementService_ListPrincipals_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AccessManagementServiceServer).ListPrincipals(ctx, req.(*ListPrincipalsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AccessManagementService_ListNamespaces_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListNamespacesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AccessManagementServiceServer).ListNamespaces(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AccessManagementService_ListNamespaces_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AccessManagementServiceServer).ListNamespaces(ctx, req.(*ListNamespacesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AccessManagementService_GetPrincipal_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetPrincipalRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AccessManagementServiceServer).GetPrincipal(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AccessManagementService_GetPrincipal_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AccessManagementServiceServer).GetPrincipal(ctx, req.(*GetPrincipalRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AccessManagementService_GetNamespace_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetNamespaceRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AccessManagementServiceServer).GetNamespace(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AccessManagementService_GetNamespace_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AccessManagementServiceServer).GetNamespace(ctx, req.(*GetNamespaceRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AccessManagementService_ListAudit_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListAuditRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AccessManagementServiceServer).ListAudit(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AccessManagementService_ListAudit_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AccessManagementServiceServer).ListAudit(ctx, req.(*ListAuditRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AccessManagementService_GetManagementReceipt_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetManagementReceiptRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AccessManagementServiceServer).GetManagementReceipt(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AccessManagementService_GetManagementReceipt_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AccessManagementServiceServer).GetManagementReceipt(ctx, req.(*GetManagementReceiptRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+// AccessManagementService_ServiceDesc is the grpc.ServiceDesc for AccessManagementService service.
+// It's only intended for direct use with grpc.RegisterService,
+// and not to be introspected or modified (even as a copy)
+var AccessManagementService_ServiceDesc = grpc.ServiceDesc{
+	ServiceName: "access.v1.AccessManagementService",
+	HandlerType: (*AccessManagementServiceServer)(nil),
+	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "CreatePrincipal",
+			Handler:    _AccessManagementService_CreatePrincipal_Handler,
+		},
+		{
+			MethodName: "DisablePrincipal",
+			Handler:    _AccessManagementService_DisablePrincipal_Handler,
+		},
+		{
+			MethodName: "CreateNamespace",
+			Handler:    _AccessManagementService_CreateNamespace_Handler,
+		},
+		{
+			MethodName: "SetAssignment",
+			Handler:    _AccessManagementService_SetAssignment_Handler,
+		},
+		{
+			MethodName: "SetAssignmentIfCurrent",
+			Handler:    _AccessManagementService_SetAssignmentIfCurrent_Handler,
+		},
+		{
+			MethodName: "RemoveAssignment",
+			Handler:    _AccessManagementService_RemoveAssignment_Handler,
+		},
+		{
+			MethodName: "SetAdmin",
+			Handler:    _AccessManagementService_SetAdmin_Handler,
+		},
+		{
+			MethodName: "IssueCredential",
+			Handler:    _AccessManagementService_IssueCredential_Handler,
+		},
+		{
+			MethodName: "RevokeCredential",
+			Handler:    _AccessManagementService_RevokeCredential_Handler,
+		},
+		{
+			MethodName: "ListPrincipals",
+			Handler:    _AccessManagementService_ListPrincipals_Handler,
+		},
+		{
+			MethodName: "ListNamespaces",
+			Handler:    _AccessManagementService_ListNamespaces_Handler,
+		},
+		{
+			MethodName: "GetPrincipal",
+			Handler:    _AccessManagementService_GetPrincipal_Handler,
+		},
+		{
+			MethodName: "GetNamespace",
+			Handler:    _AccessManagementService_GetNamespace_Handler,
+		},
+		{
+			MethodName: "ListAudit",
+			Handler:    _AccessManagementService_ListAudit_Handler,
+		},
+		{
+			MethodName: "GetManagementReceipt",
+			Handler:    _AccessManagementService_GetManagementReceipt_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

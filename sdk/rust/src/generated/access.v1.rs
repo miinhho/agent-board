@@ -3,7 +3,8 @@
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct GetCallerRequest {}
 #[allow(clippy::all)]
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+#[derive(Eq, Hash)]
+#[derive(Clone, PartialEq, ::prost::Message)]
 pub struct GetCallerResponse {
     #[prost(string, tag = "1")]
     pub subject_id: ::prost::alloc::string::String,
@@ -11,6 +12,564 @@ pub struct GetCallerResponse {
     pub principal_kind: ::prost::alloc::string::String,
     #[prost(string, repeated, tag = "3")]
     pub namespaces: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    #[prost(string, tag = "4")]
+    pub authority_id: ::prost::alloc::string::String,
+    #[prost(message, repeated, tag = "5")]
+    pub admissions: ::prost::alloc::vec::Vec<NamespaceAdmission>,
+    #[prost(bool, tag = "6")]
+    pub access_admin: bool,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PrincipalKey {
+    #[prost(enumeration = "PrincipalKind", tag = "1")]
+    pub kind: i32,
+    #[prost(string, tag = "2")]
+    pub subject_id: ::prost::alloc::string::String,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct NamespaceAdmission {
+    #[prost(string, tag = "1")]
+    pub namespace: ::prost::alloc::string::String,
+    #[prost(enumeration = "NamespaceRole", tag = "2")]
+    pub role: i32,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PrincipalMetadata {
+    #[prost(message, optional, tag = "1")]
+    pub principal: ::core::option::Option<PrincipalKey>,
+    #[prost(bool, tag = "2")]
+    pub enabled: bool,
+    #[prost(bool, tag = "3")]
+    pub access_admin: bool,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Assignment {
+    #[prost(message, optional, tag = "1")]
+    pub principal: ::core::option::Option<PrincipalKey>,
+    #[prost(string, tag = "2")]
+    pub namespace: ::prost::alloc::string::String,
+    #[prost(enumeration = "NamespaceRole", tag = "3")]
+    pub role: i32,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CredentialMetadata {
+    #[prost(string, tag = "1")]
+    pub id: ::prost::alloc::string::String,
+    #[prost(string, tag = "2")]
+    pub label: ::prost::alloc::string::String,
+    #[prost(message, optional, tag = "3")]
+    pub issued_at: ::core::option::Option<::prost_types::Timestamp>,
+    #[prost(message, optional, tag = "4")]
+    pub expires_at: ::core::option::Option<::prost_types::Timestamp>,
+    #[prost(message, optional, tag = "5")]
+    pub revoked_at: ::core::option::Option<::prost_types::Timestamp>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct AssignmentTarget {
+    #[prost(message, optional, tag = "1")]
+    pub principal: ::core::option::Option<PrincipalKey>,
+    #[prost(string, tag = "2")]
+    pub namespace: ::prost::alloc::string::String,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CredentialTarget {
+    #[prost(message, optional, tag = "1")]
+    pub principal: ::core::option::Option<PrincipalKey>,
+    #[prost(string, tag = "2")]
+    pub credential_id: ::prost::alloc::string::String,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ManagementTarget {
+    #[prost(oneof = "management_target::Target", tags = "1, 2, 3, 4")]
+    pub target: ::core::option::Option<management_target::Target>,
+}
+/// Nested message and enum types in `ManagementTarget`.
+pub mod management_target {
+    #[allow(clippy::all)]
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+    pub enum Target {
+        #[prost(message, tag = "1")]
+        Principal(super::PrincipalKey),
+        #[prost(string, tag = "2")]
+        Namespace(::prost::alloc::string::String),
+        #[prost(message, tag = "3")]
+        Assignment(super::AssignmentTarget),
+        #[prost(message, tag = "4")]
+        Credential(super::CredentialTarget),
+    }
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ManagementReceiptKey {
+    #[prost(string, tag = "1")]
+    pub request_id: ::prost::alloc::string::String,
+    #[prost(enumeration = "ManagementOperation", tag = "2")]
+    pub operation: i32,
+    #[prost(message, optional, tag = "3")]
+    pub target: ::core::option::Option<ManagementTarget>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ManagementResult {
+    #[prost(enumeration = "NamespaceRole", tag = "1")]
+    pub assignment_role: i32,
+    #[prost(bool, optional, tag = "2")]
+    pub access_admin: ::core::option::Option<bool>,
+    #[prost(message, optional, tag = "3")]
+    pub credential: ::core::option::Option<CredentialMetadata>,
+    /// Absent on audit events recorded before assignment transitions were retained.
+    #[prost(enumeration = "AssignmentState", optional, tag = "4")]
+    pub previous_assignment: ::core::option::Option<i32>,
+    #[prost(enumeration = "AssignmentState", optional, tag = "5")]
+    pub resulting_assignment: ::core::option::Option<i32>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct AuditEvent {
+    #[prost(int64, tag = "1")]
+    pub sequence: i64,
+    #[prost(message, optional, tag = "2")]
+    pub key: ::core::option::Option<ManagementReceiptKey>,
+    #[prost(message, optional, tag = "3")]
+    pub actor: ::core::option::Option<PrincipalKey>,
+    #[prost(message, optional, tag = "4")]
+    pub occurred_at: ::core::option::Option<::prost_types::Timestamp>,
+    #[prost(message, optional, tag = "5")]
+    pub result: ::core::option::Option<ManagementResult>,
+    /// Absent for offline bootstrap and events recorded before credential attribution.
+    #[prost(string, optional, tag = "6")]
+    pub actor_credential_id: ::core::option::Option<::prost::alloc::string::String>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ManagementReceipt {
+    #[prost(string, tag = "1")]
+    pub authority_id: ::prost::alloc::string::String,
+    #[prost(message, optional, tag = "2")]
+    pub event: ::core::option::Option<AuditEvent>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CreatePrincipalRequest {
+    #[prost(string, tag = "1")]
+    pub request_id: ::prost::alloc::string::String,
+    #[prost(message, optional, tag = "2")]
+    pub principal: ::core::option::Option<PrincipalKey>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CreatePrincipalResponse {
+    #[prost(message, optional, tag = "1")]
+    pub receipt: ::core::option::Option<ManagementReceipt>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct DisablePrincipalRequest {
+    #[prost(string, tag = "1")]
+    pub request_id: ::prost::alloc::string::String,
+    #[prost(message, optional, tag = "2")]
+    pub principal: ::core::option::Option<PrincipalKey>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct DisablePrincipalResponse {
+    #[prost(message, optional, tag = "1")]
+    pub receipt: ::core::option::Option<ManagementReceipt>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CreateNamespaceRequest {
+    #[prost(string, tag = "1")]
+    pub request_id: ::prost::alloc::string::String,
+    #[prost(string, tag = "2")]
+    pub namespace: ::prost::alloc::string::String,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CreateNamespaceResponse {
+    #[prost(message, optional, tag = "1")]
+    pub receipt: ::core::option::Option<ManagementReceipt>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SetAssignmentRequest {
+    #[prost(string, tag = "1")]
+    pub request_id: ::prost::alloc::string::String,
+    #[prost(message, optional, tag = "2")]
+    pub principal: ::core::option::Option<PrincipalKey>,
+    #[prost(string, tag = "3")]
+    pub namespace: ::prost::alloc::string::String,
+    #[prost(enumeration = "NamespaceRole", tag = "4")]
+    pub role: i32,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SetAssignmentResponse {
+    #[prost(message, optional, tag = "1")]
+    pub receipt: ::core::option::Option<ManagementReceipt>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SetAssignmentIfCurrentRequest {
+    #[prost(string, tag = "1")]
+    pub request_id: ::prost::alloc::string::String,
+    #[prost(message, optional, tag = "2")]
+    pub principal: ::core::option::Option<PrincipalKey>,
+    #[prost(string, tag = "3")]
+    pub namespace: ::prost::alloc::string::String,
+    #[prost(enumeration = "NamespaceRole", tag = "4")]
+    pub role: i32,
+    /// UNASSIGNED requires no current assignment. UNSPECIFIED is invalid.
+    #[prost(enumeration = "AssignmentState", tag = "5")]
+    pub expected_current_role: i32,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SetAssignmentIfCurrentResponse {
+    #[prost(message, optional, tag = "1")]
+    pub receipt: ::core::option::Option<ManagementReceipt>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RemoveAssignmentRequest {
+    #[prost(string, tag = "1")]
+    pub request_id: ::prost::alloc::string::String,
+    #[prost(message, optional, tag = "2")]
+    pub principal: ::core::option::Option<PrincipalKey>,
+    #[prost(string, tag = "3")]
+    pub namespace: ::prost::alloc::string::String,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RemoveAssignmentResponse {
+    #[prost(message, optional, tag = "1")]
+    pub receipt: ::core::option::Option<ManagementReceipt>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SetAdminRequest {
+    #[prost(string, tag = "1")]
+    pub request_id: ::prost::alloc::string::String,
+    #[prost(message, optional, tag = "2")]
+    pub principal: ::core::option::Option<PrincipalKey>,
+    #[prost(bool, optional, tag = "3")]
+    pub access_admin: ::core::option::Option<bool>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SetAdminResponse {
+    #[prost(message, optional, tag = "1")]
+    pub receipt: ::core::option::Option<ManagementReceipt>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct IssueCredentialRequest {
+    #[prost(string, tag = "1")]
+    pub request_id: ::prost::alloc::string::String,
+    #[prost(message, optional, tag = "2")]
+    pub principal: ::core::option::Option<PrincipalKey>,
+    #[prost(string, tag = "3")]
+    pub label: ::prost::alloc::string::String,
+    #[prost(message, optional, tag = "4")]
+    pub expires_at: ::core::option::Option<::prost_types::Timestamp>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct IssueCredentialResponse {
+    #[prost(message, optional, tag = "1")]
+    pub receipt: ::core::option::Option<ManagementReceipt>,
+    /// Present only in the original successful response; replay is metadata-only.
+    #[prost(string, optional, tag = "2")]
+    pub bearer: ::core::option::Option<::prost::alloc::string::String>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RevokeCredentialRequest {
+    #[prost(string, tag = "1")]
+    pub request_id: ::prost::alloc::string::String,
+    #[prost(message, optional, tag = "2")]
+    pub principal: ::core::option::Option<PrincipalKey>,
+    #[prost(string, tag = "3")]
+    pub credential_id: ::prost::alloc::string::String,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RevokeCredentialResponse {
+    #[prost(message, optional, tag = "1")]
+    pub receipt: ::core::option::Option<ManagementReceipt>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ListPrincipalsRequest {
+    /// Optional selection filter, not an authorization scope.
+    #[prost(string, tag = "1")]
+    pub namespace: ::prost::alloc::string::String,
+    #[prost(message, optional, tag = "2")]
+    pub after_principal: ::core::option::Option<PrincipalKey>,
+    #[prost(int32, tag = "3")]
+    pub page_size: i32,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct ListPrincipalsResponse {
+    #[prost(string, tag = "1")]
+    pub authority_id: ::prost::alloc::string::String,
+    #[prost(message, repeated, tag = "2")]
+    pub principals: ::prost::alloc::vec::Vec<PrincipalMetadata>,
+    #[prost(message, optional, tag = "3")]
+    pub next_principal: ::core::option::Option<PrincipalKey>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ListNamespacesRequest {
+    #[prost(string, tag = "1")]
+    pub after_namespace: ::prost::alloc::string::String,
+    #[prost(int32, tag = "2")]
+    pub page_size: i32,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ListNamespacesResponse {
+    #[prost(string, tag = "1")]
+    pub authority_id: ::prost::alloc::string::String,
+    #[prost(string, repeated, tag = "2")]
+    pub namespaces: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    #[prost(string, tag = "3")]
+    pub next_namespace: ::prost::alloc::string::String,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct GetPrincipalRequest {
+    #[prost(message, optional, tag = "1")]
+    pub principal: ::core::option::Option<PrincipalKey>,
+    #[prost(string, tag = "2")]
+    pub after_namespace: ::prost::alloc::string::String,
+    #[prost(int32, tag = "3")]
+    pub assignment_page_size: i32,
+    #[prost(string, tag = "4")]
+    pub after_credential_id: ::prost::alloc::string::String,
+    #[prost(int32, tag = "5")]
+    pub credential_page_size: i32,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct GetPrincipalResponse {
+    #[prost(string, tag = "1")]
+    pub authority_id: ::prost::alloc::string::String,
+    #[prost(message, optional, tag = "2")]
+    pub principal: ::core::option::Option<PrincipalMetadata>,
+    #[prost(message, repeated, tag = "3")]
+    pub assignments: ::prost::alloc::vec::Vec<Assignment>,
+    #[prost(string, tag = "4")]
+    pub next_namespace: ::prost::alloc::string::String,
+    #[prost(message, repeated, tag = "5")]
+    pub credentials: ::prost::alloc::vec::Vec<CredentialMetadata>,
+    #[prost(string, tag = "6")]
+    pub next_credential_id: ::prost::alloc::string::String,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct GetNamespaceRequest {
+    #[prost(string, tag = "1")]
+    pub namespace: ::prost::alloc::string::String,
+    #[prost(message, optional, tag = "2")]
+    pub after_principal: ::core::option::Option<PrincipalKey>,
+    #[prost(int32, tag = "3")]
+    pub page_size: i32,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct GetNamespaceResponse {
+    #[prost(string, tag = "1")]
+    pub authority_id: ::prost::alloc::string::String,
+    #[prost(string, tag = "2")]
+    pub namespace: ::prost::alloc::string::String,
+    #[prost(message, repeated, tag = "3")]
+    pub assignments: ::prost::alloc::vec::Vec<Assignment>,
+    #[prost(message, optional, tag = "4")]
+    pub next_principal: ::core::option::Option<PrincipalKey>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ListAuditRequest {
+    #[prost(int64, tag = "1")]
+    pub after_sequence: i64,
+    #[prost(int32, tag = "2")]
+    pub page_size: i32,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct ListAuditResponse {
+    #[prost(string, tag = "1")]
+    pub authority_id: ::prost::alloc::string::String,
+    #[prost(message, repeated, tag = "2")]
+    pub events: ::prost::alloc::vec::Vec<AuditEvent>,
+    #[prost(int64, tag = "3")]
+    pub next_sequence: i64,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct GetManagementReceiptRequest {
+    #[prost(message, optional, tag = "1")]
+    pub key: ::core::option::Option<ManagementReceiptKey>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct GetManagementReceiptResponse {
+    #[prost(message, optional, tag = "1")]
+    pub receipt: ::core::option::Option<ManagementReceipt>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum PrincipalKind {
+    Unspecified = 0,
+    User = 1,
+    Workload = 2,
+}
+impl PrincipalKind {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "PRINCIPAL_KIND_UNSPECIFIED",
+            Self::User => "PRINCIPAL_KIND_USER",
+            Self::Workload => "PRINCIPAL_KIND_WORKLOAD",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "PRINCIPAL_KIND_UNSPECIFIED" => Some(Self::Unspecified),
+            "PRINCIPAL_KIND_USER" => Some(Self::User),
+            "PRINCIPAL_KIND_WORKLOAD" => Some(Self::Workload),
+            _ => None,
+        }
+    }
+}
+#[allow(clippy::all)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum NamespaceRole {
+    Unspecified = 0,
+    Member = 1,
+    Operator = 2,
+}
+impl NamespaceRole {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "NAMESPACE_ROLE_UNSPECIFIED",
+            Self::Member => "NAMESPACE_ROLE_MEMBER",
+            Self::Operator => "NAMESPACE_ROLE_OPERATOR",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "NAMESPACE_ROLE_UNSPECIFIED" => Some(Self::Unspecified),
+            "NAMESPACE_ROLE_MEMBER" => Some(Self::Member),
+            "NAMESPACE_ROLE_OPERATOR" => Some(Self::Operator),
+            _ => None,
+        }
+    }
+}
+#[allow(clippy::all)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum AssignmentState {
+    Unspecified = 0,
+    Unassigned = 1,
+    Member = 2,
+    Operator = 3,
+}
+impl AssignmentState {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "ASSIGNMENT_STATE_UNSPECIFIED",
+            Self::Unassigned => "ASSIGNMENT_STATE_UNASSIGNED",
+            Self::Member => "ASSIGNMENT_STATE_MEMBER",
+            Self::Operator => "ASSIGNMENT_STATE_OPERATOR",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "ASSIGNMENT_STATE_UNSPECIFIED" => Some(Self::Unspecified),
+            "ASSIGNMENT_STATE_UNASSIGNED" => Some(Self::Unassigned),
+            "ASSIGNMENT_STATE_MEMBER" => Some(Self::Member),
+            "ASSIGNMENT_STATE_OPERATOR" => Some(Self::Operator),
+            _ => None,
+        }
+    }
+}
+#[allow(clippy::all)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum ManagementOperation {
+    Unspecified = 0,
+    Bootstrap = 1,
+    CreatePrincipal = 2,
+    DisablePrincipal = 3,
+    CreateNamespace = 4,
+    SetAssignment = 5,
+    RemoveAssignment = 6,
+    SetAdmin = 7,
+    IssueCredential = 8,
+    RevokeCredential = 9,
+}
+impl ManagementOperation {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "MANAGEMENT_OPERATION_UNSPECIFIED",
+            Self::Bootstrap => "MANAGEMENT_OPERATION_BOOTSTRAP",
+            Self::CreatePrincipal => "MANAGEMENT_OPERATION_CREATE_PRINCIPAL",
+            Self::DisablePrincipal => "MANAGEMENT_OPERATION_DISABLE_PRINCIPAL",
+            Self::CreateNamespace => "MANAGEMENT_OPERATION_CREATE_NAMESPACE",
+            Self::SetAssignment => "MANAGEMENT_OPERATION_SET_ASSIGNMENT",
+            Self::RemoveAssignment => "MANAGEMENT_OPERATION_REMOVE_ASSIGNMENT",
+            Self::SetAdmin => "MANAGEMENT_OPERATION_SET_ADMIN",
+            Self::IssueCredential => "MANAGEMENT_OPERATION_ISSUE_CREDENTIAL",
+            Self::RevokeCredential => "MANAGEMENT_OPERATION_REVOKE_CREDENTIAL",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "MANAGEMENT_OPERATION_UNSPECIFIED" => Some(Self::Unspecified),
+            "MANAGEMENT_OPERATION_BOOTSTRAP" => Some(Self::Bootstrap),
+            "MANAGEMENT_OPERATION_CREATE_PRINCIPAL" => Some(Self::CreatePrincipal),
+            "MANAGEMENT_OPERATION_DISABLE_PRINCIPAL" => Some(Self::DisablePrincipal),
+            "MANAGEMENT_OPERATION_CREATE_NAMESPACE" => Some(Self::CreateNamespace),
+            "MANAGEMENT_OPERATION_SET_ASSIGNMENT" => Some(Self::SetAssignment),
+            "MANAGEMENT_OPERATION_REMOVE_ASSIGNMENT" => Some(Self::RemoveAssignment),
+            "MANAGEMENT_OPERATION_SET_ADMIN" => Some(Self::SetAdmin),
+            "MANAGEMENT_OPERATION_ISSUE_CREDENTIAL" => Some(Self::IssueCredential),
+            "MANAGEMENT_OPERATION_REVOKE_CREDENTIAL" => Some(Self::RevokeCredential),
+            _ => None,
+        }
+    }
 }
 /// Generated client implementations.
 pub mod access_service_client {
@@ -105,6 +664,7 @@ pub mod access_service_client {
         }
         /// GetCaller reports the authenticated caller and the namespaces this
         /// endpoint admits them to. Resource operations still authorize separately.
+        /// On the authority's own endpoint this also requires the authority pin.
         pub async fn get_caller(
             &mut self,
             request: impl tonic::IntoRequest<super::GetCallerRequest>,
@@ -127,6 +687,529 @@ pub mod access_service_client {
             let mut req = request.into_request();
             req.extensions_mut()
                 .insert(GrpcMethod::new("access.v1.AccessService", "GetCaller"));
+            self.inner.unary(req, path, codec).await
+        }
+    }
+}
+/// Generated client implementations.
+pub mod access_management_service_client {
+    #![allow(
+        unused_variables,
+        dead_code,
+        missing_docs,
+        clippy::wildcard_imports,
+        clippy::let_unit_value,
+    )]
+    use tonic::codegen::*;
+    use tonic::codegen::http::Uri;
+    /// AccessManagementService is addressed directly to the Access authority.
+    /// Its administration privilege does not require any namespace assignment.
+    /// Send the expected ID as x-agent-board-authority-id gRPC metadata, along with
+    /// an Authorization bearer credential. A missing or wrong pin is unavailable.
+    #[derive(Debug, Clone)]
+    pub struct AccessManagementServiceClient<T> {
+        inner: tonic::client::Grpc<T>,
+    }
+    impl AccessManagementServiceClient<tonic::transport::Channel> {
+        /// Attempt to create a new client by connecting to a given endpoint.
+        pub async fn connect<D>(dst: D) -> Result<Self, tonic::transport::Error>
+        where
+            D: TryInto<tonic::transport::Endpoint>,
+            D::Error: Into<StdError>,
+        {
+            let conn = tonic::transport::Endpoint::new(dst)?.connect().await?;
+            Ok(Self::new(conn))
+        }
+    }
+    impl<T> AccessManagementServiceClient<T>
+    where
+        T: tonic::client::GrpcService<tonic::body::Body>,
+        T::Error: Into<StdError>,
+        T::ResponseBody: Body<Data = Bytes> + std::marker::Send + 'static,
+        <T::ResponseBody as Body>::Error: Into<StdError> + std::marker::Send,
+    {
+        pub fn new(inner: T) -> Self {
+            let inner = tonic::client::Grpc::new(inner);
+            Self { inner }
+        }
+        pub fn with_origin(inner: T, origin: Uri) -> Self {
+            let inner = tonic::client::Grpc::with_origin(inner, origin);
+            Self { inner }
+        }
+        pub fn with_interceptor<F>(
+            inner: T,
+            interceptor: F,
+        ) -> AccessManagementServiceClient<InterceptedService<T, F>>
+        where
+            F: tonic::service::Interceptor,
+            T::ResponseBody: Default,
+            T: tonic::codegen::Service<
+                http::Request<tonic::body::Body>,
+                Response = http::Response<
+                    <T as tonic::client::GrpcService<tonic::body::Body>>::ResponseBody,
+                >,
+            >,
+            <T as tonic::codegen::Service<
+                http::Request<tonic::body::Body>,
+            >>::Error: Into<StdError> + std::marker::Send + std::marker::Sync,
+        {
+            AccessManagementServiceClient::new(
+                InterceptedService::new(inner, interceptor),
+            )
+        }
+        /// Compress requests with the given encoding.
+        ///
+        /// This requires the server to support it otherwise it might respond with an
+        /// error.
+        #[must_use]
+        pub fn send_compressed(mut self, encoding: CompressionEncoding) -> Self {
+            self.inner = self.inner.send_compressed(encoding);
+            self
+        }
+        /// Enable decompressing responses.
+        #[must_use]
+        pub fn accept_compressed(mut self, encoding: CompressionEncoding) -> Self {
+            self.inner = self.inner.accept_compressed(encoding);
+            self
+        }
+        /// Limits the maximum size of a decoded message.
+        ///
+        /// Default: `4MB`
+        #[must_use]
+        pub fn max_decoding_message_size(mut self, limit: usize) -> Self {
+            self.inner = self.inner.max_decoding_message_size(limit);
+            self
+        }
+        /// Limits the maximum size of an encoded message.
+        ///
+        /// Default: `usize::MAX`
+        #[must_use]
+        pub fn max_encoding_message_size(mut self, limit: usize) -> Self {
+            self.inner = self.inner.max_encoding_message_size(limit);
+            self
+        }
+        pub async fn create_principal(
+            &mut self,
+            request: impl tonic::IntoRequest<super::CreatePrincipalRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::CreatePrincipalResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/access.v1.AccessManagementService/CreatePrincipal",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new(
+                        "access.v1.AccessManagementService",
+                        "CreatePrincipal",
+                    ),
+                );
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn disable_principal(
+            &mut self,
+            request: impl tonic::IntoRequest<super::DisablePrincipalRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::DisablePrincipalResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/access.v1.AccessManagementService/DisablePrincipal",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new(
+                        "access.v1.AccessManagementService",
+                        "DisablePrincipal",
+                    ),
+                );
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn create_namespace(
+            &mut self,
+            request: impl tonic::IntoRequest<super::CreateNamespaceRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::CreateNamespaceResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/access.v1.AccessManagementService/CreateNamespace",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new(
+                        "access.v1.AccessManagementService",
+                        "CreateNamespace",
+                    ),
+                );
+            self.inner.unary(req, path, codec).await
+        }
+        /// Unconditionally inserts or replaces the assignment.
+        pub async fn set_assignment(
+            &mut self,
+            request: impl tonic::IntoRequest<super::SetAssignmentRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::SetAssignmentResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/access.v1.AccessManagementService/SetAssignment",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new("access.v1.AccessManagementService", "SetAssignment"),
+                );
+            self.inner.unary(req, path, codec).await
+        }
+        /// Compares the current role before writing. Never substitute SetAssignment
+        /// if the addressed authority does not implement this method.
+        pub async fn set_assignment_if_current(
+            &mut self,
+            request: impl tonic::IntoRequest<super::SetAssignmentIfCurrentRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::SetAssignmentIfCurrentResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/access.v1.AccessManagementService/SetAssignmentIfCurrent",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new(
+                        "access.v1.AccessManagementService",
+                        "SetAssignmentIfCurrent",
+                    ),
+                );
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn remove_assignment(
+            &mut self,
+            request: impl tonic::IntoRequest<super::RemoveAssignmentRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::RemoveAssignmentResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/access.v1.AccessManagementService/RemoveAssignment",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new(
+                        "access.v1.AccessManagementService",
+                        "RemoveAssignment",
+                    ),
+                );
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn set_admin(
+            &mut self,
+            request: impl tonic::IntoRequest<super::SetAdminRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::SetAdminResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/access.v1.AccessManagementService/SetAdmin",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new("access.v1.AccessManagementService", "SetAdmin"),
+                );
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn issue_credential(
+            &mut self,
+            request: impl tonic::IntoRequest<super::IssueCredentialRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::IssueCredentialResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/access.v1.AccessManagementService/IssueCredential",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new(
+                        "access.v1.AccessManagementService",
+                        "IssueCredential",
+                    ),
+                );
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn revoke_credential(
+            &mut self,
+            request: impl tonic::IntoRequest<super::RevokeCredentialRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::RevokeCredentialResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/access.v1.AccessManagementService/RevokeCredential",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new(
+                        "access.v1.AccessManagementService",
+                        "RevokeCredential",
+                    ),
+                );
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn list_principals(
+            &mut self,
+            request: impl tonic::IntoRequest<super::ListPrincipalsRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::ListPrincipalsResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/access.v1.AccessManagementService/ListPrincipals",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new(
+                        "access.v1.AccessManagementService",
+                        "ListPrincipals",
+                    ),
+                );
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn list_namespaces(
+            &mut self,
+            request: impl tonic::IntoRequest<super::ListNamespacesRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::ListNamespacesResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/access.v1.AccessManagementService/ListNamespaces",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new(
+                        "access.v1.AccessManagementService",
+                        "ListNamespaces",
+                    ),
+                );
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn get_principal(
+            &mut self,
+            request: impl tonic::IntoRequest<super::GetPrincipalRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::GetPrincipalResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/access.v1.AccessManagementService/GetPrincipal",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new("access.v1.AccessManagementService", "GetPrincipal"),
+                );
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn get_namespace(
+            &mut self,
+            request: impl tonic::IntoRequest<super::GetNamespaceRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::GetNamespaceResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/access.v1.AccessManagementService/GetNamespace",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new("access.v1.AccessManagementService", "GetNamespace"),
+                );
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn list_audit(
+            &mut self,
+            request: impl tonic::IntoRequest<super::ListAuditRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::ListAuditResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/access.v1.AccessManagementService/ListAudit",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new("access.v1.AccessManagementService", "ListAudit"),
+                );
+            self.inner.unary(req, path, codec).await
+        }
+        /// A missing exact receipt leaves the original outcome unknown.
+        pub async fn get_management_receipt(
+            &mut self,
+            request: impl tonic::IntoRequest<super::GetManagementReceiptRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::GetManagementReceiptResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/access.v1.AccessManagementService/GetManagementReceipt",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new(
+                        "access.v1.AccessManagementService",
+                        "GetManagementReceipt",
+                    ),
+                );
             self.inner.unary(req, path, codec).await
         }
     }

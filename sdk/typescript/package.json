@@ -51,6 +51,7 @@
     "prepack": "npm run build",
     "test": "vitest run",
     "test:pack": "node --test test/packed.cjs",
+    "test:access": "node test/packed.cjs --access",
     "test:live": "node test/packed.cjs --live"
   },
   "dependencies": {

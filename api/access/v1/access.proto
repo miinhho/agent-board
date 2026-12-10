@@ -2,12 +2,41 @@ syntax = "proto3";
 
 package access.v1;
 
+import "google/protobuf/timestamp.proto";
+
 option go_package = "github.com/miinhho/agent-board/gen/go/access/v1;accessv1";
 
 service AccessService {
   // GetCaller reports the authenticated caller and the namespaces this
   // endpoint admits them to. Resource operations still authorize separately.
+  // On the authority's own endpoint this also requires the authority pin.
   rpc GetCaller(GetCallerRequest) returns (GetCallerResponse);
+}
+
+// AccessManagementService is addressed directly to the Access authority.
+// Its administration privilege does not require any namespace assignment.
+// Send the expected ID as x-agent-board-authority-id gRPC metadata, along with
+// an Authorization bearer credential. A missing or wrong pin is unavailable.
+service AccessManagementService {
+  rpc CreatePrincipal(CreatePrincipalRequest) returns (CreatePrincipalResponse);
+  rpc DisablePrincipal(DisablePrincipalRequest) returns (DisablePrincipalResponse);
+  rpc CreateNamespace(CreateNamespaceRequest) returns (CreateNamespaceResponse);
+  // Unconditionally inserts or replaces the assignment.
+  rpc SetAssignment(SetAssignmentRequest) returns (SetAssignmentResponse);
+  // Compares the current role before writing. Never substitute SetAssignment
+  // if the addressed authority does not implement this method.
+  rpc SetAssignmentIfCurrent(SetAssignmentIfCurrentRequest) returns (SetAssignmentIfCurrentResponse);
+  rpc RemoveAssignment(RemoveAssignmentRequest) returns (RemoveAssignmentResponse);
+  rpc SetAdmin(SetAdminRequest) returns (SetAdminResponse);
+  rpc IssueCredential(IssueCredentialRequest) returns (IssueCredentialResponse);
+  rpc RevokeCredential(RevokeCredentialRequest) returns (RevokeCredentialResponse);
+  rpc ListPrincipals(ListPrincipalsRequest) returns (ListPrincipalsResponse);
+  rpc ListNamespaces(ListNamespacesRequest) returns (ListNamespacesResponse);
+  rpc GetPrincipal(GetPrincipalRequest) returns (GetPrincipalResponse);
+  rpc GetNamespace(GetNamespaceRequest) returns (GetNamespaceResponse);
+  rpc ListAudit(ListAuditRequest) returns (ListAuditResponse);
+  // A missing exact receipt leaves the original outcome unknown.
+  rpc GetManagementReceipt(GetManagementReceiptRequest) returns (GetManagementReceiptResponse);
 }
 
 message GetCallerRequest {}
@@ -16,4 +45,287 @@ message GetCallerResponse {
   string subject_id = 1;
   string principal_kind = 2;
   repeated string namespaces = 3;
+  string authority_id = 4;
+  repeated NamespaceAdmission admissions = 5;
+  bool access_admin = 6;
+}
+
+enum PrincipalKind {
+  PRINCIPAL_KIND_UNSPECIFIED = 0;
+  PRINCIPAL_KIND_USER = 1;
+  PRINCIPAL_KIND_WORKLOAD = 2;
+}
+
+enum NamespaceRole {
+  NAMESPACE_ROLE_UNSPECIFIED = 0;
+  NAMESPACE_ROLE_MEMBER = 1;
+  NAMESPACE_ROLE_OPERATOR = 2;
+}
+
+enum AssignmentState {
+  ASSIGNMENT_STATE_UNSPECIFIED = 0;
+  ASSIGNMENT_STATE_UNASSIGNED = 1;
+  ASSIGNMENT_STATE_MEMBER = 2;
+  ASSIGNMENT_STATE_OPERATOR = 3;
+}
+
+message PrincipalKey {
+  PrincipalKind kind = 1;
+  string subject_id = 2;
+}
+
+message NamespaceAdmission {
+  string namespace = 1;
+  NamespaceRole role = 2;
+}
+
+message PrincipalMetadata {
+  PrincipalKey principal = 1;
+  bool enabled = 2;
+  bool access_admin = 3;
+}
+
+message Assignment {
+  PrincipalKey principal = 1;
+  string namespace = 2;
+  NamespaceRole role = 3;
+}
+
+message CredentialMetadata {
+  string id = 1;
+  string label = 2;
+  google.protobuf.Timestamp issued_at = 3;
+  google.protobuf.Timestamp expires_at = 4;
+  google.protobuf.Timestamp revoked_at = 5;
+}
+
+enum ManagementOperation {
+  MANAGEMENT_OPERATION_UNSPECIFIED = 0;
+  MANAGEMENT_OPERATION_BOOTSTRAP = 1;
+  MANAGEMENT_OPERATION_CREATE_PRINCIPAL = 2;
+  MANAGEMENT_OPERATION_DISABLE_PRINCIPAL = 3;
+  MANAGEMENT_OPERATION_CREATE_NAMESPACE = 4;
+  MANAGEMENT_OPERATION_SET_ASSIGNMENT = 5;
+  MANAGEMENT_OPERATION_REMOVE_ASSIGNMENT = 6;
+  MANAGEMENT_OPERATION_SET_ADMIN = 7;
+  MANAGEMENT_OPERATION_ISSUE_CREDENTIAL = 8;
+  MANAGEMENT_OPERATION_REVOKE_CREDENTIAL = 9;
+}
+
+message AssignmentTarget {
+  PrincipalKey principal = 1;
+  string namespace = 2;
+}
+
+message CredentialTarget {
+  PrincipalKey principal = 1;
+  string credential_id = 2;
+}
+
+message ManagementTarget {
+  oneof target {
+    PrincipalKey principal = 1;
+    string namespace = 2;
+    AssignmentTarget assignment = 3;
+    CredentialTarget credential = 4;
+  }
+}
+
+message ManagementReceiptKey {
+  string request_id = 1;
+  ManagementOperation operation = 2;
+  ManagementTarget target = 3;
+}
+
+message ManagementResult {
+  NamespaceRole assignment_role = 1;
+  optional bool access_admin = 2;
+  CredentialMetadata credential = 3;
+  // Absent on audit events recorded before assignment transitions were retained.
+  optional AssignmentState previous_assignment = 4;
+  optional AssignmentState resulting_assignment = 5;
+}
+
+message AuditEvent {
+  int64 sequence = 1;
+  ManagementReceiptKey key = 2;
+  PrincipalKey actor = 3;
+  google.protobuf.Timestamp occurred_at = 4;
+  ManagementResult result = 5;
+  // Absent for offline bootstrap and events recorded before credential attribution.
+  optional string actor_credential_id = 6;
+}
+
+message ManagementReceipt {
+  string authority_id = 1;
+  AuditEvent event = 2;
+}
+
+message CreatePrincipalRequest {
+  string request_id = 1;
+  PrincipalKey principal = 2;
+}
+
+message CreatePrincipalResponse {
+  ManagementReceipt receipt = 1;
+}
+
+message DisablePrincipalRequest {
+  string request_id = 1;
+  PrincipalKey principal = 2;
+}
+
+message DisablePrincipalResponse {
+  ManagementReceipt receipt = 1;
+}
+
+message CreateNamespaceRequest {
+  string request_id = 1;
+  string namespace = 2;
+}
+
+message CreateNamespaceResponse {
+  ManagementReceipt receipt = 1;
+}
+
+message SetAssignmentRequest {
+  string request_id = 1;
+  PrincipalKey principal = 2;
+  string namespace = 3;
+  NamespaceRole role = 4;
+  reserved 5;
+  reserved "expected_current_role";
+}
+
+message SetAssignmentResponse {
+  ManagementReceipt receipt = 1;
+}
+
+message SetAssignmentIfCurrentRequest {
+  string request_id = 1;
+  PrincipalKey principal = 2;
+  string namespace = 3;
+  NamespaceRole role = 4;
+  // UNASSIGNED requires no current assignment. UNSPECIFIED is invalid.
+  AssignmentState expected_current_role = 5;
+}
+
+message SetAssignmentIfCurrentResponse {
+  ManagementReceipt receipt = 1;
+}
+
+message RemoveAssignmentRequest {
+  string request_id = 1;
+  PrincipalKey principal = 2;
+  string namespace = 3;
+}
+
+message RemoveAssignmentResponse {
+  ManagementReceipt receipt = 1;
+}
+
+message SetAdminRequest {
+  string request_id = 1;
+  PrincipalKey principal = 2;
+  optional bool access_admin = 3;
+}
+
+message SetAdminResponse {
+  ManagementReceipt receipt = 1;
+}
+
+message IssueCredentialRequest {
+  string request_id = 1;
+  PrincipalKey principal = 2;
+  string label = 3;
+  google.protobuf.Timestamp expires_at = 4;
+}
+
+message IssueCredentialResponse {
+  ManagementReceipt receipt = 1;
+  // Present only in the original successful response; replay is metadata-only.
+  optional string bearer = 2;
+}
+
+message RevokeCredentialRequest {
+  string request_id = 1;
+  PrincipalKey principal = 2;
+  string credential_id = 3;
+}
+
+message RevokeCredentialResponse {
+  ManagementReceipt receipt = 1;
+}
+
+message ListPrincipalsRequest {
+  // Optional selection filter, not an authorization scope.
+  string namespace = 1;
+  PrincipalKey after_principal = 2;
+  int32 page_size = 3;
+}
+
+message ListPrincipalsResponse {
+  string authority_id = 1;
+  repeated PrincipalMetadata principals = 2;
+  PrincipalKey next_principal = 3;
+}
+
+message ListNamespacesRequest {
+  string after_namespace = 1;
+  int32 page_size = 2;
+}
+
+message ListNamespacesResponse {
+  string authority_id = 1;
+  repeated string namespaces = 2;
+  string next_namespace = 3;
+}
+
+message GetPrincipalRequest {
+  PrincipalKey principal = 1;
+  string after_namespace = 2;
+  int32 assignment_page_size = 3;
+  string after_credential_id = 4;
+  int32 credential_page_size = 5;
+}
+
+message GetPrincipalResponse {
+  string authority_id = 1;
+  PrincipalMetadata principal = 2;
+  repeated Assignment assignments = 3;
+  string next_namespace = 4;
+  repeated CredentialMetadata credentials = 5;
+  string next_credential_id = 6;
+}
+
+message GetNamespaceRequest {
+  string namespace = 1;
+  PrincipalKey after_principal = 2;
+  int32 page_size = 3;
+}
+
+message GetNamespaceResponse {
+  string authority_id = 1;
+  string namespace = 2;
+  repeated Assignment assignments = 3;
+  PrincipalKey next_principal = 4;
+}
+
+message ListAuditRequest {
+  int64 after_sequence = 1;
+  int32 page_size = 2;
+}
+
+message ListAuditResponse {
+  string authority_id = 1;
+  repeated AuditEvent events = 2;
+  int64 next_sequence = 3;
+}
+
+message GetManagementReceiptRequest {
+  ManagementReceiptKey key = 1;
+}
+
+message GetManagementReceiptResponse {
+  ManagementReceipt receipt = 1;
 }

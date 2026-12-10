@@ -47,6 +47,7 @@ class AccessServiceServicer:
     def GetCaller(self, request, context):
         """GetCaller reports the authenticated caller and the namespaces this
         endpoint admits them to. Resource operations still authorize separately.
+        On the authority's own endpoint this also requires the authority pin.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -88,6 +89,696 @@ class AccessService:
             '/access.v1.AccessService/GetCaller',
             agent__board_dot_access_dot_v1_dot_access__pb2.GetCallerRequest.SerializeToString,
             agent__board_dot_access_dot_v1_dot_access__pb2.GetCallerResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+
+class AccessManagementServiceStub:
+    """AccessManagementService is addressed directly to the Access authority.
+    Its administration privilege does not require any namespace assignment.
+    Send the expected ID as x-agent-board-authority-id gRPC metadata, along with
+    an Authorization bearer credential. A missing or wrong pin is unavailable.
+    """
+
+    def __init__(self, channel):
+        """Constructor.
+
+        Args:
+            channel: A grpc.Channel.
+        """
+        self.CreatePrincipal = channel.unary_unary(
+                '/access.v1.AccessManagementService/CreatePrincipal',
+                request_serializer=agent__board_dot_access_dot_v1_dot_access__pb2.CreatePrincipalRequest.SerializeToString,
+                response_deserializer=agent__board_dot_access_dot_v1_dot_access__pb2.CreatePrincipalResponse.FromString,
+                _registered_method=True)
+        self.DisablePrincipal = channel.unary_unary(
+                '/access.v1.AccessManagementService/DisablePrincipal',
+                request_serializer=agent__board_dot_access_dot_v1_dot_access__pb2.DisablePrincipalRequest.SerializeToString,
+                response_deserializer=agent__board_dot_access_dot_v1_dot_access__pb2.DisablePrincipalResponse.FromString,
+                _registered_method=True)
+        self.CreateNamespace = channel.unary_unary(
+                '/access.v1.AccessManagementService/CreateNamespace',
+                request_serializer=agent__board_dot_access_dot_v1_dot_access__pb2.CreateNamespaceRequest.SerializeToString,
+                response_deserializer=agent__board_dot_access_dot_v1_dot_access__pb2.CreateNamespaceResponse.FromString,
+                _registered_method=True)
+        self.SetAssignment = channel.unary_unary(
+                '/access.v1.AccessManagementService/SetAssignment',
+                request_serializer=agent__board_dot_access_dot_v1_dot_access__pb2.SetAssignmentRequest.SerializeToString,
+                response_deserializer=agent__board_dot_access_dot_v1_dot_access__pb2.SetAssignmentResponse.FromString,
+                _registered_method=True)
+        self.SetAssignmentIfCurrent = channel.unary_unary(
+                '/access.v1.AccessManagementService/SetAssignmentIfCurrent',
+                request_serializer=agent__board_dot_access_dot_v1_dot_access__pb2.SetAssignmentIfCurrentRequest.SerializeToString,
+                response_deserializer=agent__board_dot_access_dot_v1_dot_access__pb2.SetAssignmentIfCurrentResponse.FromString,
+                _registered_method=True)
+        self.RemoveAssignment = channel.unary_unary(
+                '/access.v1.AccessManagementService/RemoveAssignment',
+                request_serializer=agent__board_dot_access_dot_v1_dot_access__pb2.RemoveAssignmentRequest.SerializeToString,
+                response_deserializer=agent__board_dot_access_dot_v1_dot_access__pb2.RemoveAssignmentResponse.FromString,
+                _registered_method=True)
+        self.SetAdmin = channel.unary_unary(
+                '/access.v1.AccessManagementService/SetAdmin',
+                request_serializer=agent__board_dot_access_dot_v1_dot_access__pb2.SetAdminRequest.SerializeToString,
+                response_deserializer=agent__board_dot_access_dot_v1_dot_access__pb2.SetAdminResponse.FromString,
+                _registered_method=True)
+        self.IssueCredential = channel.unary_unary(
+                '/access.v1.AccessManagementService/IssueCredential',
+                request_serializer=agent__board_dot_access_dot_v1_dot_access__pb2.IssueCredentialRequest.SerializeToString,
+                response_deserializer=agent__board_dot_access_dot_v1_dot_access__pb2.IssueCredentialResponse.FromString,
+                _registered_method=True)
+        self.RevokeCredential = channel.unary_unary(
+                '/access.v1.AccessManagementService/RevokeCredential',
+                request_serializer=agent__board_dot_access_dot_v1_dot_access__pb2.RevokeCredentialRequest.SerializeToString,
+                response_deserializer=agent__board_dot_access_dot_v1_dot_access__pb2.RevokeCredentialResponse.FromString,
+                _registered_method=True)
+        self.ListPrincipals = channel.unary_unary(
+                '/access.v1.AccessManagementService/ListPrincipals',
+                request_serializer=agent__board_dot_access_dot_v1_dot_access__pb2.ListPrincipalsRequest.SerializeToString,
+                response_deserializer=agent__board_dot_access_dot_v1_dot_access__pb2.ListPrincipalsResponse.FromString,
+                _registered_method=True)
+        self.ListNamespaces = channel.unary_unary(
+                '/access.v1.AccessManagementService/ListNamespaces',
+                request_serializer=agent__board_dot_access_dot_v1_dot_access__pb2.ListNamespacesRequest.SerializeToString,
+                response_deserializer=agent__board_dot_access_dot_v1_dot_access__pb2.ListNamespacesResponse.FromString,
+                _registered_method=True)
+        self.GetPrincipal = channel.unary_unary(
+                '/access.v1.AccessManagementService/GetPrincipal',
+                request_serializer=agent__board_dot_access_dot_v1_dot_access__pb2.GetPrincipalRequest.SerializeToString,
+                response_deserializer=agent__board_dot_access_dot_v1_dot_access__pb2.GetPrincipalResponse.FromString,
+                _registered_method=True)
+        self.GetNamespace = channel.unary_unary(
+                '/access.v1.AccessManagementService/GetNamespace',
+                request_serializer=agent__board_dot_access_dot_v1_dot_access__pb2.GetNamespaceRequest.SerializeToString,
+                response_deserializer=agent__board_dot_access_dot_v1_dot_access__pb2.GetNamespaceResponse.FromString,
+                _registered_method=True)
+        self.ListAudit = channel.unary_unary(
+                '/access.v1.AccessManagementService/ListAudit',
+                request_serializer=agent__board_dot_access_dot_v1_dot_access__pb2.ListAuditRequest.SerializeToString,
+                response_deserializer=agent__board_dot_access_dot_v1_dot_access__pb2.ListAuditResponse.FromString,
+                _registered_method=True)
+        self.GetManagementReceipt = channel.unary_unary(
+                '/access.v1.AccessManagementService/GetManagementReceipt',
+                request_serializer=agent__board_dot_access_dot_v1_dot_access__pb2.GetManagementReceiptRequest.SerializeToString,
+                response_deserializer=agent__board_dot_access_dot_v1_dot_access__pb2.GetManagementReceiptResponse.FromString,
+                _registered_method=True)
+
+
+class AccessManagementServiceServicer:
+    """AccessManagementService is addressed directly to the Access authority.
+    Its administration privilege does not require any namespace assignment.
+    Send the expected ID as x-agent-board-authority-id gRPC metadata, along with
+    an Authorization bearer credential. A missing or wrong pin is unavailable.
+    """
+
+    def CreatePrincipal(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def DisablePrincipal(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def CreateNamespace(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def SetAssignment(self, request, context):
+        """Unconditionally inserts or replaces the assignment.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def SetAssignmentIfCurrent(self, request, context):
+        """Compares the current role before writing. Never substitute SetAssignment
+        if the addressed authority does not implement this method.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def RemoveAssignment(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def SetAdmin(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def IssueCredential(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def RevokeCredential(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ListPrincipals(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ListNamespaces(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetPrincipal(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetNamespace(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ListAudit(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetManagementReceipt(self, request, context):
+        """A missing exact receipt leaves the original outcome unknown.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+
+def add_AccessManagementServiceServicer_to_server(servicer, server):
+    rpc_method_handlers = {
+            'CreatePrincipal': grpc.unary_unary_rpc_method_handler(
+                    servicer.CreatePrincipal,
+                    request_deserializer=agent__board_dot_access_dot_v1_dot_access__pb2.CreatePrincipalRequest.FromString,
+                    response_serializer=agent__board_dot_access_dot_v1_dot_access__pb2.CreatePrincipalResponse.SerializeToString,
+            ),
+            'DisablePrincipal': grpc.unary_unary_rpc_method_handler(
+                    servicer.DisablePrincipal,
+                    request_deserializer=agent__board_dot_access_dot_v1_dot_access__pb2.DisablePrincipalRequest.FromString,
+                    response_serializer=agent__board_dot_access_dot_v1_dot_access__pb2.DisablePrincipalResponse.SerializeToString,
+            ),
+            'CreateNamespace': grpc.unary_unary_rpc_method_handler(
+                    servicer.CreateNamespace,
+                    request_deserializer=agent__board_dot_access_dot_v1_dot_access__pb2.CreateNamespaceRequest.FromString,
+                    response_serializer=agent__board_dot_access_dot_v1_dot_access__pb2.CreateNamespaceResponse.SerializeToString,
+            ),
+            'SetAssignment': grpc.unary_unary_rpc_method_handler(
+                    servicer.SetAssignment,
+                    request_deserializer=agent__board_dot_access_dot_v1_dot_access__pb2.SetAssignmentRequest.FromString,
+                    response_serializer=agent__board_dot_access_dot_v1_dot_access__pb2.SetAssignmentResponse.SerializeToString,
+            ),
+            'SetAssignmentIfCurrent': grpc.unary_unary_rpc_method_handler(
+                    servicer.SetAssignmentIfCurrent,
+                    request_deserializer=agent__board_dot_access_dot_v1_dot_access__pb2.SetAssignmentIfCurrentRequest.FromString,
+                    response_serializer=agent__board_dot_access_dot_v1_dot_access__pb2.SetAssignmentIfCurrentResponse.SerializeToString,
+            ),
+            'RemoveAssignment': grpc.unary_unary_rpc_method_handler(
+                    servicer.RemoveAssignment,
+                    request_deserializer=agent__board_dot_access_dot_v1_dot_access__pb2.RemoveAssignmentRequest.FromString,
+                    response_serializer=agent__board_dot_access_dot_v1_dot_access__pb2.RemoveAssignmentResponse.SerializeToString,
+            ),
+            'SetAdmin': grpc.unary_unary_rpc_method_handler(
+                    servicer.SetAdmin,
+                    request_deserializer=agent__board_dot_access_dot_v1_dot_access__pb2.SetAdminRequest.FromString,
+                    response_serializer=agent__board_dot_access_dot_v1_dot_access__pb2.SetAdminResponse.SerializeToString,
+            ),
+            'IssueCredential': grpc.unary_unary_rpc_method_handler(
+                    servicer.IssueCredential,
+                    request_deserializer=agent__board_dot_access_dot_v1_dot_access__pb2.IssueCredentialRequest.FromString,
+                    response_serializer=agent__board_dot_access_dot_v1_dot_access__pb2.IssueCredentialResponse.SerializeToString,
+            ),
+            'RevokeCredential': grpc.unary_unary_rpc_method_handler(
+                    servicer.RevokeCredential,
+                    request_deserializer=agent__board_dot_access_dot_v1_dot_access__pb2.RevokeCredentialRequest.FromString,
+                    response_serializer=agent__board_dot_access_dot_v1_dot_access__pb2.RevokeCredentialResponse.SerializeToString,
+            ),
+            'ListPrincipals': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListPrincipals,
+                    request_deserializer=agent__board_dot_access_dot_v1_dot_access__pb2.ListPrincipalsRequest.FromString,
+                    response_serializer=agent__board_dot_access_dot_v1_dot_access__pb2.ListPrincipalsResponse.SerializeToString,
+            ),
+            'ListNamespaces': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListNamespaces,
+                    request_deserializer=agent__board_dot_access_dot_v1_dot_access__pb2.ListNamespacesRequest.FromString,
+                    response_serializer=agent__board_dot_access_dot_v1_dot_access__pb2.ListNamespacesResponse.SerializeToString,
+            ),
+            'GetPrincipal': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetPrincipal,
+                    request_deserializer=agent__board_dot_access_dot_v1_dot_access__pb2.GetPrincipalRequest.FromString,
+                    response_serializer=agent__board_dot_access_dot_v1_dot_access__pb2.GetPrincipalResponse.SerializeToString,
+            ),
+            'GetNamespace': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetNamespace,
+                    request_deserializer=agent__board_dot_access_dot_v1_dot_access__pb2.GetNamespaceRequest.FromString,
+                    response_serializer=agent__board_dot_access_dot_v1_dot_access__pb2.GetNamespaceResponse.SerializeToString,
+            ),
+            'ListAudit': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListAudit,
+                    request_deserializer=agent__board_dot_access_dot_v1_dot_access__pb2.ListAuditRequest.FromString,
+                    response_serializer=agent__board_dot_access_dot_v1_dot_access__pb2.ListAuditResponse.SerializeToString,
+            ),
+            'GetManagementReceipt': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetManagementReceipt,
+                    request_deserializer=agent__board_dot_access_dot_v1_dot_access__pb2.GetManagementReceiptRequest.FromString,
+                    response_serializer=agent__board_dot_access_dot_v1_dot_access__pb2.GetManagementReceiptResponse.SerializeToString,
+            ),
+    }
+    generic_handler = grpc.method_handlers_generic_handler(
+            'access.v1.AccessManagementService', rpc_method_handlers)
+    server.add_generic_rpc_handlers((generic_handler,))
+    server.add_registered_method_handlers('access.v1.AccessManagementService', rpc_method_handlers)
+
+
+ # This class is part of an EXPERIMENTAL API.
+class AccessManagementService:
+    """AccessManagementService is addressed directly to the Access authority.
+    Its administration privilege does not require any namespace assignment.
+    Send the expected ID as x-agent-board-authority-id gRPC metadata, along with
+    an Authorization bearer credential. A missing or wrong pin is unavailable.
+    """
+
+    @staticmethod
+    def CreatePrincipal(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/access.v1.AccessManagementService/CreatePrincipal',
+            agent__board_dot_access_dot_v1_dot_access__pb2.CreatePrincipalRequest.SerializeToString,
+            agent__board_dot_access_dot_v1_dot_access__pb2.CreatePrincipalResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def DisablePrincipal(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/access.v1.AccessManagementService/DisablePrincipal',
+            agent__board_dot_access_dot_v1_dot_access__pb2.DisablePrincipalRequest.SerializeToString,
+            agent__board_dot_access_dot_v1_dot_access__pb2.DisablePrincipalResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def CreateNamespace(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/access.v1.AccessManagementService/CreateNamespace',
+            agent__board_dot_access_dot_v1_dot_access__pb2.CreateNamespaceRequest.SerializeToString,
+            agent__board_dot_access_dot_v1_dot_access__pb2.CreateNamespaceResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def SetAssignment(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/access.v1.AccessManagementService/SetAssignment',
+            agent__board_dot_access_dot_v1_dot_access__pb2.SetAssignmentRequest.SerializeToString,
+            agent__board_dot_access_dot_v1_dot_access__pb2.SetAssignmentResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def SetAssignmentIfCurrent(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/access.v1.AccessManagementService/SetAssignmentIfCurrent',
+            agent__board_dot_access_dot_v1_dot_access__pb2.SetAssignmentIfCurrentRequest.SerializeToString,
+            agent__board_dot_access_dot_v1_dot_access__pb2.SetAssignmentIfCurrentResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def RemoveAssignment(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/access.v1.AccessManagementService/RemoveAssignment',
+            agent__board_dot_access_dot_v1_dot_access__pb2.RemoveAssignmentRequest.SerializeToString,
+            agent__board_dot_access_dot_v1_dot_access__pb2.RemoveAssignmentResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def SetAdmin(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/access.v1.AccessManagementService/SetAdmin',
+            agent__board_dot_access_dot_v1_dot_access__pb2.SetAdminRequest.SerializeToString,
+            agent__board_dot_access_dot_v1_dot_access__pb2.SetAdminResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def IssueCredential(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/access.v1.AccessManagementService/IssueCredential',
+            agent__board_dot_access_dot_v1_dot_access__pb2.IssueCredentialRequest.SerializeToString,
+            agent__board_dot_access_dot_v1_dot_access__pb2.IssueCredentialResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def RevokeCredential(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/access.v1.AccessManagementService/RevokeCredential',
+            agent__board_dot_access_dot_v1_dot_access__pb2.RevokeCredentialRequest.SerializeToString,
+            agent__board_dot_access_dot_v1_dot_access__pb2.RevokeCredentialResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListPrincipals(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/access.v1.AccessManagementService/ListPrincipals',
+            agent__board_dot_access_dot_v1_dot_access__pb2.ListPrincipalsRequest.SerializeToString,
+            agent__board_dot_access_dot_v1_dot_access__pb2.ListPrincipalsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListNamespaces(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/access.v1.AccessManagementService/ListNamespaces',
+            agent__board_dot_access_dot_v1_dot_access__pb2.ListNamespacesRequest.SerializeToString,
+            agent__board_dot_access_dot_v1_dot_access__pb2.ListNamespacesResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetPrincipal(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/access.v1.AccessManagementService/GetPrincipal',
+            agent__board_dot_access_dot_v1_dot_access__pb2.GetPrincipalRequest.SerializeToString,
+            agent__board_dot_access_dot_v1_dot_access__pb2.GetPrincipalResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetNamespace(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/access.v1.AccessManagementService/GetNamespace',
+            agent__board_dot_access_dot_v1_dot_access__pb2.GetNamespaceRequest.SerializeToString,
+            agent__board_dot_access_dot_v1_dot_access__pb2.GetNamespaceResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListAudit(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/access.v1.AccessManagementService/ListAudit',
+            agent__board_dot_access_dot_v1_dot_access__pb2.ListAuditRequest.SerializeToString,
+            agent__board_dot_access_dot_v1_dot_access__pb2.ListAuditResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetManagementReceipt(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/access.v1.AccessManagementService/GetManagementReceipt',
+            agent__board_dot_access_dot_v1_dot_access__pb2.GetManagementReceiptRequest.SerializeToString,
+            agent__board_dot_access_dot_v1_dot_access__pb2.GetManagementReceiptResponse.FromString,
             options,
             channel_credentials,
             insecure,

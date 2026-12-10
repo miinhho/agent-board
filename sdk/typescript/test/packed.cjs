@@ -13,6 +13,7 @@ const { dependencies } = require("../package.json");
 
 const sdk = resolve(__dirname, "..");
 const live = process.argv.includes("--live");
+const access = process.argv.includes("--access");
 
 function node(args, cwd) {
 	execFileSync(process.execPath, args, {
@@ -26,9 +27,42 @@ function npm(args, cwd) {
 	node([process.env.npm_execpath, ...args], cwd);
 }
 
+function verifyAccess(cwd, consumer, previous = false) {
+	const name = "TestPackagedTypeScriptAccess";
+	const output = execFileSync(
+		"go",
+		["test", "-json", "./internal/app", "-run", `^${name}$`, "-count=1"],
+		{
+			cwd,
+			encoding: "utf8",
+			timeout: 45_000,
+			env: {
+				...process.env,
+				GRPC_NODE_USE_ALTERNATIVE_RESOLVER: "false",
+				AGENT_BOARD_ACCESS_SDK_NODE: process.execPath,
+				AGENT_BOARD_ACCESS_SDK_CONSUMER: join(consumer, "access.mjs"),
+				AB_ACCESS_PRE_CAS: previous ? "1" : "0",
+			},
+		},
+	);
+	if (
+		!output.split("\n").some((line) => {
+			if (!line) return false;
+			const event = JSON.parse(line);
+			return event.Test === name && event.Action === "pass";
+		})
+	)
+		throw new Error("Installed Access SDK fixture did not pass");
+}
+
 const proof =
 	"installed tarball compiles and exchanges protobuf messages and gRPC statuses";
-test(live ? `${proof}, then works against Agent Board over TLS` : proof, () => {
+const description = access
+	? "installed SDK uses a pinned TLS Access authority without falling back"
+	: live
+		? `${proof}, then works against Agent Board over TLS`
+		: proof;
+test(description, () => {
 	const consumer = mkdtempSync(join(tmpdir(), "agent-board-sdk-"));
 	try {
 		npm(["pack", "--pack-destination", consumer], sdk);
@@ -47,7 +81,11 @@ test(live ? `${proof}, then works against Agent Board over TLS` : proof, () => {
 			],
 			consumer,
 		);
-		const fixtures = live ? ["consumer.mts", "live.mts"] : ["consumer.mts"];
+		const fixtures = access
+			? ["access.mts"]
+			: live
+				? ["consumer.mts", "live.mts", "access.mts"]
+				: ["consumer.mts"];
 		for (const fixture of fixtures) {
 			copyFileSync(join(__dirname, fixture), join(consumer, fixture));
 		}
@@ -63,7 +101,12 @@ test(live ? `${proof}, then works against Agent Board over TLS` : proof, () => {
 			],
 			consumer,
 		);
-		node(["consumer.mjs"], consumer);
+		if (!access) node(["consumer.mjs"], consumer);
+		if (access || live) {
+			verifyAccess(resolve(sdk, "../.."), consumer);
+			const previous = process.env.AGENT_BOARD_ACCESS_SDK_PRE_CAS_DIR;
+			if (previous) verifyAccess(resolve(previous), consumer, true);
+		}
 		if (live) {
 			execFileSync(
 				"python",
