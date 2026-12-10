@@ -37,6 +37,7 @@ export function ConsoleFrame({
   namespace,
   onNamespaceChange,
   confirmSignOut,
+  onSignOutFailure,
   children,
 }: {
   area: Area;
@@ -44,6 +45,7 @@ export function ConsoleFrame({
   namespace: string | null;
   onNamespaceChange: (namespace: string | null) => void;
   confirmSignOut?: () => boolean;
+  onSignOutFailure?: () => void;
   children: ReactNode;
 }) {
   const router = useRouter();
@@ -62,22 +64,44 @@ export function ConsoleFrame({
     if (restoreOpener) mobileToggle.current?.focus();
   }
 
+  async function finishSignOut() {
+    router.startIntents.clear();
+    router.clearCache();
+    await navigate({
+      to: "/",
+      search: {},
+      replace: true,
+      ignoreBlocker: confirmSignOut !== undefined,
+    });
+  }
+
   async function leave() {
     if (confirmSignOut && !confirmSignOut()) return;
     setSigningOut(true);
     setSignOutFailed(false);
+    let revoked = false;
     try {
       await signOut();
-      router.startIntents.clear();
-      router.clearCache();
-      await navigate({
-        to: "/",
-        search: {},
-        replace: true,
-        ignoreBlocker: confirmSignOut !== undefined,
-      });
+      revoked = true;
+      await finishSignOut();
       await router.invalidate();
     } catch {
+      if (!revoked && onSignOutFailure) {
+        await router.invalidate({ sync: true });
+        const checked = router.state.matches.find((match) => match.routeId === area)?.loaderData
+          ?.session;
+        if (checked?.state === "signed-out") {
+          await finishSignOut();
+          return;
+        }
+        if (
+          checked?.state === "signed-in" &&
+          checked.user.subject === user.subject &&
+          (!namespace || checked.user.namespaces.includes(namespace))
+        ) {
+          onSignOutFailure();
+        }
+      }
       setSignOutFailed(true);
     } finally {
       setSigningOut(false);

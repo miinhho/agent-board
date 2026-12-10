@@ -37,6 +37,105 @@ async function answerDiscard(
   await action;
 }
 
+async function holdRequest(page: Page, method: "GET" | "POST", fail = false) {
+  let arrived!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    arrived = resolve;
+  });
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let started = false;
+  await page.route("**/_serverFn/**", async (route) => {
+    if (started || route.request().method() !== method) return route.continue();
+    started = true;
+    arrived();
+    await gate;
+    if (fail) await route.abort("failed");
+    else await route.continue();
+  });
+  return { waiting, release };
+}
+
+test("Gateway: quarantine the exact draft when cancelling Back triggers an unavailable read", async ({
+  page,
+  consoleURL,
+}) => {
+  const publication = "console-mcp-legacy";
+  const list = consolePath(consoleURL, "/gateway", { area: "publications" });
+  const detail = consolePath(consoleURL, "/gateway", { area: "publications", publication });
+  await signIn(page, consoleURL);
+  await page.goto(list);
+  await link(page, publication).click();
+  await expect(heading(page, publication)).toBeVisible();
+  const alias = page.getByRole("textbox", { name: /^Alias\b/ });
+  await alias.fill("kept-through-unavailable");
+  await button(page, "Remove hidden-probe").click();
+
+  const check = await holdRequest(page, "GET", true);
+  try {
+    await answerDiscard(page, false, () => page.evaluate(() => history.back()));
+    await check.waiting;
+  } finally {
+    check.release();
+  }
+  await expect(page.getByRole("alert")).toHaveText("Gateway did not return a response.");
+  await expect(page).toHaveURL(detail);
+  await expect(alias).toHaveCount(0);
+  await expect(page.getByRole("list", { name: "Publication bindings" })).toHaveCount(0);
+  await button(page, "Try again").click();
+  await expect(alias).toHaveValue("kept-through-unavailable");
+  await expect(button(page, "Keep hidden-probe")).toBeVisible();
+  await expect(alias).toBeEditable();
+});
+
+test("Gateway: disable the old editor while an accepted area navigation is loading", async ({
+  page,
+  consoleURL,
+}) => {
+  await signIn(page, consoleURL);
+  await openManaged(page, consoleURL, "console-mcp-legacy");
+  const alias = page.getByRole("textbox", { name: /^Alias\b/ });
+  await alias.fill("discard-on-area-change");
+  const destination = await holdRequest(page, "GET");
+  try {
+    await answerDiscard(page, true, () => link(page, "Tool catalog").click());
+    await destination.waiting;
+    await expect(alias).toBeDisabled();
+    await expect(button(page, "Replace publication")).toBeDisabled();
+  } finally {
+    destination.release();
+  }
+  await expect(page).toHaveURL(consolePath(consoleURL, "/gateway"));
+  await expect(alias).toHaveCount(0);
+});
+
+test("Gateway: block clean-editor changes while a successful sign-out is pending", async ({
+  page,
+  consoleURL,
+}) => {
+  await signIn(page, consoleURL);
+  await openManaged(page, consoleURL, "console-mcp-legacy");
+  const alias = page.getByRole("textbox", { name: /^Alias\b/ });
+  const signOut = await holdRequest(page, "POST");
+  const prompts: string[] = [];
+  page.on("dialog", async (dialog) => {
+    prompts.push(dialog.type());
+    await dialog.dismiss();
+  });
+  try {
+    await button(page, "Sign out").click();
+    await signOut.waiting;
+    await expect(alias).toBeDisabled();
+    await expect(button(page, "Replace publication")).toBeDisabled();
+  } finally {
+    signOut.release();
+  }
+  await expect(page.getByLabel("User token")).toBeVisible();
+  expect(prompts).toEqual([]);
+});
+
 test("Gateway: keep an exact publication draft when cancelling scope, Back, or reload", async ({
   page,
   consoleURL,
@@ -125,10 +224,18 @@ test("Gateway: confirm sign-out before losing the session and its draft", async 
     await sameSession.close();
   }
 
-  await page.route("**/_serverFn/**", (route) => route.abort("failed"), { times: 1 });
-  await answerDiscard(page, true, () => button(page, "Sign out").click());
+  const signOut = await holdRequest(page, "POST", true);
+  try {
+    await answerDiscard(page, true, () => button(page, "Sign out").click());
+    await signOut.waiting;
+    await expect(alias).toBeDisabled();
+    await expect(button(page, "Replace publication")).toBeDisabled();
+  } finally {
+    signOut.release();
+  }
   await expect(page.getByRole("alert")).toHaveText("Sign-out failed. Try again.");
   await expect(alias).toHaveValue("unsaved-at-sign-out");
+  await expect(alias).toBeEditable();
   await answerDiscard(page, true, () => button(page, "Sign out").click());
   await expect(page.getByLabel("User token")).toBeVisible();
 });

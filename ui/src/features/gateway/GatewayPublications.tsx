@@ -4,21 +4,22 @@ import { Heading } from "@astryxdesign/core/Heading";
 import { Selector } from "@astryxdesign/core/Selector";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import * as stylex from "@stylexjs/stylex";
-import { useBlocker } from "@tanstack/react-router";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { FormEvent, RefObject } from "react";
+import { useBlocker, useRouter } from "@tanstack/react-router";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { Dispatch, FormEvent, RefObject, SetStateAction } from "react";
 import type { ApiResult } from "../../server/session.server";
 import { getManagedPublication, writeGateway } from "./gateway.functions";
 import { bindingInput, gatewaySearch, publicationInput, replacementInput } from "./gateway-input";
-import type { GatewayResult, ManagedPublication } from "./gateway-types";
-import { GatewayLink, Problem, gatewayStyles as styles, useGatewayAction } from "./gateway-ui";
+import type { GatewaySearch } from "./gateway-input";
+import type {
+  GatewayFailure,
+  GatewayResult,
+  GatewayView,
+  ManagedPublication,
+} from "./gateway-types";
+import { GatewayLink, Problem, gatewayStyles as styles } from "./gateway-ui";
 
 type Props = { namespace: string; retry: () => void };
-type EditorScope = {
-  namespace: string;
-  subject: string;
-  signOutGuardRef: RefObject<(() => boolean) | null>;
-};
 
 function confirmDiscard() {
   return window.confirm("Discard unsaved changes to this publication?");
@@ -49,39 +50,6 @@ export function PublicationList({ namespace, ids, retry }: Props & { ids: ApiRes
   );
 }
 
-export function ManagedPublicationEditor({
-  namespace,
-  subject,
-  signOutGuardRef,
-  snapshot,
-  selectedAlias,
-  retry,
-}: EditorScope & {
-  snapshot: ApiResult<ManagedPublication>;
-  selectedAlias?: string;
-  retry: () => void;
-}) {
-  return (
-    <section {...stylex.props(styles.stack)}>
-      <GatewayLink search={{ namespace, area: "publications" }}>
-        All managed publications
-      </GatewayLink>
-      {snapshot.ok ? (
-        <PublicationEditor
-          key={JSON.stringify([snapshot.value.virtualServer.id, selectedAlias])}
-          namespace={namespace}
-          subject={subject}
-          signOutGuardRef={signOutGuardRef}
-          initial={snapshot.value}
-          selectedAlias={selectedAlias}
-        />
-      ) : (
-        <Problem reason={snapshot.reason} retry={retry} />
-      )}
-    </section>
-  );
-}
-
 type DraftBinding = ToolBinding & { removed?: boolean };
 
 function targetKey({ capabilityId, revision }: Pick<ToolBinding, "capabilityId" | "revision">) {
@@ -94,19 +62,75 @@ function targetName({ target }: ManagedMcpTarget) {
     : `MCP upstream ${target.upstreamId} / ${target.tool}`;
 }
 
-type EditorProps = EditorScope &
-  (
-    | { initial: ManagedPublication; selectedAlias?: string; targets?: never; onCreate?: never }
-    | {
-        initial?: never;
-        selectedAlias?: never;
-        targets: ManagedMcpTarget[];
-        onCreate: (id: string) => void;
-      }
-  );
+type PublicationSource = GatewayResult<
+  { snapshot: ManagedPublication } | { targets: ManagedMcpTarget[] }
+>;
 
-function accessFailure(result?: GatewayResult<unknown>) {
-  if (!result || result.ok) return;
+type BindingFields = { alias: string; chosenKey: string | null };
+type EditorState = {
+  snapshot?: ManagedPublication;
+  draft: DraftBinding[];
+  binding: BindingFields;
+  bindingBase: BindingFields;
+  id: string;
+  pending?: "save" | "read";
+  writeResult?: GatewayResult<ToolBinding[]>;
+  readResult?: GatewayResult<ManagedPublication>;
+};
+type EditorIdentity = { key: string; subject: string };
+type EditorSession = { identity: EditorIdentity } & (
+  | { state: EditorState; lost?: never }
+  | { state?: never; lost: GatewayFailure }
+);
+
+function editorKey(search: GatewaySearch) {
+  if (search.area === "publications" && search.namespace && (search.create || search.publication)) {
+    return JSON.stringify([
+      search.namespace,
+      search.create ? undefined : search.publication,
+      search.create ? undefined : search.tool,
+    ]);
+  }
+}
+
+function openEditor(source: Extract<PublicationSource, { ok: true }>, selectedAlias?: string) {
+  const snapshot = "snapshot" in source.value ? source.value.snapshot : undefined;
+  const draft = snapshot?.virtualServer.tools ?? [];
+  const binding = bindingFields(
+    selectedAlias ?? "",
+    draft.find((row) => row.alias === selectedAlias),
+  );
+  return { snapshot, draft, binding, bindingBase: binding, id: "" };
+}
+
+async function request<T>(send: () => Promise<GatewayResult<T>>): Promise<GatewayResult<T>> {
+  try {
+    return await send();
+  } catch {
+    return { ok: false, reason: "unavailable" };
+  }
+}
+
+function publicationSource(result: ApiResult<GatewayView>): PublicationSource | undefined {
+  if (!result.ok) return result;
+  switch (result.value.area) {
+    case "publication": {
+      const { snapshot } = result.value;
+      if (!snapshot.ok) return snapshot;
+      const lost = accessFailure(snapshot.value.targets);
+      return lost ? { ok: false, reason: lost } : { ok: true, value: { snapshot: snapshot.value } };
+    }
+    case "create-publication": {
+      const { targets } = result.value;
+      return targets.ok ? { ok: true, value: { targets: targets.value } } : targets;
+    }
+    case "blocked":
+      return result.value.access;
+  }
+}
+
+function accessFailure(result: GatewayResult<unknown>) {
+  if (result.ok) return;
   if (
     result.reason === "signed-out" ||
     result.reason === "denied" ||
@@ -116,128 +140,285 @@ function accessFailure(result?: GatewayResult<unknown>) {
   }
 }
 
-function usePublicationPersistence({ namespace, subject, initial }: EditorProps) {
-  const [snapshot, setSnapshot] = useState(initial);
-  const write = useGatewayAction<ToolBinding[]>();
-  const reread = useGatewayAction<ManagedPublication>();
-  const active = useRef(false);
-  useLayoutEffect(() => {
-    active.current = true;
-    return () => {
-      active.current = false;
-    };
-  }, []);
+export function usePublicationEditor({
+  search,
+  subject,
+  result,
+  retry,
+  onCreate,
+}: {
+  search: GatewaySearch;
+  subject?: string;
+  result: ApiResult<GatewayView>;
+  retry: () => void;
+  onCreate: (publication: string) => void;
+}) {
+  const key = editorKey(search);
+  const source = publicationSource(result);
+  const [session, setSession] = useState<EditorSession | null>(null);
+  let current = session;
+  // An unavailable loader does not decide admission; keep state without rendering the editor.
+  if (
+    !key ||
+    !source ||
+    (!source.ok && source.reason !== "unavailable") ||
+    session?.identity.key !== key ||
+    (subject !== undefined && subject !== session?.identity.subject)
+  ) {
+    current =
+      key && subject && source?.ok
+        ? { identity: { key, subject }, state: openEditor(source, search.tool) }
+        : null;
+  }
+  if (current !== session) setSession(current);
 
-  const busy = write.pending || reread.pending;
+  const state = current?.state;
+
+  const { snapshot, binding, bindingBase, id, writeResult } = state ?? {};
+  const confirmedTools = writeResult?.ok ? writeResult.value : snapshot?.virtualServer.tools;
+  const savedBindings = useMemo(
+    () => new Map(confirmedTools?.map((row) => [row.alias, row])),
+    [confirmedTools],
+  );
+  const bindingDirty =
+    binding?.alias !== bindingBase?.alias || binding?.chosenKey !== bindingBase?.chosenKey;
+  const dirty =
+    !!state &&
+    (bindingDirty ||
+      (!snapshot && !writeResult?.ok && !!id) ||
+      bindingChanges(state.draft, savedBindings));
+  const departure = usePublicationDeparture(key, dirty);
+  const persistence = usePublicationPersistence({
+    current,
+    admitted: !!source?.ok && !!state,
+    setSession,
+    search,
+    isLeaving: departure.isLeaving,
+    onCreate,
+  });
+
+  const lost = current?.lost;
+  const problem = lost ?? (source && !source.ok ? source.reason : undefined);
+  const editor = problem ? (
+    <Problem reason={problem} retry={problem === "unavailable" ? retry : undefined} />
+  ) : source?.ok && state && search.namespace ? (
+    <PublicationDraftEditor
+      key={key}
+      namespace={search.namespace}
+      state={state}
+      targets={"targets" in source.value ? source.value.targets : undefined}
+      departurePending={departure.pending}
+      canEdit={persistence.canEdit}
+      needsRead={persistence.needsRead}
+      dirty={dirty}
+      bindingDirty={bindingDirty}
+      savedBindings={savedBindings}
+      update={persistence.update}
+      save={persistence.save}
+      read={persistence.read}
+    />
+  ) : null;
+  return {
+    editor,
+    confirmSignOut: departure.confirmSignOut,
+    onSignOutFailure: departure.onSignOutFailure,
+  };
+}
+
+function usePublicationPersistence({
+  current,
+  admitted,
+  setSession,
+  search,
+  isLeaving,
+  onCreate,
+}: {
+  current: EditorSession | null;
+  admitted: boolean;
+  setSession: Dispatch<SetStateAction<EditorSession | null>>;
+  search: GatewaySearch;
+  isLeaving: () => boolean;
+  onCreate: (publication: string) => void;
+}) {
+  const identity = current?.identity;
+  const { snapshot, bindingBase, writeResult } = current?.state ?? {};
+  const liveIdentityRef = useRef<EditorIdentity | undefined>(undefined);
+  useLayoutEffect(() => {
+    liveIdentityRef.current = admitted ? identity : undefined;
+    return () => {
+      liveIdentityRef.current = undefined;
+    };
+  }, [admitted, identity]);
+  const pendingIdentityRef = useRef<EditorIdentity | undefined>(undefined);
+
   const needsRead =
-    !!write.result &&
-    (write.result.ok ||
-      (!!snapshot &&
-        (write.result.reason === "conflict" || write.result.reason === "unavailable")));
-  const unavailableAccess =
-    accessFailure(write.result) ?? accessFailure(reread.result) ?? accessFailure(snapshot?.targets);
+    !!writeResult &&
+    (writeResult.ok ||
+      (!!snapshot && (writeResult.reason === "conflict" || writeResult.reason === "unavailable")));
+
+  function update(patch: Partial<EditorState>) {
+    setSession((previous) =>
+      previous?.identity === identity && previous?.state
+        ? { identity: previous.identity, state: { ...previous.state, ...patch } }
+        : previous,
+    );
+  }
+
+  function canEdit() {
+    return (
+      !!identity &&
+      liveIdentityRef.current === identity &&
+      pendingIdentityRef.current !== identity &&
+      !isLeaving()
+    );
+  }
+
+  function finish(result: GatewayResult<unknown>, patch: Partial<EditorState>) {
+    if (pendingIdentityRef.current === identity) pendingIdentityRef.current = undefined;
+    const lost = accessFailure(result);
+    if (lost) {
+      setSession((previous) =>
+        identity && previous?.identity === identity ? { identity, lost } : previous,
+      );
+    } else {
+      update({ ...patch, pending: undefined });
+    }
+  }
 
   async function save(publication: { id: string; tools: ToolBinding[] }) {
-    const result = await write.send(async () => {
+    if (!identity || !search.namespace || !canEdit() || needsRead) return;
+    const namespace = search.namespace;
+    pendingIdentityRef.current = identity;
+    update({ pending: "save", writeResult: undefined, readResult: undefined });
+    const result = await request(async () => {
       const result = await writeGateway({
         data: snapshot
           ? {
               operation: "replace-publication",
               namespace,
-              subject,
+              subject: identity.subject,
               publication,
               contentTag: snapshot.contentTag,
             }
-          : { operation: "create-publication", namespace, subject, publication },
+          : { operation: "create-publication", namespace, subject: identity.subject, publication },
       });
       return result.ok ? { ok: true, value: publication.tools } : result;
     });
-    if (active.current) return result;
+    finish(result, {
+      writeResult: result,
+      ...(result.ok && bindingBase ? { binding: bindingBase } : {}),
+    });
+    if (!snapshot && result.ok && canEdit()) onCreate(publication.id);
   }
 
-  async function read(publication: string) {
-    const result = await reread.send(() =>
-      getManagedPublication({ data: { namespace, subject, publication } }),
+  async function read() {
+    if (!identity || !search.namespace || !snapshot || !canEdit()) return;
+    const namespace = search.namespace;
+    const publication = snapshot.virtualServer.id;
+    pendingIdentityRef.current = identity;
+    update({ pending: "read", readResult: undefined });
+    const result = await request(() =>
+      getManagedPublication({ data: { namespace, subject: identity.subject, publication } }),
     );
-    if (!active.current) return;
-    if (result?.ok) {
-      setSnapshot(result.value);
-      write.reset();
+    const failure = result.ok ? accessFailure(result.value.targets) : undefined;
+    if (failure) {
+      finish({ ok: false, reason: failure }, {});
+      return;
+    }
+    if (result.ok) {
+      const { value } = result;
+      const nextDraft = value.virtualServer.tools;
+      const selection =
+        nextDraft.find((row) => row.alias === bindingBase?.alias) ??
+        nextDraft.find((row) => row.alias === search.tool);
+      const fields = bindingFields(selection?.alias ?? search.tool ?? "", selection);
+      finish(result, {
+        snapshot: value,
+        draft: nextDraft,
+        binding: fields,
+        bindingBase: fields,
+        writeResult: undefined,
+        readResult: result,
+      });
+    } else {
+      finish(result, { readResult: result });
     }
     return result;
   }
 
-  return {
-    snapshot,
-    confirmedTools: write.result?.ok ? write.result.value : snapshot?.virtualServer.tools,
-    busy,
-    needsRead,
-    unavailableAccess,
-    write,
-    reread,
-    save,
-    read,
-  };
+  return { update, canEdit, needsRead, save, read };
 }
 
-export function PublicationEditor(props: EditorProps) {
-  const persistence = usePublicationPersistence(props);
-  if (persistence.unavailableAccess) return <Problem reason={persistence.unavailableAccess} />;
-  return <PublicationDraftEditor {...props} persistence={persistence} />;
-}
-
-function usePublicationDraftGuard(
-  signOutGuardRef: EditorScope["signOutGuardRef"],
-  dirty: boolean,
-  namespace: string,
-  publication: string | undefined,
-  selectedAlias: string | undefined,
-) {
+function usePublicationDeparture(key: string | undefined, dirty: boolean) {
+  const router = useRouter();
+  const dirtyRef = useRef(false);
+  const navigatingRef = useRef(false);
+  const signingOutRef = useRef(false);
+  const [navigating, setNavigating] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
   useLayoutEffect(() => {
-    signOutGuardRef.current = dirty ? confirmDiscard : null;
+    dirtyRef.current = dirty;
     return () => {
-      signOutGuardRef.current = null;
+      dirtyRef.current = false;
     };
-  }, [dirty, signOutGuardRef]);
-
+  }, [dirty]);
+  useEffect(
+    () =>
+      router.subscribe("onResolved", () => {
+        if (!navigatingRef.current) return;
+        navigatingRef.current = false;
+        setNavigating(false);
+      }),
+    [router],
+  );
   useEffect(() => {
+    if (!dirty) return;
     function onPageShow(event: PageTransitionEvent) {
-      if (!event.persisted || !signOutGuardRef.current) return;
-      // A document restored from the back-forward cache already left this editor.
-      signOutGuardRef.current = null;
+      if (!event.persisted) return;
+      // The document already left this editor; do not restore its draft from the browser cache.
+      dirtyRef.current = false;
       window.location.reload();
     }
     window.addEventListener("pageshow", onPageShow);
     return () => window.removeEventListener("pageshow", onPageShow);
-  }, [signOutGuardRef]);
+  }, [dirty]);
 
-  const shouldBlockFn = useCallback(
-    ({
-      current,
-      next,
-    }: {
-      current: { routeId: string; search: unknown };
-      next: { routeId: string; search: unknown };
-    }) => {
-      const confirm = signOutGuardRef.current;
-      if (!confirm) return false;
-      function matches(location: { routeId: string; search: unknown }) {
-        if (location.routeId !== "/gateway") return false;
-        const search = gatewaySearch.parse(location.search);
-        if (search.namespace !== namespace || search.area !== "publications") return false;
-        return publication === undefined
-          ? search.create === true
-          : !search.create && search.publication === publication && search.tool === selectedAlias;
+  useBlocker({
+    disabled: key === undefined,
+    enableBeforeUnload: () => dirtyRef.current,
+    shouldBlockFn: ({ current, next }) => {
+      if (
+        current.routeId !== "/gateway" ||
+        editorKey(gatewaySearch.parse(current.search)) !== key
+      ) {
+        return false;
       }
-      return matches(current) && !matches(next) && !confirm();
+      if (next.routeId === "/gateway" && editorKey(gatewaySearch.parse(next.search)) === key) {
+        return false;
+      }
+      if (dirtyRef.current && !confirmDiscard()) return true;
+      navigatingRef.current = true;
+      setNavigating(true);
+      return false;
     },
-    [namespace, publication, selectedAlias, signOutGuardRef],
-  );
-  const enableBeforeUnload = useCallback(() => signOutGuardRef.current !== null, [signOutGuardRef]);
-  useBlocker({ shouldBlockFn, enableBeforeUnload });
-}
+  });
 
-type BindingFields = { alias: string; chosenKey: string | null };
+  return {
+    pending: signingOut || navigating,
+    isLeaving: () => signingOutRef.current || navigatingRef.current,
+    confirmSignOut() {
+      if (signingOutRef.current) return true;
+      if (dirtyRef.current && !confirmDiscard()) return false;
+      signingOutRef.current = true;
+      setSigningOut(true);
+      return true;
+    },
+    onSignOutFailure() {
+      signingOutRef.current = false;
+      setSigningOut(false);
+    },
+  };
+}
 
 function bindingFields(alias: string, binding?: ToolBinding): BindingFields {
   return { alias, chosenKey: binding?.revision ? targetKey(binding) : null };
@@ -256,35 +437,125 @@ function bindingChanges(draft: DraftBinding[], saved: ReadonlyMap<string, ToolBi
   return count !== saved.size;
 }
 
-function PublicationDraftEditor({
-  namespace,
-  selectedAlias,
-  targets,
-  onCreate,
-  signOutGuardRef,
-  persistence,
-}: EditorProps & { persistence: ReturnType<typeof usePublicationPersistence> }) {
-  const { snapshot, confirmedTools, busy, needsRead, write, reread } = persistence;
-  const [draft, setDraft] = useState<DraftBinding[]>(snapshot?.virtualServer.tools ?? []);
-  const [error, setError] = useState("");
-  const [bindingError, setBindingError] = useState("");
-  const [binding, setBinding] = useState(() =>
-    bindingFields(
-      selectedAlias ?? "",
-      snapshot?.virtualServer.tools.find((row) => row.alias === selectedAlias),
-    ),
+function persistenceNotice({ snapshot, writeResult, readResult }: EditorState) {
+  if (writeResult?.ok) {
+    return snapshot
+      ? "Publication replaced. Re-read its current configuration before editing again."
+      : "Publication created.";
+  }
+  if (snapshot && writeResult?.reason === "conflict") {
+    return "The publication changed. This draft was not saved.";
+  }
+  if (snapshot && writeResult?.reason === "unavailable") {
+    return "Could not confirm whether the replacement was saved.";
+  }
+  return readResult?.ok ? "Current complete configuration loaded." : "";
+}
+
+function PublicationWriteProblem({
+  result,
+  creating,
+}: {
+  result?: GatewayResult<ToolBinding[]>;
+  creating: boolean;
+}) {
+  if (!result || result.ok) return null;
+  if (!creating || result.reason !== "conflict") return <Problem reason={result.reason} />;
+  return (
+    <p role="alert" {...stylex.props(styles.error)}>
+      That publication ID already exists. Open it from managed publications to edit it.
+    </p>
   );
-  const [bindingBase, setBindingBase] = useState(binding);
-  const [id, setId] = useState("");
-  const [notice, setNotice] = useState("");
-  const heading = useRef<HTMLHeadingElement>(null);
+}
+
+type TargetChoice = { value: string; label: string; description: string };
+
+function PublicationBindingForm({
+  headingRef,
+  binding,
+  choices,
+  chosen,
+  targetResult,
+  locked,
+  error,
+  onChange,
+  onStage,
+}: {
+  headingRef: RefObject<HTMLHeadingElement | null>;
+  binding: BindingFields;
+  choices: TargetChoice[];
+  chosen?: ManagedMcpTarget;
+  targetResult?: ApiResult<ManagedMcpTarget[]>;
+  locked: boolean;
+  error: string;
+  onChange: (binding: BindingFields) => void;
+  onStage: (event: FormEvent<HTMLFormElement>) => void;
+}) {
+  return (
+    <form aria-label="Set a binding" onSubmit={onStage} {...stylex.props(styles.form)}>
+      <h3 ref={headingRef} tabIndex={-1}>
+        Set a binding
+      </h3>
+      <TextInput
+        label="Alias"
+        value={binding.alias}
+        onChange={(alias) => onChange({ ...binding, alias })}
+        isRequired
+        isDisabled={locked}
+      />
+      {targetResult && !targetResult.ok ? (
+        <Problem reason={targetResult.reason} />
+      ) : choices.length ? (
+        <Selector
+          label="Binding target"
+          hasClear
+          options={choices}
+          value={binding.chosenKey}
+          onChange={(chosenKey) => onChange({ ...binding, chosenKey })}
+          isDisabled={locked}
+          width="100%"
+        />
+      ) : (
+        <p>No versioned tool targets are registered.</p>
+      )}
+      {chosen && <p {...stylex.props(styles.note)}>Selected target: {targetName(chosen)}</p>}
+      <section {...stylex.props(styles.row)}>
+        <Button label="Stage binding" type="submit" isDisabled={locked || !chosen} />
+      </section>
+      {error && (
+        <p role="alert" {...stylex.props(styles.error)}>
+          {error}
+        </p>
+      )}
+    </form>
+  );
+}
+
+function usePublicationBindings({
+  draft,
+  binding,
+  bindingDirty,
+  targetResult,
+  targets,
+  canChangeDraft,
+  update,
+  setNotice,
+}: {
+  draft: DraftBinding[];
+  binding: BindingFields;
+  bindingDirty: boolean;
+  targetResult?: ApiResult<ManagedMcpTarget[]>;
+  targets?: ManagedMcpTarget[];
+  canChangeDraft: () => boolean;
+  update: (patch: Partial<EditorState>) => void;
+  setNotice: (message: string) => void;
+}) {
+  const [bindingError, setBindingError] = useState("");
   const bindingHeading = useRef<HTMLHeadingElement>(null);
-  const locked = busy || needsRead;
-  const targetResult = snapshot?.targets;
   const metadata = targets ?? (targetResult?.ok ? targetResult.value : undefined);
   const { byTarget, choices } = useMemo(() => {
     const byTarget = new Map<string, ManagedMcpTarget>();
-    const choices: Array<{ value: string; label: string; description: string }> = [];
+    const choices: TargetChoice[] = [];
     for (const entry of metadata ?? []) {
       const key = targetKey(entry);
       byTarget.set(key, entry);
@@ -300,45 +571,27 @@ function PublicationDraftEditor({
   }, [metadata]);
   const { alias, chosenKey } = binding;
   const chosen = chosenKey ? byTarget.get(chosenKey) : undefined;
-  const savedBindings = useMemo(
-    () => new Map(confirmedTools?.map((row) => [row.alias, row])),
-    [confirmedTools],
-  );
-  const bindingDirty = alias !== bindingBase.alias || chosenKey !== bindingBase.chosenKey;
-  const dirty =
-    bindingDirty ||
-    (!snapshot && !write.result?.ok && id !== "") ||
-    bindingChanges(draft, savedBindings);
-  usePublicationDraftGuard(
-    signOutGuardRef,
-    dirty,
-    namespace,
-    snapshot?.virtualServer.id,
-    selectedAlias,
-  );
-
-  function loadBinding(fields: BindingFields) {
-    setBinding(fields);
-    setBindingBase(fields);
-    setBindingError("");
-  }
 
   function editBinding(row: ToolBinding) {
+    if (!canChangeDraft()) return;
     if (bindingDirty && !window.confirm("Discard unstaged changes to the binding fields?")) return;
-    loadBinding(bindingFields(row.alias, row));
+    const fields = bindingFields(row.alias, row);
+    update({ binding: fields, bindingBase: fields });
+    setBindingError("");
     bindingHeading.current?.focus();
   }
 
   function toggleRemoval({ alias, removed }: DraftBinding) {
+    if (!canChangeDraft()) return;
     setNotice(removed ? `Keeping ${alias}.` : `${alias} will be removed when you save.`);
-    setDraft((previous) =>
-      previous.map((row) => (row.alias === alias ? { ...row, removed: !removed } : row)),
-    );
+    update({
+      draft: draft.map((row) => (row.alias === alias ? { ...row, removed: !removed } : row)),
+    });
   }
 
   function stage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (locked || !chosen) return;
+    if (!canChangeDraft() || !chosen) return;
     const parsed = bindingInput.safeParse({
       alias: alias.trim(),
       capabilityId: chosen.capabilityId,
@@ -351,18 +604,92 @@ function PublicationDraftEditor({
       return;
     }
     const staged = parsed.data;
-    loadBinding(bindingFields(staged.alias, staged));
+    const fields = bindingFields(staged.alias, staged);
+    setBindingError("");
     setNotice(`Staged ${staged.alias}.`);
-    setDraft((previous) =>
-      previous.some((item) => item.alias === staged.alias)
-        ? previous.map((item) => (item.alias === staged.alias ? staged : item))
-        : [...previous, staged],
-    );
+    update({
+      binding: fields,
+      bindingBase: fields,
+      draft: draft.some((item) => item.alias === staged.alias)
+        ? draft.map((item) => (item.alias === staged.alias ? staged : item))
+        : [...draft, staged],
+    });
   }
 
-  async function save(event: FormEvent<HTMLFormElement>) {
+  return {
+    bindingError,
+    setBindingError,
+    bindingHeading,
+    byTarget,
+    choices,
+    chosen,
+    editBinding,
+    toggleRemoval,
+    stage,
+  };
+}
+
+function PublicationDraftEditor({
+  namespace,
+  state,
+  targets,
+  departurePending,
+  canEdit,
+  needsRead,
+  dirty,
+  bindingDirty,
+  savedBindings,
+  update,
+  save,
+  read,
+}: {
+  namespace: string;
+  state: EditorState;
+  targets?: ManagedMcpTarget[];
+  departurePending: boolean;
+  canEdit: () => boolean;
+  needsRead: boolean;
+  dirty: boolean;
+  bindingDirty: boolean;
+  savedBindings: ReadonlyMap<string, ToolBinding>;
+  update: (patch: Partial<EditorState>) => void;
+  save: (publication: { id: string; tools: ToolBinding[] }) => Promise<void>;
+  read: () => Promise<GatewayResult<ManagedPublication> | undefined>;
+}) {
+  const { snapshot, draft, binding, id, pending } = state;
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const heading = useRef<HTMLHeadingElement>(null);
+  const locked = departurePending || !!pending || needsRead;
+  const targetResult = snapshot?.targets;
+  function canChangeDraft() {
+    return !locked && canEdit();
+  }
+
+  const {
+    bindingError,
+    setBindingError,
+    bindingHeading,
+    byTarget,
+    choices,
+    chosen,
+    editBinding,
+    toggleRemoval,
+    stage,
+  } = usePublicationBindings({
+    draft,
+    binding,
+    bindingDirty,
+    targetResult,
+    targets,
+    canChangeDraft,
+    update,
+    setNotice,
+  });
+
+  function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (locked) return;
+    if (!canChangeDraft()) return;
     const tools = draft.flatMap(({ removed, alias, capabilityId, revision }) =>
       removed ? [] : [{ alias, capabilityId, revision }],
     );
@@ -382,39 +709,17 @@ function PublicationDraftEditor({
     }
     setError("");
     setNotice("");
-    const result = await persistence.save(parsed.data);
-    if (result?.ok) {
-      if (bindingDirty) loadBinding(bindingBase);
-      setNotice(
-        snapshot
-          ? "Publication replaced. Re-read its current configuration before editing again."
-          : "Publication created.",
-      );
-      if (!snapshot) onCreate?.(parsed.data.id);
-    } else if (
-      snapshot &&
-      result &&
-      (result.reason === "conflict" || result.reason === "unavailable")
-    ) {
-      setNotice(
-        result.reason === "conflict"
-          ? "The publication changed. This draft was not saved."
-          : "Could not confirm whether the replacement was saved.",
-      );
-    }
+    void save(parsed.data);
   }
 
   async function reload() {
-    if (!snapshot || busy || (dirty && !confirmDiscard())) return;
-    const result = await persistence.read(snapshot.virtualServer.id);
+    if (!snapshot || departurePending || pending || !canEdit() || (dirty && !confirmDiscard()))
+      return;
+    const result = await read();
     if (result?.ok) {
-      setDraft(result.value.virtualServer.tools);
-      const selection =
-        result.value.virtualServer.tools.find((row) => row.alias === bindingBase.alias) ??
-        result.value.virtualServer.tools.find((row) => row.alias === selectedAlias);
-      loadBinding(bindingFields(selection?.alias ?? selectedAlias ?? "", selection));
+      setBindingError("");
       setError("");
-      setNotice("Current complete configuration loaded.");
+      setNotice("");
       heading.current?.focus();
     }
   }
@@ -436,7 +741,7 @@ function PublicationDraftEditor({
       </p>
       <PublicationBindings
         bindings={draft}
-        editingAlias={alias}
+        editingAlias={binding.alias}
         targets={byTarget}
         savedBindings={savedBindings}
         locked={locked}
@@ -446,48 +751,67 @@ function PublicationDraftEditor({
         onEdit={editBinding}
         onToggleRemoval={toggleRemoval}
       />
-      <form aria-label="Set a binding" onSubmit={stage} {...stylex.props(styles.form)}>
-        <h3 ref={bindingHeading} tabIndex={-1}>
-          Set a binding
-        </h3>
-        <TextInput
-          label="Alias"
-          value={alias}
-          onChange={(next) => setBinding((previous) => ({ ...previous, alias: next }))}
-          isRequired
-          isDisabled={locked}
-        />
-        {targetResult && !targetResult.ok ? (
-          <Problem reason={targetResult.reason} />
-        ) : choices.length ? (
-          <Selector
-            label="Binding target"
-            hasClear
-            options={choices}
-            value={chosenKey}
-            onChange={(next) => setBinding((previous) => ({ ...previous, chosenKey: next }))}
-            isDisabled={locked}
-            width="100%"
-          />
-        ) : (
-          <p>No versioned tool targets are registered.</p>
-        )}
-        {chosen && <p {...stylex.props(styles.note)}>Selected target: {targetName(chosen)}</p>}
-        <section {...stylex.props(styles.row)}>
-          <Button label="Stage binding" type="submit" isDisabled={locked || !chosen} />
-        </section>
-        {bindingError && (
-          <p role="alert" {...stylex.props(styles.error)}>
-            {bindingError}
-          </p>
-        )}
-      </form>
-      <form onSubmit={save} {...stylex.props(styles.form)}>
+      <PublicationBindingForm
+        headingRef={bindingHeading}
+        binding={binding}
+        choices={choices}
+        chosen={chosen}
+        targetResult={targetResult}
+        locked={locked}
+        error={bindingError}
+        onChange={(fields) => {
+          if (canChangeDraft()) update({ binding: fields });
+        }}
+        onStage={stage}
+      />
+      <PublicationPersistenceControls
+        state={state}
+        locked={locked}
+        needsRead={needsRead}
+        departurePending={departurePending}
+        notice={notice}
+        error={error}
+        onIdChange={(next) => {
+          if (canChangeDraft()) update({ id: next });
+        }}
+        onSubmit={submit}
+        onRead={() => void reload()}
+      />
+    </section>
+  );
+}
+
+function PublicationPersistenceControls({
+  state,
+  locked,
+  needsRead,
+  departurePending,
+  notice,
+  error,
+  onIdChange,
+  onSubmit,
+  onRead,
+}: {
+  state: EditorState;
+  locked: boolean;
+  needsRead: boolean;
+  departurePending: boolean;
+  notice: string;
+  error: string;
+  onIdChange: (id: string) => void;
+  onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+  onRead: () => void;
+}) {
+  const { snapshot, id, pending, writeResult, readResult } = state;
+  const targetResult = snapshot?.targets;
+  return (
+    <>
+      <form onSubmit={onSubmit} {...stylex.props(styles.form)}>
         {!snapshot && (
           <TextInput
             label="Publication ID"
             value={id}
-            onChange={setId}
+            onChange={onIdChange}
             isRequired
             isDisabled={locked}
           />
@@ -497,8 +821,8 @@ function PublicationDraftEditor({
             label={snapshot ? "Replace publication" : "Create publication"}
             type="submit"
             variant="primary"
-            isLoading={write.pending}
-            isDisabled={needsRead || reread.pending}
+            isLoading={pending === "save"}
+            isDisabled={locked}
           />
         </section>
         {error && (
@@ -506,34 +830,26 @@ function PublicationDraftEditor({
             {error}
           </p>
         )}
-        {!error &&
-          !needsRead &&
-          write.result &&
-          !write.result.ok &&
-          (!snapshot && write.result.reason === "conflict" ? (
-            <p role="alert" {...stylex.props(styles.error)}>
-              That publication ID already exists. Open it from managed publications to edit it.
-            </p>
-          ) : (
-            <Problem reason={write.result.reason} />
-          ))}
+        {!error && !needsRead && (
+          <PublicationWriteProblem creating={!snapshot} result={writeResult} />
+        )}
       </form>
-      <output aria-live="polite">{notice}</output>
+      <output aria-live="polite">{notice || persistenceNotice(state)}</output>
       {snapshot && (needsRead || (targetResult && !targetResult.ok)) && (
         <section {...stylex.props(styles.stack)}>
           <p>Re-reading loads the current complete configuration.</p>
           <section {...stylex.props(styles.row)}>
             <Button
               label="Re-read configuration"
-              onClick={() => void reload()}
-              isLoading={reread.pending}
-              isDisabled={write.pending}
+              onClick={onRead}
+              isLoading={pending === "read"}
+              isDisabled={departurePending || !!pending}
             />
           </section>
-          {reread.result && !reread.result.ok && <Problem reason={reread.result.reason} />}
+          {readResult && !readResult.ok && <Problem reason={readResult.reason} />}
         </section>
       )}
-    </section>
+    </>
   );
 }
 

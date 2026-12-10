@@ -2,7 +2,7 @@ import { Button } from "@astryxdesign/core/Button";
 import { Heading } from "@astryxdesign/core/Heading";
 import * as stylex from "@stylexjs/stylex";
 import { Link, createFileRoute, useRouter, useRouterState } from "@tanstack/react-router";
-import { useRef, type RefObject } from "react";
+import type { ReactNode } from "react";
 import { ConsoleFrame } from "../components/ConsoleFrame";
 import { useRouteRetry } from "../components/use-route-retry";
 import {
@@ -10,11 +10,7 @@ import {
   RevisionConfiguration,
   UpstreamConfiguration,
 } from "../features/gateway/GatewayConfiguration";
-import {
-  ManagedPublicationEditor,
-  PublicationEditor,
-  PublicationList,
-} from "../features/gateway/GatewayPublications";
+import { PublicationList, usePublicationEditor } from "../features/gateway/GatewayPublications";
 import { GatewayTools } from "../features/gateway/GatewayTools";
 import { getGateway } from "../features/gateway/gateway.functions";
 import { gatewaySearch } from "../features/gateway/gateway-input";
@@ -38,7 +34,17 @@ export const Route = createFileRoute("/gateway")({
     publication: area === "mcp" || area === "publications" ? publication : undefined,
     create: area === "publications" ? create : undefined,
   }),
-  loader: ({ deps, abortController }) => getGateway({ data: deps, signal: abortController.signal }),
+  loader: async ({ deps, abortController }) => {
+    try {
+      return await getGateway({ data: deps, signal: abortController.signal });
+    } catch (error) {
+      if (abortController.signal.aborted) throw error;
+      return {
+        session: { state: "unavailable" },
+        result: { ok: false, reason: "unavailable" },
+      } as const;
+    }
+  },
   gcTime: 0,
   preload: false,
   headers: () => privateHeaders,
@@ -73,7 +79,6 @@ function Gateway() {
   const router = useRouter();
   const origin = useRouterState({ select: (state) => state.location.href });
   const namespace = search.namespace;
-  const signOutGuardRef = useRef<(() => boolean) | null>(null);
   const active =
     session.state === "signed-in" && namespace && session.user.namespaces.includes(namespace)
       ? namespace
@@ -84,6 +89,21 @@ function Gateway() {
   function refresh() {
     if (router.latestLocation.href === origin) void router.invalidate();
   }
+  const { editor, confirmSignOut, onSignOutFailure } = usePublicationEditor({
+    search,
+    subject: session.state === "signed-in" ? session.user.subject : undefined,
+    result,
+    retry: refresh,
+    onCreate(publication) {
+      if (router.latestLocation.href === origin) {
+        void navigate({
+          search: { namespace: active ?? undefined, area: "publications", publication },
+          replace: true,
+          ignoreBlocker: true,
+        });
+      }
+    },
+  });
   if (session.state !== "signed-in") {
     return (
       <main {...stylex.props(styles.page, styles.stack)}>
@@ -108,7 +128,8 @@ function Gateway() {
       user={session.user}
       namespace={active}
       onNamespaceChange={(next) => void navigate({ search: next ? { namespace: next, area } : {} })}
-      confirmSignOut={() => signOutGuardRef.current?.() ?? true}
+      confirmSignOut={confirmSignOut}
+      onSignOutFailure={onSignOutFailure}
     >
       <Heading level={1}>Gateway</Heading>
       {!result.ok ? (
@@ -159,21 +180,11 @@ function Gateway() {
                 active,
                 configurationActive ? area : "caller",
               ])}
-              subject={session.user.subject}
-              signOutGuardRef={signOutGuardRef}
+              editor={editor}
               view={view}
               namespace={active}
               search={search}
               refresh={refresh}
-              onCreate={(publication) => {
-                if (router.latestLocation.href === origin) {
-                  void navigate({
-                    search: { namespace: active, area: "publications", publication },
-                    replace: true,
-                    ignoreBlocker: true,
-                  });
-                }
-              }}
             />
             {!configurationActive && !view.access.ok && view.access.reason !== "denied" && (
               <section {...stylex.props(styles.row)}>
@@ -191,19 +202,15 @@ function Gateway() {
 function GatewayContent({
   view,
   namespace,
-  subject,
-  signOutGuardRef,
+  editor,
   search,
   refresh,
-  onCreate,
 }: {
   view: GatewayView;
   namespace: string;
-  subject: string;
-  signOutGuardRef: RefObject<(() => boolean) | null>;
+  editor: ReactNode;
   search: GatewaySearch;
   refresh: () => void;
-  onCreate: (id: string) => void;
 }) {
   switch (view.area) {
     case "tools":
@@ -228,36 +235,16 @@ function GatewayContent({
     case "grants":
       return <GrantConfiguration namespace={namespace} grants={view.grants} refresh={refresh} />;
     case "create-publication":
+    case "publication":
       return (
         <section {...stylex.props(styles.stack)}>
           <GatewayLink search={{ namespace, area: "publications" }}>
             All managed publications
           </GatewayLink>
-          {view.targets.ok ? (
-            <PublicationEditor
-              namespace={namespace}
-              subject={subject}
-              signOutGuardRef={signOutGuardRef}
-              targets={view.targets.value}
-              onCreate={onCreate}
-            />
-          ) : (
-            <Problem reason={view.targets.reason} retry={refresh} />
-          )}
+          {editor}
         </section>
       );
     case "publications":
       return <PublicationList namespace={namespace} ids={view.ids} retry={refresh} />;
-    case "publication":
-      return (
-        <ManagedPublicationEditor
-          namespace={namespace}
-          subject={subject}
-          signOutGuardRef={signOutGuardRef}
-          snapshot={view.snapshot}
-          selectedAlias={search.tool}
-          retry={refresh}
-        />
-      );
   }
 }
