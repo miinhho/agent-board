@@ -1,4 +1,4 @@
-import { HeadContent, Scripts, createRootRouteWithContext } from "@tanstack/react-router";
+import { HeadContent, Link, Scripts, createRootRouteWithContext } from "@tanstack/react-router";
 import { TanStackRouterDevtoolsPanel } from "@tanstack/react-router-devtools";
 import { TanStackDevtools } from "@tanstack/react-devtools";
 
@@ -61,7 +61,7 @@ function NotFound() {
   return (
     <main>
       <h1>Page not found</h1>
-      <a href="/">Agent Board</a>
+      <Link to="/">Agent Board</Link>
     </main>
   );
 }
