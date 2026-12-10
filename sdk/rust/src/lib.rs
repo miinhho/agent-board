@@ -23,8 +23,10 @@ pub use gateway_api::{
     VirtualServer, VirtualServers,
 };
 pub use inbox_api::{
-    Delivery, DeliveryDetail, DeliveryPage, DeliveryState, DeliverySummary, Inbox, Publisher,
-    SearchDeliveriesOptions, SearchSubscriptionsOptions, SubscriptionPage, SubscriptionSummary,
+    Delivery, DeliveryDetail, DeliveryPage, DeliveryState, DeliverySummary, Inbox,
+    PublicationDeliveryPage, PublicationDeliverySummary, PublicationReceipt, Publisher,
+    SearchDeliveriesOptions, SearchSubscriptionsOptions, SubscriptionPage, SubscriptionReceipt,
+    SubscriptionSummary,
 };
 pub use transport::{
     AgentBoardOptions, ConnectionOptions, Credential, RoleOptions, TlsIdentity, TlsOptions, Trust,

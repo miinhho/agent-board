@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS inbox_deliveries (
     reason          TEXT
 ) STRICT;
 CREATE INDEX IF NOT EXISTS inbox_claim_order ON inbox_deliveries (subscription, message) WHERE state = 'pending';
+CREATE INDEX IF NOT EXISTS inbox_publication_deliveries ON inbox_deliveries (message, id);
 CREATE TABLE IF NOT EXISTS inbox_publisher_traces (
     message     INTEGER PRIMARY KEY REFERENCES inbox_messages(sequence),
     traceparent TEXT NOT NULL

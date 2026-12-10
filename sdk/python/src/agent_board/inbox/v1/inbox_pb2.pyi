@@ -51,16 +51,42 @@ Global___PublishRequest: _TypeAlias = PublishRequest  # noqa: Y015
 class PublishResponse(_message.Message):
     DESCRIPTOR: _descriptor.Descriptor
 
+    RECEIPT_FIELD_NUMBER: _builtins.int
+    @_builtins.property
+    def receipt(self) -> Global___PublicationReceipt:
+        """Durable acceptance, including an exact replay. This is not a delivery or processing result."""
+
     def __init__(
         self,
+        *,
+        receipt: Global___PublicationReceipt | None = ...,
     ) -> None: ...
-    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    _HasFieldArgType: _TypeAlias = _typing.Literal["receipt", b"receipt"]  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["receipt", b"receipt"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 
 Global___PublishResponse: _TypeAlias = PublishResponse  # noqa: Y015
+
+@_typing.final
+class PublicationReceipt(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    MESSAGE_ID_FIELD_NUMBER: _builtins.int
+    message_id: _builtins.str
+    def __init__(
+        self,
+        *,
+        message_id: _builtins.str = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["message_id", b"message_id"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___PublicationReceipt: _TypeAlias = PublicationReceipt  # noqa: Y015
 
 @_typing.final
 class SubscribeRequest(_message.Message):
@@ -135,16 +161,42 @@ Global___RegisterSubscriptionRequest: _TypeAlias = RegisterSubscriptionRequest  
 class RegisterSubscriptionResponse(_message.Message):
     DESCRIPTOR: _descriptor.Descriptor
 
+    RECEIPT_FIELD_NUMBER: _builtins.int
+    @_builtins.property
+    def receipt(self) -> Global___SubscriptionReceipt:
+        """The durable subscription identity, including an exact replay."""
+
     def __init__(
         self,
+        *,
+        receipt: Global___SubscriptionReceipt | None = ...,
     ) -> None: ...
-    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    _HasFieldArgType: _TypeAlias = _typing.Literal["receipt", b"receipt"]  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["receipt", b"receipt"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 
 Global___RegisterSubscriptionResponse: _TypeAlias = RegisterSubscriptionResponse  # noqa: Y015
+
+@_typing.final
+class SubscriptionReceipt(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    SUBSCRIPTION_ID_FIELD_NUMBER: _builtins.int
+    subscription_id: _builtins.str
+    def __init__(
+        self,
+        *,
+        subscription_id: _builtins.str = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["subscription_id", b"subscription_id"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___SubscriptionReceipt: _TypeAlias = SubscriptionReceipt  # noqa: Y015
 
 @_typing.final
 class SubscriptionSummary(_message.Message):
@@ -437,6 +489,95 @@ class SearchDeliveriesResponse(_message.Message):
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 
 Global___SearchDeliveriesResponse: _TypeAlias = SearchDeliveriesResponse  # noqa: Y015
+
+@_typing.final
+class ListPublicationDeliveriesRequest(_message.Message):
+    """Exact publication inspection for Inbox namespace operators."""
+
+    DESCRIPTOR: _descriptor.Descriptor
+
+    MESSAGE_ID_FIELD_NUMBER: _builtins.int
+    AFTER_DELIVERY_ID_FIELD_NUMBER: _builtins.int
+    PAGE_SIZE_FIELD_NUMBER: _builtins.int
+    NAMESPACE_FIELD_NUMBER: _builtins.int
+    message_id: _builtins.str
+    after_delivery_id: _builtins.str
+    """Exclusive delivery ID from this exact publication in this namespace."""
+    page_size: _builtins.int
+    """Zero selects the default (50); maximum 100."""
+    namespace: _builtins.str
+    def __init__(
+        self,
+        *,
+        message_id: _builtins.str = ...,
+        after_delivery_id: _builtins.str = ...,
+        page_size: _builtins.int = ...,
+        namespace: _builtins.str = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["after_delivery_id", b"after_delivery_id", "message_id", b"message_id", "namespace", b"namespace", "page_size", b"page_size"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___ListPublicationDeliveriesRequest: _TypeAlias = ListPublicationDeliveriesRequest  # noqa: Y015
+
+@_typing.final
+class ListPublicationDeliveriesResponse(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    DELIVERIES_FIELD_NUMBER: _builtins.int
+    NEXT_AFTER_DELIVERY_ID_FIELD_NUMBER: _builtins.int
+    next_after_delivery_id: _builtins.str
+    @_builtins.property
+    def deliveries(self) -> _containers.RepeatedCompositeFieldContainer[Global___PublicationDeliverySummary]:
+        """A known publication with no recipients returns an empty page.
+        An unknown message in this namespace returns NOT_FOUND.
+        """
+
+    def __init__(
+        self,
+        *,
+        deliveries: _abc.Iterable[Global___PublicationDeliverySummary] | None = ...,
+        next_after_delivery_id: _builtins.str = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["deliveries", b"deliveries", "next_after_delivery_id", b"next_after_delivery_id"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___ListPublicationDeliveriesResponse: _TypeAlias = ListPublicationDeliveriesResponse  # noqa: Y015
+
+@_typing.final
+class PublicationDeliverySummary(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    DELIVERY_ID_FIELD_NUMBER: _builtins.int
+    SUBSCRIPTION_ID_FIELD_NUMBER: _builtins.int
+    STATE_FIELD_NUMBER: _builtins.int
+    SUBSCRIPTION_ID_OMITTED_FIELD_NUMBER: _builtins.int
+    delivery_id: _builtins.str
+    subscription_id: _builtins.str
+    state: _builtins.str
+    """Current stored outcome: pending, acked or rejected. Not lease history."""
+    subscription_id_omitted: _builtins.bool
+    """True when a legacy subscription ID cannot be returned safely."""
+    def __init__(
+        self,
+        *,
+        delivery_id: _builtins.str = ...,
+        subscription_id: _builtins.str = ...,
+        state: _builtins.str = ...,
+        subscription_id_omitted: _builtins.bool = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["delivery_id", b"delivery_id", "state", b"state", "subscription_id", b"subscription_id", "subscription_id_omitted", b"subscription_id_omitted"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___PublicationDeliverySummary: _TypeAlias = PublicationDeliverySummary  # noqa: Y015
 
 @_typing.final
 class GetDeliveryRequest(_message.Message):

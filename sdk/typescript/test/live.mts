@@ -207,7 +207,14 @@ try {
 		const limit = 16 * 1024;
 		const payload = Buffer.alloc(limit + 4, Buffer.from([0, 255, 128, 65]));
 		payload[limit] = 66;
-		await original.inbox.registerSubscription(id, id, "sdk-worker");
+		assert.deepEqual(
+			await original.inbox.registerSubscriptionWithReceipt(
+				id,
+				id,
+				"sdk-worker",
+			),
+			{ subscriptionId: id },
+		);
 		await split.inbox.subscribe(`${id}-legacy`, `${id}-legacy`);
 		const subs = await original.inbox.listSubscriptions({ pageSize: 1 });
 		assert.deepEqual(subs, {
@@ -261,7 +268,8 @@ try {
 		await assert.rejects(workload.inbox.claim(id), {
 			code: RpcStatus.NOT_FOUND,
 		});
-		await original.inbox.publish(id, id, payload);
+		const receipt = await original.inbox.publishWithReceipt(id, id, payload);
+		assert.deepEqual(receipt, { messageId: id });
 		const page = await original.inbox.listDeliveries(id, { pageSize: 1 });
 		const [pending] = page.deliveries;
 		assert.equal(page.deliveries.length, 1);
@@ -276,6 +284,22 @@ try {
 			messageIdOmitted: false,
 			publisherSubjectIdOmitted: false,
 		});
+		assert.deepEqual(
+			await original.inbox.listPublicationDeliveries(receipt.messageId, {
+				pageSize: 1,
+			}),
+			{
+				deliveries: [
+					{
+						deliveryId: pending.deliveryId,
+						subscriptionId: id,
+						state: "pending",
+						subscriptionIdOmitted: false,
+					},
+				],
+				nextAfterDeliveryId: "",
+			},
+		);
 		assert.deepEqual(
 			await original.inbox.searchDeliveries(id, {
 				messageId: id,

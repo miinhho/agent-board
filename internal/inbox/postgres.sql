@@ -38,3 +38,4 @@ CREATE TABLE IF NOT EXISTS inbox_deliveries (
     UNIQUE (subscription_id, message_seq)
 );
 CREATE INDEX IF NOT EXISTS inbox_claim_order ON inbox_deliveries (subscription_id, state, message_seq);
+CREATE INDEX IF NOT EXISTS inbox_publication_deliveries ON inbox_deliveries (message_seq, id);

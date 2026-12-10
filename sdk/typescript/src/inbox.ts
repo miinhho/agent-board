@@ -2,6 +2,8 @@ import type {
 	ClaimResponse,
 	GetDeliveryResponse,
 	InboxServiceClient,
+	PublishResponse,
+	RegisterSubscriptionResponse,
 } from "./gen/inbox/v1/inbox";
 import type { Timestamp } from "./time";
 import {
@@ -63,6 +65,26 @@ export interface DeliveryPage {
 	readonly nextAfterDeliveryId: string;
 }
 
+export interface PublicationReceipt {
+	readonly messageId: string;
+}
+
+export interface SubscriptionReceipt {
+	readonly subscriptionId: string;
+}
+
+export interface PublicationDeliverySummary {
+	readonly deliveryId: string;
+	readonly subscriptionId: string;
+	readonly state: string;
+	readonly subscriptionIdOmitted: boolean;
+}
+
+export interface PublicationDeliveryPage {
+	readonly deliveries: PublicationDeliverySummary[];
+	readonly nextAfterDeliveryId: string;
+}
+
 export interface ListDeliveriesOptions extends CallOptions {
 	readonly afterDeliveryId?: string;
 	readonly pageSize?: number;
@@ -96,7 +118,27 @@ export class Inbox {
 		payload: Buffer,
 		options?: CallOptions,
 	): Promise<void> {
-		await this.#rpc.unary(
+		await this.#publish(topic, messageId, payload, options);
+	}
+
+	/** Returns durable acceptance, not a delivery or processing result. */
+	async publishWithReceipt(
+		topic: string,
+		messageId: string,
+		payload: Buffer,
+		options?: CallOptions,
+	): Promise<PublicationReceipt> {
+		const reply = await this.#publish(topic, messageId, payload, options);
+		return required(reply.receipt, "publication receipt");
+	}
+
+	#publish(
+		topic: string,
+		messageId: string,
+		payload: Buffer,
+		options?: CallOptions,
+	): Promise<PublishResponse> {
+		return this.#rpc.unary(
 			(c, m, o, cb) =>
 				c.publish(
 					{ namespace: this.#rpc.namespace, topic, messageId, payload },
@@ -131,7 +173,36 @@ export class Inbox {
 		workloadId: string,
 		options?: CallOptions,
 	): Promise<void> {
-		await this.#rpc.unary(
+		await this.#registerSubscription(
+			topic,
+			subscriptionId,
+			workloadId,
+			options,
+		);
+	}
+
+	async registerSubscriptionWithReceipt(
+		topic: string,
+		subscriptionId: string,
+		workloadId: string,
+		options?: CallOptions,
+	): Promise<SubscriptionReceipt> {
+		const reply = await this.#registerSubscription(
+			topic,
+			subscriptionId,
+			workloadId,
+			options,
+		);
+		return required(reply.receipt, "subscription receipt");
+	}
+
+	#registerSubscription(
+		topic: string,
+		subscriptionId: string,
+		workloadId: string,
+		options?: CallOptions,
+	): Promise<RegisterSubscriptionResponse> {
+		return this.#rpc.unary(
 			(c, m, o, cb) =>
 				c.registerSubscription(
 					{ namespace: this.#rpc.namespace, topic, subscriptionId, workloadId },
@@ -218,6 +289,28 @@ export class Inbox {
 						pageSize: options?.pageSize ?? 0,
 						messageId: options?.messageId ?? "",
 						state: options?.state ?? "",
+					},
+					m,
+					o,
+					cb,
+				),
+			options,
+		);
+	}
+
+	/** Requires namespace operator access. */
+	listPublicationDeliveries(
+		messageId: string,
+		options?: ListDeliveriesOptions,
+	): Promise<PublicationDeliveryPage> {
+		return this.#rpc.unary(
+			(c, m, o, cb) =>
+				c.listPublicationDeliveries(
+					{
+						namespace: this.#rpc.namespace,
+						messageId,
+						afterDeliveryId: options?.afterDeliveryId ?? "",
+						pageSize: options?.pageSize ?? 0,
 					},
 					m,
 					o,
