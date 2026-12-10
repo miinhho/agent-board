@@ -23,10 +23,14 @@ export function useRevealFocusOnResize(scope: RefObject<HTMLElement | null>, sel
       }
       frame = requestAnimationFrame(() => {
         if (document.activeElement !== focused) return;
-        const { top, bottom, left, right } = focused.getBoundingClientRect();
-        const viewport = document.documentElement;
-        if (top < 0 || bottom > viewport.clientHeight || left < 0 || right > viewport.clientWidth) {
-          focused.scrollIntoView({ block: "nearest", inline: "nearest" });
+        const { top, bottom } = focused.getBoundingClientRect();
+        const viewportHeight = document.documentElement.clientHeight;
+        // Scroll only the document's block axis; local comparison scroll positions are independent.
+        if (top < 0 && bottom <= viewportHeight) {
+          window.scrollBy({ top: Math.floor(top), behavior: "instant" });
+        }
+        if (top >= 0 && bottom > viewportHeight) {
+          window.scrollBy({ top: Math.ceil(bottom - viewportHeight), behavior: "instant" });
         }
       });
     };
