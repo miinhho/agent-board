@@ -14,9 +14,9 @@ import {
 } from "@astryxdesign/core/Table";
 import { spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
-import { createLink, Link } from "@tanstack/react-router";
+import { createLink, Link, useRouter } from "@tanstack/react-router";
 import { useState } from "react";
-import type { FormEvent } from "react";
+import type { FormEvent, MouseEvent, ReactNode } from "react";
 import type { ApiResult } from "../../server/session.server";
 import type { ExecutionSearch } from "./execution-search";
 import { ExecutionLink, Problem, Time, executionStyles, runStateLabel } from "./execution-ui";
@@ -33,6 +33,32 @@ const styles = stylex.create({
 });
 
 type PageName = "taskPage" | "runPage";
+
+const taskResultsId = "execution-task-results";
+
+function TaskPageLink({ search, children }: { search: ExecutionSearch; children: ReactNode }) {
+  const router = useRouter();
+
+  async function activate(event: MouseEvent<HTMLAnchorElement>) {
+    if (event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    const href = event.currentTarget.href;
+    event.preventDefault();
+    await router.navigate({ to: "/", search });
+    if (window.location.href === href) document.getElementById(taskResultsId)?.focus();
+  }
+
+  return (
+    <Link
+      to="/"
+      search={search}
+      preload={false}
+      onClick={activate}
+      {...stylex.props(executionStyles.link)}
+    >
+      {children}
+    </Link>
+  );
+}
 
 function RunFilter({
   search,
@@ -134,15 +160,18 @@ function TaskFilters({
 }
 
 function Pager({ search, page, next }: { search: ExecutionSearch; page: PageName; next?: string }) {
-  const group = page === "taskPage" ? "Tasks" : "Runs";
-  const pageStart = page === "taskPage" ? { ...search, taskResume: undefined } : search;
-  if (!search[page] && !next && !(page === "taskPage" && search.taskResume)) return null;
+  const taskPagination = page === "taskPage";
+  const group = taskPagination ? "Tasks" : "Runs";
+  const PageLink = taskPagination ? TaskPageLink : ExecutionLink;
+  const hasResume = taskPagination && Boolean(search.taskResume);
+  const pageStart = taskPagination ? { ...search, taskResume: undefined } : search;
+  if (!search[page] && !next && !hasResume) return null;
   return (
     <nav aria-label={`${group} pagination`} {...stylex.props(executionStyles.row)}>
-      {(search[page] || (page === "taskPage" && search.taskResume)) && (
-        <ExecutionLink search={{ ...pageStart, [page]: undefined }}>First page</ExecutionLink>
+      {(search[page] || hasResume) && (
+        <PageLink search={{ ...pageStart, [page]: undefined }}>First page</PageLink>
       )}
-      {next && <ExecutionLink search={{ ...pageStart, [page]: next }}>Next page</ExecutionLink>}
+      {next && <PageLink search={{ ...pageStart, [page]: next }}>Next page</PageLink>}
     </nav>
   );
 }
@@ -188,74 +217,81 @@ export function ExecutionLists({
             search={search}
             onSearch={onSearch}
           />
-          {tasks.ok ? (
-            "resumeToken" in tasks.value ? (
-              <>
-                <output>Search incomplete. Continue to look for more Tasks.</output>
-                {tasks.value.resumeToken &&
-                tasks.value.resumeToken !== (search.taskResume ?? search.taskPage) ? (
-                  <ExecutionLink search={{ ...search, taskResume: tasks.value.resumeToken }}>
-                    Continue search
-                  </ExecutionLink>
-                ) : (
-                  <Button label="Continue search" onClick={refresh} />
-                )}
-              </>
-            ) : tasks.value.tasks.length ? (
-              <List hasDividers edge="flush">
-                {tasks.value.tasks.map((task) => (
-                  <ListItem
-                    key={task.id}
-                    label={
-                      <Link
-                        to="/"
-                        search={{ ...search, task: task.id }}
-                        state={{ executionTaskReturn: true }}
-                        preload={false}
-                        id={`task-${task.id}`}
-                        {...stylex.props(executionStyles.link)}
-                      >
-                        {task.executable || task.id}
-                      </Link>
-                    }
-                    description={
-                      <>
-                        <Text type="supporting" display="block">
-                          {scheduleLabels[task.scheduleKind]}
-                          {task.workspaceIdOmitted
-                            ? " · Workspace reference omitted"
-                            : task.workspaceId
-                              ? ` · Workspace ${task.workspaceId}`
-                              : ""}
-                        </Text>
-                        <Text type="supporting" display="block">
-                          <Time value={task.createdAt} compact /> · {task.id}
-                        </Text>
-                      </>
-                    }
-                    endContent={
-                      <ExecutionLink
-                        label={`View runs for ${task.executable || task.id}`}
-                        search={{ ...search, runTask: task.id, runPage: undefined }}
-                      >
-                        View runs
-                      </ExecutionLink>
-                    }
-                  />
-                ))}
-              </List>
+          <section
+            id={taskResultsId}
+            tabIndex={-1}
+            {...stylex.props(executionStyles.stack)}
+            aria-label="Task results"
+          >
+            {tasks.ok ? (
+              "resumeToken" in tasks.value ? (
+                <>
+                  <output>Search incomplete. Continue to look for more Tasks.</output>
+                  {tasks.value.resumeToken &&
+                  tasks.value.resumeToken !== (search.taskResume ?? search.taskPage) ? (
+                    <TaskPageLink search={{ ...search, taskResume: tasks.value.resumeToken }}>
+                      Continue search
+                    </TaskPageLink>
+                  ) : (
+                    <Button label="Continue search" onClick={refresh} />
+                  )}
+                </>
+              ) : tasks.value.tasks.length ? (
+                <List hasDividers edge="flush">
+                  {tasks.value.tasks.map((task) => (
+                    <ListItem
+                      key={task.id}
+                      label={
+                        <Link
+                          to="/"
+                          search={{ ...search, task: task.id }}
+                          state={{ executionTaskReturn: true }}
+                          preload={false}
+                          id={`task-${task.id}`}
+                          {...stylex.props(executionStyles.link)}
+                        >
+                          {task.executable || task.id}
+                        </Link>
+                      }
+                      description={
+                        <>
+                          <Text type="supporting" display="block">
+                            {scheduleLabels[task.scheduleKind]}
+                            {task.workspaceIdOmitted
+                              ? " · Workspace reference omitted"
+                              : task.workspaceId
+                                ? ` · Workspace ${task.workspaceId}`
+                                : ""}
+                          </Text>
+                          <Text type="supporting" display="block">
+                            <Time value={task.createdAt} compact /> · {task.id}
+                          </Text>
+                        </>
+                      }
+                      endContent={
+                        <ExecutionLink
+                          label={`View runs for ${task.executable || task.id}`}
+                          search={{ ...search, runTask: task.id, runPage: undefined }}
+                        >
+                          View runs
+                        </ExecutionLink>
+                      }
+                    />
+                  ))}
+                </List>
+              ) : (
+                <Text as="p" color="secondary">
+                  {search.taskPage
+                    ? "No Tasks on this page."
+                    : search.workspace || search.executable
+                      ? "No Tasks match these filters."
+                      : "No Tasks yet."}
+                </Text>
+              )
             ) : (
-              <Text as="p" color="secondary">
-                {search.taskPage
-                  ? "No Tasks on this page."
-                  : search.workspace || search.executable
-                    ? "No Tasks match these filters."
-                    : "No Tasks yet."}
-              </Text>
-            )
-          ) : (
-            <Problem reason={tasks.reason} retry={refresh} />
-          )}
+              <Problem reason={tasks.reason} retry={refresh} />
+            )}
+          </section>
           <Pager
             search={search}
             page="taskPage"

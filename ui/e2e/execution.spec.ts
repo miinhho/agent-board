@@ -231,13 +231,27 @@ test("Execution: search older Tasks and return to the exact filtered page", asyn
     (url) => url.searchParams.get("executable") === executable.toUpperCase(),
   );
   await expect(results.locator(`[id="task-${old.id}"]`)).toHaveCount(0);
-  await link(results, "Next page").click();
-  await expect(page).toHaveURL((url) => Boolean(url.searchParams.get("taskPage")));
+  const nextPage = link(results, "Next page");
+  await expect(nextPage).toHaveAttribute(
+    "href",
+    new RegExp(`(?:[?&])executable=${executable.toUpperCase()}(?:&|$)`),
+  );
+  await nextPage.press("Enter");
+  await expect(page).toHaveURL(
+    (url) =>
+      Boolean(url.searchParams.get("taskPage")) &&
+      url.searchParams.get("namespace") === namespace &&
+      url.searchParams.get("workspace") === workspaceId &&
+      url.searchParams.get("executable") === executable.toUpperCase(),
+  );
+  await expect(results.getByRole("region", { name: "Task results", exact: true })).toBeFocused();
   const resultsURL = page.url();
   const firstLink = results.locator(`[id="task-${old.id}"]`);
   const secondLink = results.locator(`[id="task-${other.id}"]`);
   await expect(results.getByRole("link", { name: executable, exact: true })).toHaveCount(2);
   await expect(results.getByText("first-config", { exact: true })).toHaveCount(0);
+  await page.keyboard.press("Tab");
+  await expect(secondLink).toBeFocused();
 
   await firstLink.press("Enter");
   await expect(heading(page, `Task: ${executable}`)).toBeVisible();
@@ -343,8 +357,64 @@ test(
     expect(
       displayedMs(await page.locator("dt:has-text('Run elapsed since creation') + dd").innerText()),
     ).toBeCloseTo(runElapsed, 6);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    const viewport = page.getByRole("group", { name: "Run attempts", exact: true });
+    const attemptIdentity = text(rows.nth(1), "Attempt 1");
+    const exitCode = rows.nth(1).getByRole("cell", { name: "23", exact: true });
+    const before = await exitCode.evaluate((el) => el.getBoundingClientRect().left);
+    expect(before).toBeGreaterThan(390);
+    await viewport.hover();
+    await page.mouse.wheel(2000, 0);
+    await expect
+      .poll(() => viewport.evaluate((el) => el.scrollWidth - el.clientWidth - el.scrollLeft))
+      .toBeLessThanOrEqual(1);
+    await expect(attemptIdentity).toBeInViewport();
+    await expect(exitCode).toBeInViewport();
+    const bounds = await viewport.evaluate((el) => el.getBoundingClientRect().toJSON());
+    const identity = await attemptIdentity.evaluate((el) => el.getBoundingClientRect().toJSON());
+    const exit = await exitCode.evaluate((el) => el.getBoundingClientRect().toJSON());
+    expect(identity.left).toBeGreaterThanOrEqual(bounds.left);
+    expect(identity.right).toBeLessThanOrEqual(exit.left);
+    expect(exit.right).toBeLessThanOrEqual(bounds.right + 1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
+
     await link(page, "Back to runs").press("Enter");
     await expect(page).toHaveURL(resultsURL);
     await expect(runLink).toBeFocused();
+
+    for (const filtered of [false, true]) {
+      if (filtered) await page.goto(consolePath(consoleURL, "/", { runTask: task.id }));
+      await runLink.focus();
+      const returnURL = page.url();
+      const scrollBox = page
+        .getByRole("region", { name: "Runs", exact: true })
+        .getByRole("group")
+        .filter({ has: runLink });
+      await scrollBox.hover();
+      await page.mouse.wheel(2000, 0);
+      await expect
+        .poll(() => scrollBox.evaluate((el) => el.scrollWidth - el.clientWidth - el.scrollLeft))
+        .toBeLessThanOrEqual(1);
+      const position = await scrollBox.evaluate((el) => el.scrollLeft);
+      if (!filtered) expect(position).toBeGreaterThan(0);
+
+      await page.keyboard.press("Enter");
+      await expect(heading(page, "Run: sdk-retry-once")).toBeVisible();
+      await link(page, "Back to runs").press("Enter");
+      await expect(page).toHaveURL(returnURL);
+      await expect(runLink).toBeFocused();
+      await expect(runLink).toBeInViewport({ ratio: 1 });
+      await expect.poll(() => scrollBox.evaluate((el) => el.scrollLeft)).toBe(position);
+      const clip = await scrollBox.evaluate((el) => el.getBoundingClientRect().toJSON());
+      const outline = await runLink.evaluate((el) => {
+        const { left, right } = el.getBoundingClientRect();
+        const style = getComputedStyle(el);
+        const outset = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+        return { left: left - outset, right: right + outset };
+      });
+      expect(outline.left).toBeGreaterThanOrEqual(clip.left);
+      expect(outline.right).toBeLessThanOrEqual(clip.right);
+    }
   },
 );
