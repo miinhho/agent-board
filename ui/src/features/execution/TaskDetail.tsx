@@ -3,45 +3,73 @@ import { Button } from "@astryxdesign/core/Button";
 import { Heading } from "@astryxdesign/core/Heading";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import * as stylex from "@stylexjs/stylex";
-import { useState } from "react";
+import { useRouter } from "@tanstack/react-router";
+import { useRef, useState, useSyncExternalStore } from "react";
 import type { FormEvent } from "react";
 import { InboxLink } from "../inbox/inbox-ui";
 import { SandboxLink } from "../sandbox/sandbox-ui";
-import { maxRunInputBytes, submitRun } from "./execution.functions";
+import { maxRunInputBytes } from "./execution.functions";
 import type { ExecutionSearch } from "./execution-search";
 import { ExecutionLink, Fact, Time, executionStyles, formatDuration } from "./execution-ui";
 import { scheduleLabels } from "./task-spec";
-import { operationFailure, useOperation } from "./use-operation";
+import { operationFailure } from "./use-operation";
 
 export function TaskDetail({
   task,
+  subject,
   namespace,
   search,
   onStarted,
 }: {
   task: Task;
+  subject: string;
   namespace: string;
   search: ExecutionSearch;
   onStarted: (id: string) => void;
 }) {
   const { id, spec, initialRunId } = task;
   const { schedule } = spec;
-  const [input, setInput] = useState("");
-  const [inputError, setInputError] = useState(false);
-  const operation = useOperation((operationId, payload: string) =>
-    submitRun({ data: { namespace, taskId: id, operationId, input: payload } }),
+  const router = useRouter();
+  const intents = router.startIntents;
+  const scope = { subject, namespace, taskId: id };
+  const start = useSyncExternalStore(
+    intents.subscribe,
+    () => intents.get(scope),
+    () => undefined,
   );
-  const locked = operation.pending || operation.retry || operation.completed;
+  const section = useRef<HTMLElement>(null);
+  const focusInput = useRef(false);
+  const [draft, setDraft] = useState<string>();
+  const [inputError, setInputError] = useState(false);
+  const pending = start?.state === "pending";
+  const retry = start?.state === "uncertain";
+  const input =
+    pending || retry
+      ? start.intent.input
+      : (draft ?? (start?.state === "rejected" ? start.input : ""));
 
   async function handleStart(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (locked) return;
-    if (new TextEncoder().encode(input).length > maxRunInputBytes) {
+    if (pending || start?.state === "started") return;
+    if (!retry && new TextEncoder().encode(input).length > maxRunInputBytes) {
       setInputError(true);
       return;
     }
-    const result = await operation.send(input);
-    if (result?.ok) onStarted(result.value.id);
+    const origin = router.latestLocation.href;
+    let left = false;
+    const unsubscribe = router.subscribe("onBeforeNavigate", ({ toLocation }) => {
+      if (toLocation.href !== origin) left = true;
+    });
+    try {
+      const receipt = intents.start(scope, input);
+      setDraft(undefined);
+      const runId = await receipt;
+      if (runId && section.current && !left && router.latestLocation.href === origin) {
+        onStarted(runId);
+      }
+    } finally {
+      unsubscribe();
+    }
   }
 
   return (
@@ -94,65 +122,83 @@ export function TaskDetail({
         <summary>Command arguments</summary>
         <pre {...stylex.props(executionStyles.code)}>{JSON.stringify(spec.argv, null, 2)}</pre>
       </details>
-      <section {...stylex.props(executionStyles.stack)} aria-labelledby="start-run-heading">
+      <section
+        ref={section}
+        {...stylex.props(executionStyles.stack)}
+        aria-labelledby="start-run-heading"
+      >
         <Heading level={3} id="start-run-heading">
           Start a Run
         </Heading>
-        <form
-          {...stylex.props(executionStyles.form)}
-          onSubmit={handleStart}
-          aria-busy={operation.pending}
-        >
-          <TextArea
-            label="Run input"
-            value={input}
-            onChange={(next) => {
-              setInput(next);
-              setInputError(false);
-            }}
-            isOptional
-            description="Text sent as UTF-8. Up to 64 KiB."
-            htmlMaxLength={maxRunInputBytes}
-            isReadOnly={locked}
-            hasSpellCheck={false}
-            status={
-              inputError
-                ? { type: "error", message: "Run input exceeds 64 KiB in UTF-8." }
-                : undefined
-            }
-          />
-          {inputError && (
-            <p role="alert" {...stylex.props(executionStyles.error)}>
-              Shorten the Run input to 64 KiB or less.
-            </p>
-          )}
-          {operation.problem && (
-            <p role="alert" {...stylex.props(executionStyles.error)}>
-              {operationFailure(operation.problem, operation.retry)}
-            </p>
-          )}
-          <section {...stylex.props(executionStyles.row)} aria-label="Run actions">
-            {operation.retry ? (
+        {start?.state === "started" ? (
+          <>
+            <output>Run started.</output>
+            <section {...stylex.props(executionStyles.row)} aria-label="Run actions">
+              <ExecutionLink search={{ ...search, run: start.runId }}>Open Run</ExecutionLink>
               <Button
-                label="Retry Start Run"
-                variant="primary"
-                isLoading={operation.pending}
-                onClick={async () => {
-                  const result = await operation.retryLast();
-                  if (result?.ok) onStarted(result.value.id);
+                label="Start another Run"
+                onClick={() => {
+                  focusInput.current = true;
+                  setDraft("");
+                  intents.clearReceipt(scope);
                 }}
               />
-            ) : (
-              <Button
-                type="submit"
-                label="Start Run"
-                variant="primary"
-                isLoading={operation.pending}
-                isDisabled={operation.completed}
+            </section>
+          </>
+        ) : (
+          <>
+            {pending && <output>Starting Run…</output>}
+            <form
+              {...stylex.props(executionStyles.form)}
+              onSubmit={handleStart}
+              aria-busy={pending}
+            >
+              <TextArea
+                ref={(element) => {
+                  if (element && focusInput.current) {
+                    focusInput.current = false;
+                    element.focus();
+                  }
+                }}
+                label="Run input"
+                value={input}
+                onChange={(next) => {
+                  setDraft(next);
+                  setInputError(false);
+                }}
+                isOptional
+                description="Text sent as UTF-8. Up to 64 KiB."
+                htmlMaxLength={maxRunInputBytes}
+                isReadOnly={pending || retry}
+                hasSpellCheck={false}
+                status={
+                  inputError
+                    ? { type: "error", message: "Run input exceeds 64 KiB in UTF-8." }
+                    : undefined
+                }
               />
-            )}
-          </section>
-        </form>
+              {inputError && (
+                <p role="alert" {...stylex.props(executionStyles.error)}>
+                  Shorten the Run input to 64 KiB or less.
+                </p>
+              )}
+              {(start?.state === "rejected" || retry) && (
+                <p role="alert" {...stylex.props(executionStyles.error)}>
+                  {operationFailure(start.reason, retry)}
+                </p>
+              )}
+              <section {...stylex.props(executionStyles.row)} aria-label="Run actions">
+                <Button
+                  type="submit"
+                  label={retry ? "Retry Start Run" : "Start Run"}
+                  variant="primary"
+                  isLoading={pending}
+                  isDisabled={pending}
+                />
+              </section>
+            </form>
+          </>
+        )}
       </section>
     </>
   );

@@ -11,6 +11,7 @@ import { getRequest } from "@tanstack/react-start/server";
 import type { ApiResult } from "../../server/session.server";
 import { rpcResult, withScopedApi } from "../../server/session.server";
 import type { ExecutionSearch } from "./execution-search";
+import type { StartRequest } from "./start-intents";
 import { toTaskSpec } from "./task-spec";
 import type { TaskDefinition } from "./task-spec";
 
@@ -38,12 +39,14 @@ export type CheckpointPreview = {
 function scoped<T>(
   namespace: string | undefined,
   action: (execution: AgentBoard["execution"], signal: AbortSignal) => Promise<T>,
+  expectedSubject?: string,
 ) {
   const signal = getRequest().signal;
   return withScopedApi(
     namespace,
     { role: "execution", address: process.env.AGENT_BOARD_EXECUTION_ADDRESS || undefined },
     (api) => action(api.execution, signal),
+    expectedSubject,
   );
 }
 
@@ -105,16 +108,20 @@ export const createTask = createServerOnlyFn(
 );
 
 export const startRun = createServerOnlyFn(
-  async (namespace: string, taskId: string, operationId: string, input?: string) => {
-    const { result } = await scoped(namespace, async ({ runs }, signal) => {
-      const summary = await runs.startSummary(
-        taskId,
-        operationId,
-        input ? Buffer.from(input) : undefined,
-        { signal },
-      );
-      return { id: summary.id };
-    });
+  async ({ subject, namespace, taskId, operationId, input }: StartRequest) => {
+    const { result } = await scoped(
+      namespace,
+      async ({ runs }, signal) => {
+        const summary = await runs.startSummary(
+          taskId,
+          operationId,
+          input ? Buffer.from(input) : undefined,
+          { signal },
+        );
+        return { id: summary.id };
+      },
+      subject,
+    );
     return result;
   },
 );

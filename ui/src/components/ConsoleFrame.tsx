@@ -65,6 +65,7 @@ export function ConsoleFrame({
     setSignOutFailed(false);
     try {
       await signOut();
+      router.startIntents.clear();
       router.clearCache();
       await navigate({ to: "/", search: {}, replace: true });
       await router.invalidate();

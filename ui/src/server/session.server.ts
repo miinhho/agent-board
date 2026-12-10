@@ -143,6 +143,7 @@ export const withScopedUser = createServerOnlyFn(async function withScopedUser<
     namespace: string;
     token: string;
   }) => Promise<{ ok: true; value: T } | { ok: false; reason: Failure }>,
+  expectedSubject?: string,
 ): Promise<{
   session: Session;
   result: { ok: true; value: T } | { ok: false; reason: ApiFailure | Failure };
@@ -152,7 +153,10 @@ export const withScopedUser = createServerOnlyFn(async function withScopedUser<
     return { session: auth, result: { ok: false, reason: auth.state } };
   const { token, ...session } = auth;
   if (!namespace) return { session, result: { ok: false, reason: "namespace-required" } };
-  if (!session.user.namespaces.includes(namespace)) {
+  if (
+    !session.user.namespaces.includes(namespace) ||
+    (expectedSubject !== undefined && session.user.subject !== expectedSubject)
+  ) {
     return { session, result: { ok: false, reason: "denied" } };
   }
   return { session, result: await action({ namespace, token }) };
@@ -162,24 +166,28 @@ export const withScopedApi = createServerOnlyFn(async function withScopedApi<T>(
   namespace: string | undefined,
   endpoint: { role: Role; address?: string },
   action: (api: AgentBoard) => Promise<T>,
+  expectedSubject?: string,
 ): Promise<{ session: Session; result: ApiResult<T> }> {
-  return withScopedUser(namespace, ({ namespace, token }) =>
-    rpcResult(async () => {
-      const { address, local } = config();
-      if (endpoint.address) checkTransport(endpoint.address, local);
-      const api = new AgentBoard({
-        namespace,
-        address,
-        token,
-        tls: !local,
-        timeoutMs: 6000,
-        roles: endpoint.address ? { [endpoint.role]: { address: endpoint.address } } : undefined,
-      });
-      try {
-        return await action(api);
-      } finally {
-        api.close();
-      }
-    }),
+  return withScopedUser(
+    namespace,
+    ({ namespace, token }) =>
+      rpcResult(async () => {
+        const { address, local } = config();
+        if (endpoint.address) checkTransport(endpoint.address, local);
+        const api = new AgentBoard({
+          namespace,
+          address,
+          token,
+          tls: !local,
+          timeoutMs: 6000,
+          roles: endpoint.address ? { [endpoint.role]: { address: endpoint.address } } : undefined,
+        });
+        try {
+          return await action(api);
+        } finally {
+          api.close();
+        }
+      }),
+    expectedSubject,
   );
 });

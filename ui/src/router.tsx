@@ -1,12 +1,17 @@
 import { createRouter as createTanStackRouter } from "@tanstack/react-router";
+import { submitRun } from "./features/execution/execution.functions";
+import { createStartIntents } from "./features/execution/start-intents";
 import { routeTree } from "./routeTree.gen";
 
 export function getRouter() {
-  return createTanStackRouter({
+  const router = createTanStackRouter({
     routeTree,
     scrollRestoration: true,
     defaultPreload: "intent",
     defaultPreloadStaleTime: 0,
+  });
+  return Object.assign(router, {
+    startIntents: createStartIntents((data) => submitRun({ data })),
   });
 }
 
