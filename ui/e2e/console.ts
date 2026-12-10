@@ -54,7 +54,11 @@ async function listeningURL(lines: AsyncIterable<string>) {
   throw new Error("Production console stopped writing before listening");
 }
 
-async function withConsole(executionRoute: "execution" | "inbox", provide: Use<string>) {
+export async function withConsole(
+  executionRoute: "execution" | "inbox",
+  provide: Use<string>,
+  workspaceAddress?: string,
+) {
   const roles = addresses();
   const server = spawn(process.execPath, [".output/server/index.mjs"], {
     cwd: fileURLToPath(new URL("../", import.meta.url)),
@@ -67,6 +71,7 @@ async function withConsole(executionRoute: "execution" | "inbox", provide: Use<s
       AGENT_BOARD_ADDRESS: roles.primary,
       AGENT_BOARD_EXECUTION_ADDRESS: roles[executionRoute],
       AGENT_BOARD_INBOX_ADDRESS: roles.inbox,
+      AGENT_BOARD_WORKSPACE_ADDRESS: workspaceAddress,
       AGENT_BOARD_MCP_ORIGIN: fixtureValue("AGENT_BOARD_VERIFY_MCP_ORIGIN"),
       AGENT_BOARD_MCP_PATHS: fixtureValue("AGENT_BOARD_VERIFY_MCP_PATHS"),
       NODE_EXTRA_CA_CERTS: fixtureValue("AGENT_BOARD_SDK_CA"),

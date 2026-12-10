@@ -66,7 +66,12 @@ func (r *workspaceRPC) InspectWorkspace(ctx context.Context, request *workspacev
 	}
 	observed := result.ProviderObservation
 	return &workspacev1.InspectWorkspaceResponse{
-		Workspace:     protoWorkspaceSummary(result.Workspace),
+		Workspace: &workspacev1.WorkspaceInspectionBinding{
+			Id:                result.Workspace.ID,
+			Image:             result.Workspace.Image,
+			RecordedExpiresAt: optionalTime(result.Workspace.RecordedExpiresAt),
+			DeletionRecorded:  result.Workspace.DeletionRecorded,
+		},
 		BindingReadAt: optionalTime(result.BindingReadAt),
 		ProviderObservation: &workspacev1.WorkspaceProviderObservation{
 			Status:            protoWorkspaceObservationStatus(observed.Status),
@@ -144,13 +149,9 @@ func (r *workspaceRPC) ListWorkspaces(ctx context.Context, request *workspacev1.
 	}
 	result := &workspacev1.ListWorkspacesResponse{NextAfterWorkspaceId: next, Workspaces: make([]*workspacev1.WorkspaceSummary, len(items))}
 	for i, item := range items {
-		result.Workspaces[i] = protoWorkspaceSummary(item)
+		result.Workspaces[i] = &workspacev1.WorkspaceSummary{Id: item.ID, Image: item.Image, RecordedExpiresAt: optionalTime(item.RecordedExpiresAt)}
 	}
 	return result, nil
-}
-
-func protoWorkspaceSummary(value workspace.Summary) *workspacev1.WorkspaceSummary {
-	return &workspacev1.WorkspaceSummary{Id: value.ID, Image: value.Image, RecordedExpiresAt: optionalTime(value.RecordedExpiresAt), DeletionRecorded: value.DeletionRecorded}
 }
 
 func protoWorkspaceObservationStatus(value workspace.ProviderObservationStatus) workspacev1.WorkspaceProviderObservationStatus {

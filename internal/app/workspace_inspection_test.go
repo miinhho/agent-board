@@ -17,6 +17,8 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 func TestWorkspaceInspectionRecoversRecordedDeletion(t *testing.T) {
@@ -149,6 +151,12 @@ func testWorkspaceInspection(t *testing.T, database *databaseSettings) {
 		ownerCtx := outgoingCredential(ctx, owner.Token)
 
 		inspect(t, client, ownerCtx, false, false, notQueried)
+		page, err := client.ListWorkspaces(ownerCtx, &workspacev1.ListWorkspacesRequest{Namespace: namespace})
+		mustWork(t, err)
+		wantSummary := &workspacev1.WorkspaceSummary{Id: id, Image: image, RecordedExpiresAt: timestamppb.New(recordedExpiry)}
+		if summaries := page.GetWorkspaces(); len(summaries) != 1 || !proto.Equal(summaries[0], wantSummary) {
+			t.Fatalf("inventory did not return the original summary: %v", page)
+		}
 		for _, tc := range []struct {
 			name, token, namespace, id string
 			code                       codes.Code

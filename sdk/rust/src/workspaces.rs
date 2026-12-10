@@ -88,7 +88,7 @@ impl From<wire::WorkspaceProviderObservation> for WorkspaceProviderObservation {
             Ok(Status::Present) => WorkspaceProviderObservationStatus::Present,
             Ok(Status::Absent) => WorkspaceProviderObservationStatus::Absent,
             Ok(Status::Unavailable) => WorkspaceProviderObservationStatus::Unavailable,
-            Err(_) => WorkspaceProviderObservationStatus::Unknown,
+            Ok(Status::Unspecified) | Err(_) => WorkspaceProviderObservationStatus::Unknown,
         };
         Self {
             status,
@@ -331,6 +331,29 @@ impl Workspaces {
             (Err(operation), Err(cleanup)) => {
                 Err(TemporaryError::OperationAndCleanup { operation, cleanup })
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{WorkspaceProviderObservation, WorkspaceProviderObservationStatus, wire};
+
+    #[test]
+    fn unmapped_observation_statuses_are_unknown() {
+        for status in [
+            wire::WorkspaceProviderObservationStatus::Unspecified as i32,
+            77,
+        ] {
+            let observation =
+                WorkspaceProviderObservation::from(wire::WorkspaceProviderObservation {
+                    status,
+                    ..Default::default()
+                });
+            assert_eq!(
+                observation.status,
+                WorkspaceProviderObservationStatus::Unknown
+            );
         }
     }
 }

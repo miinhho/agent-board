@@ -14,7 +14,10 @@ import {
 } from "@agent-board/sdk/execution/v1";
 import { GatewayServiceClient } from "@agent-board/sdk/gateway/v1";
 import { InboxServiceClient } from "@agent-board/sdk/inbox/v1";
-import { WorkspaceServiceClient } from "@agent-board/sdk/workspace/v1";
+import {
+	ListWorkspacesResponse,
+	WorkspaceServiceClient,
+} from "@agent-board/sdk/workspace/v1";
 import {
 	type handleUnaryCall,
 	Server,
@@ -26,6 +29,16 @@ assert.equal(execution.ExecutionServiceClient, ExecutionServiceClient);
 assert.equal(gateway.GatewayServiceClient, GatewayServiceClient);
 assert.equal(inbox.InboxServiceClient, InboxServiceClient);
 assert.equal(workspace.WorkspaceServiceClient, WorkspaceServiceClient);
+
+// Old raw consumers can still construct and encode the original list summary.
+const workspaceList: ListWorkspacesResponse = {
+	workspaces: [{ id: "space", image: "fixture", recordedExpiresAt: undefined }],
+	nextAfterWorkspaceId: "",
+};
+assert.deepEqual(
+	Buffer.from(ListWorkspacesResponse.encode(workspaceList).finish()),
+	Buffer.from("0a100a057370616365120766697874757265", "hex"),
+);
 
 // Independent wire fixture: two runs, opaque input, a timestamp whose int64
 // exceeds JS's safe integer range, and an explicitly present zero exit code.

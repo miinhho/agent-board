@@ -110,7 +110,11 @@ func (w *Workspaces) Inspect(ctx context.Context, id string, options WorkspaceIn
 	}
 	return &WorkspaceInspection{
 		Workspace: WorkspaceBinding{
-			WorkspaceSummary: workspaceSummaryValue(space),
+			WorkspaceSummary: WorkspaceSummary{
+				ID:                space.GetId(),
+				Image:             space.GetImage(),
+				RecordedExpiresAt: timestamp(space.GetRecordedExpiresAt()),
+			},
 			DeletionRecorded: space.GetDeletionRecorded(),
 		},
 		BindingReadAt:       timestamp(res.GetBindingReadAt()),

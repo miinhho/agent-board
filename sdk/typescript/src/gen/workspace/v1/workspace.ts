@@ -80,6 +80,13 @@ export interface GetWorkspaceResponse {
 export interface WorkspaceSummary {
   id: string;
   image: string;
+  recordedExpiresAt: Timestamp | undefined;
+}
+
+/** The durable binding returned by exact inspection, including recorded deletion. */
+export interface WorkspaceInspectionBinding {
+  id: string;
+  image: string;
   recordedExpiresAt:
     | Timestamp
     | undefined;
@@ -97,7 +104,7 @@ export interface InspectWorkspaceRequest {
 
 export interface InspectWorkspaceResponse {
   workspace:
-    | WorkspaceSummary
+    | WorkspaceInspectionBinding
     | undefined;
   /** When the binding was read. The later provider observation is not atomic with this read. */
   bindingReadAt: Timestamp | undefined;
@@ -719,11 +726,92 @@ export const GetWorkspaceResponse: MessageFns<GetWorkspaceResponse> = {
 };
 
 function createBaseWorkspaceSummary(): WorkspaceSummary {
-  return { id: "", image: "", recordedExpiresAt: undefined, deletionRecorded: false };
+  return { id: "", image: "", recordedExpiresAt: undefined };
 }
 
 export const WorkspaceSummary: MessageFns<WorkspaceSummary> = {
   encode(message: WorkspaceSummary, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.id !== "") {
+      writer.uint32(10).string(message.id);
+    }
+    if (message.image !== "") {
+      writer.uint32(18).string(message.image);
+    }
+    if (message.recordedExpiresAt !== undefined) {
+      Timestamp.encode(message.recordedExpiresAt, writer.uint32(26).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): WorkspaceSummary {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseWorkspaceSummary();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.id = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.image = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.recordedExpiresAt = Timestamp.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<WorkspaceSummary>, I>>(base?: I): WorkspaceSummary {
+    return WorkspaceSummary.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<WorkspaceSummary>, I>>(object: I): WorkspaceSummary {
+    const message = createBaseWorkspaceSummary();
+    message.id = object.id ?? "";
+    message.image = object.image ?? "";
+    message.recordedExpiresAt = (object.recordedExpiresAt !== undefined && object.recordedExpiresAt !== null)
+      ? Timestamp.fromPartial(object.recordedExpiresAt)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseWorkspaceInspectionBinding(): WorkspaceInspectionBinding {
+  return { id: "", image: "", recordedExpiresAt: undefined, deletionRecorded: false };
+}
+
+export const WorkspaceInspectionBinding: MessageFns<WorkspaceInspectionBinding> = {
+  encode(message: WorkspaceInspectionBinding, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
     if (message.id !== "") {
       writer.uint32(10).string(message.id);
     }
@@ -739,7 +827,7 @@ export const WorkspaceSummary: MessageFns<WorkspaceSummary> = {
     return writer;
   },
 
-  decode(input: BinaryReader | Uint8Array, length?: number): WorkspaceSummary {
+  decode(input: BinaryReader | Uint8Array, length?: number): WorkspaceInspectionBinding {
     const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
     const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
     if (previousRecursionDepth >= 100) {
@@ -748,7 +836,7 @@ export const WorkspaceSummary: MessageFns<WorkspaceSummary> = {
     (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
     try {
       const end = length === undefined ? reader.len : reader.pos + length;
-      const message = createBaseWorkspaceSummary();
+      const message = createBaseWorkspaceInspectionBinding();
       while (reader.pos < end) {
         const tag = reader.uint32();
         switch (tag >>> 3) {
@@ -796,11 +884,11 @@ export const WorkspaceSummary: MessageFns<WorkspaceSummary> = {
     }
   },
 
-  create<I extends Exact<DeepPartial<WorkspaceSummary>, I>>(base?: I): WorkspaceSummary {
-    return WorkspaceSummary.fromPartial(base ?? ({} as any));
+  create<I extends Exact<DeepPartial<WorkspaceInspectionBinding>, I>>(base?: I): WorkspaceInspectionBinding {
+    return WorkspaceInspectionBinding.fromPartial(base ?? ({} as any));
   },
-  fromPartial<I extends Exact<DeepPartial<WorkspaceSummary>, I>>(object: I): WorkspaceSummary {
-    const message = createBaseWorkspaceSummary();
+  fromPartial<I extends Exact<DeepPartial<WorkspaceInspectionBinding>, I>>(object: I): WorkspaceInspectionBinding {
+    const message = createBaseWorkspaceInspectionBinding();
     message.id = object.id ?? "";
     message.image = object.image ?? "";
     message.recordedExpiresAt = (object.recordedExpiresAt !== undefined && object.recordedExpiresAt !== null)
@@ -897,7 +985,7 @@ function createBaseInspectWorkspaceResponse(): InspectWorkspaceResponse {
 export const InspectWorkspaceResponse: MessageFns<InspectWorkspaceResponse> = {
   encode(message: InspectWorkspaceResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
     if (message.workspace !== undefined) {
-      WorkspaceSummary.encode(message.workspace, writer.uint32(10).fork()).join();
+      WorkspaceInspectionBinding.encode(message.workspace, writer.uint32(10).fork()).join();
     }
     if (message.bindingReadAt !== undefined) {
       Timestamp.encode(message.bindingReadAt, writer.uint32(18).fork()).join();
@@ -926,7 +1014,7 @@ export const InspectWorkspaceResponse: MessageFns<InspectWorkspaceResponse> = {
               break;
             }
 
-            message.workspace = WorkspaceSummary.decode(reader, reader.uint32());
+            message.workspace = WorkspaceInspectionBinding.decode(reader, reader.uint32());
             continue;
           }
           case 2: {
@@ -963,7 +1051,7 @@ export const InspectWorkspaceResponse: MessageFns<InspectWorkspaceResponse> = {
   fromPartial<I extends Exact<DeepPartial<InspectWorkspaceResponse>, I>>(object: I): InspectWorkspaceResponse {
     const message = createBaseInspectWorkspaceResponse();
     message.workspace = (object.workspace !== undefined && object.workspace !== null)
-      ? WorkspaceSummary.fromPartial(object.workspace)
+      ? WorkspaceInspectionBinding.fromPartial(object.workspace)
       : undefined;
     message.bindingReadAt = (object.bindingReadAt !== undefined && object.bindingReadAt !== null)
       ? Timestamp.fromPartial(object.bindingReadAt)

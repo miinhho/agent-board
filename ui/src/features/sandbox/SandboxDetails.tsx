@@ -47,7 +47,7 @@ export function SandboxDetails({
   namespace: string;
   subject: string;
   workspace: string;
-  refresh: () => void;
+  refresh: () => Promise<boolean>;
 }) {
   const [check, setCheck] = useState<ProviderCheck>();
   const currentCheck = check?.read === detail ? check : undefined;
@@ -58,15 +58,18 @@ export function SandboxDetails({
   const [recheck, setRecheck] = useState<{ previous: ReferenceScan; current: ReferenceScan }>();
   const references = recheck?.previous === detail.references ? recheck.current : detail.references;
   const [reviewed, setReviewed] = useState<string>();
-  const [pending, setPending] = useState(false);
-  const [uncertainRead, setUncertainRead] = useState<SandboxDetail>();
+  const [action, setAction] = useState<"delete" | "refresh">();
+  const [recoveryRead, setRecoveryRead] = useState<"required" | SandboxDetail>();
   const [deleted, setDeleted] = useState(false);
   const [message, setMessage] = useState("");
   const busy = useRef(false);
   const recordedDeletion = binding?.workspace.deletionRecorded ?? false;
   const known = binding !== null;
-  const needsRead = uncertainRead === detail;
-  const canReview = references.complete && known && !recordedDeletion && !deleted && !needsRead;
+  const pending = action === "delete";
+  const refreshing = action === "refresh";
+  const needsRead = recoveryRead === "required" || recoveryRead === detail;
+  const canReview =
+    references.complete && known && !recordedDeletion && !deleted && !needsRead && !refreshing;
   const reviewConfirmed = canReview && reviewed === references.review;
 
   async function checkProvider() {
@@ -86,10 +89,24 @@ export function SandboxDetails({
     );
   }
 
+  async function refreshDetails() {
+    if (busy.current) return;
+    busy.current = true;
+    setAction("refresh");
+    setReviewed(undefined);
+    setCheck(currentCheck?.binding ? { read: detail, binding: currentCheck.binding } : undefined);
+    try {
+      if ((await refresh()) && needsRead) setRecoveryRead(detail);
+    } finally {
+      busy.current = false;
+      setAction(undefined);
+    }
+  }
+
   async function remove() {
     if (busy.current || checking || !reviewConfirmed || !references.complete) return;
     busy.current = true;
-    setPending(true);
+    setAction("delete");
     setCheck(undefined);
     setMessage("");
     try {
@@ -98,8 +115,8 @@ export function SandboxDetails({
       });
       if (result.state === "deleted") {
         setDeleted(true);
-        setUncertainRead(undefined);
-        refresh();
+        setRecoveryRead(undefined);
+        void refresh();
       } else if (result.state === "blocked") {
         setRecheck({ previous: detail.references, current: result.references });
         setReviewed(undefined);
@@ -113,16 +130,16 @@ export function SandboxDetails({
         (result.reason === "unavailable" || result.reason === "conflict")
       ) {
         setReviewed(undefined);
-        setUncertainRead(detail);
+        setRecoveryRead("required");
       } else {
         setMessage(sandboxFailures[result.reason]);
       }
     } catch {
       setReviewed(undefined);
-      setUncertainRead(detail);
+      setRecoveryRead("required");
     } finally {
       busy.current = false;
-      setPending(false);
+      setAction(undefined);
     }
   }
 
@@ -135,14 +152,9 @@ export function SandboxDetails({
         <Button
           label="Refresh details"
           size="sm"
-          isDisabled={pending}
-          onClick={() => {
-            setReviewed(undefined);
-            setCheck(
-              currentCheck?.binding ? { read: detail, binding: currentCheck.binding } : undefined,
-            );
-            refresh();
-          }}
+          isDisabled={pending || refreshing}
+          isLoading={refreshing}
+          onClick={refreshDetails}
         />
       </header>
       <section aria-labelledby="sandbox-record" {...stylex.props(styles.group)}>
@@ -184,7 +196,7 @@ export function SandboxDetails({
             <Button
               label="Check provider"
               size="sm"
-              isDisabled={pending || checking}
+              isDisabled={pending || refreshing || checking}
               isLoading={checking}
               onClick={checkProvider}
             />
@@ -305,7 +317,7 @@ export function SandboxDetails({
           </label>
           <p {...stylex.props(styles.marginless)}>
             <Button
-              label={uncertainRead && !needsRead ? "Retry delete" : "Delete sandbox"}
+              label={recoveryRead && !needsRead ? "Retry delete" : "Delete sandbox"}
               variant="destructive"
               isDisabled={!reviewConfirmed || checking}
               isLoading={pending}
@@ -313,7 +325,7 @@ export function SandboxDetails({
             />
           </p>
           <p role="alert" {...stylex.props(styles.marginless)}>
-            {uncertainRead &&
+            {recoveryRead &&
               (needsRead
                 ? "Delete outcome is unknown. Refresh details before retrying."
                 : "Delete outcome is unknown. Review the Task references before retrying.")}

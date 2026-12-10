@@ -60,6 +60,13 @@ message WorkspaceSummary {
   string id = 1;
   string image = 2;
   google.protobuf.Timestamp recorded_expires_at = 3;
+}
+
+// The durable binding returned by exact inspection, including recorded deletion.
+message WorkspaceInspectionBinding {
+  string id = 1;
+  string image = 2;
+  google.protobuf.Timestamp recorded_expires_at = 3;
   // Agent Board recorded deletion. This does not establish provider absence or process exit.
   bool deletion_recorded = 4;
 }
@@ -71,7 +78,7 @@ message InspectWorkspaceRequest {
   string namespace = 100;
 }
 message InspectWorkspaceResponse {
-  WorkspaceSummary workspace = 1;
+  WorkspaceInspectionBinding workspace = 1;
   // When the binding was read. The later provider observation is not atomic with this read.
   google.protobuf.Timestamp binding_read_at = 2;
   WorkspaceProviderObservation provider_observation = 3;

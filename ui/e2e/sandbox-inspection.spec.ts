@@ -7,10 +7,16 @@ import {
   heading,
   providerWitness,
   signIn,
-  test,
+  test as consoleTest,
   text,
   unique,
 } from "./console";
+import { type RestartableWorkspace, withRestartableWorkspace } from "./workspace-restart";
+
+const test = consoleTest.extend<{ workspace: RestartableWorkspace }>({
+  // oxlint-disable-next-line eslint/no-empty-pattern -- Playwright requires fixture destructuring.
+  workspace: async ({}, provide) => withRestartableWorkspace(provide),
+});
 
 type LifecycleWitness = { provider_id: string; gets: number; deletes: number };
 
@@ -36,16 +42,17 @@ async function setMode(workspace: string, mode: "retain" | "offline" | "normal" 
 }
 
 test(
-  "Sandbox: recover a dropped delete reply at the exact Workspace URL",
+  "Sandbox: recover a dropped delete reply after restarting Workspace at the exact URL",
   {
     annotation: {
       type: "fixture limit",
       description:
-        "The console response is dropped after the service replies. A loopback provider records HTTP calls and retains the deleted sandbox until forced absent; this does not verify process exit or restart.",
+        "Workspace restarts on the same database. The loopback provider retains the sandbox after DELETE; this does not prove process exit.",
     },
   },
-  async ({ page, consoleURL, operator }) => {
-    const { id } = await operator.workspaces.create({
+  async ({ page, workspace }) => {
+    const { consoleURL, workspaces } = workspace;
+    const { id } = await workspaces.create({
       operationId: unique("inspect-delete"),
       image: fixtureImage,
     });
@@ -105,6 +112,7 @@ test(
     expect(deleted).toEqual({ ...checked, deletes: checked.deletes + 1 });
 
     await setMode(id, "offline");
+    await workspace.restart();
     await page.reload();
     await expect(page).toHaveURL(url);
     await expect(heading(details, id)).toBeVisible();
@@ -114,7 +122,7 @@ test(
     await expect(deleteActions).toHaveCount(0);
     expect(
       await lifecycle(id),
-      "reload neither queries the offline provider nor retries DELETE",
+      "restart and reload neither query the offline provider nor retry DELETE",
     ).toEqual(deleted);
 
     await checkProvider.click();

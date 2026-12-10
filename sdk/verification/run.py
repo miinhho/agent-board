@@ -27,14 +27,15 @@ IMAGE = "sdk:fixture"
 RECONCILE_IMAGE = "sdk:lost-create-reply"
 
 
-def sandbox_fixture(expiry, started, disconnected, *, console=False):
-    class LifecycleWitness:
-        def __init__(self, provider_id):
-            self.provider_id = provider_id
-            self.gets = 0
-            self.deletes = 0
-            self.mode = "normal"
+class LifecycleWitness:
+    def __init__(self, provider_id):
+        self.provider_id = provider_id
+        self.gets = 0
+        self.deletes = 0
+        self.mode = "normal"
 
+
+def sandbox_fixture(expiry, started, disconnected, *, console=False):
     class Sandbox(BaseHTTPRequestHandler):
         def log_message(self, *_args):
             pass
@@ -410,15 +411,16 @@ def main(command, *, console=False):
                     path: {"namespace": NAMESPACE, "virtual_server_id": publication}
                     for publication, path in mcp_paths.items()
                 }} if console else {}
+                workspace_config = {
+                    "url": f"http://127.0.0.1:{sandbox.server_port}", "default_image": IMAGE,
+                    "allowed_images": [RECONCILE_IMAGE],
+                    "allow_loopback_http": True,
+                }
                 config.write_text(json.dumps({
                     **base, "data_dir": str(directory / "data"),
                     "workspace_delegation_secret": delegation,
                     "gateway": gateway,
-                    "workspace": {
-                        "url": f"http://127.0.0.1:{sandbox.server_port}", "default_image": IMAGE,
-                        "allowed_images": [RECONCILE_IMAGE],
-                        "allow_loopback_http": True,
-                    },
+                    "workspace": workspace_config,
                     "execution": {"workloads": workloads},
                 }), encoding="utf-8")
                 # Discard ambient telemetry exporters rather than sending to a real collector.
@@ -464,6 +466,13 @@ def main(command, *, console=False):
                         env["AGENT_BOARD_VERIFY_CONSOLE"] = "1"
                         env["AGENT_BOARD_VERIFY_MCP_ORIGIN"] = f"https://{mcp_address}"
                         env["AGENT_BOARD_VERIFY_MCP_PATHS"] = json.dumps({NAMESPACE: mcp_paths})
+                        recovery_config = directory / "workspace-recovery.json"
+                        recovery_config.write_text(json.dumps({
+                            **base, "data_dir": str(directory / "workspace-recovery-data"),
+                            "workspace": workspace_config,
+                        }), encoding="utf-8")
+                        env["AGENT_BOARD_VERIFY_BINARY"] = str(binary)
+                        env["AGENT_BOARD_VERIFY_WORKSPACE_CONFIG"] = str(recovery_config)
                     with subprocess.Popen([str(seed)], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as fixture:
                         try:
                             env.update(json.loads(fixture.stdout.readline()))

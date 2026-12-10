@@ -235,6 +235,34 @@ class WorkspaceSummary(_message.Message):
     ID_FIELD_NUMBER: _builtins.int
     IMAGE_FIELD_NUMBER: _builtins.int
     RECORDED_EXPIRES_AT_FIELD_NUMBER: _builtins.int
+    id: _builtins.str
+    image: _builtins.str
+    @_builtins.property
+    def recorded_expires_at(self) -> _timestamp_pb2.Timestamp: ...
+    def __init__(
+        self,
+        *,
+        id: _builtins.str = ...,
+        image: _builtins.str = ...,
+        recorded_expires_at: _timestamp_pb2.Timestamp | None = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["recorded_expires_at", b"recorded_expires_at"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["id", b"id", "image", b"image", "recorded_expires_at", b"recorded_expires_at"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___WorkspaceSummary: _TypeAlias = WorkspaceSummary  # noqa: Y015
+
+@_typing.final
+class WorkspaceInspectionBinding(_message.Message):
+    """The durable binding returned by exact inspection, including recorded deletion."""
+
+    DESCRIPTOR: _descriptor.Descriptor
+
+    ID_FIELD_NUMBER: _builtins.int
+    IMAGE_FIELD_NUMBER: _builtins.int
+    RECORDED_EXPIRES_AT_FIELD_NUMBER: _builtins.int
     DELETION_RECORDED_FIELD_NUMBER: _builtins.int
     id: _builtins.str
     image: _builtins.str
@@ -256,7 +284,7 @@ class WorkspaceSummary(_message.Message):
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 
-Global___WorkspaceSummary: _TypeAlias = WorkspaceSummary  # noqa: Y015
+Global___WorkspaceInspectionBinding: _TypeAlias = WorkspaceInspectionBinding  # noqa: Y015
 
 @_typing.final
 class InspectWorkspaceRequest(_message.Message):
@@ -294,7 +322,7 @@ class InspectWorkspaceResponse(_message.Message):
     BINDING_READ_AT_FIELD_NUMBER: _builtins.int
     PROVIDER_OBSERVATION_FIELD_NUMBER: _builtins.int
     @_builtins.property
-    def workspace(self) -> Global___WorkspaceSummary: ...
+    def workspace(self) -> Global___WorkspaceInspectionBinding: ...
     @_builtins.property
     def binding_read_at(self) -> _timestamp_pb2.Timestamp:
         """When the binding was read. The later provider observation is not atomic with this read."""
@@ -304,7 +332,7 @@ class InspectWorkspaceResponse(_message.Message):
     def __init__(
         self,
         *,
-        workspace: Global___WorkspaceSummary | None = ...,
+        workspace: Global___WorkspaceInspectionBinding | None = ...,
         binding_read_at: _timestamp_pb2.Timestamp | None = ...,
         provider_observation: Global___WorkspaceProviderObservation | None = ...,
     ) -> None: ...

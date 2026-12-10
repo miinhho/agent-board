@@ -509,10 +509,8 @@ type WorkspaceSummary struct {
 	Id                string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Image             string                 `protobuf:"bytes,2,opt,name=image,proto3" json:"image,omitempty"`
 	RecordedExpiresAt *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=recorded_expires_at,json=recordedExpiresAt,proto3" json:"recorded_expires_at,omitempty"`
-	// Agent Board recorded deletion. This does not establish provider absence or process exit.
-	DeletionRecorded bool `protobuf:"varint,4,opt,name=deletion_recorded,json=deletionRecorded,proto3" json:"deletion_recorded,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *WorkspaceSummary) Reset() {
@@ -566,7 +564,70 @@ func (x *WorkspaceSummary) GetRecordedExpiresAt() *timestamppb.Timestamp {
 	return nil
 }
 
-func (x *WorkspaceSummary) GetDeletionRecorded() bool {
+// The durable binding returned by exact inspection, including recorded deletion.
+type WorkspaceInspectionBinding struct {
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	Id                string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Image             string                 `protobuf:"bytes,2,opt,name=image,proto3" json:"image,omitempty"`
+	RecordedExpiresAt *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=recorded_expires_at,json=recordedExpiresAt,proto3" json:"recorded_expires_at,omitempty"`
+	// Agent Board recorded deletion. This does not establish provider absence or process exit.
+	DeletionRecorded bool `protobuf:"varint,4,opt,name=deletion_recorded,json=deletionRecorded,proto3" json:"deletion_recorded,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *WorkspaceInspectionBinding) Reset() {
+	*x = WorkspaceInspectionBinding{}
+	mi := &file_workspace_v1_workspace_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WorkspaceInspectionBinding) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WorkspaceInspectionBinding) ProtoMessage() {}
+
+func (x *WorkspaceInspectionBinding) ProtoReflect() protoreflect.Message {
+	mi := &file_workspace_v1_workspace_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WorkspaceInspectionBinding.ProtoReflect.Descriptor instead.
+func (*WorkspaceInspectionBinding) Descriptor() ([]byte, []int) {
+	return file_workspace_v1_workspace_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *WorkspaceInspectionBinding) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *WorkspaceInspectionBinding) GetImage() string {
+	if x != nil {
+		return x.Image
+	}
+	return ""
+}
+
+func (x *WorkspaceInspectionBinding) GetRecordedExpiresAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.RecordedExpiresAt
+	}
+	return nil
+}
+
+func (x *WorkspaceInspectionBinding) GetDeletionRecorded() bool {
 	if x != nil {
 		return x.DeletionRecorded
 	}
@@ -586,7 +647,7 @@ type InspectWorkspaceRequest struct {
 
 func (x *InspectWorkspaceRequest) Reset() {
 	*x = InspectWorkspaceRequest{}
-	mi := &file_workspace_v1_workspace_proto_msgTypes[9]
+	mi := &file_workspace_v1_workspace_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -598,7 +659,7 @@ func (x *InspectWorkspaceRequest) String() string {
 func (*InspectWorkspaceRequest) ProtoMessage() {}
 
 func (x *InspectWorkspaceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_workspace_v1_workspace_proto_msgTypes[9]
+	mi := &file_workspace_v1_workspace_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -611,7 +672,7 @@ func (x *InspectWorkspaceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InspectWorkspaceRequest.ProtoReflect.Descriptor instead.
 func (*InspectWorkspaceRequest) Descriptor() ([]byte, []int) {
-	return file_workspace_v1_workspace_proto_rawDescGZIP(), []int{9}
+	return file_workspace_v1_workspace_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *InspectWorkspaceRequest) GetWorkspaceId() string {
@@ -636,8 +697,8 @@ func (x *InspectWorkspaceRequest) GetNamespace() string {
 }
 
 type InspectWorkspaceResponse struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	Workspace *WorkspaceSummary      `protobuf:"bytes,1,opt,name=workspace,proto3" json:"workspace,omitempty"`
+	state     protoimpl.MessageState      `protogen:"open.v1"`
+	Workspace *WorkspaceInspectionBinding `protobuf:"bytes,1,opt,name=workspace,proto3" json:"workspace,omitempty"`
 	// When the binding was read. The later provider observation is not atomic with this read.
 	BindingReadAt       *timestamppb.Timestamp        `protobuf:"bytes,2,opt,name=binding_read_at,json=bindingReadAt,proto3" json:"binding_read_at,omitempty"`
 	ProviderObservation *WorkspaceProviderObservation `protobuf:"bytes,3,opt,name=provider_observation,json=providerObservation,proto3" json:"provider_observation,omitempty"`
@@ -647,7 +708,7 @@ type InspectWorkspaceResponse struct {
 
 func (x *InspectWorkspaceResponse) Reset() {
 	*x = InspectWorkspaceResponse{}
-	mi := &file_workspace_v1_workspace_proto_msgTypes[10]
+	mi := &file_workspace_v1_workspace_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -659,7 +720,7 @@ func (x *InspectWorkspaceResponse) String() string {
 func (*InspectWorkspaceResponse) ProtoMessage() {}
 
 func (x *InspectWorkspaceResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_workspace_v1_workspace_proto_msgTypes[10]
+	mi := &file_workspace_v1_workspace_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -672,10 +733,10 @@ func (x *InspectWorkspaceResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InspectWorkspaceResponse.ProtoReflect.Descriptor instead.
 func (*InspectWorkspaceResponse) Descriptor() ([]byte, []int) {
-	return file_workspace_v1_workspace_proto_rawDescGZIP(), []int{10}
+	return file_workspace_v1_workspace_proto_rawDescGZIP(), []int{11}
 }
 
-func (x *InspectWorkspaceResponse) GetWorkspace() *WorkspaceSummary {
+func (x *InspectWorkspaceResponse) GetWorkspace() *WorkspaceInspectionBinding {
 	if x != nil {
 		return x.Workspace
 	}
@@ -710,7 +771,7 @@ type WorkspaceProviderObservation struct {
 
 func (x *WorkspaceProviderObservation) Reset() {
 	*x = WorkspaceProviderObservation{}
-	mi := &file_workspace_v1_workspace_proto_msgTypes[11]
+	mi := &file_workspace_v1_workspace_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -722,7 +783,7 @@ func (x *WorkspaceProviderObservation) String() string {
 func (*WorkspaceProviderObservation) ProtoMessage() {}
 
 func (x *WorkspaceProviderObservation) ProtoReflect() protoreflect.Message {
-	mi := &file_workspace_v1_workspace_proto_msgTypes[11]
+	mi := &file_workspace_v1_workspace_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -735,7 +796,7 @@ func (x *WorkspaceProviderObservation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkspaceProviderObservation.ProtoReflect.Descriptor instead.
 func (*WorkspaceProviderObservation) Descriptor() ([]byte, []int) {
-	return file_workspace_v1_workspace_proto_rawDescGZIP(), []int{11}
+	return file_workspace_v1_workspace_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *WorkspaceProviderObservation) GetStatus() WorkspaceProviderObservationStatus {
@@ -777,7 +838,7 @@ type ListWorkspacesRequest struct {
 
 func (x *ListWorkspacesRequest) Reset() {
 	*x = ListWorkspacesRequest{}
-	mi := &file_workspace_v1_workspace_proto_msgTypes[12]
+	mi := &file_workspace_v1_workspace_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -789,7 +850,7 @@ func (x *ListWorkspacesRequest) String() string {
 func (*ListWorkspacesRequest) ProtoMessage() {}
 
 func (x *ListWorkspacesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_workspace_v1_workspace_proto_msgTypes[12]
+	mi := &file_workspace_v1_workspace_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -802,7 +863,7 @@ func (x *ListWorkspacesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListWorkspacesRequest.ProtoReflect.Descriptor instead.
 func (*ListWorkspacesRequest) Descriptor() ([]byte, []int) {
-	return file_workspace_v1_workspace_proto_rawDescGZIP(), []int{12}
+	return file_workspace_v1_workspace_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *ListWorkspacesRequest) GetAfterWorkspaceId() string {
@@ -836,7 +897,7 @@ type ListWorkspacesResponse struct {
 
 func (x *ListWorkspacesResponse) Reset() {
 	*x = ListWorkspacesResponse{}
-	mi := &file_workspace_v1_workspace_proto_msgTypes[13]
+	mi := &file_workspace_v1_workspace_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -848,7 +909,7 @@ func (x *ListWorkspacesResponse) String() string {
 func (*ListWorkspacesResponse) ProtoMessage() {}
 
 func (x *ListWorkspacesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_workspace_v1_workspace_proto_msgTypes[13]
+	mi := &file_workspace_v1_workspace_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -861,7 +922,7 @@ func (x *ListWorkspacesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListWorkspacesResponse.ProtoReflect.Descriptor instead.
 func (*ListWorkspacesResponse) Descriptor() ([]byte, []int) {
-	return file_workspace_v1_workspace_proto_rawDescGZIP(), []int{13}
+	return file_workspace_v1_workspace_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *ListWorkspacesResponse) GetWorkspaces() []*WorkspaceSummary {
@@ -888,7 +949,7 @@ type DeleteWorkspaceRequest struct {
 
 func (x *DeleteWorkspaceRequest) Reset() {
 	*x = DeleteWorkspaceRequest{}
-	mi := &file_workspace_v1_workspace_proto_msgTypes[14]
+	mi := &file_workspace_v1_workspace_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -900,7 +961,7 @@ func (x *DeleteWorkspaceRequest) String() string {
 func (*DeleteWorkspaceRequest) ProtoMessage() {}
 
 func (x *DeleteWorkspaceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_workspace_v1_workspace_proto_msgTypes[14]
+	mi := &file_workspace_v1_workspace_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -913,7 +974,7 @@ func (x *DeleteWorkspaceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteWorkspaceRequest.ProtoReflect.Descriptor instead.
 func (*DeleteWorkspaceRequest) Descriptor() ([]byte, []int) {
-	return file_workspace_v1_workspace_proto_rawDescGZIP(), []int{14}
+	return file_workspace_v1_workspace_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *DeleteWorkspaceRequest) GetWorkspaceId() string {
@@ -938,7 +999,7 @@ type DeleteWorkspaceResponse struct {
 
 func (x *DeleteWorkspaceResponse) Reset() {
 	*x = DeleteWorkspaceResponse{}
-	mi := &file_workspace_v1_workspace_proto_msgTypes[15]
+	mi := &file_workspace_v1_workspace_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -950,7 +1011,7 @@ func (x *DeleteWorkspaceResponse) String() string {
 func (*DeleteWorkspaceResponse) ProtoMessage() {}
 
 func (x *DeleteWorkspaceResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_workspace_v1_workspace_proto_msgTypes[15]
+	mi := &file_workspace_v1_workspace_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -963,7 +1024,7 @@ func (x *DeleteWorkspaceResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteWorkspaceResponse.ProtoReflect.Descriptor instead.
 func (*DeleteWorkspaceResponse) Descriptor() ([]byte, []int) {
-	return file_workspace_v1_workspace_proto_rawDescGZIP(), []int{15}
+	return file_workspace_v1_workspace_proto_rawDescGZIP(), []int{16}
 }
 
 type RunCommandRequest struct {
@@ -980,7 +1041,7 @@ type RunCommandRequest struct {
 
 func (x *RunCommandRequest) Reset() {
 	*x = RunCommandRequest{}
-	mi := &file_workspace_v1_workspace_proto_msgTypes[16]
+	mi := &file_workspace_v1_workspace_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -992,7 +1053,7 @@ func (x *RunCommandRequest) String() string {
 func (*RunCommandRequest) ProtoMessage() {}
 
 func (x *RunCommandRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_workspace_v1_workspace_proto_msgTypes[16]
+	mi := &file_workspace_v1_workspace_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1005,7 +1066,7 @@ func (x *RunCommandRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunCommandRequest.ProtoReflect.Descriptor instead.
 func (*RunCommandRequest) Descriptor() ([]byte, []int) {
-	return file_workspace_v1_workspace_proto_rawDescGZIP(), []int{16}
+	return file_workspace_v1_workspace_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *RunCommandRequest) GetWorkspaceId() string {
@@ -1052,7 +1113,7 @@ type RunCommandResponse struct {
 
 func (x *RunCommandResponse) Reset() {
 	*x = RunCommandResponse{}
-	mi := &file_workspace_v1_workspace_proto_msgTypes[17]
+	mi := &file_workspace_v1_workspace_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1064,7 +1125,7 @@ func (x *RunCommandResponse) String() string {
 func (*RunCommandResponse) ProtoMessage() {}
 
 func (x *RunCommandResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_workspace_v1_workspace_proto_msgTypes[17]
+	mi := &file_workspace_v1_workspace_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1077,7 +1138,7 @@ func (x *RunCommandResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunCommandResponse.ProtoReflect.Descriptor instead.
 func (*RunCommandResponse) Descriptor() ([]byte, []int) {
-	return file_workspace_v1_workspace_proto_rawDescGZIP(), []int{17}
+	return file_workspace_v1_workspace_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *RunCommandResponse) GetExitCode() int32 {
@@ -1098,7 +1159,7 @@ type StopAttemptCommandRequest struct {
 
 func (x *StopAttemptCommandRequest) Reset() {
 	*x = StopAttemptCommandRequest{}
-	mi := &file_workspace_v1_workspace_proto_msgTypes[18]
+	mi := &file_workspace_v1_workspace_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1110,7 +1171,7 @@ func (x *StopAttemptCommandRequest) String() string {
 func (*StopAttemptCommandRequest) ProtoMessage() {}
 
 func (x *StopAttemptCommandRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_workspace_v1_workspace_proto_msgTypes[18]
+	mi := &file_workspace_v1_workspace_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1123,7 +1184,7 @@ func (x *StopAttemptCommandRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StopAttemptCommandRequest.ProtoReflect.Descriptor instead.
 func (*StopAttemptCommandRequest) Descriptor() ([]byte, []int) {
-	return file_workspace_v1_workspace_proto_rawDescGZIP(), []int{18}
+	return file_workspace_v1_workspace_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *StopAttemptCommandRequest) GetWorkspaceId() string {
@@ -1156,7 +1217,7 @@ type StopAttemptCommandResponse struct {
 
 func (x *StopAttemptCommandResponse) Reset() {
 	*x = StopAttemptCommandResponse{}
-	mi := &file_workspace_v1_workspace_proto_msgTypes[19]
+	mi := &file_workspace_v1_workspace_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1168,7 +1229,7 @@ func (x *StopAttemptCommandResponse) String() string {
 func (*StopAttemptCommandResponse) ProtoMessage() {}
 
 func (x *StopAttemptCommandResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_workspace_v1_workspace_proto_msgTypes[19]
+	mi := &file_workspace_v1_workspace_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1181,7 +1242,7 @@ func (x *StopAttemptCommandResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StopAttemptCommandResponse.ProtoReflect.Descriptor instead.
 func (*StopAttemptCommandResponse) Descriptor() ([]byte, []int) {
-	return file_workspace_v1_workspace_proto_rawDescGZIP(), []int{19}
+	return file_workspace_v1_workspace_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *StopAttemptCommandResponse) GetConfirmed() bool {
@@ -1223,8 +1284,12 @@ const file_workspace_v1_workspace_proto_rawDesc = "" +
 	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12\x1c\n" +
 	"\tnamespace\x18d \x01(\tR\tnamespace\"M\n" +
 	"\x14GetWorkspaceResponse\x125\n" +
-	"\tworkspace\x18\x01 \x01(\v2\x17.workspace.v1.WorkspaceR\tworkspace\"\xb1\x01\n" +
+	"\tworkspace\x18\x01 \x01(\v2\x17.workspace.v1.WorkspaceR\tworkspace\"\x84\x01\n" +
 	"\x10WorkspaceSummary\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
+	"\x05image\x18\x02 \x01(\tR\x05image\x12J\n" +
+	"\x13recorded_expires_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x11recordedExpiresAt\"\xbb\x01\n" +
+	"\x1aWorkspaceInspectionBinding\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
 	"\x05image\x18\x02 \x01(\tR\x05image\x12J\n" +
 	"\x13recorded_expires_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x11recordedExpiresAt\x12+\n" +
@@ -1232,9 +1297,9 @@ const file_workspace_v1_workspace_proto_rawDesc = "" +
 	"\x17InspectWorkspaceRequest\x12!\n" +
 	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12)\n" +
 	"\x10observe_provider\x18\x02 \x01(\bR\x0fobserveProvider\x12\x1c\n" +
-	"\tnamespace\x18d \x01(\tR\tnamespace\"\xfb\x01\n" +
-	"\x18InspectWorkspaceResponse\x12<\n" +
-	"\tworkspace\x18\x01 \x01(\v2\x1e.workspace.v1.WorkspaceSummaryR\tworkspace\x12B\n" +
+	"\tnamespace\x18d \x01(\tR\tnamespace\"\x85\x02\n" +
+	"\x18InspectWorkspaceResponse\x12F\n" +
+	"\tworkspace\x18\x01 \x01(\v2(.workspace.v1.WorkspaceInspectionBindingR\tworkspace\x12B\n" +
 	"\x0fbinding_read_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\rbindingReadAt\x12]\n" +
 	"\x14provider_observation\x18\x03 \x01(\v2*.workspace.v1.WorkspaceProviderObservationR\x13providerObservation\"\x96\x02\n" +
 	"\x1cWorkspaceProviderObservation\x12H\n" +
@@ -1306,7 +1371,7 @@ func file_workspace_v1_workspace_proto_rawDescGZIP() []byte {
 }
 
 var file_workspace_v1_workspace_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_workspace_v1_workspace_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
+var file_workspace_v1_workspace_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
 var file_workspace_v1_workspace_proto_goTypes = []any{
 	(WorkspaceProviderObservationStatus)(0), // 0: workspace.v1.WorkspaceProviderObservationStatus
 	(*InvokeApprovedCommandRequest)(nil),    // 1: workspace.v1.InvokeApprovedCommandRequest
@@ -1318,56 +1383,58 @@ var file_workspace_v1_workspace_proto_goTypes = []any{
 	(*GetWorkspaceRequest)(nil),             // 7: workspace.v1.GetWorkspaceRequest
 	(*GetWorkspaceResponse)(nil),            // 8: workspace.v1.GetWorkspaceResponse
 	(*WorkspaceSummary)(nil),                // 9: workspace.v1.WorkspaceSummary
-	(*InspectWorkspaceRequest)(nil),         // 10: workspace.v1.InspectWorkspaceRequest
-	(*InspectWorkspaceResponse)(nil),        // 11: workspace.v1.InspectWorkspaceResponse
-	(*WorkspaceProviderObservation)(nil),    // 12: workspace.v1.WorkspaceProviderObservation
-	(*ListWorkspacesRequest)(nil),           // 13: workspace.v1.ListWorkspacesRequest
-	(*ListWorkspacesResponse)(nil),          // 14: workspace.v1.ListWorkspacesResponse
-	(*DeleteWorkspaceRequest)(nil),          // 15: workspace.v1.DeleteWorkspaceRequest
-	(*DeleteWorkspaceResponse)(nil),         // 16: workspace.v1.DeleteWorkspaceResponse
-	(*RunCommandRequest)(nil),               // 17: workspace.v1.RunCommandRequest
-	(*RunCommandResponse)(nil),              // 18: workspace.v1.RunCommandResponse
-	(*StopAttemptCommandRequest)(nil),       // 19: workspace.v1.StopAttemptCommandRequest
-	(*StopAttemptCommandResponse)(nil),      // 20: workspace.v1.StopAttemptCommandResponse
-	nil,                                     // 21: workspace.v1.RunCommandRequest.EnvEntry
-	(*timestamppb.Timestamp)(nil),           // 22: google.protobuf.Timestamp
-	(*durationpb.Duration)(nil),             // 23: google.protobuf.Duration
+	(*WorkspaceInspectionBinding)(nil),      // 10: workspace.v1.WorkspaceInspectionBinding
+	(*InspectWorkspaceRequest)(nil),         // 11: workspace.v1.InspectWorkspaceRequest
+	(*InspectWorkspaceResponse)(nil),        // 12: workspace.v1.InspectWorkspaceResponse
+	(*WorkspaceProviderObservation)(nil),    // 13: workspace.v1.WorkspaceProviderObservation
+	(*ListWorkspacesRequest)(nil),           // 14: workspace.v1.ListWorkspacesRequest
+	(*ListWorkspacesResponse)(nil),          // 15: workspace.v1.ListWorkspacesResponse
+	(*DeleteWorkspaceRequest)(nil),          // 16: workspace.v1.DeleteWorkspaceRequest
+	(*DeleteWorkspaceResponse)(nil),         // 17: workspace.v1.DeleteWorkspaceResponse
+	(*RunCommandRequest)(nil),               // 18: workspace.v1.RunCommandRequest
+	(*RunCommandResponse)(nil),              // 19: workspace.v1.RunCommandResponse
+	(*StopAttemptCommandRequest)(nil),       // 20: workspace.v1.StopAttemptCommandRequest
+	(*StopAttemptCommandResponse)(nil),      // 21: workspace.v1.StopAttemptCommandResponse
+	nil,                                     // 22: workspace.v1.RunCommandRequest.EnvEntry
+	(*timestamppb.Timestamp)(nil),           // 23: google.protobuf.Timestamp
+	(*durationpb.Duration)(nil),             // 24: google.protobuf.Duration
 }
 var file_workspace_v1_workspace_proto_depIdxs = []int32{
-	22, // 0: workspace.v1.Workspace.expires_at:type_name -> google.protobuf.Timestamp
-	23, // 1: workspace.v1.CreateWorkspaceRequest.ttl:type_name -> google.protobuf.Duration
+	23, // 0: workspace.v1.Workspace.expires_at:type_name -> google.protobuf.Timestamp
+	24, // 1: workspace.v1.CreateWorkspaceRequest.ttl:type_name -> google.protobuf.Duration
 	3,  // 2: workspace.v1.CreateWorkspaceResponse.workspace:type_name -> workspace.v1.Workspace
 	3,  // 3: workspace.v1.GetWorkspaceResponse.workspace:type_name -> workspace.v1.Workspace
-	22, // 4: workspace.v1.WorkspaceSummary.recorded_expires_at:type_name -> google.protobuf.Timestamp
-	9,  // 5: workspace.v1.InspectWorkspaceResponse.workspace:type_name -> workspace.v1.WorkspaceSummary
-	22, // 6: workspace.v1.InspectWorkspaceResponse.binding_read_at:type_name -> google.protobuf.Timestamp
-	12, // 7: workspace.v1.InspectWorkspaceResponse.provider_observation:type_name -> workspace.v1.WorkspaceProviderObservation
-	0,  // 8: workspace.v1.WorkspaceProviderObservation.status:type_name -> workspace.v1.WorkspaceProviderObservationStatus
-	22, // 9: workspace.v1.WorkspaceProviderObservation.checked_at:type_name -> google.protobuf.Timestamp
-	22, // 10: workspace.v1.WorkspaceProviderObservation.provider_expires_at:type_name -> google.protobuf.Timestamp
-	9,  // 11: workspace.v1.ListWorkspacesResponse.workspaces:type_name -> workspace.v1.WorkspaceSummary
-	21, // 12: workspace.v1.RunCommandRequest.env:type_name -> workspace.v1.RunCommandRequest.EnvEntry
-	4,  // 13: workspace.v1.WorkspaceService.CreateWorkspace:input_type -> workspace.v1.CreateWorkspaceRequest
-	7,  // 14: workspace.v1.WorkspaceService.GetWorkspace:input_type -> workspace.v1.GetWorkspaceRequest
-	10, // 15: workspace.v1.WorkspaceService.InspectWorkspace:input_type -> workspace.v1.InspectWorkspaceRequest
-	13, // 16: workspace.v1.WorkspaceService.ListWorkspaces:input_type -> workspace.v1.ListWorkspacesRequest
-	15, // 17: workspace.v1.WorkspaceService.DeleteWorkspace:input_type -> workspace.v1.DeleteWorkspaceRequest
-	17, // 18: workspace.v1.WorkspaceService.RunCommand:input_type -> workspace.v1.RunCommandRequest
-	19, // 19: workspace.v1.WorkspaceService.StopAttemptCommand:input_type -> workspace.v1.StopAttemptCommandRequest
-	1,  // 20: workspace.v1.ApprovedCommandService.InvokeApprovedCommand:input_type -> workspace.v1.InvokeApprovedCommandRequest
-	5,  // 21: workspace.v1.WorkspaceService.CreateWorkspace:output_type -> workspace.v1.CreateWorkspaceResponse
-	8,  // 22: workspace.v1.WorkspaceService.GetWorkspace:output_type -> workspace.v1.GetWorkspaceResponse
-	11, // 23: workspace.v1.WorkspaceService.InspectWorkspace:output_type -> workspace.v1.InspectWorkspaceResponse
-	14, // 24: workspace.v1.WorkspaceService.ListWorkspaces:output_type -> workspace.v1.ListWorkspacesResponse
-	16, // 25: workspace.v1.WorkspaceService.DeleteWorkspace:output_type -> workspace.v1.DeleteWorkspaceResponse
-	18, // 26: workspace.v1.WorkspaceService.RunCommand:output_type -> workspace.v1.RunCommandResponse
-	20, // 27: workspace.v1.WorkspaceService.StopAttemptCommand:output_type -> workspace.v1.StopAttemptCommandResponse
-	2,  // 28: workspace.v1.ApprovedCommandService.InvokeApprovedCommand:output_type -> workspace.v1.InvokeApprovedCommandResponse
-	21, // [21:29] is the sub-list for method output_type
-	13, // [13:21] is the sub-list for method input_type
-	13, // [13:13] is the sub-list for extension type_name
-	13, // [13:13] is the sub-list for extension extendee
-	0,  // [0:13] is the sub-list for field type_name
+	23, // 4: workspace.v1.WorkspaceSummary.recorded_expires_at:type_name -> google.protobuf.Timestamp
+	23, // 5: workspace.v1.WorkspaceInspectionBinding.recorded_expires_at:type_name -> google.protobuf.Timestamp
+	10, // 6: workspace.v1.InspectWorkspaceResponse.workspace:type_name -> workspace.v1.WorkspaceInspectionBinding
+	23, // 7: workspace.v1.InspectWorkspaceResponse.binding_read_at:type_name -> google.protobuf.Timestamp
+	13, // 8: workspace.v1.InspectWorkspaceResponse.provider_observation:type_name -> workspace.v1.WorkspaceProviderObservation
+	0,  // 9: workspace.v1.WorkspaceProviderObservation.status:type_name -> workspace.v1.WorkspaceProviderObservationStatus
+	23, // 10: workspace.v1.WorkspaceProviderObservation.checked_at:type_name -> google.protobuf.Timestamp
+	23, // 11: workspace.v1.WorkspaceProviderObservation.provider_expires_at:type_name -> google.protobuf.Timestamp
+	9,  // 12: workspace.v1.ListWorkspacesResponse.workspaces:type_name -> workspace.v1.WorkspaceSummary
+	22, // 13: workspace.v1.RunCommandRequest.env:type_name -> workspace.v1.RunCommandRequest.EnvEntry
+	4,  // 14: workspace.v1.WorkspaceService.CreateWorkspace:input_type -> workspace.v1.CreateWorkspaceRequest
+	7,  // 15: workspace.v1.WorkspaceService.GetWorkspace:input_type -> workspace.v1.GetWorkspaceRequest
+	11, // 16: workspace.v1.WorkspaceService.InspectWorkspace:input_type -> workspace.v1.InspectWorkspaceRequest
+	14, // 17: workspace.v1.WorkspaceService.ListWorkspaces:input_type -> workspace.v1.ListWorkspacesRequest
+	16, // 18: workspace.v1.WorkspaceService.DeleteWorkspace:input_type -> workspace.v1.DeleteWorkspaceRequest
+	18, // 19: workspace.v1.WorkspaceService.RunCommand:input_type -> workspace.v1.RunCommandRequest
+	20, // 20: workspace.v1.WorkspaceService.StopAttemptCommand:input_type -> workspace.v1.StopAttemptCommandRequest
+	1,  // 21: workspace.v1.ApprovedCommandService.InvokeApprovedCommand:input_type -> workspace.v1.InvokeApprovedCommandRequest
+	5,  // 22: workspace.v1.WorkspaceService.CreateWorkspace:output_type -> workspace.v1.CreateWorkspaceResponse
+	8,  // 23: workspace.v1.WorkspaceService.GetWorkspace:output_type -> workspace.v1.GetWorkspaceResponse
+	12, // 24: workspace.v1.WorkspaceService.InspectWorkspace:output_type -> workspace.v1.InspectWorkspaceResponse
+	15, // 25: workspace.v1.WorkspaceService.ListWorkspaces:output_type -> workspace.v1.ListWorkspacesResponse
+	17, // 26: workspace.v1.WorkspaceService.DeleteWorkspace:output_type -> workspace.v1.DeleteWorkspaceResponse
+	19, // 27: workspace.v1.WorkspaceService.RunCommand:output_type -> workspace.v1.RunCommandResponse
+	21, // 28: workspace.v1.WorkspaceService.StopAttemptCommand:output_type -> workspace.v1.StopAttemptCommandResponse
+	2,  // 29: workspace.v1.ApprovedCommandService.InvokeApprovedCommand:output_type -> workspace.v1.InvokeApprovedCommandResponse
+	22, // [22:30] is the sub-list for method output_type
+	14, // [14:22] is the sub-list for method input_type
+	14, // [14:14] is the sub-list for extension type_name
+	14, // [14:14] is the sub-list for extension extendee
+	0,  // [0:14] is the sub-list for field type_name
 }
 
 func init() { file_workspace_v1_workspace_proto_init() }
@@ -1381,7 +1448,7 @@ func file_workspace_v1_workspace_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_workspace_v1_workspace_proto_rawDesc), len(file_workspace_v1_workspace_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   21,
+			NumMessages:   22,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

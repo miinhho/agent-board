@@ -7,6 +7,7 @@ use std::{
     time::Duration,
 };
 
+use agent_board_sdk::workspace::v1::WorkspaceSummary as WireWorkspaceSummary;
 use agent_board_sdk::{
     AgentBoard, AgentBoardOptions, Capability, CommandTarget, ConnectionOptions, Credential,
     Error as SdkError, Gateway, Grant, Inbox, ManagedMcpTarget, ManagedMcpTargetKind, Protocol,
@@ -22,6 +23,13 @@ use tonic::Code;
 type Check = Result<(), Box<dyn Error + Send + Sync>>;
 const PAYLOAD: &[u8] = &[0, 255, 128, 10];
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
+
+// Old raw consumers can still construct a summary without inspection fields.
+const _: WireWorkspaceSummary = WireWorkspaceSummary {
+    id: String::new(),
+    image: String::new(),
+    recorded_expires_at: None,
+};
 
 fn wait_for_command_start(url: &str) -> io::Result<()> {
     let (authority, path) = url

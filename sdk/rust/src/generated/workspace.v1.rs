@@ -75,6 +75,17 @@ pub struct WorkspaceSummary {
     pub image: ::prost::alloc::string::String,
     #[prost(message, optional, tag = "3")]
     pub recorded_expires_at: ::core::option::Option<::prost_types::Timestamp>,
+}
+/// The durable binding returned by exact inspection, including recorded deletion.
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct WorkspaceInspectionBinding {
+    #[prost(string, tag = "1")]
+    pub id: ::prost::alloc::string::String,
+    #[prost(string, tag = "2")]
+    pub image: ::prost::alloc::string::String,
+    #[prost(message, optional, tag = "3")]
+    pub recorded_expires_at: ::core::option::Option<::prost_types::Timestamp>,
     /// Agent Board recorded deletion. This does not establish provider absence or process exit.
     #[prost(bool, tag = "4")]
     pub deletion_recorded: bool,
@@ -95,7 +106,7 @@ pub struct InspectWorkspaceRequest {
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct InspectWorkspaceResponse {
     #[prost(message, optional, tag = "1")]
-    pub workspace: ::core::option::Option<WorkspaceSummary>,
+    pub workspace: ::core::option::Option<WorkspaceInspectionBinding>,
     /// When the binding was read. The later provider observation is not atomic with this read.
     #[prost(message, optional, tag = "2")]
     pub binding_read_at: ::core::option::Option<::prost_types::Timestamp>,
