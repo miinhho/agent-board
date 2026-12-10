@@ -215,7 +215,7 @@ func newGatewayHTTP(shutdown fx.Shutdowner, settings resolvedSettings, service *
 		var handler http.Handler
 		var err error
 		if verification != nil {
-			handler, err = verification.NewHandler(service, path, scopedActor, a2aTransport, relay)
+			handler, err = verification.NewHandler(service, path, scopedActor, protocols.a2a, relay)
 		} else if relay != nil {
 			handler, err = relay.Handler(route.CapabilityID, scopedActor)
 		} else {

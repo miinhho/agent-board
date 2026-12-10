@@ -68,8 +68,17 @@ func TestDirectPeerTransport(t *testing.T) {
 }
 
 func checkDirectGateway(t *testing.T, proxyHits *atomic.Int32) {
-	for _, spansEnabled := range []bool{false, true} {
-		t.Run(fmt.Sprintf("trace=%t", spansEnabled), func(t *testing.T) {
+	for _, tc := range []struct {
+		name                      string
+		spansEnabled, verifyMount bool
+	}{
+		{"plain", false, false},
+		{"plain-traced", true, false},
+		{"verification-mount", false, true},
+		{"verification-mount-traced", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spansEnabled := tc.spansEnabled
 			ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
 			defer cancel()
 			mcpServer := mcp.NewServer(&mcp.Implementation{Name: "direct-peer-fixture"}, nil)
@@ -146,6 +155,9 @@ func checkDirectGateway(t *testing.T, proxyHits *atomic.Int32) {
 					A2A: map[string]a2aRoute{"/a2a": {Namespace: actor.Namespace, CapabilityID: "a2a-cap"}},
 				},
 			}, []fixtureCredential{{Token: token, Principal: actor}}, actor)
+			if tc.verifyMount {
+				settings.Gateway.A2AOperator = &a2aOperatorSettings{IndexPath: "/ops/a2a"}
+			}
 			recorder := tracetest.NewSpanRecorder()
 			observations := &telemetry{}
 			if spansEnabled {
