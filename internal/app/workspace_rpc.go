@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	workspacev1 "github.com/miinhho/agent-board/gen/go/workspace/v1"
@@ -31,6 +32,14 @@ func (r *workspaceRPC) CreateWorkspace(ctx context.Context, request *workspacev1
 	}
 	result, err := r.svc.Create(ctx, actor, workspace.CreateRequest{OperationID: request.GetOperationId(), Image: request.GetImage(), TTL: ttl})
 	if err != nil {
+		if errors.Is(err, workspace.ErrCreateUnknown) {
+			outcome := status.New(codes.FailedPrecondition, workspace.ErrCreateUnknown.Error())
+			detailed, detailErr := outcome.WithDetails(&workspacev1.CreateWorkspaceOutcomeUnknown{})
+			if detailErr == nil {
+				outcome = detailed
+			}
+			return nil, outcome.Err()
+		}
 		return nil, workspaceError(err)
 	}
 	return &workspacev1.CreateWorkspaceResponse{Workspace: protoWorkspace(result)}, nil
@@ -103,6 +112,22 @@ func (r *workspaceRPC) commandActor(ctx context.Context, workspaceID, attemptID 
 	return actor, nil
 }
 
+func (r *workspaceRPC) ListWorkspaces(ctx context.Context, request *workspacev1.ListWorkspacesRequest) (*workspacev1.ListWorkspacesResponse, error) {
+	actor, err := actorFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	items, next, err := r.svc.List(ctx, actor, request.GetAfterWorkspaceId(), int(request.GetPageSize()))
+	if err != nil {
+		return nil, workspaceError(err)
+	}
+	result := &workspacev1.ListWorkspacesResponse{NextAfterWorkspaceId: next, Workspaces: make([]*workspacev1.WorkspaceSummary, len(items))}
+	for i, item := range items {
+		result.Workspaces[i] = &workspacev1.WorkspaceSummary{Id: item.ID, Image: item.Image, RecordedExpiresAt: optionalTime(item.RecordedExpiresAt)}
+	}
+	return result, nil
+}
+
 func protoWorkspace(value workspace.Workspace) *workspacev1.Workspace {
 	return &workspacev1.Workspace{Id: value.ID, Image: value.Image, State: value.State, ExpiresAt: optionalTime(value.ExpiresAt)}
 }
@@ -110,5 +135,5 @@ func workspaceError(err error) error {
 	return publicError(err,
 		errorCode{workspace.ErrUnauthorized, codes.PermissionDenied}, errorCode{workspace.ErrNotFound, codes.NotFound},
 		errorCode{workspace.ErrInvalidArgument, codes.InvalidArgument}, errorCode{workspace.ErrCreateConflict, codes.AlreadyExists},
-		errorCode{workspace.ErrCreateUnknown, codes.FailedPrecondition}, errorCode{workspace.ErrCreateRejected, codes.Unavailable})
+		errorCode{workspace.ErrCreateRejected, codes.Unavailable})
 }

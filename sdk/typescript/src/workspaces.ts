@@ -1,6 +1,7 @@
 import type {
 	CreateWorkspaceResponse,
 	GetWorkspaceResponse,
+	ListWorkspacesResponse,
 	RunCommandResponse,
 	WorkspaceServiceClient,
 } from "./gen/workspace/v1/workspace";
@@ -12,6 +13,20 @@ export interface Workspace {
 	image: string;
 	state: string;
 	expiresAt?: Timestamp;
+}
+
+export interface WorkspaceSummary {
+	id: string;
+	image: string;
+	recordedExpiresAt?: Timestamp;
+}
+export interface WorkspaceListOptions extends CallOptions {
+	afterWorkspaceId?: string;
+	pageSize?: number;
+}
+export interface WorkspacePage {
+	workspaces: WorkspaceSummary[];
+	nextAfterWorkspaceId: string;
 }
 export interface WorkspaceSpec {
 	operationId: string;
@@ -61,6 +76,24 @@ export class Workspaces {
 			options,
 		);
 		return required(workspace, "workspace");
+	}
+
+	/** Lists recorded Workspace bindings, not live provider state. */
+	async list(options?: WorkspaceListOptions): Promise<WorkspacePage> {
+		return this.#rpc.unary<ListWorkspacesResponse>(
+			(c, m, o, cb) =>
+				c.listWorkspaces(
+					{
+						namespace: this.#rpc.namespace,
+						afterWorkspaceId: options?.afterWorkspaceId ?? "",
+						pageSize: options?.pageSize ?? 0,
+					},
+					m,
+					o,
+					cb,
+				),
+			options,
+		);
 	}
 
 	async run(

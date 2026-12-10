@@ -30,6 +30,7 @@ from agent_board import (
     ToolBinding,
     Upstream,
     VirtualServer,
+    WorkspaceSummary,
 )
 
 
@@ -375,6 +376,20 @@ def main() -> None:
                 int(os.environ["AGENT_BOARD_SDK_EXPIRY_NANOS"]),
             ), space
             assert agent.workspaces.get(space.id) == space
+            seeded = os.environ["AGENT_BOARD_SDK_WORKSPACE"]
+            first = agent.workspaces.list(page_size=1)
+            (first_space,) = first.workspaces
+            assert first.next_after_workspace_id == first_space.id, first
+            last = agent.workspaces.list(
+                after_workspace_id=first.next_after_workspace_id, page_size=1
+            )
+            (last_space,) = last.workspaces
+            assert last.next_after_workspace_id == "", last
+            assert first.workspaces + last.workspaces == tuple(
+                WorkspaceSummary(id, "sdk:fixture", space.expires_at)
+                for id in sorted((space.id, seeded))
+            )
+            assert not any(hasattr(item, "state") for item in (first_space, last_space))
             assert agent.workspaces.run(space.id, ["sdk-finish"]) == 0
             verify_execution(
                 agent, consumer, space.id, prefix, user_token, workload_token
@@ -395,6 +410,9 @@ def main() -> None:
                 else:
                     raise AssertionError("canceled Workspace command returned a result")
         expect_status(grpc.StatusCode.NOT_FOUND, agent.workspaces.get, space.id)
+        remaining = agent.workspaces.list()
+        assert [item.id for item in remaining.workspaces] == [seeded], remaining
+        assert remaining.next_after_workspace_id == "", remaining
 
     print(
         "Installed Python SDK: live Gateway, Inbox, Workspace, and Execution verified"

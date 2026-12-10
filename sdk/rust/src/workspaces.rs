@@ -31,6 +31,26 @@ impl From<wire::Workspace> for Workspace {
     }
 }
 
+/// A recorded binding, not live provider state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceSummary {
+    pub id: String,
+    pub image: String,
+    pub recorded_expires_at: Option<Timestamp>,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct WorkspaceListOptions<'a> {
+    pub after_workspace_id: Option<&'a str>,
+    pub page_size: i32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspacePage {
+    pub workspaces: Vec<WorkspaceSummary>,
+    pub next_after_workspace_id: Option<String>,
+}
+
 #[derive(Debug, Error)]
 pub enum TemporaryError<E> {
     #[error("Workspace creation for operation {operation_id:?} failed: {source}")]
@@ -95,6 +115,39 @@ impl Workspaces {
             )
             .await?;
         Ok(required(reply.workspace, "missing Workspace")?.into())
+    }
+
+    /// Lists recorded Workspace bindings in the configured namespace.
+    pub async fn list(&self, options: WorkspaceListOptions<'_>) -> Result<WorkspacePage> {
+        let reply = self
+            .0
+            .call(
+                None,
+                wire::ListWorkspacesRequest {
+                    namespace: self.0.namespace().to_owned(),
+                    after_workspace_id: options.after_workspace_id.unwrap_or_default().into(),
+                    page_size: options.page_size,
+                },
+                |channel, request| async move {
+                    WorkspaceServiceClient::new(channel)
+                        .list_workspaces(request)
+                        .await
+                },
+            )
+            .await?;
+        Ok(WorkspacePage {
+            workspaces: reply
+                .workspaces
+                .into_iter()
+                .map(|space| WorkspaceSummary {
+                    id: space.id,
+                    image: space.image,
+                    recorded_expires_at: space.recorded_expires_at.map(Into::into),
+                })
+                .collect(),
+            next_after_workspace_id: (!reply.next_after_workspace_id.is_empty())
+                .then_some(reply.next_after_workspace_id),
+        })
     }
 
     pub async fn run(

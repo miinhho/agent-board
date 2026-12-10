@@ -11,7 +11,7 @@ use agent_board_sdk::{
     AgentBoard, AgentBoardOptions, ConnectionOptions, Credential, Error as SdkError, Gateway,
     Grant, Inbox, Protocol, RunPart, Runs, Schedule, ScheduleKind, SignalPublisher, TaskSpec,
     TemporaryError, Timestamp, TlsOptions, ToolBinding, Upstream, VirtualServer, WaitOptions,
-    Workspaces,
+    WorkspaceListOptions, WorkspaceSummary, Workspaces,
 };
 use futures_util::TryStreamExt;
 use serde_json::{Value, json};
@@ -375,6 +375,39 @@ async fn verify_workspaces(workspaces: &Workspaces, config: &ConnectionOptions) 
         })
     );
     assert_eq!(workspaces.get(&space.id).await?, space);
+    let seeded = env::var("AGENT_BOARD_SDK_WORKSPACE")?;
+    let options = WorkspaceListOptions {
+        page_size: 1,
+        ..Default::default()
+    };
+    let first = workspaces.list(options).await?;
+    assert_eq!(first.workspaces.len(), 1);
+    assert_eq!(
+        first.next_after_workspace_id.as_deref(),
+        Some(first.workspaces[0].id.as_str())
+    );
+    let last = workspaces
+        .list(WorkspaceListOptions {
+            after_workspace_id: first.next_after_workspace_id.as_deref(),
+            ..options
+        })
+        .await?;
+    assert_eq!(last.workspaces.len(), 1);
+    assert_eq!(last.next_after_workspace_id, None);
+    let mut ids = [space.id.as_str(), seeded.as_str()];
+    ids.sort_unstable();
+    assert_eq!(
+        first
+            .workspaces
+            .into_iter()
+            .chain(last.workspaces)
+            .collect::<Vec<_>>(),
+        ids.map(|id| WorkspaceSummary {
+            id: id.into(),
+            image: "sdk:fixture".into(),
+            recorded_expires_at: space.expires_at,
+        })
+    );
     assert_eq!(
         workspaces
             .run(&space.id, vec!["sdk-finish".into()], HashMap::new())
@@ -402,6 +435,16 @@ async fn verify_workspaces(workspaces: &Workspaces, config: &ConnectionOptions) 
         workspaces.get(&space.id).await.unwrap_err().code(),
         Some(Code::NotFound)
     );
+    let remaining = workspaces.list(WorkspaceListOptions::default()).await?;
+    assert_eq!(
+        remaining
+            .workspaces
+            .iter()
+            .map(|item| item.id.as_str())
+            .collect::<Vec<_>>(),
+        [seeded.as_str()]
+    );
+    assert_eq!(remaining.next_after_workspace_id, None);
     let temporary_id = workspaces
         .temporary("rust-temporary", None, None, async |space| {
             assert_eq!(

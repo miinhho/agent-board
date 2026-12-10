@@ -10,6 +10,7 @@ option go_package = "github.com/miinhho/agent-board/gen/go/workspace/v1;workspac
 service WorkspaceService {
   rpc CreateWorkspace(CreateWorkspaceRequest) returns (CreateWorkspaceResponse);
   rpc GetWorkspace(GetWorkspaceRequest) returns (GetWorkspaceResponse);
+  rpc ListWorkspaces(ListWorkspacesRequest) returns (ListWorkspacesResponse);
   rpc DeleteWorkspace(DeleteWorkspaceRequest) returns (DeleteWorkspaceResponse);
   rpc RunCommand(RunCommandRequest) returns (RunCommandResponse);
   rpc StopAttemptCommand(StopAttemptCommandRequest) returns (StopAttemptCommandResponse);
@@ -44,12 +45,29 @@ message CreateWorkspaceRequest {
 message CreateWorkspaceResponse {
   Workspace workspace = 1;
 }
+// Status detail for a create without a known outcome. Retry the same request.
+message CreateWorkspaceOutcomeUnknown {}
 message GetWorkspaceRequest {
   string workspace_id = 1;
   string namespace = 100;
 }
 message GetWorkspaceResponse {
   Workspace workspace = 1;
+}
+// A recorded binding, not a provider health or liveness observation.
+message WorkspaceSummary {
+  string id = 1;
+  string image = 2;
+  google.protobuf.Timestamp recorded_expires_at = 3;
+}
+message ListWorkspacesRequest {
+  string after_workspace_id = 1;
+  int32 page_size = 2;
+  string namespace = 100;
+}
+message ListWorkspacesResponse {
+  repeated WorkspaceSummary workspaces = 1;
+  string next_after_workspace_id = 2;
 }
 message DeleteWorkspaceRequest {
   string workspace_id = 1;

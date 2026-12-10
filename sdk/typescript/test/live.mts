@@ -318,10 +318,30 @@ try {
 		image,
 		ttl: { seconds: 120n, nanos: 0 },
 	});
+	const seededWorkspace = requiredEnv("AGENT_BOARD_SDK_WORKSPACE");
 	try {
 		const persisted = await app.workspaces.get(space.id);
 		assert.equal(persisted.image, image);
 		assert.equal(persisted.state, "Running");
+		const first = await app.workspaces.list({ pageSize: 1 });
+		assert.equal(first.workspaces.length, 1);
+		assert.equal(first.nextAfterWorkspaceId, first.workspaces[0]?.id);
+		const last = await app.workspaces.list({
+			afterWorkspaceId: first.nextAfterWorkspaceId,
+			pageSize: 1,
+		});
+		assert.equal(last.workspaces.length, 1);
+		assert.equal(last.nextAfterWorkspaceId, "");
+		const recordedExpiresAt = {
+			seconds: BigInt(requiredEnv("AGENT_BOARD_SDK_EXPIRY_SECONDS")),
+			nanos: Number(requiredEnv("AGENT_BOARD_SDK_EXPIRY_NANOS")),
+		};
+		assert.deepEqual(
+			[...first.workspaces, ...last.workspaces],
+			[space.id, seededWorkspace]
+				.sort()
+				.map((id) => ({ id, image, recordedExpiresAt })),
+		);
 		assert.equal(
 			await app.workspaces.run(space.id, ["sdk-check-env"], {
 				env: { SDK_TEST: "yes" },
@@ -486,6 +506,12 @@ try {
 	await assert.rejects(app.workspaces.get(space.id), {
 		code: RpcStatus.NOT_FOUND,
 	});
+	const remaining = await app.workspaces.list();
+	assert.deepEqual(
+		remaining.workspaces.map(({ id }) => id),
+		[seededWorkspace],
+	);
+	assert.equal(remaining.nextAfterWorkspaceId, "");
 } finally {
 	app.close();
 	workload.close();

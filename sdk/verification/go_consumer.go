@@ -44,6 +44,9 @@ func main() {
 	check(app.Workspaces.Delete(ctx, space.ID))
 	_, err := app.Workspaces.Get(ctx, space.ID)
 	require(status.Code(err) == codes.NotFound, "Workspace deleted resource status: %v", err)
+	remaining := must(app.Workspaces.List(ctx, agentboard.WorkspaceListOptions{}))
+	require(len(remaining.Workspaces) == 1 && remaining.Workspaces[0].ID == os.Getenv("AGENT_BOARD_SDK_WORKSPACE") &&
+		remaining.NextAfterWorkspaceID == "", "Workspace list after deletion: %+v", remaining)
 }
 
 func gateway(ctx context.Context, gateway *agentboard.Gateway, endpoint agentboard.Endpoint) {
@@ -211,6 +214,19 @@ func workspace(ctx context.Context, workspaces *agentboard.Workspaces) *agentboa
 	nanos := must(strconv.ParseInt(os.Getenv("AGENT_BOARD_SDK_EXPIRY_NANOS"), 10, 32))
 	require(space.ID != "" && *space == *got && space.Image == "sdk:fixture" && space.State == "Running" &&
 		space.ExpiresAt.Equal(time.Unix(seconds, nanos)), "Workspace returned incorrect image, state, or timestamp: create=%+v get=%+v", space, got)
+	page := must(workspaces.List(ctx, agentboard.WorkspaceListOptions{PageSize: 1}))
+	require(len(page.Workspaces) == 1 && page.NextAfterWorkspaceID == page.Workspaces[0].ID,
+		"Workspace first page: %+v", page)
+	last := must(workspaces.List(ctx, agentboard.WorkspaceListOptions{AfterWorkspaceID: page.NextAfterWorkspaceID, PageSize: 1}))
+	require(len(last.Workspaces) == 1 && last.NextAfterWorkspaceID == "", "Workspace last page: %+v", last)
+	ids := []string{space.ID, os.Getenv("AGENT_BOARD_SDK_WORKSPACE")}
+	slices.Sort(ids)
+	require(slices.Equal([]string{page.Workspaces[0].ID, last.Workspaces[0].ID}, ids),
+		"Workspace pages returned incorrect bindings: %+v, %+v", page, last)
+	for _, summary := range []agentboard.WorkspaceSummary{page.Workspaces[0], last.Workspaces[0]} {
+		require(summary.Image == "sdk:fixture" && summary.RecordedExpiresAt.Equal(time.Unix(seconds, nanos)),
+			"Workspace summary returned incorrect image or recorded expiry: %+v", summary)
+	}
 	require(must(workspaces.Run(ctx, space.ID, []string{"sdk-finish"}, nil)) == 0, "Workspace returned a nonzero fixture exit code")
 
 	commandCtx, cancelCommand := context.WithCancel(ctx)

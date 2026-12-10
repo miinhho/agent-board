@@ -50,6 +50,7 @@ type Store interface {
 	ReleaseReservation(ctx context.Context, id string) error
 	Bind(ctx context.Context, id string, runtime Runtime) (time.Time, error)
 	FindWorkspace(ctx context.Context, actor identity.Actor, id string) (Record, error)
+	ListWorkspaces(ctx context.Context, actor identity.Actor, after string, limit int) ([]Summary, string, error)
 	MarkDeleted(ctx context.Context, id string) error
 	ReserveCommand(ctx context.Context, workspaceID, attemptID string) (bool, error)
 	BindCommand(ctx context.Context, workspaceID, attemptID, handle string) (stopping bool, err error)

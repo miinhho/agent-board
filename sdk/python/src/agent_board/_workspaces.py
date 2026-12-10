@@ -30,6 +30,31 @@ class Workspace:
         )
 
 
+@dataclass(frozen=True)
+class WorkspaceSummary:
+    """A recorded binding, not live provider state."""
+
+    id: str
+    image: str
+    recorded_expires_at: Instant | None
+
+    @staticmethod
+    def _from_wire(value: wire.WorkspaceSummary) -> WorkspaceSummary:
+        return WorkspaceSummary(
+            value.id,
+            value.image,
+            _instant(value.recorded_expires_at)
+            if value.HasField("recorded_expires_at")
+            else None,
+        )
+
+
+@dataclass(frozen=True)
+class WorkspacePage:
+    workspaces: tuple[WorkspaceSummary, ...]
+    next_after_workspace_id: str
+
+
 class WorkspaceCleanupError(Exception):
     """A temporary scope failed and its independent deletion also failed."""
 
@@ -92,6 +117,25 @@ class Workspaces:
         if not reply.HasField("workspace"):
             raise RuntimeError("GetWorkspace returned no workspace")
         return Workspace._from_wire(reply.workspace)
+
+    def list(
+        self, *, after_workspace_id: str = "", page_size: int = 0
+    ) -> WorkspacePage:
+        """List recorded Workspace bindings in the configured namespace."""
+        role = self._role
+        reply = role.rpc.ListWorkspaces(
+            wire.ListWorkspacesRequest(
+                namespace=role.namespace,
+                after_workspace_id=after_workspace_id,
+                page_size=page_size,
+            ),
+            metadata=role.metadata,
+            timeout=role.timeout,
+        )
+        return WorkspacePage(
+            tuple(WorkspaceSummary._from_wire(space) for space in reply.workspaces),
+            reply.next_after_workspace_id,
+        )
 
     def delete(self, workspace_id: str) -> None:
         """Delete by ID; a receipt is not evidence of process exit."""

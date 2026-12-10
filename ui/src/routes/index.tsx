@@ -152,6 +152,9 @@ function Home() {
           <Link to="/inbox" search={{ namespace: active }} preload={false}>
             Inbox
           </Link>
+          <Link to="/sandbox" search={{ namespace: active }} preload={false}>
+            Sandbox
+          </Link>
         </nav>
       )}
       {session.state === "signed-in" && active && (
