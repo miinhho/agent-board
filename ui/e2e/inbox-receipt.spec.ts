@@ -193,14 +193,22 @@ test("Inbox receipt: replays a dropped publication exactly and retries only veri
     deliveries.getByRole("columnheader", { name: "Outcome", exact: true }),
     ...(await outcomes.all()),
   ]) {
-    expect(
-      await outcome.evaluate((cell) => {
-        const value = document.createRange();
-        value.selectNodeContents(cell);
-        const [line, wrap] = Array.from(value.getClientRects()).filter((rect) => rect.width > 0);
-        return Boolean(line && !wrap && line.left >= 0 && line.right <= innerWidth);
-      }),
-    ).toBe(true);
+    const layout = await outcome.evaluate((cell) => {
+      const glyphs = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT).nextNode();
+      const range = document.createRange();
+      if (glyphs) range.selectNodeContents(glyphs);
+      const [line, wrap] = Array.from(range.getClientRects()).filter((rect) => rect.width > 0);
+      return {
+        label: cell.textContent,
+        line: line ? { left: line.left, right: line.right } : null,
+        wraps: Boolean(wrap),
+        viewport: document.documentElement.clientWidth,
+      };
+    });
+    expect(layout.line, layout.label ?? "Outcome").not.toBeNull();
+    expect(layout.wraps, layout.label ?? "Outcome").toBe(false);
+    expect(layout.line!.left, layout.label ?? "Outcome").toBeGreaterThanOrEqual(0);
+    expect(layout.line!.right, layout.label ?? "Outcome").toBeLessThanOrEqual(layout.viewport);
   }
   const first = accepted.deliveries[0];
   await link(deliveries, first.deliveryId).press("Enter");
@@ -211,6 +219,16 @@ test("Inbox receipt: replays a dropped publication exactly and retries only veri
   const returnedDelivery = link(deliveries, first.deliveryId);
   await expect(returnedDelivery).toBeFocused();
   await expect(returnedDelivery).toBeInViewport({ ratio: 0.9 });
+  const returnedPage = page.url();
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await expect(
+    deliveries.getByRole("columnheader", { name: "Subscription", exact: true }),
+  ).toBeVisible();
+  await expect(returnedDelivery).toBeFocused();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(returnedDelivery).toBeFocused();
+  await expect(returnedDelivery).toBeInViewport({ ratio: 0.9 });
+  await expect(page).toHaveURL(returnedPage);
   await page.keyboard.press("Enter");
   await expect(heading(page, messageId)).toBeVisible();
   await page.goBack();

@@ -8,6 +8,32 @@ import type { InboxLocation } from "./inbox-input";
 import type { InboxResult } from "./inbox.server";
 import { InboxLink, InboxProblem, inboxStyles as styles } from "./inbox-ui";
 
+function PublicationProblem({
+  reason,
+  first,
+  refresh,
+}: {
+  reason: Extract<InboxResult, { ok: false }>["reason"];
+  first: InboxLocation;
+  refresh: () => void;
+}) {
+  switch (reason) {
+    case "query-expired":
+      return <p role="alert">This publication view has expired. Return to Inbox to continue.</p>;
+    case "invalid-cursor":
+      return (
+        <section {...stylex.props(styles.row)}>
+          <p role="alert">This publication delivery cursor is invalid.</p>
+          <InboxLink search={first}>Reset to first page</InboxLink>
+        </section>
+      );
+    case "not-found":
+      return <p role="alert">Publication not found in this namespace.</p>;
+    default:
+      return <InboxProblem reason={reason} retry={refresh} />;
+  }
+}
+
 export function InboxPublication({
   location,
   origin,
@@ -44,19 +70,7 @@ export function InboxPublication({
         </Heading>
         {view && <Button size="sm" label="Refresh deliveries" onClick={refresh} />}
       </header>
-      {!result.ok &&
-        (result.reason === "query-expired" ? (
-          <p role="alert">This publication view has expired. Return to Inbox to continue.</p>
-        ) : result.reason === "invalid-cursor" ? (
-          <section {...stylex.props(styles.row)}>
-            <p role="alert">This publication delivery cursor is invalid.</p>
-            <InboxLink search={first}>Reset to first page</InboxLink>
-          </section>
-        ) : result.reason === "not-found" ? (
-          <p role="alert">Publication not found in this namespace.</p>
-        ) : (
-          <InboxProblem reason={result.reason} retry={refresh} />
-        ))}
+      {!result.ok && <PublicationProblem reason={result.reason} first={first} refresh={refresh} />}
       {view && (
         <>
           <p {...stylex.props(styles.note, styles.wrap)}>
