@@ -19,8 +19,12 @@ import (
 var policyOperator = identity.Actor{Namespace: "west", Principal: identity.Principal{Kind: identity.User, SubjectID: "operator"}}
 
 func TestManagedCreatePolicyUpgradeAndRestart(t *testing.T) {
-	ctx := testContext(t)
-	path := filepath.Join(t.TempDir(), "workspace.sqlite")
+	runWorkspaceStores(t, testManagedCreatePolicyUpgradeAndRestart)
+}
+
+func testManagedCreatePolicyUpgradeAndRestart(t *testing.T, db storeFixture) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
 	oldExpiry := time.Now().UTC().Add(time.Minute)
 	newExpiry := oldExpiry.Add(time.Minute)
 	var posts atomic.Int32
@@ -43,8 +47,7 @@ func TestManagedCreatePolicyUpgradeAndRestart(t *testing.T) {
 		writeSandbox(t, w, http.StatusOK, "Running", oldExpiry)
 	})
 	provider := newProvider(t, mux)
-	legacyStore, err := workspace.OpenSQLite(ctx, path)
-	requireError(t, err, nil)
+	legacyStore := db.open(t)
 	requireError(t, legacyStore.SetProvider(ctx, "opensandbox"), nil)
 	legacy, err := workspace.NewService(legacyStore, provider, policy)
 	requireError(t, err, nil)
@@ -55,7 +58,7 @@ func TestManagedCreatePolicyUpgradeAndRestart(t *testing.T) {
 	closeWorkspace(t, legacyStore)
 
 	limits := managedPolicyLimits()
-	store, svc := openManagedPolicy(t, ctx, path, provider, limits)
+	store, svc := db.policyService(t, ctx, provider, limits)
 	if err := store.SetProvider(ctx, "different-provider"); err == nil {
 		t.Fatal("upgrade let a different provider take over the legacy binding")
 	}
@@ -112,7 +115,7 @@ func TestManagedCreatePolicyUpgradeAndRestart(t *testing.T) {
 	closeManagedPolicy(t, store, svc)
 
 	limits.ApprovedImages = []string{"debian:test"}
-	reopened, replacement := openManagedPolicy(t, ctx, path, provider, limits)
+	reopened, replacement := db.policyService(t, ctx, provider, limits)
 	defer closeManagedPolicy(t, reopened, replacement)
 	current, err := replacement.GetCreatePolicy(ctx, policyOperator)
 	requireError(t, err, nil)
@@ -140,7 +143,7 @@ func TestManagedCreatePolicyUpgradeAndRestart(t *testing.T) {
 	// A deployment can tighten its bounds without turning an existing policy
 	// into a manifest default, including for explicit, otherwise valid input.
 	limits.MaxTTL = time.Minute
-	stricterStore, stricter := openManagedPolicy(t, ctx, path, provider, limits)
+	stricterStore, stricter := db.policyService(t, ctx, provider, limits)
 	defer closeManagedPolicy(t, stricterStore, stricter)
 	_, err = stricter.Create(ctx, owner, workspace.CreateRequest{OperationID: "above-new-cap", Image: "debian:test", TTL: time.Minute})
 	requireError(t, err, workspace.ErrCreatePolicyUnavailable)
@@ -150,8 +153,12 @@ func TestManagedCreatePolicyUpgradeAndRestart(t *testing.T) {
 }
 
 func TestManagedCreatePolicyEditDuringProviderCreate(t *testing.T) {
-	ctx := testContext(t)
-	path := filepath.Join(t.TempDir(), "workspace.sqlite")
+	runWorkspaceStores(t, testManagedCreatePolicyEditDuringProviderCreate)
+}
+
+func testManagedCreatePolicyEditDuringProviderCreate(t *testing.T, db storeFixture) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
 	expiry := time.Now().UTC().Add(time.Minute)
 	started := make(chan string, 1)
 	finishPost := make(chan struct{})
@@ -190,9 +197,9 @@ func TestManagedCreatePolicyEditDuringProviderCreate(t *testing.T) {
 		}}})
 	})
 	provider := newProvider(t, mux)
-	firstStore, svc := openManagedPolicy(t, ctx, path, provider, managedPolicyLimits())
+	firstStore, svc := db.policyService(t, ctx, provider, managedPolicyLimits())
 	defer closeManagedPolicy(t, firstStore, svc)
-	secondStore, editor := openManagedPolicy(t, ctx, path, provider, managedPolicyLimits())
+	secondStore, editor := db.policyService(t, ctx, provider, managedPolicyLimits())
 	defer closeManagedPolicy(t, secondStore, editor)
 	defer releasePost()
 	_, err := editor.SetCreatePolicy(ctx, policyOperator, policyMutation("initial", 0, ubuntuPolicy()))
@@ -274,7 +281,7 @@ func TestManagedCreatePolicyReplayWaitsForReservationGate(t *testing.T) {
 		}}})
 	})
 	provider := newProvider(t, mux)
-	store, editor := openManagedPolicy(t, ctx, path, provider, managedPolicyLimits())
+	store, editor := (storeFixture{"sqlite", path}).policyService(t, ctx, provider, managedPolicyLimits())
 	defer closeManagedPolicy(t, store, editor)
 	_, err := editor.SetCreatePolicy(ctx, policyOperator, policyMutation("initial", 0, ubuntuPolicy()))
 	requireError(t, err, nil)
@@ -373,11 +380,15 @@ func assertRecordedExpiry(t *testing.T, ctx context.Context, svc *workspace.Poli
 }
 
 func TestManagedCreatePolicyConcurrentRevision(t *testing.T) {
-	ctx := testContext(t)
-	path := filepath.Join(t.TempDir(), "workspace.sqlite")
-	a, first := openManagedPolicy(t, ctx, path, nil, managedPolicyLimits())
+	runWorkspaceStores(t, testManagedCreatePolicyConcurrentRevision)
+}
+
+func testManagedCreatePolicyConcurrentRevision(t *testing.T, db storeFixture) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	a, first := db.policyService(t, ctx, nil, managedPolicyLimits())
 	defer closeManagedPolicy(t, a, first)
-	b, second := openManagedPolicy(t, ctx, path, nil, managedPolicyLimits())
+	b, second := db.policyService(t, ctx, nil, managedPolicyLimits())
 	defer closeManagedPolicy(t, b, second)
 	start := make(chan struct{})
 	results := make(chan error, 2)
@@ -413,18 +424,35 @@ func policyMutation(id string, revision int64, cfg workspace.Config) workspace.S
 	return workspace.SetCreatePolicyRequest{RequestID: id, ExpectedRevision: &revision, Policy: cfg}
 }
 
-func openManagedPolicy(t *testing.T, ctx context.Context, path string, provider workspace.Provider, limits workspace.CreatePolicyLimits) (*workspace.PolicySQLiteStore, *workspace.PolicyService) {
+func (f storeFixture) policyService(t *testing.T, ctx context.Context, provider workspace.Provider, limits workspace.CreatePolicyLimits) (durableStore, *workspace.PolicyService) {
 	t.Helper()
-	store, err := workspace.OpenSQLiteWithCreatePolicy(ctx, path)
+	var store durableStore
+	var err error
+	if f.driver == "sqlite" {
+		store, err = workspace.OpenSQLiteWithCreatePolicy(ctx, f.dsn)
+	} else {
+		store, err = workspace.OpenServerStoreWithCreatePolicy(ctx, f.driver, f.dsn)
+	}
 	requireError(t, err, nil)
+	t.Cleanup(func() { closeWorkspace(t, store) })
 	return store, newManagedPolicy(t, store, provider, limits)
 }
 
-func newManagedPolicy(t *testing.T, store *workspace.PolicySQLiteStore, provider workspace.Provider, limits workspace.CreatePolicyLimits) *workspace.PolicyService {
+func newManagedPolicy(t *testing.T, store durableStore, provider workspace.Provider, limits workspace.CreatePolicyLimits) *workspace.PolicyService {
 	t.Helper()
-	svc, err := workspace.NewPolicyService(store, provider, limits, func(_ context.Context, actor identity.Actor) (bool, error) {
+	operator := func(_ context.Context, actor identity.Actor) (bool, error) {
 		return actor == policyOperator, nil
-	})
+	}
+	var svc *workspace.PolicyService
+	var err error
+	switch store := store.(type) {
+	case *workspace.PolicySQLiteStore:
+		svc, err = workspace.NewPolicyService(store, provider, limits, operator)
+	case *workspace.PolicyServerStore:
+		svc, err = workspace.NewPolicyService(store, provider, limits, operator)
+	default:
+		t.Fatalf("unexpected managed store: %T", store)
+	}
 	if err != nil {
 		closeWorkspace(t, store)
 		t.Fatal(err)
@@ -432,7 +460,7 @@ func newManagedPolicy(t *testing.T, store *workspace.PolicySQLiteStore, provider
 	return svc
 }
 
-func closeManagedPolicy(t *testing.T, store *workspace.PolicySQLiteStore, svc *workspace.PolicyService) {
+func closeManagedPolicy(t *testing.T, store durableStore, svc *workspace.PolicyService) {
 	t.Helper()
 	svc.StopObservers()
 	closeWorkspace(t, store)

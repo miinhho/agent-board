@@ -50,6 +50,10 @@ func serverInsert(q, mysqlSuffix, pgSuffix string) [2]string {
 }
 
 func OpenServerStore(ctx context.Context, driver, dsn string) (*ServerStore, error) {
+	return openServerStore(ctx, driver, dsn, false)
+}
+
+func openServerStore(ctx context.Context, driver, dsn string, managed bool) (*ServerStore, error) {
 	db, err := serverdb.Open(ctx, driver, dsn)
 	if err != nil {
 		return nil, err
@@ -58,7 +62,7 @@ func OpenServerStore(ctx context.Context, driver, dsn string) (*ServerStore, err
 	if driver == "postgres" {
 		s.dialect = postgres
 	}
-	if err := s.initSchema(ctx, driver); err != nil {
+	if err := s.initSchema(ctx, driver, managed); err != nil {
 		return nil, errors.Join(fmt.Errorf("initialize workspace schema: %w", err), db.Close())
 	}
 	return s, nil
@@ -78,7 +82,9 @@ func (s *ServerStore) transaction(ctx context.Context, fn func(*sql.Tx) error) e
 	return tx.Commit()
 }
 
-func (s *ServerStore) initSchema(ctx context.Context, driver string) error {
+const workspaceServerSchemaLock = `SELECT pg_advisory_xact_lock(hashtext('agent-board.workspace.schema'))`
+
+func (s *ServerStore) initSchema(ctx context.Context, driver string, managed bool) error {
 	// Workspace IDs are generated internally. Unbounded user-supplied keys
 	// need fixed-width indexes, and identity comparisons must be byte-exact.
 	id, text, hash, blob, engine := "VARBINARY(255)", "LONGBLOB", "BINARY(32)", "LONGBLOB", " ENGINE=InnoDB"
@@ -102,12 +108,14 @@ func (s *ServerStore) initSchema(ctx context.Context, driver string) error {
 			`ON DUPLICATE KEY UPDATE slot = 1`, `ON CONFLICT (slot) DO NOTHING`,
 		}[s.dialect],
 	}
-	const lockSQL = `SELECT pg_advisory_xact_lock(hashtext('agent-board.workspace.schema'))`
-	return schemainit.InitServer(ctx, s.db, driver, "workspace", lockSQL, func(conn schemainit.Conn) error {
+	return schemainit.InitServer(ctx, s.db, driver, "workspace", workspaceServerSchemaLock, func(conn schemainit.Conn) error {
 		for _, stmt := range stmts {
 			if _, err := conn.ExecContext(ctx, stmt); err != nil {
 				return err
 			}
+		}
+		if managed && s.dialect == mySQL {
+			return upgradeServerCreatePolicy(ctx, conn, mySQL)
 		}
 		return nil
 	})
@@ -155,9 +163,10 @@ var (
 		WHERE operation_key = ? AND namespace = ? AND owner_id = ? AND operation_id = ?`)
 	findWorkspaceSQL = serverSQL(`SELECT ` + recordColumns + ` FROM workspaces
 		WHERE id = ? AND namespace = ? AND owner_id = ?`)
-	reserveSQL = serverInsert(`INSERT INTO workspaces
+	insertServerWorkspace = `INSERT INTO workspaces
 		(id, operation_key, namespace, owner_id, operation_id, requested_image, requested_ttl, image, provider_id)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, '')`, "", ` ON CONFLICT (operation_key) DO NOTHING`)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, '')`
+	reserveSQL     = serverInsert(insertServerWorkspace, "", ` ON CONFLICT (operation_key) DO NOTHING`)
 	releaseSQL     = serverSQL(`DELETE FROM workspaces WHERE id = ? AND provider_id = '' AND NOT deleted`)
 	lockBindingSQL = serverSQL(`SELECT provider_id, expires_at FROM workspaces WHERE id = ? AND NOT deleted FOR UPDATE`)
 	bindSQL        = serverSQL(`UPDATE workspaces SET provider_id = ?, expires_at = ? WHERE id = ?`)

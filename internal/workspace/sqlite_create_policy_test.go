@@ -28,7 +28,7 @@ func OpenSQLitePolicyAtGateForTest(t *testing.T, path string, beforeBegin, befor
 			t.Error(err)
 		}
 	})
-	return &PolicySQLiteStore{SQLiteStore: &SQLiteStore{db: pool}}
+	return managedSQLiteStore(&SQLiteStore{db: pool})
 }
 
 type policyGateConnector struct {
