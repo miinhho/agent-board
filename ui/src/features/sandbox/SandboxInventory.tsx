@@ -15,14 +15,16 @@ export function SandboxInventory({
   result,
   search,
   open,
+  initialLookup,
   refresh,
 }: {
   result: ApiResult<SandboxPage>;
   search: SandboxSearch;
   open: (id: string) => void;
+  initialLookup?: string;
   refresh: () => void;
 }) {
-  const [lookup, setLookup] = useState("");
+  const [lookup, setLookup] = useState(initialLookup ?? "");
   const [invalidId, setInvalidId] = useState(false);
 
   function inspect(event: FormEvent<HTMLFormElement>) {
@@ -33,9 +35,9 @@ export function SandboxInventory({
   }
 
   return (
-    <section aria-labelledby="sandbox-inventory" {...stylex.props(styles.stack)}>
+    <section aria-labelledby="sandbox-inventory" {...stylex.props(styles.inventory, styles.stack)}>
       <header {...stylex.props(styles.row, styles.toolbar)}>
-        <Heading level={2} id="sandbox-inventory">
+        <Heading level={2} id="sandbox-inventory" tabIndex={-1}>
           Sandbox inventory
         </Heading>
         <nav aria-label="Inventory actions" {...stylex.props(styles.row)}>
@@ -45,64 +47,8 @@ export function SandboxInventory({
           <Button label="Refresh inventory" size="sm" onClick={refresh} />
         </nav>
       </header>
-      <p {...stylex.props(styles.note)}>
-        Open a recorded sandbox to check its live provider state and review deletion.
-      </p>
-      {!result.ok ? (
-        <p role="alert">Sandbox inventory could not be loaded. {sandboxFailures[result.reason]}</p>
-      ) : result.value.workspaces.length === 0 ? (
-        <p>
-          {search.after
-            ? "No recorded sandboxes on this page."
-            : "No recorded sandboxes in this namespace."}
-        </p>
-      ) : (
-        <table aria-label="Recorded sandboxes" {...stylex.props(styles.table)}>
-          <thead>
-            <tr>
-              <th scope="col" {...stylex.props(styles.cell)}>
-                Workspace ID
-              </th>
-              <th scope="col" {...stylex.props(styles.cell)}>
-                Image
-              </th>
-              <th scope="col" {...stylex.props(styles.cell, styles.expiryColumn)}>
-                Recorded expiry
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {result.value.workspaces.map(({ id, image, recordedExpiresAt }) => (
-              <tr key={id}>
-                <th scope="row" {...stylex.props(styles.cell)}>
-                  <SandboxLink id={`sandbox-row-${id}`} search={{ ...search, workspace: id }}>
-                    {id}
-                  </SandboxLink>
-                </th>
-                <td {...stylex.props(styles.cell)}>{image}</td>
-                <td {...stylex.props(styles.cell)}>
-                  <Time value={recordedExpiresAt} />
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-      {(search.after || (result.ok && result.value.nextAfterWorkspaceId)) && (
-        <nav aria-label="Sandbox inventory pages" {...stylex.props(styles.row)}>
-          {search.after && (
-            <SandboxLink search={{ namespace: search.namespace }}>First page</SandboxLink>
-          )}
-          {result.ok && result.value.nextAfterWorkspaceId && (
-            <SandboxLink
-              search={{ namespace: search.namespace, after: result.value.nextAfterWorkspaceId }}
-            >
-              Next page
-            </SandboxLink>
-          )}
-        </nav>
-      )}
-      <details>
+      <p {...stylex.props(styles.note)}>Select a recorded sandbox to inspect it.</p>
+      <details open={initialLookup ? true : undefined}>
         <summary id="sandbox-exact-lookup" {...stylex.props(styles.disclosure)}>
           Open by exact Workspace ID
         </summary>
@@ -130,6 +76,66 @@ export function SandboxInventory({
           </p>
         </form>
       </details>
+      {(search.after || (result.ok && result.value.nextAfterWorkspaceId)) && (
+        <nav aria-label="Sandbox inventory pages" {...stylex.props(styles.row)}>
+          {search.after && (
+            <SandboxLink search={{ namespace: search.namespace }}>First page</SandboxLink>
+          )}
+          {result.ok && result.value.nextAfterWorkspaceId && (
+            <SandboxLink
+              search={{ namespace: search.namespace, after: result.value.nextAfterWorkspaceId }}
+            >
+              Next page
+            </SandboxLink>
+          )}
+        </nav>
+      )}
+      {!result.ok ? (
+        <p role="alert">Sandbox inventory could not be loaded. {sandboxFailures[result.reason]}</p>
+      ) : result.value.workspaces.length === 0 ? (
+        <p>
+          {search.after
+            ? "No recorded sandboxes on this page."
+            : "No recorded sandboxes in this namespace."}
+        </p>
+      ) : (
+        // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- Keyboard users can scroll the table.
+        <section aria-label="Sandbox comparison" tabIndex={0} {...stylex.props(styles.tableRegion)}>
+          <table aria-label="Recorded sandboxes" {...stylex.props(styles.table)}>
+            <caption {...stylex.props(styles.tableHint)}>
+              Scroll horizontally to see all columns.
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col" {...stylex.props(styles.cell, styles.idColumn)}>
+                  Workspace ID
+                </th>
+                <th scope="col" {...stylex.props(styles.cell)}>
+                  Image
+                </th>
+                <th scope="col" {...stylex.props(styles.cell, styles.expiryColumn)}>
+                  Recorded expiry
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {result.value.workspaces.map(({ id, image, recordedExpiresAt }) => (
+                <tr key={id}>
+                  <th scope="row" {...stylex.props(styles.cell)}>
+                    <SandboxLink id={`sandbox-row-${id}`} search={{ ...search, workspace: id }}>
+                      {id}
+                    </SandboxLink>
+                  </th>
+                  <td {...stylex.props(styles.cell)}>{image}</td>
+                  <td {...stylex.props(styles.cell)}>
+                    <Time value={recordedExpiresAt} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      )}
     </section>
   );
 }

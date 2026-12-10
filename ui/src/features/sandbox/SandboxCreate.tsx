@@ -161,20 +161,20 @@ export function SandboxCreate({
 
   if (confirmedWorkspace !== undefined) {
     return (
-      <section aria-labelledby="sandbox-create" {...stylex.props(styles.stack)}>
+      <section aria-labelledby="sandbox-create" {...stylex.props(styles.form, styles.stack)}>
         <Heading level={2} id="sandbox-create">
           Create sandbox
         </Heading>
         <output {...stylex.props(styles.wrap)}>
           Create confirmed for sandbox <code>{confirmedWorkspace}</code>.
         </output>
-        <Button
-          label="Open sandbox"
-          variant="primary"
-          onClick={() => onCreated(confirmedWorkspace)}
-        />
-        {savedConfirmation && typeof raw === "string" ? (
-          <p {...stylex.props(styles.marginless)}>
+        <footer {...stylex.props(styles.row)}>
+          <Button
+            label="Open sandbox"
+            variant="primary"
+            onClick={() => onCreated(confirmedWorkspace)}
+          />
+          {savedConfirmation && typeof raw === "string" && (
             <Button
               label="Start another create"
               isDisabled={pending}
@@ -189,8 +189,9 @@ export function SandboxCreate({
                 }
               }}
             />
-          </p>
-        ) : (
+          )}
+        </footer>
+        {!(savedConfirmation && typeof raw === "string") && (
           <p role="alert">This tab could not save the confirmation. Note the sandbox ID.</p>
         )}
         {problem && <p role="alert">{problem}</p>}

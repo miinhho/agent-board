@@ -135,6 +135,66 @@ test(
   },
 );
 
+test("Sandbox: preserve the inventory and exact lookup through reflow and Back", async ({
+  page,
+  consoleURL,
+}) => {
+  const workspace = fixtureValue("AGENT_BOARD_SDK_WORKSPACE");
+  const after = workspace.slice(0, -1);
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await signIn(page, consoleURL);
+  await page.goto(consolePath(consoleURL, "/sandbox", { after }));
+  const comparison = page.getByRole("region", { name: "Sandbox comparison" });
+  const row = link(comparison, workspace);
+  await expect(row).toBeVisible();
+  const scrollHint = text(comparison, "Scroll horizontally to see all columns.");
+  await expect(scrollHint).toBeHidden();
+  const overflow = (element: HTMLElement) => element.scrollWidth - element.clientWidth;
+  expect(await comparison.evaluate(overflow)).toBe(0);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(() => comparison.evaluate(overflow)).toBeGreaterThan(0);
+  await expect(scrollHint).toBeVisible();
+  expect(await page.locator("html").evaluate(overflow)).toBe(0);
+  await comparison.press("ArrowRight");
+  await expect.poll(() => comparison.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
+  await page.keyboard.press("Tab");
+  await expect(row).toBeFocused();
+  await page.keyboard.press("Enter");
+  const detail = sandboxDetails(page);
+  const name = detail.getByRole("heading", { name: workspace, exact: true });
+  await expect(name).toBeVisible();
+  const observation = detail.getByRole("region", { name: "Provider observation" });
+  await button(observation, "Check provider").press("Enter");
+  await expect(text(observation, "Running")).toBeVisible();
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await expect(name).toBeVisible();
+  await expect(text(observation, "Running")).toBeVisible();
+  await expect(button(observation, "Check provider")).toBeFocused();
+  await page.setViewportSize({ width: 390, height: 844 });
+
+  await page.goBack();
+  await expect(row).toBeFocused();
+  await expect(page).toHaveURL((url) => url.searchParams.get("after") === after);
+  const summary = text(page, "Open by exact Workspace ID");
+  await summary.press("Enter");
+  const lookup = page.getByRole("textbox", { name: "Workspace ID", exact: true });
+  await lookup.fill(workspace);
+  await lookup.press("Enter");
+  await expect(name).toBeVisible();
+  await link(page, "Back to sandbox inventory").press("Enter");
+  await expect(summary).toBeFocused();
+  await expect(lookup).toHaveValue(workspace);
+  await expect(page).toHaveURL((url) => url.searchParams.get("after") === after);
+  await page.keyboard.press("Tab");
+  await expect(lookup).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(name).toBeVisible();
+  await page.goBack();
+  await expect(summary).toBeFocused();
+  await expect(lookup).toHaveValue(workspace);
+});
+
 test(
   "Sandbox: block deletion when the Execution reference scan is unavailable",
   {
