@@ -16,6 +16,7 @@ export function getRouter() {
   });
   return Object.assign(router, {
     accountOperation: createAccountOperation(),
+    drawerFocusTarget: null as string | null,
     startIntents: createStartIntents((data) => submitRun({ data })),
   });
 }

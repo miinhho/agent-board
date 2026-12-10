@@ -4,7 +4,7 @@ import * as stylex from "@stylexjs/stylex";
 import { createLink, useRouterState } from "@tanstack/react-router";
 import { useState } from "react";
 import type { MouseEventHandler } from "react";
-import type { GatewaySearch } from "../features/gateway/gateway-input";
+import { gatewayWorkspaces, type GatewayWorkspace } from "../features/gateway/gateway-workspaces";
 
 const directAreas = {
   "/": { label: "Execution", icon: "clock" },
@@ -13,19 +13,6 @@ const directAreas = {
 } as const;
 
 export type BoardArea = keyof typeof directAreas | "/gateway";
-type GatewayWorkspace = NonNullable<GatewaySearch["area"]>;
-
-export const gatewayWorkspaces = {
-  tools: { label: "Tool catalog", operator: false },
-  mcp: { label: "Live MCP", operator: false },
-  a2a: { label: "A2A routes", operator: false },
-  upstreams: { label: "Upstreams", operator: true },
-  revisions: { label: "Register capability", operator: true },
-  commands: { label: "Registered commands", operator: true },
-  grants: { label: "Grants", operator: true },
-  publications: { label: "Managed MCP publications", operator: true },
-} satisfies Record<GatewayWorkspace, { label: string; operator: boolean }>;
-
 const styles = stylex.create({
   activeBranch: {
     boxShadow: `inset ${focusVars["--focus-outline-width"]} 0 ${colorVars["--color-accent"]}`,

@@ -8,21 +8,14 @@ import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { borderVars, colorVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
-import { useRouter } from "@tanstack/react-router";
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
-import type { FocusEvent, MouseEvent, ReactNode } from "react";
-import { readSession, signOut } from "../features/auth/session.functions";
-import { clearInboxQueries } from "../features/inbox/inbox-location";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { ReactNode } from "react";
+import { useBoardSignOut, type BoardSignOut } from "../features/auth/use-board-sign-out";
+import type { GatewayWorkspace } from "../features/gateway/gateway-workspaces";
 import { AppearanceControl } from "./AppearanceControl";
 import { BoardNavigation } from "./BoardNavigation";
-import type { BoardArea, gatewayWorkspaces } from "./BoardNavigation";
+import type { BoardArea } from "./BoardNavigation";
+import { useBoardDrawer } from "./use-board-drawer";
 
 const styles = stylex.create({
   toolbar: {
@@ -72,34 +65,6 @@ function observeCollapsePreference(notify: () => void) {
   };
 }
 
-function focusWork() {
-  const main = document.querySelector<HTMLElement>("main, [role='main']");
-  const target =
-    main?.querySelector<HTMLElement>("[data-board-gateway-work] h2") ??
-    main?.querySelector<HTMLElement>("h1") ??
-    main;
-  if (!target) return;
-  if (!target.hasAttribute("tabindex")) target.tabIndex = -1;
-  target.focus({ preventScroll: true });
-  const stickyBar = document.querySelector<HTMLElement>("[data-board-toolbar]");
-  const bounds = target.getBoundingClientRect();
-  if (
-    bounds.top < (stickyBar?.getBoundingClientRect().bottom ?? 0) ||
-    bounds.top >= window.innerHeight
-  ) {
-    target.scrollIntoView({ block: "center", inline: "nearest" });
-  }
-}
-
-function visibleNavigation(id: string | undefined) {
-  if (!id) return;
-  for (const node of document.querySelectorAll<HTMLElement>("[data-board-nav]")) {
-    if (node.dataset.boardNav === id && node.getClientRects().length && !node.closest("[inert]")) {
-      return node;
-    }
-  }
-}
-
 function WorkArea({
   area,
   children,
@@ -147,240 +112,53 @@ export function AgentBoardShell({
   children,
 }: {
   area: BoardArea;
-  gateway?: { workspace: keyof typeof gatewayWorkspaces; showOperator: boolean };
+  gateway?: { workspace: GatewayWorkspace; showOperator: boolean };
   user: User;
   generation: string;
   namespace: string | null;
   onNamespaceChange: (namespace: string | null) => void;
-  confirmSignOut?: () => boolean;
-  onSignOutFailure?: () => void;
-  onSignOutUnconfirmed?: () => void;
   children: ReactNode;
-}) {
-  const router = useRouter();
+} & BoardSignOut) {
   const collapsed = useSyncExternalStore(
     observeCollapsePreference,
     readCollapsePreference,
     () => false,
   );
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  const drawer = useRef<HTMLDialogElement>(null);
-  const drawerToggle = useRef<HTMLButtonElement>(null);
-  const lastNavigationFocus = useRef<HTMLElement | null>(null);
-  const detachedDrawerFocus = useRef<HTMLElement | null>(null);
+  const { phase, busy, locked, canDismissAccount, handleSignOut } = useBoardSignOut({
+    area,
+    generation,
+    confirmSignOut,
+    onSignOutFailure,
+    onSignOutUnconfirmed,
+  });
   const account = useRef<HTMLButtonElement>(null);
   const checkSession = useRef<HTMLButtonElement>(null);
-  const [accountOpen, setAccountOpen] = useState(false);
-  const operation = useSyncExternalStore(
-    router.accountOperation.subscribe,
-    router.accountOperation.get,
-    () => undefined,
-  );
-  const phase = operation?.generation === generation ? operation.phase : undefined;
-  const busy = phase === "revoking" || phase === "checking";
-  // Gateway owns its editor's write barrier while the POST is in flight.
-  // After a lost reply, no protected work is shown before re-verification.
-  const canDismissAccount = !busy || (phase === "revoking" && confirmSignOut !== undefined);
-  const locked = !canDismissAccount || phase === "unconfirmed";
+  const [accountChoice, setAccountChoice] = useState<{
+    phase: typeof phase;
+    generation: string;
+    open: boolean;
+  }>();
+  const choice = accountChoice?.generation === generation ? accountChoice : undefined;
+  const accountOpen =
+    choice && choice.phase === phase
+      ? choice.open
+      : phase === "checking" || phase === "unconfirmed" || (phase === "revoking" && !!choice?.open);
   const showOperator = area === "/gateway" && !locked && gateway?.showOperator === true;
 
-  const attachDrawer = useCallback((dialog: HTMLDialogElement | null) => {
-    if (!dialog) return;
-    drawer.current = dialog;
-    return () => {
-      if (dialog.open) {
-        const active = dialog.ownerDocument.activeElement;
-        if (active instanceof HTMLElement && dialog.contains(active)) {
-          detachedDrawerFocus.current = active;
-        }
-        // AppShell removes this slot at md. Release the browser's modal
-        // focus restriction before the desktop controls receive focus.
-        dialog.close();
-      }
-      drawer.current = null;
-    };
-  }, []);
-
-  const closeDrawer = useCallback((restoreFocus: boolean) => {
-    drawer.current?.close();
-    setDrawerOpen(false);
-    if (restoreFocus) drawerToggle.current?.focus({ preventScroll: true });
-  }, []);
-
-  function trackNavigationFocus(event: FocusEvent) {
-    const node = event.target;
-    lastNavigationFocus.current =
-      node instanceof HTMLElement && (node.dataset.boardNav || drawer.current?.contains(node))
-        ? node
-        : null;
-  }
-
-  const handleBreakpointChange = useCallback(
-    (mobile: boolean) => {
-      const drawerFocus = detachedDrawerFocus.current;
-      const previous = drawerFocus ?? lastNavigationFocus.current;
-      detachedDrawerFocus.current = null;
-      if (!mobile) closeDrawer(false);
-      if (!previous || (previous.isConnected && previous.getClientRects().length)) return;
-      if (!drawerFocus && document.activeElement !== document.body) return;
-      const target = mobile
-        ? drawerToggle.current
-        : (visibleNavigation(previous.dataset.boardNav) ??
-          (previous.dataset.boardNav && previous.dataset.boardNav !== "drawer-toggle"
-            ? visibleNavigation("gateway")
-            : undefined) ??
-          visibleNavigation("collapse"));
-      target?.focus({ preventScroll: true });
-    },
-    [closeDrawer],
-  );
+  const {
+    drawerOpen,
+    setDrawerOpen,
+    drawerToggle,
+    attachDrawer,
+    closeDrawer,
+    trackNavigationFocus,
+    handleBreakpointChange,
+    activateDrawerLink,
+  } = useBoardDrawer(showOperator);
 
   useLayoutEffect(() => {
-    if (showOperator) return;
-    const previous = lastNavigationFocus.current;
-    if (
-      previous?.dataset.boardOperator &&
-      !previous.isConnected &&
-      document.activeElement === document.body
-    ) {
-      (
-        visibleNavigation("gateway") ??
-        drawerToggle.current ??
-        visibleNavigation("collapse")
-      )?.focus({ preventScroll: true });
-    }
-  }, [showOperator]);
-
-  useEffect(() => {
-    return router.subscribe("onBeforeNavigate", ({ fromLocation, toLocation }) => {
-      if (!drawer.current?.open || !fromLocation || fromLocation.href === toLocation.href) {
-        return;
-      }
-      closeDrawer(false);
-      // The source shell can unmount before the destination (including an error) renders.
-      const stopBefore = router.subscribe("onBeforeNavigate", (event) => {
-        if (event.toLocation.href !== toLocation.href) stop();
-      });
-      const stopRendered = router.subscribe("onRendered", (event) => {
-        if (event.toLocation.href !== toLocation.href) return;
-        stop();
-        focusWork();
-      });
-      function stop() {
-        stopBefore();
-        stopRendered();
-      }
-    });
-  }, [closeDrawer, router]);
-
-  function activateDrawerLink(event: MouseEvent<Element>) {
-    const target = event.currentTarget;
-    if (
-      event.defaultPrevented ||
-      event.button !== 0 ||
-      event.altKey ||
-      event.ctrlKey ||
-      event.metaKey ||
-      event.shiftKey ||
-      !(target instanceof HTMLAnchorElement) ||
-      (target.target && target.target !== "_self") ||
-      target.href !== window.location.href
-    ) {
-      return;
-    }
-    event.preventDefault();
-    closeDrawer(false);
-    focusWork();
-  }
-
-  async function finishSignOut() {
-    clearInboxQueries();
-    router.startIntents.clear();
-    router.clearCache();
-    const destination = { to: "/", search: {}, replace: true, ignoreBlocker: true } as const;
-    try {
-      await router.navigate(destination);
-      if (
-        router.state.matches.some(
-          (match) => match.routeId === "/" && match.loaderData?.session?.state === "signed-out",
-        )
-      ) {
-        router.clearCache();
-        focusWork();
-        return;
-      }
-    } catch {
-      // Revocation was confirmed; a client routing failure cannot restore the session.
-    }
-    window.location.replace(router.buildLocation(destination).publicHref);
-  }
-
-  function reloadAccount() {
-    clearInboxQueries();
-    router.startIntents.clear();
-    router.clearCache();
-    return router.invalidate({ sync: true });
-  }
-
-  async function handleSignOut(recheck: boolean) {
-    if (busy || (!recheck && confirmSignOut && !confirmSignOut())) return;
-    const attempt = router.accountOperation.begin(generation, recheck);
-    if (!attempt) return;
-    function currentSession() {
-      const data = router.state.matches.at(-1)?.loaderData;
-      if (data && typeof data === "object" && "session" in data) return data.session;
-    }
-    function currentAttempt() {
-      if (!attempt?.owns()) return false;
-      const session = currentSession();
-      if (session?.state !== "signed-in" || session.generation === generation) return true;
-      attempt.clear();
-      return false;
-    }
-    if (!recheck) {
-      await signOut({ data: generation }).catch(() => undefined);
-      if (!currentAttempt()) return;
-      onSignOutUnconfirmed?.();
-      attempt.update("checking");
-    }
-
-    const session = await readSession().catch(() => ({ state: "unavailable" }) as const);
-    if (!currentAttempt()) return;
-    if (session.state === "signed-out") {
-      await finishSignOut();
-      attempt.clear();
-      return;
-    }
-    if (session.state === "unavailable") {
-      attempt.update("unconfirmed");
-      return;
-    }
-    if (session.generation !== generation) {
-      await reloadAccount();
-      attempt.clear();
-      return;
-    }
-
-    const routeId = router.state.matches.at(-1)?.routeId;
-    await router.invalidate({ sync: true, filter: (match) => match.routeId === routeId });
-    if (!currentAttempt()) return;
-    const current = currentSession();
-    if (current?.state === "signed-out") {
-      await finishSignOut();
-      attempt.clear();
-    } else if (current?.state === "signed-in") {
-      if (routeId === area) onSignOutFailure?.();
-      attempt.update("failed");
-    } else {
-      attempt.update("unconfirmed");
-    }
-  }
-
-  useLayoutEffect(() => {
-    if (phase === "unconfirmed" || phase === "checking") setAccountOpen(true);
-    else if (phase === "failed") {
-      setAccountOpen(false);
-      if (document.activeElement === document.body) account.current?.focus({ preventScroll: true });
+    if (phase === "failed" && document.activeElement === document.body) {
+      account.current?.focus({ preventScroll: true });
     }
   }, [phase]);
 
@@ -484,7 +262,7 @@ export function AgentBoardShell({
               alignment="end"
               isOpen={accountOpen}
               onOpenChange={(open) => {
-                if (canDismissAccount) setAccountOpen(open);
+                if (canDismissAccount) setAccountChoice({ open, generation, phase });
               }}
               hasEscapeDismiss={canDismissAccount}
               hasLightDismiss={false}
@@ -521,7 +299,7 @@ export function AgentBoardShell({
                     <Button
                       label="Close account"
                       variant="ghost"
-                      onClick={() => setAccountOpen(false)}
+                      onClick={() => setAccountChoice({ open: false, generation, phase })}
                     />
                   )}
                 </VStack>
@@ -535,7 +313,6 @@ export function AgentBoardShell({
     >
       <WorkArea area={area} onBreakpointChange={handleBreakpointChange}>
         {phase === "failed" && <p role="alert">Sign-out failed. Try again from Account.</p>}
-        {phase === "checking" && !accountOpen && <output>Checking session…</output>}
         {phase === "unconfirmed" && !accountOpen && (
           <p role="alert">Sign-out status is unconfirmed. Open Account to check your session.</p>
         )}

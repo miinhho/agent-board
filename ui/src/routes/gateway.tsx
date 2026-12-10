@@ -4,8 +4,8 @@ import * as stylex from "@stylexjs/stylex";
 import { Link, createFileRoute, useRouter, useRouterState } from "@tanstack/react-router";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AgentBoardShell } from "../components/AgentBoardShell";
-import { gatewayWorkspaces } from "../components/BoardNavigation";
 import { useRouteRetry } from "../components/use-route-retry";
+import { gatewayWorkspaces } from "../features/gateway/gateway-workspaces";
 import { GatewayA2ARoutes } from "../features/gateway/GatewayA2ARoutes";
 import {
   GrantConfiguration,

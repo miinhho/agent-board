@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { appearanceCookie, type AppearanceMode } from "../appearance";
 import { defaultThemeSlug } from "../astryx-themes";
 import { AgentBoardTheme } from "../components/AgentBoardTheme";
+import { focusBoardWork } from "../components/board-work-focus";
 import { readAppearance } from "../server/appearance.functions";
 import { privateHeaders } from "../server/private-response";
 
@@ -41,17 +42,28 @@ function RootDocument({ children }: { children: React.ReactNode }) {
     setMode(next);
   }
 
-  useEffect(
-    () =>
-      router.subscribe("onRendered", ({ fromLocation, pathChanged }) => {
-        if (fromLocation && pathChanged && document.activeElement === document.body) {
-          document.querySelector<HTMLElement>('[role="main"][tabindex]')?.focus({
-            preventScroll: true,
-          });
+  useEffect(() => {
+    const stopBefore = router.subscribe("onBeforeNavigate", ({ toLocation }) => {
+      if (router.drawerFocusTarget !== toLocation.href) router.drawerFocusTarget = null;
+    });
+    const stopRendered = router.subscribe(
+      "onRendered",
+      ({ fromLocation, toLocation, pathChanged }) => {
+        if (router.drawerFocusTarget === toLocation.href) {
+          router.drawerFocusTarget = null;
+          focusBoardWork();
+        } else if (fromLocation && pathChanged && document.activeElement === document.body) {
+          document
+            .querySelector<HTMLElement>('[role="main"][tabindex]')
+            ?.focus({ preventScroll: true });
         }
-      }),
-    [router],
-  );
+      },
+    );
+    return () => {
+      stopBefore();
+      stopRendered();
+    };
+  }, [router]);
 
   return (
     <html

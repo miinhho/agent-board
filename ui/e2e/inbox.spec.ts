@@ -616,10 +616,10 @@ for (const subject of [guest, owner]) {
     });
     await page.goBack();
     await expect(page).toHaveURL(opaqueURL);
-    await expectAccount(page, subject);
     await expect(page.getByRole("alert")).toHaveText(
       "This Inbox search has expired. Enter the filters again.",
     );
+    await expectAccount(page, subject);
     await expect(topicInput).toHaveValue("");
     await expect(link(page, subscription)).toHaveCount(0);
     expect(await page.evaluate(() => performance.timeOrigin)).toBe(documentStart);
