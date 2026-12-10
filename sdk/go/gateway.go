@@ -91,6 +91,17 @@ type ManagedMcpTarget struct {
 	Command     *CommandTarget
 }
 
+// ManagedMcpUpstreamUse is one configured relationship, not evidence of live exposure.
+type ManagedMcpUpstreamUse struct {
+	CapabilityID, Revision, UpstreamTool, PublicationID, Alias string
+}
+
+type ManagedMcpUpstreamUsesPage struct {
+	Uses          []ManagedMcpUpstreamUse
+	NextPageToken string
+	Unused        bool
+}
+
 type ToolBinding struct{ Alias, CapabilityID, Revision string }
 
 type VirtualServer struct {
@@ -222,6 +233,24 @@ func (g *Upstreams) List(ctx context.Context) ([]Upstream, error) {
 	return mapSlice(res.GetUpstreams(), func(u *wire.Upstream) Upstream {
 		return Upstream{ID: u.GetId(), Endpoint: u.GetEndpoint(), Protocol: Protocol(u.GetProtocol())}
 	}), nil
+}
+
+// ListUses reads a page of saved MCP relationships in the bound namespace.
+// It requires operator authority, not invocation grants, and does not contact the upstream.
+func (g *Upstreams) ListUses(ctx context.Context, upstreamID, pageToken string, pageSize int32) (ManagedMcpUpstreamUsesPage, error) {
+	res, err := unary(ctx, *g.role, wire.NewGatewayServiceClient, wire.GatewayServiceClient.ListManagedMcpUpstreamUses, &wire.ListManagedMcpUpstreamUsesRequest{
+		Namespace: g.role.namespace, UpstreamId: upstreamID, PageToken: pageToken, PageSize: pageSize,
+	})
+	if err != nil {
+		return ManagedMcpUpstreamUsesPage{}, err
+	}
+	return ManagedMcpUpstreamUsesPage{
+		Uses: mapSlice(res.GetUses(), func(use *wire.ManagedMcpUpstreamUse) ManagedMcpUpstreamUse {
+			return ManagedMcpUpstreamUse{CapabilityID: use.GetCapabilityId(), Revision: use.GetRevision(), UpstreamTool: use.GetUpstreamTool(),
+				PublicationID: use.GetPublicationId(), Alias: use.GetAlias()}
+		}),
+		NextPageToken: res.GetNextPageToken(), Unused: res.GetUnused(),
+	}, nil
 }
 
 func (g *CapabilityRegistry) Put(ctx context.Context, capability Capability) error {

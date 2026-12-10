@@ -14,6 +14,7 @@ service GatewayService {
   rpc ListManagedVirtualServers(ListManagedVirtualServersRequest) returns (ListManagedVirtualServersResponse);
   rpc GetManagedVirtualServer(GetManagedVirtualServerRequest) returns (GetManagedVirtualServerResponse);
   rpc ListManagedMcpTargets(ListManagedMcpTargetsRequest) returns (ListManagedMcpTargetsResponse);
+  rpc ListManagedMcpUpstreamUses(ListManagedMcpUpstreamUsesRequest) returns (ListManagedMcpUpstreamUsesResponse);
   rpc InspectCommandRevision(InspectCommandRevisionRequest) returns (InspectCommandRevisionResponse);
   rpc CreateVirtualServer(CreateVirtualServerRequest) returns (CreateVirtualServerResponse);
   rpc ReplaceVirtualServer(ReplaceVirtualServerRequest) returns (ReplaceVirtualServerResponse);
@@ -140,6 +141,30 @@ message ListManagedMcpTargetsResponse {
   // Configured targets are visible to namespace operators without an invocation grant.
   // Their presence does not establish live eligibility.
   repeated ManagedMcpTarget targets = 1;
+}
+message ListManagedMcpUpstreamUsesRequest {
+  string namespace = 100;
+  string upstream_id = 1;
+  // Zero uses the default. Explicit page sizes are 1 through 100.
+  int32 page_size = 2;
+  // Opaque continuation from the same namespace and upstream.
+  string page_token = 3;
+}
+message ManagedMcpUpstreamUse {
+  string capability_id = 1;
+  // Empty identifies the exact unversioned capability, never the latest revision.
+  string revision = 2;
+  string upstream_tool = 3;
+  // Both fields are empty only when the revision has no saved publication binding.
+  string publication_id = 4;
+  string alias = 5;
+}
+message ListManagedMcpUpstreamUsesResponse {
+  // These saved relationships do not establish reachability or caller visibility.
+  repeated ManagedMcpUpstreamUse uses = 1;
+  string next_page_token = 2;
+  // True only on an initial page for a registered upstream with no uses.
+  bool unused = 3;
 }
 message InspectCommandRevisionRequest {
   string namespace = 100;

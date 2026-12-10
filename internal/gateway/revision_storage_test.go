@@ -145,3 +145,67 @@ func TestNamespaceRevisionsReopen(t *testing.T) {
 		t.Fatalf("lost legacy upstream: %+v", oldPeer)
 	}
 }
+
+func TestSQLiteUpstreamUsesReopen(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "gateway.sqlite")
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	open := func() *SQLiteStore {
+		t.Helper()
+		store, err := OpenSQLite(ctx, path)
+		must(err)
+		t.Cleanup(func() { must(store.Close()) })
+		return store
+	}
+	store := open()
+	actor := identity.Actor{Namespace: "work", Principal: identity.Principal{Kind: identity.User, SubjectID: "operator"}}
+	service := NewService(store, func(p identity.Actor) bool { return p == actor })
+	must(service.PutUpstream(ctx, actor, Upstream{ID: "peer", Protocol: MCP, Endpoint: "https://example.test"}))
+	must(service.PutCapability(ctx, actor, Capability{ID: "echo", Protocol: MCP, UpstreamID: "peer", UpstreamTool: "echo", Permission: "echo"}))
+	must(service.PutVirtualServer(ctx, actor, VirtualServer{ID: "pub", Tools: []ToolBinding{
+		{CapabilityID: "echo", Alias: "first"}, {CapabilityID: "echo", Alias: "second"},
+	}}))
+	// Simulate the previously supported SQLite format with live records but no
+	// persisted inverse index. Its metadata marker and relationships are unchanged.
+	_, err := store.db.ExecContext(ctx, `DROP INDEX gateway_published_revision`)
+	must(err)
+	before, err := service.ListManagedMcpUpstreamUses(ctx, actor, "peer", 1, "")
+	must(err)
+	if len(before.Uses) != 1 || before.Uses[0].Alias != "first" || before.NextPageToken == "" {
+		t.Fatalf("first alias before the upgrade: %+v", before)
+	}
+	must(store.Close())
+
+	store = open()
+	var installed bool
+	must(store.db.QueryRowContext(ctx, `
+SELECT EXISTS (SELECT 1 FROM main.sqlite_schema WHERE type='index' AND name='gateway_published_revision')`).Scan(&installed))
+	if !installed {
+		t.Fatal("publication index was not installed on the reopened database")
+	}
+	service = NewService(store, func(p identity.Actor) bool { return p == actor })
+	after, err := service.ListManagedMcpUpstreamUses(ctx, actor, "peer", 1, before.NextPageToken)
+	must(err)
+	want := ManagedMcpUpstreamUse{CapabilityID: "echo", UpstreamTool: "echo", PublicationID: "pub", Alias: "second"}
+	if len(after.Uses) != 1 || after.Uses[0] != want || after.NextPageToken != "" || after.Unused {
+		t.Fatalf("cursor lost the saved alias after upgrade: %+v", after)
+	}
+
+	_, err = store.db.ExecContext(ctx, `
+DROP INDEX gateway_published_revision;
+CREATE INDEX gateway_published_revision ON gateway_publications(namespace, capability_id COLLATE NOCASE, public_revision);`)
+	must(err)
+	must(store.Close())
+	invalid, err := OpenSQLite(ctx, path)
+	if invalid != nil {
+		_ = invalid.Close()
+	}
+	if !errors.Is(err, schemainit.ErrIncompatible) {
+		t.Fatalf("opening a registry with the wrong index definition: %v", err)
+	}
+}

@@ -36,7 +36,7 @@ COMMON = {
         "TestExecutionRefusesLegacyServerSchema/{}",
         "TestServerLeaseClockRechecksLockedRows/{}",
     ],
-    "gateway": ["TestServerRegistry/{}", "TestServerTaskAndPushRecovery/{}"],
+    "gateway": ["TestServerRegistry/{}", "TestServerTaskAndPushRecovery/{}", "TestManagedMcpUpstreamUses/{}"],
     "gateway/a2ahttp": ["TestOpaqueLookupKeys/{}"],
     "inbox": ["TestInboxServer/{}/routing", "TestInboxServer/{}/competing", "TestInboxServer/{}/reopen", "TestInboxServer/{}/rollback"],
     "platform/dbtest": ["TestIsolatedDatabase/{}"],

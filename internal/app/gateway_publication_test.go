@@ -2,8 +2,11 @@ package app
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	gatewayv1 "github.com/miinhho/agent-board/gen/go/gateway/v1"
@@ -91,6 +94,12 @@ func TestGatewayManagedMcpTargets(t *testing.T) {
 	mainCtx := outgoingCredential(t.Context(), mainToken)
 	sharedCtx := outgoingCredential(t.Context(), sharedToken)
 	userCtx := outgoingCredential(t.Context(), userToken)
+	var upstreamRequests atomic.Int32
+	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		upstreamRequests.Add(1)
+		http.Error(w, "unexpected request in registry read", http.StatusInternalServerError)
+	}))
+	t.Cleanup(peer.Close)
 
 	for _, scope := range []struct {
 		ctx       context.Context
@@ -98,7 +107,7 @@ func TestGatewayManagedMcpTargets(t *testing.T) {
 		tool      string
 	}{{mainCtx, main.Namespace, "main.tool"}, {sharedCtx, shared.Namespace, "shared.tool"}} {
 		_, err := g.PutUpstream(scope.ctx, &gatewayv1.PutUpstreamRequest{Namespace: scope.namespace,
-			Upstream: &gatewayv1.Upstream{Id: "peer", Endpoint: "https://example.test/mcp", Protocol: gatewayv1.Protocol_PROTOCOL_MCP}})
+			Upstream: &gatewayv1.Upstream{Id: "peer", Endpoint: peer.URL, Protocol: gatewayv1.Protocol_PROTOCOL_MCP}})
 		mustWork(t, err)
 		_, err = g.PutCapability(scope.ctx, &gatewayv1.PutCapabilityRequest{Namespace: scope.namespace, Capability: &gatewayv1.Capability{
 			Id: "tool", Permission: "invoke", UpstreamId: "peer", UpstreamTool: scope.tool, Protocol: gatewayv1.Protocol_PROTOCOL_MCP,
@@ -164,4 +173,74 @@ func TestGatewayManagedMcpTargets(t *testing.T) {
 	if _, err := g.ListManagedMcpTargets(mainCtx, &gatewayv1.ListManagedMcpTargetsRequest{Namespace: shared.Namespace}); status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("admitted non-operator could inspect shared namespace targets: %v", err)
 	}
+
+	t.Run("upstream_uses", func(t *testing.T) {
+		_, err := g.CreateVirtualServer(mainCtx, &gatewayv1.CreateVirtualServerRequest{Namespace: main.Namespace, VirtualServer: &gatewayv1.VirtualServer{
+			Id: "mirror", Tools: []*gatewayv1.ToolBinding{{Alias: "legacy", CapabilityId: "tool"}},
+		}})
+		mustWork(t, err)
+		_, err = g.PutUpstream(mainCtx, &gatewayv1.PutUpstreamRequest{Namespace: main.Namespace, Upstream: &gatewayv1.Upstream{
+			Id: "unused", Endpoint: peer.URL, Protocol: gatewayv1.Protocol_PROTOCOL_MCP,
+		}})
+		mustWork(t, err)
+
+		req := &gatewayv1.ListManagedMcpUpstreamUsesRequest{Namespace: main.Namespace, UpstreamId: "peer", PageSize: 1}
+		var firstToken string
+		want := []*gatewayv1.ManagedMcpUpstreamUse{
+			{CapabilityId: "tool", UpstreamTool: "main.tool", PublicationId: "mirror", Alias: "legacy"},
+			{CapabilityId: "tool", UpstreamTool: "main.tool", PublicationId: "tools", Alias: "legacy"},
+			{CapabilityId: "tool", Revision: "r1", UpstreamTool: "main.r1", PublicationId: "tools", Alias: "hidden"},
+			{CapabilityId: "tool", Revision: "r2", UpstreamTool: "main.r2"},
+		}
+		for i, use := range want {
+			page, err := g.ListManagedMcpUpstreamUses(mainCtx, req)
+			mustWork(t, err)
+			if uses := page.GetUses(); len(uses) != 1 || !proto.Equal(uses[0], use) ||
+				page.GetUnused() || (page.GetNextPageToken() != "") != (i+1 < len(want)) {
+				t.Fatalf("page %d: got %v, want %v", i+1, page, use)
+			}
+			req.PageToken = page.GetNextPageToken()
+			if i == 0 {
+				firstToken = req.PageToken
+			}
+		}
+
+		sharedPage, err := g.ListManagedMcpUpstreamUses(sharedCtx, &gatewayv1.ListManagedMcpUpstreamUsesRequest{Namespace: shared.Namespace, UpstreamId: "peer"})
+		mustWork(t, err)
+		if !proto.Equal(sharedPage, &gatewayv1.ListManagedMcpUpstreamUsesResponse{Uses: []*gatewayv1.ManagedMcpUpstreamUse{{CapabilityId: "tool", UpstreamTool: "shared.tool"}}}) {
+			t.Fatalf("other namespace did not retain its own exact upstream uses: %v", sharedPage)
+		}
+		empty, err := g.ListManagedMcpUpstreamUses(mainCtx, &gatewayv1.ListManagedMcpUpstreamUsesRequest{Namespace: main.Namespace, UpstreamId: "unused"})
+		mustWork(t, err)
+		if !proto.Equal(empty, &gatewayv1.ListManagedMcpUpstreamUsesResponse{Unused: true}) {
+			t.Fatalf("registered unused upstream: %v", empty)
+		}
+
+		for _, tc := range []struct {
+			name, namespace, upstream, token string
+			ctx                              context.Context
+			size                             int32
+			want                             codes.Code
+		}{
+			{name: "missing", namespace: main.Namespace, upstream: "missing", ctx: mainCtx, want: codes.NotFound},
+			{name: "wrong protocol", namespace: main.Namespace, upstream: "agent", ctx: mainCtx, want: codes.NotFound},
+			{name: "outside namespace", namespace: main.Namespace, upstream: "peer", ctx: sharedCtx, want: codes.PermissionDenied},
+			{name: "membership only", namespace: shared.Namespace, upstream: "peer", ctx: mainCtx, want: codes.PermissionDenied},
+			{name: "invocation grant only", namespace: main.Namespace, upstream: "peer", ctx: userCtx, want: codes.PermissionDenied},
+			{name: "deny before validation", namespace: main.Namespace, upstream: "malformed/id", ctx: userCtx, size: -1, want: codes.PermissionDenied},
+			{name: "invalid page cap", namespace: main.Namespace, upstream: "peer", ctx: mainCtx, size: 101, want: codes.InvalidArgument},
+			{name: "cursor across namespaces", namespace: shared.Namespace, upstream: "peer", token: firstToken, ctx: sharedCtx, want: codes.InvalidArgument},
+			{name: "unauthenticated", namespace: main.Namespace, upstream: "peer", ctx: t.Context(), want: codes.Unauthenticated},
+		} {
+			got, err := g.ListManagedMcpUpstreamUses(tc.ctx, &gatewayv1.ListManagedMcpUpstreamUsesRequest{
+				Namespace: tc.namespace, UpstreamId: tc.upstream, PageSize: tc.size, PageToken: tc.token,
+			})
+			if status.Code(err) != tc.want || got != nil {
+				t.Errorf("%s: want %v and no response, got %v (%v)", tc.name, tc.want, got, err)
+			}
+		}
+		if got := upstreamRequests.Load(); got != 0 {
+			t.Errorf("registry reads reached the upstream %d times", got)
+		}
+	})
 }

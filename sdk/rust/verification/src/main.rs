@@ -11,10 +11,11 @@ use agent_board_sdk::workspace::v1::WorkspaceSummary as WireWorkspaceSummary;
 use agent_board_sdk::{
     AgentBoard, AgentBoardOptions, Capability, CommandTarget, ConnectionOptions, Credential,
     DeliveryState, Error as SdkError, Gateway, Grant, Inbox, ManagedMcpTarget,
-    ManagedMcpTargetKind, Protocol, RunPart, Runs, Schedule, ScheduleKind, SearchDeliveriesOptions,
-    SearchSubscriptionsOptions, SignalPublisher, TaskSpec, TemporaryError, Timestamp, TlsOptions,
-    ToolBinding, Upstream, VirtualServer, WaitOptions, WorkspaceInspectOptions,
-    WorkspaceListOptions, WorkspaceProviderObservationStatus, WorkspaceSummary, Workspaces,
+    ManagedMcpTargetKind, ManagedMcpUpstreamUse, Protocol, RunPart, Runs, Schedule, ScheduleKind,
+    SearchDeliveriesOptions, SearchSubscriptionsOptions, SignalPublisher, TaskSpec, TemporaryError,
+    Timestamp, TlsOptions, ToolBinding, Upstream, VirtualServer, WaitOptions,
+    WorkspaceInspectOptions, WorkspaceListOptions, WorkspaceProviderObservationStatus,
+    WorkspaceSummary, Workspaces,
 };
 use futures_util::TryStreamExt;
 use serde_json::{Value, json};
@@ -101,6 +102,34 @@ async fn verify_gateway(gateway: Gateway, config: &ConnectionOptions) -> Check {
     let admin = gateway.admin();
     let tools = gateway.tools();
     let capabilities = gateway.capabilities();
+    let first_use = admin.upstreams().list_uses("sdk-upstream", None, 1).await?;
+    assert_eq!(
+        first_use.uses,
+        vec![ManagedMcpUpstreamUse {
+            capability_id: "echo".into(),
+            revision: "r1".into(),
+            upstream_tool: "echo".into(),
+            publication_id: "sdk-tools".into(),
+            alias: "echo".into(),
+        }]
+    );
+    let first_token = first_use.next_page_token.expect("second use exists");
+    assert!(!first_use.unused);
+    let next_use = admin
+        .upstreams()
+        .list_uses("sdk-upstream", Some(&first_token), 1)
+        .await?;
+    assert_eq!(
+        next_use.uses,
+        vec![ManagedMcpUpstreamUse {
+            capability_id: "fail".into(),
+            revision: "r1".into(),
+            upstream_tool: "fail".into(),
+            publication_id: "sdk-tools".into(),
+            alias: "fail".into(),
+        }]
+    );
+    assert!(next_use.next_page_token.is_none() && !next_use.unused);
     admin.upstreams().put(upstream.clone()).await?;
     assert!(admin.upstreams().list().await?.contains(&upstream));
     let approved_card = admin.upstreams().register_a2a_card("sdk-a2a-card").await?;
