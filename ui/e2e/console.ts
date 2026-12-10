@@ -249,8 +249,8 @@ export async function signIn(page: Page, base: string, subject = owner) {
   await expect(text(page, subject)).toBeVisible();
 }
 
-export function providerWitness(path: string, query?: Record<string, string>) {
+export function providerWitness(path: string, query?: Record<string, string>, init?: RequestInit) {
   const url = new URL(`/__verify/${path}`, fixtureValue("AGENT_BOARD_SDK_COMMAND_STARTED_URL"));
   url.search = new URLSearchParams(query).toString();
-  return fetch(url, { signal: AbortSignal.timeout(5_500) });
+  return fetch(url, { ...init, signal: AbortSignal.timeout(5_500) });
 }

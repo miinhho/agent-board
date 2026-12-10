@@ -36,6 +36,9 @@ func OpenServerStore(ctx context.Context, driver, dsn string) (Store, error) {
 			return err
 		}
 		if driver == "mysql" {
+			if err := ensureCommandStopDispatch(ctx, q); err != nil {
+				return err
+			}
 			return ensureTaskDiscoveryIndex(ctx, q)
 		}
 		return nil
@@ -50,10 +53,13 @@ func OpenServerStore(ctx context.Context, driver, dsn string) (Store, error) {
 			if _, err := q.ExecContext(ctx, postgresInitLock); err != nil {
 				return err
 			}
+			if err := ensureCommandStopDispatch(ctx, q); err != nil {
+				return err
+			}
 			return ensureTaskDiscoveryIndex(ctx, q)
 		})
 		if err != nil {
-			return nil, errors.Join(fmt.Errorf("initialize execution Task discovery: %w", err), db.Close())
+			return nil, errors.Join(fmt.Errorf("initialize execution discovery and command stop dispatch: %w", err), db.Close())
 		}
 	}
 	return store, nil

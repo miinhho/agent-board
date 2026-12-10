@@ -16,6 +16,8 @@ from typing_extensions import assert_type
 
 from agent_board import (
     AgentBoard,
+    Attempt,
+    AttemptReason,
     CommandTarget,
     Instant,
     ManagedMcpTarget,
@@ -129,6 +131,14 @@ def verify_native(agent: AgentBoard) -> None:
         b"\x00\xff\x80",
         0,
     )
+    attempts = assert_type(agent.execution.runs.attempts("run"), tuple[Attempt, ...])
+    assert [(attempt.id, attempt.reason) for attempt in attempts] == [
+        ("c", AttemptReason.CANCELED),
+        ("d", AttemptReason.ADMISSION_DENIED),
+        ("u", AttemptReason.ADMISSION_UNAVAILABLE),
+        ("f", AttemptReason.NONZERO_EXIT),
+        ("?", AttemptReason.UNSPECIFIED),
+    ]
     tool = assert_type(agent.gateway.tools.call("public", "tool", {"x": 1}), ToolResult)
     assert tool.content == ({"type": "text", "text": "ok"},)
     assert not tool.is_error and tool.structured_content == {"ok": True}
@@ -219,6 +229,16 @@ def main() -> None:
             wire_reply(
                 b"\x0a\x04task\x12\x02op\x1a\x03\x00\xff\x80" + NAMESPACE_WIRE,
                 b"\x0a\x12\x0a\x03run\x12\x04task\x22\x03\x00\xff\x80\x58\x00",
+            ),
+        ),
+        (
+            "execution.v1.ExecutionService",
+            "ListAttempts",
+            wire_reply(
+                b"\x0a\x03run" + NAMESPACE_WIRE,
+                b"\x0a\x05\x0a\x01c\x38\x06\x0a\x05\x0a\x01d\x38\x07"
+                b"\x0a\x05\x0a\x01u\x38\x08\x0a\x05\x0a\x01f\x38\x01"
+                b"\x0a\x05\x0a\x01?\x38\x63",
             ),
         ),
         (

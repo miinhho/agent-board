@@ -200,7 +200,11 @@ func serverReplay(t *testing.T, f *serverFixture) {
 		wantError(t, err, ErrNotFound)
 		_, err = stores[0].StartRun(ctx, owner, unknown, "key", nil, nil)
 		wantError(t, err, ErrNotFound)
-		wantError(t, stores[0].ConfirmCommandStop(ctx, owner, eventID, unknown), ErrNotFound)
+		stop, err := stores[0].ClaimCommandStop(ctx, eventID, unknown)
+		check(t, err)
+		if stop.RunID != "" {
+			t.Fatalf("claimed a stop for invalid attempt %q: %+v", unknown, stop)
+		}
 	}
 }
 
@@ -310,9 +314,18 @@ func serverLeaseRecovery(t *testing.T, f *serverFixture) {
 	}
 	_, err = stores[0].CompleteAttempt(ctx, c.AttemptInput, Outcome{}, nil)
 	wantError(t, err, ErrStaleAttempt)
-	wantError(t, stores[0].ConfirmCommandStop(ctx, owner, eventID, b.Attempt.ID), ErrNotFound)
-	check(t, stores[0].ConfirmCommandStop(ctx, owner, eventID, c.Attempt.ID))
-	check(t, stores[1].ConfirmCommandStop(ctx, owner, eventID, c.Attempt.ID))
+	unknown, err := stores[0].ClaimCommandStop(ctx, eventID, b.Attempt.ID)
+	check(t, err)
+	if unknown.RunID != "" {
+		t.Fatalf("claimed stop for old attempt: %+v", unknown)
+	}
+	command, err := stores[0].ClaimCommandStop(ctx, eventID, c.Attempt.ID)
+	check(t, err)
+	if command.AttemptID != c.Attempt.ID || command.Owner != owner || command.WorkspaceID != task.Spec.WorkspaceID {
+		t.Fatalf("claimed wrong stop: %+v", command)
+	}
+	check(t, stores[1].SettleCommandStop(ctx, command, true))
+	wantError(t, stores[0].SettleCommandStop(ctx, command, true), errStaleCommandStop)
 	canceled, stop, err = stores[1].CancelRun(ctx, owner, eventID)
 	check(t, err)
 	if canceled.CommandStop != "confirmed" || stop != "" {
