@@ -1,17 +1,11 @@
 import type { RunSummary } from "@agent-board/sdk";
 import { Button } from "@astryxdesign/core/Button";
 import { Heading } from "@astryxdesign/core/Heading";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHeader,
-  TableHeaderCell,
-  TableRow,
-} from "@astryxdesign/core/Table";
+import { Table, pixel, proportional, useTableStickyColumns } from "@astryxdesign/core/Table";
+import type { TableColumn } from "@astryxdesign/core/Table";
 import { Text } from "@astryxdesign/core/Text";
 import * as stylex from "@stylexjs/stylex";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ApiFailure, ApiResult } from "../../server/session.server";
 import { getCheckpointPreview, requestRunCancel } from "./execution.functions";
 import type { ExecutionSearch } from "./execution-search";
@@ -111,6 +105,104 @@ function Checkpoint({
   );
 }
 
+function AttemptTable({
+  attempts,
+  showEligibility,
+}: {
+  attempts: AttemptView[];
+  showEligibility: boolean;
+}) {
+  const pinned = useTableStickyColumns<AttemptView>({ startKeys: ["id"] });
+  const columns = useMemo<TableColumn<AttemptView>[]>(
+    () => [
+      {
+        key: "id",
+        header: "Attempt",
+        width: pixel(112),
+        renderCell: (attempt) => (
+          <>
+            <Text weight="semibold">
+              {attempt.number ? `Attempt ${attempt.number}` : "Number not recorded"}
+            </Text>
+            <Text type="supporting" display="block">
+              {attempt.id}
+            </Text>
+          </>
+        ),
+      },
+      {
+        key: "outcome",
+        header: "Outcome",
+        width: proportional(2, { minWidth: 144 }),
+        renderCell: (attempt) => (
+          <>
+            <Text weight="semibold">{runStateLabel(attempt.state)}</Text>
+            {attempt.reason && (
+              <Text type="supporting" display="block">
+                {attempt.reason}
+              </Text>
+            )}
+            {attempt.retriedAsAttempt > 0 && (
+              <Text type="supporting" display="block">
+                Retried as Attempt {attempt.retriedAsAttempt}
+              </Text>
+            )}
+            {attempt.resumedAsAttempt > 0 && (
+              <Text type="supporting" display="block">
+                Resumed as Attempt {attempt.resumedAsAttempt}
+              </Text>
+            )}
+            {showEligibility && attempt.retryEligibleAt && (
+              <Text type="supporting" display="block">
+                Retry eligible from <Time value={attempt.retryEligibleAt} />
+              </Text>
+            )}
+          </>
+        ),
+      },
+      {
+        key: "startedAt",
+        header: "Started",
+        width: proportional(1, { minWidth: 144 }),
+        renderCell: (attempt) => <Time value={attempt.startedAt} />,
+      },
+      {
+        key: "finishedAt",
+        header: "Finished",
+        width: proportional(1, { minWidth: 144 }),
+        renderCell: (attempt) => <Time value={attempt.finishedAt} />,
+      },
+      {
+        key: "elapsed",
+        header: "Attempt elapsed",
+        width: proportional(1),
+        renderCell: (attempt) =>
+          attempt.startedAt && !attempt.finishedAt && attempt.state === "running"
+            ? "Not finished"
+            : runElapsed(attempt.startedAt, attempt.finishedAt),
+      },
+      {
+        key: "exitCode",
+        header: "Exit code",
+        width: pixel(96),
+        renderCell: (attempt) => attempt.exitCode ?? "Not recorded",
+      },
+    ],
+    [showEligibility],
+  );
+
+  return (
+    <Table
+      aria-label="Run attempts"
+      density="compact"
+      verticalAlign="top"
+      data={attempts}
+      columns={columns}
+      plugins={{ pinned }}
+    />
+  );
+}
+
 function Attempts({
   attempts,
   refresh,
@@ -131,67 +223,7 @@ function Attempts({
       {!attempts.ok ? (
         <Problem reason={attempts.reason} retry={refresh} />
       ) : attempts.value.length ? (
-        <Table density="compact">
-          <TableHeader>
-            <TableRow>
-              <TableHeaderCell>Attempt</TableHeaderCell>
-              <TableHeaderCell>Outcome</TableHeaderCell>
-              <TableHeaderCell>Started</TableHeaderCell>
-              <TableHeaderCell>Finished</TableHeaderCell>
-              <TableHeaderCell>Attempt elapsed</TableHeaderCell>
-              <TableHeaderCell>Exit code</TableHeaderCell>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {attempts.value.map((attempt) => (
-              <TableRow key={attempt.id}>
-                <TableCell>
-                  <Text weight="semibold">
-                    {attempt.number ? `Attempt ${attempt.number}` : "Number not recorded"}
-                  </Text>
-                  <Text type="supporting" display="block">
-                    {attempt.id}
-                  </Text>
-                </TableCell>
-                <TableCell>
-                  <Text weight="semibold">{runStateLabel(attempt.state)}</Text>
-                  {attempt.reason && (
-                    <Text type="supporting" display="block">
-                      {attempt.reason}
-                    </Text>
-                  )}
-                  {attempt.retriedAsAttempt > 0 && (
-                    <Text type="supporting" display="block">
-                      Retried as Attempt {attempt.retriedAsAttempt}
-                    </Text>
-                  )}
-                  {attempt.resumedAsAttempt > 0 && (
-                    <Text type="supporting" display="block">
-                      Resumed as Attempt {attempt.resumedAsAttempt}
-                    </Text>
-                  )}
-                  {showEligibility && attempt.retryEligibleAt && (
-                    <Text type="supporting" display="block">
-                      Retry eligible from <Time value={attempt.retryEligibleAt} />
-                    </Text>
-                  )}
-                </TableCell>
-                <TableCell>
-                  <Time value={attempt.startedAt} />
-                </TableCell>
-                <TableCell>
-                  <Time value={attempt.finishedAt} />
-                </TableCell>
-                <TableCell>
-                  {attempt.startedAt && !attempt.finishedAt && attempt.state === "running"
-                    ? "Not finished"
-                    : runElapsed(attempt.startedAt, attempt.finishedAt)}
-                </TableCell>
-                <TableCell>{attempt.exitCode ?? "Not recorded"}</TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+        <AttemptTable attempts={attempts.value} showEligibility={showEligibility} />
       ) : (
         <Text as="p" type="supporting">
           No attempts recorded yet.
