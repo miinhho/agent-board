@@ -53,7 +53,7 @@ func mountedHandler(svc *gateway.Service, capabilityID string, resolve gateway.P
 		upstream:     upstreamhttp.NewClient(transport),
 		push:         push,
 	})
-	var next http.Handler = requireVersion(captureMessageData(handler))
+	next := requireVersion(captureMessageData(handler))
 	if unwrap != nil {
 		next = unwrap(next)
 	}
