@@ -34,6 +34,14 @@ describe("Inbox exact filter locations", () => {
     });
   });
 
+  it("preserves shared deep-link parameter order around literal filters", () => {
+    const sandbox = "?namespace=ops&workspace=WORKSPACE";
+    expect(stringifyConsoleSearch(parseConsoleSearch(sandbox))).toBe(sandbox);
+    const inbox = "?namespace=ops&topic=1.0&afterSubscriptionId=first&afterSubscriptionId=second";
+    expect(stringifyConsoleSearch(parseConsoleSearch(inbox))).toBe(inbox);
+    expect(readRequest(inbox)).toEqual({ namespace: "ops", issue: "invalid-cursor" });
+  });
+
   it.each(["123", "", "a".repeat(2_048), "x&afterDeliveryId=y"])(
     "rejects a malformed delivery cursor without sending it",
     (cursor) => {

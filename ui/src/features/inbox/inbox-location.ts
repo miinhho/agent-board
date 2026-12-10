@@ -18,33 +18,33 @@ const literalKeys = {
 
 // The router's default codec treats JSON-looking query strings as JSON values.
 export function parseConsoleSearch(search: string): Record<string, unknown> {
+  const parsed: Record<string, unknown> = defaultParseSearch(search);
   const params = new URLSearchParams(search);
-  const literal: Record<string, string | string[]> = {};
   for (const key in literalKeys) {
+    if (!Object.hasOwn(parsed, key)) continue;
     const values = params.getAll(key);
-    if (values.length) {
-      literal[key] = values.length === 1 ? values[0] : values;
-      params.delete(key);
-    }
+    parsed[key] = values.length === 1 ? values[0] : values;
   }
-  return Object.assign(defaultParseSearch(params.toString()), literal);
+  return parsed;
 }
 
 export function stringifyConsoleSearch(search: Record<string, unknown>): string {
-  const defaults: Record<string, unknown> = Object.create(null);
-  const literal = new URLSearchParams();
-  for (const [key, value] of Object.entries(search)) {
-    if (Object.hasOwn(literalKeys, key) && typeof value === "string") {
-      literal.set(key, value);
-    } else if (Object.hasOwn(literalKeys, key) && Array.isArray(value)) {
-      for (const item of value) literal.append(key, String(item));
+  const encoded = defaultStringifySearch(search);
+  if (!encoded) return encoded;
+  const result = new URLSearchParams();
+  for (const [key, encodedValue] of new URLSearchParams(encoded)) {
+    const value = search[key];
+    if (!Object.hasOwn(literalKeys, key)) {
+      result.append(key, encodedValue);
+    } else if (typeof value === "string") {
+      result.append(key, value);
+    } else if (Array.isArray(value) && value.length > 0) {
+      for (const item of value) result.append(key, String(item));
     } else {
-      defaults[key] = value;
+      result.append(key, encodedValue);
     }
   }
-  const prefix = defaultStringifySearch(defaults);
-  const suffix = literal.toString();
-  return suffix ? `${prefix}${prefix ? "&" : "?"}${suffix}` : prefix;
+  return `?${result}`;
 }
 
 // Node counts both the request target and the headers in its 16 KiB budget.
