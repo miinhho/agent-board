@@ -3,7 +3,7 @@ import { Heading } from "@astryxdesign/core/Heading";
 import * as stylex from "@stylexjs/stylex";
 import { Link, createFileRoute, useRouter } from "@tanstack/react-router";
 import type { ParsedLocation } from "@tanstack/react-router";
-import { ConsoleFrame } from "../components/ConsoleFrame";
+import { AgentBoardShell } from "../components/AgentBoardShell";
 import { useRouteRetry } from "../components/use-route-retry";
 import { PublishMessage, RegisterSubscription } from "../features/inbox/InboxActions";
 import { InboxInspection } from "../features/inbox/InboxInspection";
@@ -167,9 +167,10 @@ function Inbox() {
     );
   }
   return (
-    <ConsoleFrame
+    <AgentBoardShell
       area="/inbox"
       user={session.user}
+      generation={session.generation}
       namespace={active}
       onNamespaceChange={(next) => void navigate({ search: next ? { namespace: next } : {} })}
     >
@@ -197,6 +198,6 @@ function Inbox() {
       ) : (
         failure && <InboxProblem reason={failure} retry={refresh} />
       )}
-    </ConsoleFrame>
+    </AgentBoardShell>
   );
 }

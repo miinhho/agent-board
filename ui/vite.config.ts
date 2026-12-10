@@ -13,7 +13,7 @@ const config = defineConfig({
     devtools(),
     nitro({ rollupConfig: { external: [/^@sentry\//] } }),
 
-    tanstackStart({ spa: { enabled: true } }),
+    tanstackStart(),
     stylex.vite({ useCSSLayers: true }),
     viteReact(),
   ],

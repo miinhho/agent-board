@@ -120,7 +120,10 @@ test(
     await expect(text(page, runId)).toBeVisible();
     await expect(text(page, "Canceled").and(page.getByRole("definition"))).toBeVisible();
     await expect(text(page, "Remote command stop")).toBeVisible();
-    await link(page, "Back to Task").click();
+    await link(
+      page.getByRole("navigation", { name: "Execution breadcrumbs" }),
+      "sdk-cancel",
+    ).click();
     await expect(page).toHaveURL(
       (url) => url.searchParams.get("task") === task.id && !url.searchParams.has("run"),
     );
@@ -196,7 +199,10 @@ test("Execution: a direct Run URL keeps its actual parent distinct from the comp
   );
   const detail = page.getByRole("region", { name: "Run", exact: true });
   await expect(heading(detail, "Run: sdk-finish")).toBeVisible();
-  const actualParent = link(detail, "sdk-finish");
+  const actualParent = link(
+    page.getByRole("navigation", { name: "Execution breadcrumbs" }),
+    "sdk-finish",
+  );
   await expect(actualParent).toHaveAttribute(
     "href",
     new RegExp(`task=${fixtureValue("AGENT_BOARD_SDK_TASK")}`),

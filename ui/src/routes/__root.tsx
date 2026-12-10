@@ -1,11 +1,16 @@
 import { HeadContent, Link, Scripts, createRootRoute, useRouter } from "@tanstack/react-router";
 import { TanStackRouterDevtoolsPanel } from "@tanstack/react-router-devtools";
 import { TanStackDevtools } from "@tanstack/react-devtools";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 
-import { ConsoleTheme } from "../components/ConsoleTheme";
+import { appearanceCookie, type AppearanceMode } from "../appearance";
+import { defaultThemeSlug } from "../astryx-themes";
+import { AgentBoardTheme } from "../components/AgentBoardTheme";
+import { readAppearance } from "../server/appearance.functions";
+import { privateHeaders } from "../server/private-response";
 
 export const Route = createRootRoute({
+  loader: () => readAppearance(),
   head: () => ({
     meta: [
       {
@@ -20,12 +25,22 @@ export const Route = createRootRoute({
       },
     ],
   }),
+  headers: () => privateHeaders,
   notFoundComponent: NotFound,
   shellComponent: RootDocument,
 });
 
 function RootDocument({ children }: { children: React.ReactNode }) {
   const router = useRouter();
+  const initialMode = Route.useLoaderData();
+  const [mode, setMode] = useState(initialMode);
+
+  function changeAppearance(next: AppearanceMode) {
+    const secure = window.location.protocol === "https:" ? "; Secure" : "";
+    document.cookie = `${appearanceCookie}=${next}; Path=/; SameSite=Lax; Max-Age=31536000${secure}`;
+    setMode(next);
+  }
+
   useEffect(
     () =>
       router.subscribe("onRendered", ({ fromLocation, pathChanged }) => {
@@ -39,12 +54,18 @@ function RootDocument({ children }: { children: React.ReactNode }) {
   );
 
   return (
-    <html lang="en">
+    <html
+      lang="en"
+      data-astryx-theme={defaultThemeSlug}
+      data-theme={mode === "system" ? undefined : mode}
+    >
       <head>
         <HeadContent />
       </head>
       <body>
-        <ConsoleTheme>{children}</ConsoleTheme>
+        <AgentBoardTheme mode={mode} onModeChange={changeAppearance}>
+          {children}
+        </AgentBoardTheme>
         <TanStackDevtools
           config={{
             position: "bottom-right",

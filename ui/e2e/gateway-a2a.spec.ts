@@ -59,6 +59,8 @@ test("Gateway A2A verifies the exact disposable route without changing the selec
     await signIn(guestPage, consoleURL, guest);
     await guestPage.goto(list);
     await expect(guestPage.getByRole("alert")).toHaveText("Route inspection denied.");
+    await expect(link(guestPage, "A2A routes")).toHaveAttribute("aria-current", "page");
+    await expect(link(guestPage, "Registered commands")).toHaveCount(0);
     await signIn(page, consoleURL);
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(list);
@@ -163,6 +165,11 @@ test("Gateway A2A verifies the exact disposable route without changing the selec
     await page.goto(unmapped);
     await expect(page.getByRole("alert")).toHaveText("Route inspection unavailable.");
     expect(await fixture()).toEqual(malformed);
+    await button(page, "Open navigation").press("Enter");
+    const nav = page.getByRole("dialog", { name: "Agent Board" });
+    await expect(link(nav, "A2A routes")).toHaveAttribute("aria-current", "page");
+    await expect(link(nav, "Registered commands")).toBeVisible();
+    await page.keyboard.press("Escape");
   } finally {
     await fixture("initial");
   }

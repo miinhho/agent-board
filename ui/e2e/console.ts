@@ -238,6 +238,28 @@ export function text(scope: Page | Locator, value: string) {
   return scope.getByText(value, { exact: true });
 }
 
+export async function expectAccount(page: Page, subject: string) {
+  const trigger = button(page, "Account");
+  const account = page.getByRole("dialog", { name: "Account", exact: true });
+  await trigger.press("Enter");
+  await expect(text(account, subject)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(account).toBeHidden();
+  await expect(trigger).toBeFocused();
+}
+
+export async function signOut(page: Page) {
+  const account = page.getByRole("dialog", { name: "Account", exact: true });
+  if (!(await account.isVisible())) await button(page, "Account").click();
+  await button(account, "Sign out").click();
+}
+
+export async function gatewayWorkspace(page: Page, label: string) {
+  const destination = link(page, label);
+  if (!(await destination.isVisible())) await button(page, "Gateway").click();
+  return destination;
+}
+
 export async function signIn(page: Page, base: string, subject = owner) {
   await page.goto(consolePath(base, "/"));
   await page
@@ -246,7 +268,7 @@ export async function signIn(page: Page, base: string, subject = owner) {
       fixtureValue(subject === guest ? "AGENT_BOARD_VERIFY_GUEST_TOKEN" : "AGENT_BOARD_SDK_TOKEN"),
     );
   await button(page, "Sign in").press("Enter");
-  await expect(text(page, subject)).toBeVisible();
+  await expectAccount(page, subject);
 }
 
 export function providerWitness(path: string, query?: Record<string, string>) {

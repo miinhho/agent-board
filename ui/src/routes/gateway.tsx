@@ -3,7 +3,8 @@ import { Heading } from "@astryxdesign/core/Heading";
 import * as stylex from "@stylexjs/stylex";
 import { Link, createFileRoute, useRouter, useRouterState } from "@tanstack/react-router";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { ConsoleFrame } from "../components/ConsoleFrame";
+import { AgentBoardShell } from "../components/AgentBoardShell";
+import { gatewayWorkspaces } from "../components/BoardNavigation";
 import { useRouteRetry } from "../components/use-route-retry";
 import { GatewayA2ARoutes } from "../features/gateway/GatewayA2ARoutes";
 import {
@@ -21,14 +22,6 @@ import type { GatewayView } from "../features/gateway/gateway-types";
 import { GatewayLink, Problem, gatewayStyles as styles } from "../features/gateway/gateway-ui";
 import type { ApiResult } from "../server/session.server";
 import { privateHeaders } from "../server/private-response";
-
-const configuration = [
-  ["upstreams", "Upstreams"],
-  ["revisions", "Register capability"],
-  ["commands", "Registered commands"],
-  ["grants", "Grants"],
-  ["publications", "Publications"],
-] as const;
 
 export const Route = createFileRoute("/gateway")({
   validateSearch: gatewaySearch,
@@ -84,14 +77,19 @@ function Gateway() {
   const navigate = Route.useNavigate();
   const router = useRouter();
   const origin = useRouterState({ select: (state) => state.location.href });
+  const settled = useRouterState({
+    select: (state) =>
+      state.status === "idle" &&
+      !state.matches.some((match) => match.routeId === "/gateway" && match.isFetching),
+  });
   const namespace = search.namespace;
   const active =
     session.state === "signed-in" && namespace && session.user.namespaces.includes(namespace)
       ? namespace
       : null;
-  const configurationActive = area !== "tools" && area !== "mcp" && area !== "a2a";
+  const operatorWorkspace = gatewayWorkspaces[area].operator;
   const view = result.ok ? result.value : undefined;
-  const canConfigure = view?.access.ok === true;
+  const showOperator = settled && active !== null && view?.access.ok === true;
   function refresh() {
     if (router.latestLocation.href === origin) void router.invalidate();
   }
@@ -132,10 +130,12 @@ function Gateway() {
     );
   }
   return (
-    <ConsoleFrame
+    <AgentBoardShell
       area="/gateway"
+      gateway={{ workspace: area, showOperator }}
       user={session.user}
       namespace={active}
+      generation={session.generation}
       onNamespaceChange={(next) => void navigate({ search: next ? { namespace: next, area } : {} })}
       confirmSignOut={() => {
         if (!signOut.isBlocked() && !confirmDiscard()) return false;
@@ -143,59 +143,29 @@ function Gateway() {
         return true;
       }}
       onSignOutUnconfirmed={signOut.unconfirmed}
-      onSignOutFailure={signOut.verified}
+      onSignOutFailure={() => {
+        const checked = router.state.matches.find((match) => match.routeId === "/gateway");
+        if (checked?.loaderData) signOut.verified(checked.loaderData.result);
+      }}
     >
       <Heading level={1}>Gateway</Heading>
       {!result.ok ? (
-        <Problem
-          reason={result.reason}
-          retry={result.reason === "unavailable" ? refresh : undefined}
-        />
+        <>
+          {operatorWorkspace && <Heading level={2}>{gatewayWorkspaces[area].label}</Heading>}
+          <Problem
+            reason={result.reason}
+            retry={result.reason === "unavailable" ? refresh : undefined}
+          />
+        </>
       ) : (
         active &&
         view && (
           <>
-            <header {...stylex.props(styles.toolbar, styles.nav)}>
-              <nav aria-label="Gateway views" {...stylex.props(styles.row)}>
-                <GatewayLink search={{ namespace: active }} selected={area === "tools"}>
-                  Tool catalog
-                </GatewayLink>
-                <GatewayLink search={{ namespace: active, area: "mcp" }} selected={area === "mcp"}>
-                  Live MCP
-                </GatewayLink>
-                <GatewayLink search={{ namespace: active, area: "a2a" }} selected={area === "a2a"}>
-                  A2A routes
-                </GatewayLink>
-              </nav>
-              {canConfigure && (
-                <nav aria-label="Gateway administration">
-                  <GatewayLink
-                    search={{ namespace: active, area: "upstreams" }}
-                    selected={configurationActive}
-                  >
-                    Configuration
-                  </GatewayLink>
-                </nav>
-              )}
-            </header>
-            {configurationActive && canConfigure && (
-              <nav aria-label="Gateway configuration" {...stylex.props(styles.row)}>
-                {configuration.map(([key, label]) => (
-                  <GatewayLink
-                    key={key}
-                    search={{ namespace: active, area: key }}
-                    selected={area === key}
-                  >
-                    {label}
-                  </GatewayLink>
-                ))}
-              </nav>
-            )}
             <GatewayContent
               key={JSON.stringify([
-                session.user.subject,
+                session.generation,
                 active,
-                configurationActive ? area : "caller",
+                operatorWorkspace ? area : "caller",
               ])}
               editor={editor}
               view={view}
@@ -204,26 +174,22 @@ function Gateway() {
               subject={session.user.subject}
               refresh={refresh}
             />
-            {!configurationActive &&
-              area !== "a2a" &&
-              !view.access.ok &&
-              view.access.reason !== "denied" && (
-                <section {...stylex.props(styles.row)}>
-                  <p {...stylex.props(styles.note)}>Could not verify configuration access.</p>
-                  <Button label="Check access again" onClick={refresh} />
-                </section>
-              )}
+            {!operatorWorkspace && !view.access.ok && view.access.reason !== "denied" && (
+              <section {...stylex.props(styles.row)}>
+                <p {...stylex.props(styles.note)}>Could not verify Gateway operator access.</p>
+                <Button label="Check access again" onClick={refresh} />
+              </section>
+            )}
           </>
         )
       )}
-    </ConsoleFrame>
+    </AgentBoardShell>
   );
 }
 
 type GatewaySignOutAttempt = {
-  phase: "request" | "checking" | "retry" | "verified";
+  phase: "request" | "checking" | "retry";
   subject?: string;
-  owner: () => void;
   previous: ApiResult<GatewayView>;
 };
 
@@ -251,9 +217,7 @@ function useGatewaySignOut(result: ApiResult<GatewayView>, subject: string | und
       current = { ...attempt, phase: "retry", previous: result };
     } else if (
       !error &&
-      (attempt.phase === "retry" ||
-        attempt.phase === "verified" ||
-        (subject !== undefined && subject !== attempt.subject))
+      (attempt.phase === "retry" || (subject !== undefined && subject !== attempt.subject))
     ) {
       current = null;
     }
@@ -270,7 +234,7 @@ function useGatewaySignOut(result: ApiResult<GatewayView>, subject: string | und
   }
 
   function begin() {
-    record({ phase: "request", subject, owner: begin, previous: resultRef.current });
+    record({ phase: "request", subject, previous: resultRef.current });
   }
 
   return {
@@ -280,16 +244,19 @@ function useGatewaySignOut(result: ApiResult<GatewayView>, subject: string | und
     begin,
     unconfirmed() {
       const pending = attemptRef.current;
-      if (pending?.owner === begin && pending.phase === "request") {
+      if (pending?.phase === "request") {
         // A destination loaded while the POST was pending is not a sign-out recheck.
         record({ ...pending, phase: "checking", previous: resultRef.current });
       }
     },
-    verified() {
+    verified(checked: ApiResult<GatewayView>) {
       const pending = attemptRef.current;
-      if (pending?.owner === begin && (pending.phase === "checking" || pending.phase === "retry")) {
-        record({ ...pending, phase: "verified" });
-      }
+      if (pending?.phase !== "checking" && pending?.phase !== "retry") return;
+      const next = gatewayAdmissionError(checked)
+        ? { ...pending, phase: "retry" as const, previous: checked }
+        : null;
+      attemptRef.current = next;
+      setAttempt(next);
     },
   };
 }
@@ -325,7 +292,7 @@ function GatewayContent({
     case "blocked":
       return (
         <section {...stylex.props(styles.stack)}>
-          <Heading level={2}>Gateway configuration</Heading>
+          <Heading level={2}>{gatewayWorkspaces[search.area ?? "tools"].label}</Heading>
           <Problem
             reason={view.access.reason}
             retry={view.access.reason === "unavailable" ? refresh : undefined}

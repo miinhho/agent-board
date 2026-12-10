@@ -1,4 +1,5 @@
 import { createRouter as createTanStackRouter } from "@tanstack/react-router";
+import { createAccountOperation } from "./features/auth/account-operation";
 import { submitRun } from "./features/execution/execution.functions";
 import { createStartIntents } from "./features/execution/start-intents";
 import { parseConsoleSearch, stringifyConsoleSearch } from "./features/inbox/inbox-location";
@@ -14,6 +15,7 @@ export function getRouter() {
     defaultPreloadStaleTime: 0,
   });
   return Object.assign(router, {
+    accountOperation: createAccountOperation(),
     startIntents: createStartIntents((data) => submitRun({ data })),
   });
 }

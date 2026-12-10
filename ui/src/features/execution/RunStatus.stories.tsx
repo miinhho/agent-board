@@ -5,7 +5,7 @@ import { RunStatus } from "./RunStatus";
 const meta = preview.meta({ title: "Execution/Run status", component: RunStatus });
 
 export const StopUnconfirmed = meta.story({
-  args: { state: "Canceled", commandStop: "unconfirmed" },
+  args: { state: "canceled", commandStop: "unconfirmed" },
   play: async ({ canvas }) => {
     await expect(canvas.getByText("Canceled", { exact: true })).toBeVisible();
     await expect(canvas.getByText("Remote command stop", { exact: true })).toBeVisible();
@@ -13,14 +13,14 @@ export const StopUnconfirmed = meta.story({
   },
 });
 
-export const StopConfirmed = meta.story({ args: { state: "Canceled", commandStop: "confirmed" } });
+export const StopConfirmed = meta.story({ args: { state: "canceled", commandStop: "confirmed" } });
 
 export const StopConfirmationPending = meta.story({
-  args: { state: "Deadline exceeded", commandStop: "pending" },
+  args: { state: "deadline_exceeded", commandStop: "pending" },
 });
 
 export const Waiting = meta.story({
-  args: { state: "Waiting" },
+  args: { state: "waiting" },
   play: async ({ canvas }) => {
     await expect(canvas.getByText("Waiting", { exact: true })).toBeVisible();
     await expect(

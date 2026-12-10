@@ -1,1 +1,22 @@
 @layer reset, astryx-base, astryx-theme;
+
+@layer astryx-theme {
+  html[data-astryx-theme="agent-board"] body {
+    background-color: var(--color-background-surface);
+    color: var(--color-text-primary);
+  }
+
+  @media (forced-colors: active) {
+    html[data-astryx-theme="agent-board"] {
+      --agent-board-nav-marker: HighlightText;
+    }
+
+    /* Keep the system selection pair without Chromium's text backplate. */
+    html[data-astryx-theme="agent-board"] .astryx-side-nav-item[aria-current="page"] {
+      forced-color-adjust: none;
+      background-color: Highlight;
+      color: HighlightText;
+      --focus-outline-color: CanvasText;
+    }
+  }
+}
