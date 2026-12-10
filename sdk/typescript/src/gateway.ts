@@ -313,12 +313,7 @@ export class GatewayCapabilityRegistry {
 		const { targets } =
 			await this.#rpc.unary<wire.ListManagedMcpTargetsResponse>(
 				(c, m, o, cb) =>
-					c.listManagedMcpTargets(
-						{ namespace: this.#rpc.namespace },
-						m,
-						o,
-						cb,
-					),
+					c.listManagedMcpTargets({ namespace: this.#rpc.namespace }, m, o, cb),
 				options,
 			);
 		return targets.map(({ capabilityId, revision, target }) => {
