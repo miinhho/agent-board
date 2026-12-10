@@ -4,7 +4,7 @@ import * as stylex from "@stylexjs/stylex";
 import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import type { ApiFailure } from "../../server/session.server";
-import type { InboxSearch } from "./inbox-input";
+import type { InboxLocation } from "./inbox-input";
 
 export const inboxStyles = stylex.create({
   page: { maxWidth: "78rem", marginInline: "auto", padding: spacingVars["--spacing-6"] },
@@ -82,7 +82,7 @@ export function InboxLink({
   itemId,
   children,
 }: {
-  search: InboxSearch;
+  search: InboxLocation;
   itemId?: string;
   children: ReactNode;
 }) {

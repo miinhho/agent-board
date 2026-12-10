@@ -146,7 +146,10 @@ test("Inbox: search beyond the first page and return to the exact source", async
   const subscriptions = page.getByRole("region", { name: "Subscriptions", exact: true });
   const subscriptionFilters = subscriptions.getByRole("form", { name: "Filter subscriptions" });
   const topicFilter = subscriptionFilters.getByRole("textbox", { name: "Topic", exact: true });
-  const idFilter = subscriptionFilters.getByRole("textbox", { name: "Subscription ID", exact: true });
+  const idFilter = subscriptionFilters.getByRole("textbox", {
+    name: "Subscription ID",
+    exact: true,
+  });
   await topicFilter.fill(group);
   await topicFilter.press("Enter");
   await expect(page).toHaveURL((url) => url.searchParams.get("topic") === group);
@@ -178,6 +181,7 @@ test("Inbox: search beyond the first page and return to the exact source", async
   const messageFilter = deliveryFilters.getByRole("textbox", { name: "Message ID", exact: true });
   await outcome.click();
   await page.getByRole("option", { name: "pending", exact: true }).click();
+  await expect(outcome).toHaveText("pending");
   await button(deliveryFilters, "Search deliveries").click();
   await expect(page).toHaveURL((url) => url.searchParams.get("state") === "pending");
   await expect(link(deliveries, message)).not.toBeVisible();
@@ -208,7 +212,7 @@ test("Inbox: search beyond the first page and return to the exact source", async
   );
   const exactPage = page.url();
   const invalidPage = new URL(exactPage);
-  invalidPage.searchParams.set("afterDeliveryId", "not-a-delivery-cursor");
+  invalidPage.searchParams.set("afterDeliveryId", "0".repeat(32));
   await page.goto(invalidPage.href);
   await expect(text(deliveries, "This Inbox page cursor is invalid.")).toBeVisible();
   await link(deliveries, "Reset to first page").press("Enter");
@@ -241,15 +245,209 @@ test("Inbox: search beyond the first page and return to the exact source", async
   await lease.ack();
 
   await messageFilter.fill("");
-  await outcome.click();
-  await page.getByRole("option", { name: "rejected", exact: true }).click();
+  await outcome.press("Enter");
+  const rejectedOption = page.getByRole("option", { name: "rejected", exact: true });
+  await expect(rejectedOption).toBeVisible();
+  await outcome.press("End");
+  const rejectedOptionId = await rejectedOption.getAttribute("id");
+  if (!rejectedOptionId) throw new Error("The rejected option has no accessible ID");
+  await expect(outcome).toHaveAttribute("aria-activedescendant", rejectedOptionId);
+  await outcome.press("Enter");
+  await expect(outcome).toHaveText("rejected");
+  await expect(outcome).toBeFocused();
   await button(deliveryFilters, "Search deliveries").click();
+  await expect(page).toHaveURL((url) => url.searchParams.get("state") === "rejected");
   await expect(link(deliveries, rejected)).toBeVisible();
   await expect(messageLink).not.toBeVisible();
   await link(deliveries, rejected).press("Enter");
   const properties = page.getByRole("region", { name: "Message properties", exact: true });
   await expect(text(properties, "rejected")).toBeVisible();
   await expect(text(properties, rejectionReason)).toBeVisible();
+});
+
+test("Inbox: literal URLs and escaped filters return distinct deliveries", async ({
+  page,
+  consoleURL,
+  operator,
+}) => {
+  const topic = "true";
+  const subscription = "123";
+  const decoySubscription = unique("literal-search-decoy");
+  await operator.inbox.registerSubscription(topic, subscription, "sdk-worker");
+  await operator.inbox.registerSubscription("false", decoySubscription, "sdk-worker");
+  const messages = ["123", "true", "1.0", "1", "batch42", "batch\n42", "batch\r42", "batch\\n42"];
+  for (const [index, messageId] of messages.entries()) {
+    await operator.inbox.publish(topic, messageId, Buffer.from(`Exact search fixture ${index}`));
+  }
+  const { deliveries: seeded } = await operator.inbox.listDeliveries(subscription);
+
+  await signIn(page, consoleURL);
+  await page.goto(consolePath(consoleURL, "/inbox", { topic }));
+  const subscriptionTable = page.getByRole("table", { name: "Inbox subscriptions" });
+  await expect(link(subscriptionTable, subscription)).toBeVisible();
+  await expect(subscriptionTable.getByRole("row")).toHaveCount(2);
+  await expect(link(subscriptionTable, decoySubscription)).toHaveCount(0);
+  await link(subscriptionTable, subscription).press("Enter");
+  await expect(page).toHaveURL(
+    (url) =>
+      url.searchParams.get("subscriptionId") === "123" && url.searchParams.get("topic") === "true",
+  );
+
+  const table = page.getByRole("table", { name: "Inbox deliveries" });
+  const filters = page.getByRole("form", { name: "Filter deliveries" });
+  const input = filters.getByRole("textbox", { name: "Message ID", exact: true });
+  await expect(input).toHaveAccessibleDescription(/line break.*carriage return.*backslash/);
+  await expect(table.getByRole("row")).toHaveCount(messages.length + 1);
+
+  for (const [index, messageId, notation] of [
+    [0, "123"],
+    [1, "true"],
+    [2, "1.0"],
+    [5, "batch\n42", String.raw`batch\n42`],
+    [6, "batch\r42", String.raw`batch\r42`],
+    [7, "batch\\n42", String.raw`batch\\n42`],
+  ] as const) {
+    if (notation) {
+      await input.fill(notation);
+      await input.press("Enter");
+    } else {
+      await page.goto(
+        consolePath(consoleURL, "/inbox", { subscriptionId: subscription, messageId }),
+      );
+    }
+    await expect(page).toHaveURL((url) => url.searchParams.get("messageId") === messageId);
+    const expected = seeded.find((delivery) => delivery.messageId === messageId);
+    if (!expected) throw new Error(`Missing fixture delivery ${index}`);
+    const match = table
+      .getByRole("link")
+      .and(table.locator(`[href*="deliveryId=${expected.deliveryId}"]`));
+    await expect(match).toBeVisible();
+    await expect(table.getByRole("row")).toHaveCount(2);
+    const searchedURL = page.url();
+    await match.press("Enter");
+    await expect(page).toHaveURL(
+      (url) => url.searchParams.get("deliveryId") === expected.deliveryId,
+    );
+    await expect(
+      text(page.getByRole("region", { name: "Payload preview" }), `Exact search fixture ${index}`),
+    ).toBeVisible();
+    await link(page, "Back to deliveries").press("Enter");
+    await expect(page).toHaveURL(searchedURL);
+    await expect(match).toBeFocused();
+    await expect(input).toHaveValue(notation ?? messageId);
+  }
+
+  const forwardedCursors: string[] = [];
+  page.on("request", (request) => {
+    if (
+      request.url().includes("/_serverFn/") &&
+      (request.url().includes("afterDeliveryId") || request.postData()?.includes("afterDeliveryId"))
+    ) {
+      forwardedCursors.push(request.method());
+    }
+  });
+  for (const afterDeliveryId of ["123", "7".repeat(3_200)]) {
+    forwardedCursors.length = 0;
+    const response = await page.goto(
+      consolePath(consoleURL, "/inbox", {
+        subscriptionId: subscription,
+        messageId: "1.0",
+        afterDeliveryId,
+      }),
+    );
+    expect(response?.status()).toBe(200);
+    await expect(text(page, "This Inbox page cursor is invalid.")).toBeVisible();
+    expect(forwardedCursors).toEqual([]);
+    await expect(table).toHaveCount(0);
+    await link(page, "Reset to first page").press("Enter");
+    await expect(page).toHaveURL(
+      (url) =>
+        url.searchParams.get("messageId") === "1.0" && !url.searchParams.has("afterDeliveryId"),
+    );
+    await expect(table.getByRole("link")).toHaveText("1.0");
+  }
+});
+
+test("Inbox: oversized exact filters stay in the document and use POST", async ({
+  page,
+  consoleURL,
+  operator,
+}) => {
+  const topic = `${unique("long-topic")}${"&".repeat(6_000)}`;
+  const subscription = unique("long-filter-subscription");
+  const messageId = `${unique("long-message")}${"m".repeat(20 * 1024)}`;
+  const decoy = unique("long-filter-decoy");
+  const payload = "The delivery with the long exact message ID";
+  await operator.inbox.registerSubscription(topic, subscription, "sdk-worker");
+  await operator.inbox.publish(topic, decoy, Buffer.from("Decoy delivery"));
+  await operator.inbox.publish(topic, messageId, Buffer.from(payload));
+  const {
+    deliveries: [target],
+  } = await operator.inbox.searchDeliveries(subscription, { messageId });
+  expect(target).toMatchObject({ messageIdOmitted: true });
+
+  await signIn(page, consoleURL);
+  await link(page, "Inbox").click();
+  const subscriptionFilters = page.getByRole("form", { name: "Filter subscriptions" });
+  const topicInput = subscriptionFilters.getByRole("textbox", { name: "Topic", exact: true });
+  await topicInput.fill(topic);
+  await topicInput.press("Enter");
+  const subscriptionLink = link(page, subscription);
+  await expect(
+    page.getByRole("table", { name: "Inbox subscriptions" }).getByRole("row"),
+  ).toHaveCount(2);
+  await expect(page).toHaveURL(
+    (url) => url.searchParams.has("subscriptionQuery") && !url.searchParams.has("topic"),
+  );
+  const subscriptionsURL = page.url();
+
+  await subscriptionLink.press("Enter");
+  const deliveryFilters = page.getByRole("form", { name: "Filter deliveries" });
+  const messageInput = deliveryFilters.getByRole("textbox", { name: "Message ID", exact: true });
+  const table = page.getByRole("table", { name: "Inbox deliveries" });
+  await expect(link(table, decoy)).toBeVisible();
+  await messageInput.fill(messageId);
+  const [request] = await Promise.all([
+    page.waitForRequest((candidate) => candidate.url().includes("/_serverFn/")),
+    messageInput.press("Enter"),
+  ]);
+  expect(request.method()).toBe("POST");
+  expect(request.postData()).toContain(messageId);
+  expect(new URL(request.url()).search).toBe("");
+  await expect(page).toHaveURL(
+    (url) =>
+      url.searchParams.has("subscriptionQuery") &&
+      url.searchParams.has("deliveryQuery") &&
+      !url.searchParams.has("messageId") &&
+      url.pathname.length + url.search.length < 512,
+  );
+  const deliveriesURL = page.url();
+  const match = link(table, `Delivery ${target.deliveryId}`);
+  await expect(table.getByRole("row")).toHaveCount(2);
+  await match.press("Enter");
+  await expect(text(page.getByRole("region", { name: "Payload preview" }), payload)).toBeVisible();
+  await link(page, "Back to deliveries").press("Enter");
+  await expect(page).toHaveURL(deliveriesURL);
+  await expect(match).toBeFocused();
+  await expect(messageInput).toHaveValue(messageId);
+  await link(page, "Back to subscriptions").press("Enter");
+  await expect(page).toHaveURL(subscriptionsURL);
+  await expect(subscriptionLink).toBeFocused();
+  await expect(topicInput).toHaveValue(topic);
+
+  await page.goBack();
+  await expect(page).toHaveURL(deliveriesURL);
+  await expect(match).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("alert")).toHaveText(
+    "This Inbox search cannot be recovered after reloading or opening a new tab. Enter the filters again.",
+  );
+  await expect(table).toHaveCount(0);
+  await expect(messageInput).toHaveValue("");
+  await messageInput.fill(messageId);
+  await messageInput.press("Enter");
+  await expect(match).toBeVisible();
+  await expect(link(table, decoy)).toHaveCount(0);
 });
 
 test("Inbox: a read outage is not an empty search or denial", async ({

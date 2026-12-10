@@ -1,24 +1,33 @@
+import { Button } from "@astryxdesign/core/Button";
 import { Heading } from "@astryxdesign/core/Heading";
 import * as stylex from "@stylexjs/stylex";
-import { Link, createFileRoute, useRouter } from "@tanstack/react-router";
+import { Link, createFileRoute, redirect, useRouter } from "@tanstack/react-router";
 import type { ParsedLocation } from "@tanstack/react-router";
 import { ConsoleFrame } from "../components/ConsoleFrame";
 import { useRouteRetry } from "../components/use-route-retry";
 import { PublishMessage, RegisterSubscription } from "../features/inbox/InboxActions";
 import { InboxInspection } from "../features/inbox/InboxInspection";
-import { inboxSearch } from "../features/inbox/inbox-input";
+import { inboxLocation } from "../features/inbox/inbox-input";
 import type { InboxChange } from "../features/inbox/inbox-input";
+import { compactInboxLocation, inboxReadRequest } from "../features/inbox/inbox-location";
 import { InboxProblem, inboxStyles as styles } from "../features/inbox/inbox-ui";
 import { getInbox, writeInbox } from "../features/inbox/inbox.functions";
 import { privateHeaders } from "../server/private-response";
 import type { ApiResult } from "../server/session.server";
 
 export const Route = createFileRoute("/inbox")({
-  validateSearch: inboxSearch,
+  validateSearch: inboxLocation,
   loaderDeps: ({ search }) => search,
   loader: {
-    handler: ({ deps, abortController }) =>
-      getInbox({ data: deps, signal: abortController.signal }),
+    handler: ({ deps, abortController }) => {
+      const compact = compactInboxLocation(deps);
+      if (compact !== deps) throw redirect({ to: "/inbox", search: compact, replace: true });
+      return getInbox({
+        data: inboxReadRequest(deps),
+        signal: abortController.signal,
+        fetch: (input, options) => fetch(input, { ...options, referrerPolicy: "origin" }),
+      });
+    },
     staleReloadMode: "blocking",
   },
   gcTime: 0,
@@ -38,7 +47,8 @@ function InboxLoadError() {
   return (
     <main {...stylex.props(styles.page, styles.stack)}>
       <Heading level={1}>Inbox</Heading>
-      <InboxProblem reason="unavailable" retry={retry} />
+      <p role="alert">Could not load this Inbox page.</p>
+      <Button label="Try again" onClick={retry} />
     </main>
   );
 }
@@ -49,13 +59,17 @@ function Inbox() {
   const { namespace } = search;
   const navigate = Route.useNavigate();
   const router = useRouter();
+  const failure =
+    !result.ok && result.reason !== "invalid-cursor" && result.reason !== "query-expired"
+      ? result.reason
+      : undefined;
   const active =
     session.state === "signed-in" && namespace && session.user.namespaces.includes(namespace)
       ? namespace
       : null;
 
   function isInboxScope({ pathname, search }: ParsedLocation) {
-    if (inboxSearch.parse(search).namespace !== namespace) return false;
+    if (inboxLocation.parse(search).namespace !== namespace) return false;
     const [, params, route] = router.getMatchedRoutes(pathname);
     return route?.id === Route.id && !params["**"];
   }
@@ -130,7 +144,7 @@ function Inbox() {
             Sign in to Agent Board
           </Link>
         )}
-        {!result.ok && <InboxProblem reason={result.reason} retry={refresh} />}
+        {failure && <InboxProblem reason={failure} retry={refresh} />}
       </main>
     );
   }
@@ -147,7 +161,7 @@ function Inbox() {
           <InboxInspection
             search={search}
             result={result}
-            onSearch={(next) => void navigate({ search: next })}
+            onSearch={(next) => void navigate({ search: compactInboxLocation(next) })}
             refresh={refresh}
             assignment={
               <RegisterSubscription
@@ -165,7 +179,7 @@ function Inbox() {
           />
         </>
       ) : (
-        !result.ok && <InboxProblem reason={result.reason} retry={refresh} />
+        failure && <InboxProblem reason={failure} retry={refresh} />
       )}
     </ConsoleFrame>
   );

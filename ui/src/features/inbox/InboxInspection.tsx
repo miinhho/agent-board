@@ -6,36 +6,47 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import * as stylex from "@stylexjs/stylex";
 import { Fragment, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import type { ApiResult } from "../../server/session.server";
 import { deliveryOutcomes, inboxSearch } from "./inbox-input";
-import type { InboxSearch } from "./inbox-input";
-import type { DeliveryDetail, InboxPage } from "./inbox.server";
+import type { InboxLocation, InboxSearch } from "./inbox-input";
+import { readInboxFilter, restoreInboxSearch, showInboxFilter } from "./inbox-location";
+import type { DeliveryDetail, InboxResult } from "./inbox.server";
 import { InboxLink, InboxProblem, inboxStyles as styles } from "./inbox-ui";
 
 export function InboxInspection({
-  search,
+  search: location,
   result,
   onSearch,
   refresh,
   assignment,
 }: {
-  search: InboxSearch;
-  onSearch: (search: InboxSearch) => void;
-  result: ApiResult<InboxPage>;
+  search: InboxLocation;
+  onSearch: (search: InboxLocation) => void;
+  result: InboxResult;
   refresh: () => void;
   assignment?: ReactNode;
 }) {
+  const search = restoreInboxSearch(location) ?? location;
   const { namespace, subscriptionId, deliveryId, afterSubscriptionId, afterDeliveryId } = search;
   const { filterSubscriptionId, topic, messageId, state } = search;
-  const subscriptionsPage = { namespace, filterSubscriptionId, topic, afterSubscriptionId };
-  const deliveriesPage = { ...subscriptionsPage, subscriptionId, messageId, state, afterDeliveryId };
+  const subscriptionsPage = {
+    namespace,
+    filterSubscriptionId: location.filterSubscriptionId,
+    topic: location.topic,
+    subscriptionQuery: location.subscriptionQuery,
+    afterSubscriptionId,
+  };
+  const deliveriesPage = {
+    ...subscriptionsPage,
+    subscriptionId,
+    messageId: location.messageId,
+    deliveryQuery: location.deliveryQuery,
+    state,
+    afterDeliveryId,
+  };
   const firstSubscriptionsPage = { ...subscriptionsPage, afterSubscriptionId: undefined };
   const firstDeliveriesPage = { ...deliveriesPage, afterDeliveryId: undefined };
-  const invalidCursor =
-    !result.ok &&
-    result.reason === "invalid" &&
-    (!subscriptionId || !deliveryId) &&
-    Boolean(subscriptionId ? afterDeliveryId : afterSubscriptionId);
+  const invalidCursor = !result.ok && result.reason === "invalid-cursor";
+  const expired = !result.ok && result.reason === "query-expired";
   const view = result.ok ? result.value : undefined;
   const pane = useRef<HTMLElement>(null);
   const previous = useRef(search);
@@ -112,27 +123,42 @@ export function InboxInspection({
         </p>
       )}
       {(!subscriptionId || !deliveryId) &&
-        (result.ok || invalidCursor || result.reason === "unavailable") && (
+        (result.ok || invalidCursor || expired || result.reason === "unavailable") && (
           <InboxFilters
             key={JSON.stringify(subscriptionId ? deliveriesPage : subscriptionsPage)}
             page={subscriptionId ? deliveriesPage : subscriptionsPage}
+            filters={search}
+            expired={expired}
             onSearch={onSearch}
           />
         )}
       {!result.ok ? (
         result.reason === "denied" ? (
           <p role="alert">Inbox inspection requires operator access in this namespace.</p>
-        ) : invalidCursor ? (
+        ) : result.reason === "invalid-cursor" ? (
           <section {...stylex.props(styles.row)}>
             <p role="alert">This Inbox page cursor is invalid.</p>
             <InboxLink search={subscriptionId ? firstDeliveriesPage : firstSubscriptionsPage}>
               Reset to first page
             </InboxLink>
           </section>
+        ) : result.reason === "query-expired" ? (
+          <p role="alert">
+            This Inbox search cannot be recovered after reloading or opening a new tab.{" "}
+            {deliveryId
+              ? "Go back to deliveries and enter the filters again."
+              : "Enter the filters again."}
+          </p>
         ) : (
           <InboxProblem reason={result.reason} retry={refresh} />
         )
       ) : null}
+      {!expired && (location.subscriptionQuery || location.deliveryQuery) && (
+        <p {...stylex.props(styles.note)}>
+          Long filters are kept only in this page. Reloading or opening the link in a new tab will
+          not recover them.
+        </p>
+      )}
       {view?.view === "subscriptions" && (
         <>
           {view.subscriptions.length === 0 ? (
@@ -173,7 +199,10 @@ export function InboxInspection({
               )}
               {view.nextAfterSubscriptionId && (
                 <InboxLink
-                  search={{ ...subscriptionsPage, afterSubscriptionId: view.nextAfterSubscriptionId }}
+                  search={{
+                    ...subscriptionsPage,
+                    afterSubscriptionId: view.nextAfterSubscriptionId,
+                  }}
                 >
                   Next subscriptions page
                 </InboxLink>
@@ -239,17 +268,26 @@ const outcomeOptions = [
   ...deliveryOutcomes.map((value) => ({ value, label: value })),
 ];
 
+const exactFilterHelp =
+  "Use \\n for a line break, \\r for a carriage return, and \\\\ for a backslash.";
+
 function InboxFilters({
   page,
+  filters,
+  expired,
   onSearch,
 }: {
-  page: InboxSearch;
-  onSearch: (search: InboxSearch) => void;
+  page: InboxLocation;
+  filters: InboxSearch;
+  expired: boolean;
+  onSearch: (search: InboxLocation) => void;
 }) {
   const deliveries = Boolean(page.subscriptionId);
-  const [id, setId] = useState((deliveries ? page.messageId : page.filterSubscriptionId) ?? "");
-  const [topic, setTopic] = useState(page.topic ?? "");
-  const [outcome, setOutcome] = useState<string>(page.state ?? "any");
+  const [id, setId] = useState(
+    showInboxFilter(deliveries ? filters.messageId : filters.filterSubscriptionId),
+  );
+  const [topic, setTopic] = useState(showInboxFilter(filters.topic));
+  const [outcome, setOutcome] = useState<string>(filters.state ?? "any");
   const [invalidId, setInvalidId] = useState(false);
 
   return (
@@ -258,23 +296,41 @@ function InboxFilters({
       {...stylex.props(styles.form)}
       onSubmit={(event) => {
         event.preventDefault();
+        const exactId = readInboxFilter(id);
         const next = inboxSearch.parse(
           deliveries
-            ? { ...page, messageId: id || undefined, state: outcome }
-            : { ...page, filterSubscriptionId: id || undefined, topic: topic || undefined },
+            ? { messageId: exactId || undefined, state: outcome }
+            : {
+                filterSubscriptionId: exactId || undefined,
+                topic: readInboxFilter(topic) || undefined,
+              },
         );
-        if (!deliveries && id && !next.filterSubscriptionId) {
+        if (!deliveries && exactId && !next.filterSubscriptionId) {
           setInvalidId(true);
           return;
         }
         const changed = deliveries
-          ? next.messageId !== page.messageId || next.state !== page.state
-          : next.filterSubscriptionId !== page.filterSubscriptionId || next.topic !== page.topic;
-        if (changed) {
+          ? next.messageId !== filters.messageId || next.state !== filters.state
+          : next.filterSubscriptionId !== filters.filterSubscriptionId ||
+            next.topic !== filters.topic;
+        if (changed || expired) {
           onSearch(
             deliveries
-              ? { ...next, afterDeliveryId: undefined }
-              : { ...next, afterSubscriptionId: undefined },
+              ? {
+                  ...page,
+                  messageId: next.messageId,
+                  state: next.state,
+                  deliveryQuery: undefined,
+                  subscriptionQuery: expired ? undefined : page.subscriptionQuery,
+                  afterDeliveryId: undefined,
+                }
+              : {
+                  ...page,
+                  filterSubscriptionId: next.filterSubscriptionId,
+                  topic: next.topic,
+                  subscriptionQuery: undefined,
+                  afterSubscriptionId: undefined,
+                },
           );
         }
       }}
@@ -286,12 +342,14 @@ function InboxFilters({
       </p>
       <TextInput
         label={deliveries ? "Message ID" : "Subscription ID"}
+        description={exactFilterHelp}
         value={id}
         onChange={(value) => {
           setId(value);
           setInvalidId(false);
         }}
         hasSpellCheck={false}
+        autoComplete="off"
         status={
           invalidId
             ? { type: "error", message: "Subscription ID must be at most 1,024 UTF-8 bytes." }
@@ -303,10 +361,18 @@ function InboxFilters({
           label="Stored outcome"
           options={outcomeOptions}
           value={outcome}
+          placement="below"
           onChange={(value) => setOutcome(value ?? "any")}
         />
       ) : (
-        <TextInput label="Topic" value={topic} onChange={setTopic} hasSpellCheck={false} />
+        <TextInput
+          label="Topic"
+          description={exactFilterHelp}
+          value={topic}
+          onChange={setTopic}
+          hasSpellCheck={false}
+          autoComplete="off"
+        />
       )}
       <p {...stylex.props(styles.row)}>
         <Button type="submit" label={deliveries ? "Search deliveries" : "Search subscriptions"} />

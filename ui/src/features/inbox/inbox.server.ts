@@ -2,8 +2,10 @@ import { RpcError, RpcStatus } from "@agent-board/sdk";
 import type { AgentBoard, inbox } from "@agent-board/sdk";
 import { createServerOnlyFn } from "@tanstack/react-start";
 import { getRequest } from "@tanstack/react-start/server";
-import { withScopedApi } from "../../server/session.server";
-import type { InboxChange, InboxSearch } from "./inbox-input";
+import { withScopedApi, withScopedUser } from "../../server/session.server";
+import type { ApiResult } from "../../server/session.server";
+import { hasInvalidInboxCursor } from "./inbox-input";
+import type { InboxChange, InboxQueryIssue, InboxRead, InboxSearch } from "./inbox-input";
 
 export type DeliveryDetail = {
   delivery: inbox.DeliverySummary;
@@ -17,6 +19,8 @@ export type InboxPage =
   | ({ view: "subscriptions" } & inbox.ListSubscriptionsResponse)
   | ({ view: "deliveries" } & inbox.ListDeliveriesResponse)
   | ({ view: "detail" } & DeliveryDetail);
+
+export type InboxResult = ApiResult<InboxPage> | { ok: false; reason: InboxQueryIssue };
 
 function scoped<T>(
   namespace: string | undefined,
@@ -44,51 +48,83 @@ function formatPreview(payload: Buffer): DeliveryDetail["preview"] {
   return { encoding: "Hex", text: payload.toString("hex"), bytes: payload.byteLength };
 }
 
-export const loadInbox = createServerOnlyFn((search: InboxSearch) =>
-  scoped(search.namespace, async (client, signal): Promise<InboxPage> => {
-    const {
-      subscriptionId,
-      deliveryId,
-      afterSubscriptionId,
-      afterDeliveryId,
-      filterSubscriptionId,
-      topic,
-      messageId,
-      state,
-    } = search;
-    if (!subscriptionId) {
-      const options = { afterSubscriptionId, signal };
-      const page =
-        filterSubscriptionId || topic
-          ? await client.searchSubscriptions({
-              ...options,
-              subscriptionId: filterSubscriptionId,
-              topic,
-            })
-          : await client.listSubscriptions(options);
-      return { view: "subscriptions", ...page };
+export const loadInbox = createServerOnlyFn(async (search: InboxRead) => {
+  const issue = search.issue ?? (hasInvalidInboxCursor(search) ? "invalid-cursor" : undefined);
+  if (issue) {
+    return withScopedUser<never, InboxQueryIssue>(search.namespace, async () => ({
+      ok: false,
+      reason: issue,
+    }));
+  }
+  const { session, result } = await scoped(search.namespace, async (client, signal) => {
+    try {
+      return await inspectInbox(search, client, signal);
+    } catch (error) {
+      if (
+        error instanceof RpcError &&
+        error.code === RpcStatus.INVALID_ARGUMENT &&
+        error.details === "invalid inbox cursor"
+      ) {
+        return "invalid-cursor" as const;
+      }
+      throw error;
     }
-    if (!deliveryId) {
-      const options = { afterDeliveryId, signal };
-      const page =
-        messageId || state
-          ? await client.searchDeliveries(subscriptionId, { ...options, messageId, state })
-          : await client.listDeliveries(subscriptionId, options);
-      return { view: "deliveries", ...page };
-    }
-    const { delivery, payloadPreview, payloadTruncated, rejectionReason, rejectionReasonOmitted } =
-      await client.getDelivery(subscriptionId, deliveryId, { signal });
-    if (!delivery) throw new RpcError(RpcStatus.DATA_LOSS, "Missing Inbox delivery");
-    return {
-      view: "detail",
-      delivery,
-      preview: formatPreview(payloadPreview),
-      payloadTruncated,
-      rejectionReason,
-      rejectionReasonOmitted,
-    };
-  }),
-);
+  });
+  const inspection: InboxResult = !result.ok
+    ? result
+    : result.value === "invalid-cursor"
+      ? { ok: false, reason: result.value }
+      : { ok: true, value: result.value };
+  return { session, result: inspection };
+});
+
+async function inspectInbox(
+  search: InboxSearch,
+  client: AgentBoard["inbox"],
+  signal: AbortSignal,
+): Promise<InboxPage> {
+  const {
+    subscriptionId,
+    deliveryId,
+    afterSubscriptionId,
+    afterDeliveryId,
+    filterSubscriptionId,
+    topic,
+    messageId,
+    state,
+  } = search;
+  if (!subscriptionId) {
+    const options = { afterSubscriptionId, signal };
+    const page =
+      filterSubscriptionId || topic
+        ? await client.searchSubscriptions({
+            ...options,
+            subscriptionId: filterSubscriptionId,
+            topic,
+          })
+        : await client.listSubscriptions(options);
+    return { view: "subscriptions", ...page };
+  }
+  if (!deliveryId) {
+    const options = { afterDeliveryId, signal };
+    const page =
+      messageId || state
+        ? await client.searchDeliveries(subscriptionId, { ...options, messageId, state })
+        : await client.listDeliveries(subscriptionId, options);
+    return { view: "deliveries", ...page };
+  }
+  const { delivery, payloadPreview, payloadTruncated, rejectionReason, rejectionReasonOmitted } =
+    await client.getDelivery(subscriptionId, deliveryId, { signal });
+  if (!delivery) throw new RpcError(RpcStatus.DATA_LOSS, "Missing Inbox delivery");
+  return {
+    view: "detail",
+    delivery,
+    preview: formatPreview(payloadPreview),
+    payloadTruncated,
+    rejectionReason,
+    rejectionReasonOmitted,
+  };
+}
 
 export const applyInboxChange = createServerOnlyFn(async (change: InboxChange) => {
   const { result } = await scoped(change.namespace, async (client, signal) => {
