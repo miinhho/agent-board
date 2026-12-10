@@ -10,6 +10,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         "gateway/v1/gateway.proto",
         "inbox/v1/inbox.proto",
         "workspace/v1/workspace.proto",
+        "workspace/v1/create_policy.proto",
     ]
     .map(|proto| api.join(proto));
 

@@ -37,6 +37,7 @@ def main() -> int:
                     "workspace",
                 )
             ),
+            "agent_board/workspace/v1/create_policy.proto",
         ]
     )
 
