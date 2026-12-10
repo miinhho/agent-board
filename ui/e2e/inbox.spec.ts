@@ -32,6 +32,7 @@ test("Inbox: inspect a guest delivery without consuming the workload lease", asy
   await register.getByRole("textbox", { name: /^Subscription ID/ }).fill(subscription);
   await register.getByRole("textbox", { name: /^Workload ID/ }).fill("sdk-worker");
   await button(register, "Register subscription").click();
+  await link(register, "Open saved subscription").press("Enter");
   const subscriptionLink = link(subscriptions, subscription);
   await expect(subscriptionLink).toBeVisible();
 
@@ -53,8 +54,15 @@ test("Inbox: inspect a guest delivery without consuming the workload lease", asy
   await publish.getByRole("textbox", { name: /^Topic/ }).fill(topic);
   await publish.getByRole("textbox", { name: /^Message ID/ }).fill(message);
   await publish.getByRole("textbox", { name: /^Payload/ }).fill(payload);
+  const deniedVerification = guestPage.waitForResponse(
+    (response) =>
+      response.url().includes("/_serverFn/") &&
+      Boolean(response.request().postData()?.includes('"publicationId"')),
+  );
   await button(publish, "Publish message").click();
-  await expect(text(guestPage, `Published message ${message}.`)).toBeVisible();
+  await expect(text(guestPage, `Publication accepted: ${message}.`)).toBeVisible();
+  expect(await (await deniedVerification).text()).toContain("denied");
+  await expect(link(publish, "Inspect observed deliveries")).toHaveCount(0);
 
   const { deliveries } = await operator.inbox.listDeliveries(subscription, { afterDeliveryId });
   expect(deliveries).toMatchObject([
@@ -69,7 +77,11 @@ test("Inbox: inspect a guest delivery without consuming the workload lease", asy
   await expect(text(deliveriesRegion, readOnly)).toBeVisible();
   await expect(link(deliveriesRegion, earlierMessage)).toBeVisible();
   await page.goto(
-    consolePath(consoleURL, "/inbox", { subscriptionId: subscription, afterDeliveryId }),
+    consolePath(consoleURL, "/inbox", {
+      filterSubscriptionId: subscription,
+      subscriptionId: subscription,
+      afterDeliveryId,
+    }),
   );
   await expect(link(deliveriesRegion, earlierMessage)).not.toBeVisible();
   await messageLink.press("Enter");

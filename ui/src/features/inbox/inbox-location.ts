@@ -14,6 +14,8 @@ const literalKeys = {
   state: true,
   subscriptionQuery: true,
   deliveryQuery: true,
+  publicationQuery: true,
+  afterPublicationDeliveryId: true,
 };
 
 // The router's default codec treats JSON-looking query strings as JSON values.
@@ -73,6 +75,7 @@ type InboxQuery = QueryScope &
   (
     | { kind: "subscriptions"; filterSubscriptionId?: string; topic?: string }
     | { kind: "deliveries"; subscriptionId?: string; messageId: string }
+    | { kind: "publication"; messageId: string; origin: InboxLocation }
   );
 
 const maxRetainedEntries = 32;
@@ -86,7 +89,12 @@ export function clearInboxQueries() {
 }
 
 function liveQuery(location: InboxLocation, generation: string, kind: InboxQuery["kind"]) {
-  const handle = kind === "subscriptions" ? location.subscriptionQuery : location.deliveryQuery;
+  const handle =
+    kind === "subscriptions"
+      ? location.subscriptionQuery
+      : kind === "deliveries"
+        ? location.deliveryQuery
+        : location.publicationQuery;
   if (handle === undefined) return;
   const entry = queries.get(handle);
   const query = entry?.query;
@@ -105,20 +113,26 @@ function rememberQuery(query: InboxQuery, destination: InboxLocation) {
   const filterUnits =
     query.kind === "subscriptions"
       ? (query.filterSubscriptionId?.length ?? 0) + (query.topic?.length ?? 0)
-      : (query.subscriptionId?.length ?? 0) + query.messageId.length;
+      : query.kind === "deliveries"
+        ? (query.subscriptionId?.length ?? 0) + query.messageId.length
+        : query.messageId.length + stringifyConsoleSearch(query.origin).length;
   // Budget for two bytes per JavaScript code unit, including scope and handle.
   const bytes =
     2 * (filterUnits + query.generation.length + (query.namespace?.length ?? 0) + handle.length);
-  // Keep the other handle needed by this location before evicting older history.
-  const keep = liveQuery(
-    destination,
-    query.generation,
-    query.kind === "subscriptions" ? "deliveries" : "subscriptions",
-  );
-  if (bytes + (keep?.bytes ?? 0) > maxRetainedBytes) return handle;
+  // Keep the handles needed to return to this location before evicting older history.
+  const subscriptions =
+    query.kind !== "subscriptions"
+      ? liveQuery(destination, query.generation, "subscriptions")
+      : undefined;
+  const deliveries =
+    query.kind !== "deliveries"
+      ? liveQuery(destination, query.generation, "deliveries")
+      : undefined;
+  const keptBytes = (subscriptions?.bytes ?? 0) + (deliveries?.bytes ?? 0);
+  if (bytes + keptBytes > maxRetainedBytes) return handle;
   for (const [oldest, entry] of queries) {
     if (queries.size < maxRetainedEntries && retainedBytes + bytes <= maxRetainedBytes) break;
-    if (entry === keep) continue;
+    if (entry === subscriptions || entry === deliveries) continue;
     queries.delete(oldest);
     retainedBytes -= entry.bytes;
   }
@@ -127,8 +141,36 @@ function rememberQuery(query: InboxQuery, destination: InboxLocation) {
   return handle;
 }
 
-export function hasOpaqueInboxQuery({ subscriptionQuery, deliveryQuery }: InboxLocation) {
-  return subscriptionQuery !== undefined || deliveryQuery !== undefined;
+export function hasOpaqueInboxQuery({
+  subscriptionQuery,
+  deliveryQuery,
+  publicationQuery,
+}: InboxLocation) {
+  return (
+    subscriptionQuery !== undefined || deliveryQuery !== undefined || publicationQuery !== undefined
+  );
+}
+
+export function publicationOrigin(location: InboxLocation, generation: string) {
+  const saved = liveQuery(location, generation, "publication")?.query;
+  return saved?.kind === "publication" ? saved.origin : undefined;
+}
+
+export function publicationInboxLocation(
+  location: InboxLocation,
+  generation: string,
+  messageId: string,
+): InboxLocation {
+  const { namespace } = location;
+  const origin =
+    location.publicationQuery === undefined
+      ? compactInboxLocation(location, generation)
+      : (publicationOrigin(location, generation) ?? { namespace });
+  const publicationQuery = rememberQuery(
+    { kind: "publication", namespace, generation, messageId, origin },
+    origin,
+  );
+  return { namespace, publicationQuery };
 }
 
 export function compactInboxLocation(search: InboxLocation, generation: string): InboxLocation {
@@ -164,7 +206,13 @@ export function restoreInboxSearch(
 ): InboxSearch | undefined {
   if (!hasOpaqueInboxQuery(location)) return location;
   if (!generation) return;
-  const { subscriptionQuery, deliveryQuery, ...search } = location;
+  const { subscriptionQuery, deliveryQuery, publicationQuery, ...rest } = location;
+  const search: InboxSearch = rest;
+  if (publicationQuery !== undefined) {
+    const saved = liveQuery(location, generation, "publication")?.query;
+    if (saved?.kind !== "publication") return;
+    search.publicationId = saved.messageId;
+  }
   if (subscriptionQuery !== undefined) {
     const saved = liveQuery(location, generation, "subscriptions")?.query;
     if (saved?.kind !== "subscriptions") return;
@@ -186,6 +234,14 @@ export function inboxReadRequest(location: InboxLocation, generation?: string): 
   if (hasInvalidInboxCursor(search)) return { namespace, issue: "invalid-cursor" };
   const scope = { namespace, generation: hasOpaqueInboxQuery(location) ? generation : undefined };
   const { subscriptionId, deliveryId, afterSubscriptionId, afterDeliveryId } = search;
+  if (search.publicationId) {
+    return {
+      ...scope,
+      publicationId: search.publicationId,
+      afterPublicationDeliveryId: search.afterPublicationDeliveryId,
+      ...(deliveryId ? { subscriptionId, deliveryId } : {}),
+    };
+  }
   if (!subscriptionId) {
     return {
       ...scope,

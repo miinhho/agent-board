@@ -2,23 +2,25 @@ import { Button } from "@astryxdesign/core/Button";
 import { Heading } from "@astryxdesign/core/Heading";
 import * as stylex from "@stylexjs/stylex";
 import { Link, createFileRoute, useRouter } from "@tanstack/react-router";
-import type { ParsedLocation } from "@tanstack/react-router";
 import { ConsoleFrame } from "../components/ConsoleFrame";
 import { useRouteRetry } from "../components/use-route-retry";
 import { PublishMessage, RegisterSubscription } from "../features/inbox/InboxActions";
 import { InboxInspection } from "../features/inbox/InboxInspection";
+import { InboxPublication } from "../features/inbox/InboxPublication";
 import { inboxLocation } from "../features/inbox/inbox-input";
-import type { InboxChange } from "../features/inbox/inbox-input";
+import type { InboxLocation } from "../features/inbox/inbox-input";
 import {
   compactInboxLocation,
   hasOpaqueInboxQuery,
   inboxReadRequest,
+  publicationOrigin,
 } from "../features/inbox/inbox-location";
+import { inboxReceiptActions, privateInboxFetch } from "../features/inbox/inbox-receipt";
+import type { InboxReceiptActions } from "../features/inbox/inbox-receipt";
 import { InboxProblem, inboxStyles as styles } from "../features/inbox/inbox-ui";
-import { getInbox, verifyOpaqueInboxRead, writeInbox } from "../features/inbox/inbox.functions";
+import { getInbox, verifyOpaqueInboxRead } from "../features/inbox/inbox.functions";
 import type { InboxResult } from "../features/inbox/inbox.server";
 import { privateHeaders } from "../server/private-response";
-import type { ApiResult } from "../server/session.server";
 
 export const Route = createFileRoute("/inbox")({
   validateSearch: inboxLocation,
@@ -26,13 +28,11 @@ export const Route = createFileRoute("/inbox")({
   loader: {
     handler: async ({ deps, abortController }) => {
       const signal = abortController.signal;
-      const privateFetch: typeof fetch = (input, options) =>
-        fetch(input, { ...options, referrerPolicy: "origin" });
       if (typeof document !== "undefined" && hasOpaqueInboxQuery(deps)) {
         const { session, result } = await verifyOpaqueInboxRead({
           data: deps.namespace,
           signal,
-          fetch: privateFetch,
+          fetch: privateInboxFetch,
         });
         if (!result.ok) return { session, result };
         if (session.state === "signed-in") {
@@ -40,10 +40,10 @@ export const Route = createFileRoute("/inbox")({
           if (data.issue === "query-expired") {
             return { session, result: { ok: false, reason: data.issue } satisfies InboxResult };
           }
-          return getInbox({ data, signal, fetch: privateFetch });
+          return getInbox({ data, signal, fetch: privateInboxFetch });
         }
       }
-      return getInbox({ data: inboxReadRequest(deps), signal, fetch: privateFetch });
+      return getInbox({ data: inboxReadRequest(deps), signal, fetch: privateInboxFetch });
     },
     staleReloadMode: "blocking",
   },
@@ -85,73 +85,18 @@ function Inbox() {
       ? namespace
       : null;
 
-  function isInboxScope({ pathname, search }: ParsedLocation) {
-    if (inboxLocation.parse(search).namespace !== namespace) return false;
-    const [, params, route] = router.getMatchedRoutes(pathname);
-    return route?.id === Route.id && !params["**"];
-  }
-
-  function isCurrentAccount() {
-    const match = router.state.matches.find((match) => match.routeId === Route.id);
-    const current = match?.loaderData?.session;
-    return (
-      current?.state === session.state &&
-      (session.state !== "signed-in" ||
-        (current.state === "signed-in" &&
-          current.generation === session.generation &&
-          current.user.subject === session.user.subject &&
-          (!active || current.user.namespaces.includes(active))))
-    );
-  }
-
-  function invalidateInbox() {
-    void router.invalidate({ filter: (match) => match.routeId === Route.id });
-  }
-
-  function refresh() {
-    if (
-      router.state.status === "idle" &&
-      isInboxScope(router.latestLocation) &&
-      isCurrentAccount()
-    ) {
-      invalidateInbox();
-    }
-  }
-
-  async function commit(change: InboxChange): Promise<ApiResult<null> | undefined> {
-    if (!isInboxScope(router.latestLocation) || !isCurrentAccount()) return;
-
-    let leftScope = false;
-    let resume: (() => void) | undefined;
-    const stopBefore = router.subscribe("onBeforeNavigate", ({ toLocation }) => {
-      if (!isInboxScope(toLocation)) {
-        leftScope = true;
-        resume?.();
-      }
-    });
-    const stopResolved = router.subscribe("onResolved", () => {
-      if (!isCurrentAccount()) leftScope = true;
-      resume?.();
-    });
-    try {
-      const result = await writeInbox({ data: change }).catch<ApiResult<null>>(() => ({
-        ok: false,
-        reason: "unavailable",
-      }));
-      // A pending inspection may still be reading pre-commit data or resolving the account.
-      while (!leftScope && router.state.status === "pending") {
-        await new Promise<void>((resolve) => {
-          resume = resolve;
-        });
-      }
-      if (leftScope || !isInboxScope(router.latestLocation) || !isCurrentAccount()) return;
-      if (result.ok) invalidateInbox();
-      return result;
-    } finally {
-      stopBefore();
-      stopResolved();
-    }
-  }
+  const actions = inboxReceiptActions(
+    router,
+    session.state === "signed-in"
+      ? {
+          state: session.state,
+          subject: session.user.subject,
+          generation: session.generation,
+          admitted: Boolean(active),
+        }
+      : session,
+    namespace,
+  );
 
   if (session.state !== "signed-in") {
     return (
@@ -162,7 +107,7 @@ function Inbox() {
             Sign in to Agent Board
           </Link>
         )}
-        {failure && <InboxProblem reason={failure} retry={refresh} />}
+        {failure && <InboxProblem reason={failure} retry={actions.refresh} />}
       </main>
     );
   }
@@ -175,28 +120,79 @@ function Inbox() {
     >
       <Heading level={1}>Inbox</Heading>
       {active ? (
-        <>
-          <InboxInspection
-            key={session.generation}
-            generation={session.generation}
-            search={search}
-            result={result}
-            onSearch={(next) =>
-              void navigate({ search: compactInboxLocation(next, session.generation) })
-            }
-            refresh={refresh}
-            assignment={<RegisterSubscription key={active} namespace={active} commit={commit} />}
-          />
-          <PublishMessage
-            key={JSON.stringify([session.generation, active])}
-            namespace={active}
-            subject={session.user.subject}
-            commit={commit}
-          />
-        </>
+        <InboxWorkspace
+          namespace={active}
+          subject={session.user.subject}
+          generation={session.generation}
+          search={search}
+          result={result}
+          actions={actions}
+          onSearch={(next) =>
+            void navigate({ search: compactInboxLocation(next, session.generation) })
+          }
+        />
       ) : (
-        failure && <InboxProblem reason={failure} retry={refresh} />
+        failure && <InboxProblem reason={failure} retry={actions.refresh} />
       )}
     </ConsoleFrame>
+  );
+}
+
+function InboxWorkspace({
+  namespace,
+  subject,
+  generation,
+  search,
+  result,
+  actions,
+  onSearch,
+}: {
+  namespace: string;
+  subject: string;
+  generation: string;
+  search: InboxLocation;
+  result: InboxResult;
+  actions: InboxReceiptActions;
+  onSearch: (next: InboxLocation) => void;
+}) {
+  const { commit, refresh, verifyPublication } = actions;
+  return (
+    <>
+      {search.publicationQuery !== undefined && !search.deliveryId ? (
+        <InboxPublication
+          key={generation}
+          location={search}
+          origin={publicationOrigin(search, generation) ?? { namespace }}
+          result={result}
+          refresh={refresh}
+        />
+      ) : (
+        <InboxInspection
+          key={generation}
+          generation={generation}
+          search={search}
+          result={result}
+          onSearch={onSearch}
+          refresh={refresh}
+          assignment={
+            <RegisterSubscription
+              key={namespace}
+              namespace={namespace}
+              commit={commit}
+              openSubscription={(id) =>
+                compactInboxLocation({ namespace, filterSubscriptionId: id }, generation)
+              }
+            />
+          }
+        />
+      )}
+      <PublishMessage
+        key={JSON.stringify([generation, namespace])}
+        namespace={namespace}
+        subject={subject}
+        commit={commit}
+        verify={verifyPublication}
+      />
+    </>
   );
 }
