@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { button, expect, heading, link, signIn, test, text, unique } from "./console";
 
 async function expectNoPageOverflow(page: Page) {
@@ -14,6 +14,22 @@ function scrollAfterLayout(page: Page) {
     await new Promise(requestAnimationFrame);
     await new Promise(requestAnimationFrame);
     return scrollY;
+  });
+}
+
+function focusClearance(control: Locator) {
+  return control.evaluate((node) => {
+    const { top, bottom } = node.getBoundingClientRect();
+    const { outlineStyle, outlineWidth, outlineOffset } = getComputedStyle(node);
+    const ring =
+      outlineStyle === "none"
+        ? 0
+        : Math.max(0, parseFloat(outlineWidth) + parseFloat(outlineOffset));
+    const bannerBottom = document.querySelector('[role="banner"]')!.getBoundingClientRect().bottom;
+    return {
+      top: top - ring - bannerBottom,
+      bottom: document.documentElement.clientHeight - bottom - ring,
+    };
   });
 }
 
@@ -144,6 +160,8 @@ test("Inbox: page and inspect 55 deliveries across work area widths", async ({
   await expect(narrowPublisher).toBeVisible();
   await expect(selected).toBeFocused();
   await expect(selected).toBeInViewport({ ratio: 1 });
+  await expect.poll(async () => (await focusClearance(selected)).bottom).toBeGreaterThanOrEqual(0);
+  const bottomClearance = (await focusClearance(selected)).bottom;
   await expect(page).toHaveURL(secondPage);
   await expect(table.getByRole("link")).toHaveText(order);
   await expectNoPageOverflow(page);
@@ -173,6 +191,30 @@ test("Inbox: page and inspect 55 deliveries across work area widths", async ({
       return range.getClientRects().length;
     }),
   ).toBe(1);
+
+  for (let i = 0; i < 3; i++) await page.keyboard.press("Shift+Tab");
+  const firstOnPage = link(table, message(50));
+  await expect(firstOnPage).toBeFocused();
+  const beforeStickyEdge = await focusClearance(firstOnPage);
+  await page.mouse.wheel(0, Math.ceil(beforeStickyEdge.top + 2));
+  await expect.poll(async () => (await focusClearance(firstOnPage)).top).toBeLessThan(0);
+  await cdp.send("Emulation.setDeviceMetricsOverride", {
+    width: 640,
+    height: 470,
+    deviceScaleFactor: 2,
+    mobile: false,
+  });
+  await expect.poll(async () => (await focusClearance(firstOnPage)).top).toBeGreaterThanOrEqual(0);
+  await expect(firstOnPage).toBeFocused();
+  await expect(page).toHaveURL(secondPage);
+  await expect(table.getByRole("link")).toHaveText(order);
+  await testInfo.attach("resize-focus-clearance", {
+    body: JSON.stringify({
+      bottomClearance,
+      stickyClearance: (await focusClearance(firstOnPage)).top,
+    }),
+    contentType: "application/json",
+  });
 
   await text(page, "Compose a message").click();
   const draft = page
