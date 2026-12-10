@@ -6,7 +6,9 @@ isort:skip_file
 from collections import abc as _abc
 from google.protobuf import descriptor as _descriptor
 from google.protobuf import message as _message
+from google.protobuf import timestamp_pb2 as _timestamp_pb2
 from google.protobuf.internal import containers as _containers
+from google.protobuf.internal import enum_type_wrapper as _enum_type_wrapper
 import builtins as _builtins
 import sys
 import typing as _typing
@@ -17,6 +19,71 @@ else:
     from typing_extensions import TypeAlias as _TypeAlias, Never as _Never
 
 DESCRIPTOR: _descriptor.FileDescriptor
+
+class _PrincipalKind:
+    ValueType = _typing.NewType("ValueType", _builtins.int)
+    V: _TypeAlias = ValueType  # noqa: Y015
+
+class _PrincipalKindEnumTypeWrapper(_enum_type_wrapper._EnumTypeWrapper[_PrincipalKind.ValueType], _builtins.type):
+    DESCRIPTOR: _descriptor.EnumDescriptor
+    PRINCIPAL_KIND_UNSPECIFIED: _PrincipalKind.ValueType  # 0
+    PRINCIPAL_KIND_USER: _PrincipalKind.ValueType  # 1
+    PRINCIPAL_KIND_WORKLOAD: _PrincipalKind.ValueType  # 2
+
+class PrincipalKind(_PrincipalKind, metaclass=_PrincipalKindEnumTypeWrapper): ...
+
+PRINCIPAL_KIND_UNSPECIFIED: PrincipalKind.ValueType  # 0
+PRINCIPAL_KIND_USER: PrincipalKind.ValueType  # 1
+PRINCIPAL_KIND_WORKLOAD: PrincipalKind.ValueType  # 2
+Global___PrincipalKind: _TypeAlias = PrincipalKind  # noqa: Y015
+
+class _NamespaceRole:
+    ValueType = _typing.NewType("ValueType", _builtins.int)
+    V: _TypeAlias = ValueType  # noqa: Y015
+
+class _NamespaceRoleEnumTypeWrapper(_enum_type_wrapper._EnumTypeWrapper[_NamespaceRole.ValueType], _builtins.type):
+    DESCRIPTOR: _descriptor.EnumDescriptor
+    NAMESPACE_ROLE_UNSPECIFIED: _NamespaceRole.ValueType  # 0
+    NAMESPACE_ROLE_MEMBER: _NamespaceRole.ValueType  # 1
+    NAMESPACE_ROLE_OPERATOR: _NamespaceRole.ValueType  # 2
+
+class NamespaceRole(_NamespaceRole, metaclass=_NamespaceRoleEnumTypeWrapper): ...
+
+NAMESPACE_ROLE_UNSPECIFIED: NamespaceRole.ValueType  # 0
+NAMESPACE_ROLE_MEMBER: NamespaceRole.ValueType  # 1
+NAMESPACE_ROLE_OPERATOR: NamespaceRole.ValueType  # 2
+Global___NamespaceRole: _TypeAlias = NamespaceRole  # noqa: Y015
+
+class _ManagementOperation:
+    ValueType = _typing.NewType("ValueType", _builtins.int)
+    V: _TypeAlias = ValueType  # noqa: Y015
+
+class _ManagementOperationEnumTypeWrapper(_enum_type_wrapper._EnumTypeWrapper[_ManagementOperation.ValueType], _builtins.type):
+    DESCRIPTOR: _descriptor.EnumDescriptor
+    MANAGEMENT_OPERATION_UNSPECIFIED: _ManagementOperation.ValueType  # 0
+    MANAGEMENT_OPERATION_BOOTSTRAP: _ManagementOperation.ValueType  # 1
+    MANAGEMENT_OPERATION_CREATE_PRINCIPAL: _ManagementOperation.ValueType  # 2
+    MANAGEMENT_OPERATION_DISABLE_PRINCIPAL: _ManagementOperation.ValueType  # 3
+    MANAGEMENT_OPERATION_CREATE_NAMESPACE: _ManagementOperation.ValueType  # 4
+    MANAGEMENT_OPERATION_SET_ASSIGNMENT: _ManagementOperation.ValueType  # 5
+    MANAGEMENT_OPERATION_REMOVE_ASSIGNMENT: _ManagementOperation.ValueType  # 6
+    MANAGEMENT_OPERATION_SET_ADMIN: _ManagementOperation.ValueType  # 7
+    MANAGEMENT_OPERATION_ISSUE_CREDENTIAL: _ManagementOperation.ValueType  # 8
+    MANAGEMENT_OPERATION_REVOKE_CREDENTIAL: _ManagementOperation.ValueType  # 9
+
+class ManagementOperation(_ManagementOperation, metaclass=_ManagementOperationEnumTypeWrapper): ...
+
+MANAGEMENT_OPERATION_UNSPECIFIED: ManagementOperation.ValueType  # 0
+MANAGEMENT_OPERATION_BOOTSTRAP: ManagementOperation.ValueType  # 1
+MANAGEMENT_OPERATION_CREATE_PRINCIPAL: ManagementOperation.ValueType  # 2
+MANAGEMENT_OPERATION_DISABLE_PRINCIPAL: ManagementOperation.ValueType  # 3
+MANAGEMENT_OPERATION_CREATE_NAMESPACE: ManagementOperation.ValueType  # 4
+MANAGEMENT_OPERATION_SET_ASSIGNMENT: ManagementOperation.ValueType  # 5
+MANAGEMENT_OPERATION_REMOVE_ASSIGNMENT: ManagementOperation.ValueType  # 6
+MANAGEMENT_OPERATION_SET_ADMIN: ManagementOperation.ValueType  # 7
+MANAGEMENT_OPERATION_ISSUE_CREDENTIAL: ManagementOperation.ValueType  # 8
+MANAGEMENT_OPERATION_REVOKE_CREDENTIAL: ManagementOperation.ValueType  # 9
+Global___ManagementOperation: _TypeAlias = ManagementOperation  # noqa: Y015
 
 @_typing.final
 class GetCallerRequest(_message.Message):
@@ -40,21 +107,1040 @@ class GetCallerResponse(_message.Message):
     SUBJECT_ID_FIELD_NUMBER: _builtins.int
     PRINCIPAL_KIND_FIELD_NUMBER: _builtins.int
     NAMESPACES_FIELD_NUMBER: _builtins.int
+    AUTHORITY_ID_FIELD_NUMBER: _builtins.int
+    ADMISSIONS_FIELD_NUMBER: _builtins.int
+    ACCESS_ADMIN_FIELD_NUMBER: _builtins.int
     subject_id: _builtins.str
     principal_kind: _builtins.str
+    authority_id: _builtins.str
+    access_admin: _builtins.bool
     @_builtins.property
     def namespaces(self) -> _containers.RepeatedScalarFieldContainer[_builtins.str]: ...
+    @_builtins.property
+    def admissions(self) -> _containers.RepeatedCompositeFieldContainer[Global___NamespaceAdmission]: ...
     def __init__(
         self,
         *,
         subject_id: _builtins.str = ...,
         principal_kind: _builtins.str = ...,
         namespaces: _abc.Iterable[_builtins.str] | None = ...,
+        authority_id: _builtins.str = ...,
+        admissions: _abc.Iterable[Global___NamespaceAdmission] | None = ...,
+        access_admin: _builtins.bool = ...,
     ) -> None: ...
     _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _typing.Literal["namespaces", b"namespaces", "principal_kind", b"principal_kind", "subject_id", b"subject_id"]  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["access_admin", b"access_admin", "admissions", b"admissions", "authority_id", b"authority_id", "namespaces", b"namespaces", "principal_kind", b"principal_kind", "subject_id", b"subject_id"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 
 Global___GetCallerResponse: _TypeAlias = GetCallerResponse  # noqa: Y015
+
+@_typing.final
+class PrincipalKey(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    KIND_FIELD_NUMBER: _builtins.int
+    SUBJECT_ID_FIELD_NUMBER: _builtins.int
+    kind: Global___PrincipalKind.ValueType
+    subject_id: _builtins.str
+    def __init__(
+        self,
+        *,
+        kind: Global___PrincipalKind.ValueType = ...,
+        subject_id: _builtins.str = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["kind", b"kind", "subject_id", b"subject_id"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___PrincipalKey: _TypeAlias = PrincipalKey  # noqa: Y015
+
+@_typing.final
+class NamespaceAdmission(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    NAMESPACE_FIELD_NUMBER: _builtins.int
+    ROLE_FIELD_NUMBER: _builtins.int
+    namespace: _builtins.str
+    role: Global___NamespaceRole.ValueType
+    def __init__(
+        self,
+        *,
+        namespace: _builtins.str = ...,
+        role: Global___NamespaceRole.ValueType = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["namespace", b"namespace", "role", b"role"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___NamespaceAdmission: _TypeAlias = NamespaceAdmission  # noqa: Y015
+
+@_typing.final
+class PrincipalMetadata(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    PRINCIPAL_FIELD_NUMBER: _builtins.int
+    ENABLED_FIELD_NUMBER: _builtins.int
+    ACCESS_ADMIN_FIELD_NUMBER: _builtins.int
+    enabled: _builtins.bool
+    access_admin: _builtins.bool
+    @_builtins.property
+    def principal(self) -> Global___PrincipalKey: ...
+    def __init__(
+        self,
+        *,
+        principal: Global___PrincipalKey | None = ...,
+        enabled: _builtins.bool = ...,
+        access_admin: _builtins.bool = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["principal", b"principal"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["access_admin", b"access_admin", "enabled", b"enabled", "principal", b"principal"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___PrincipalMetadata: _TypeAlias = PrincipalMetadata  # noqa: Y015
+
+@_typing.final
+class Assignment(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    PRINCIPAL_FIELD_NUMBER: _builtins.int
+    NAMESPACE_FIELD_NUMBER: _builtins.int
+    ROLE_FIELD_NUMBER: _builtins.int
+    namespace: _builtins.str
+    role: Global___NamespaceRole.ValueType
+    @_builtins.property
+    def principal(self) -> Global___PrincipalKey: ...
+    def __init__(
+        self,
+        *,
+        principal: Global___PrincipalKey | None = ...,
+        namespace: _builtins.str = ...,
+        role: Global___NamespaceRole.ValueType = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["principal", b"principal"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["namespace", b"namespace", "principal", b"principal", "role", b"role"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___Assignment: _TypeAlias = Assignment  # noqa: Y015
+
+@_typing.final
+class CredentialMetadata(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    ID_FIELD_NUMBER: _builtins.int
+    LABEL_FIELD_NUMBER: _builtins.int
+    ISSUED_AT_FIELD_NUMBER: _builtins.int
+    EXPIRES_AT_FIELD_NUMBER: _builtins.int
+    REVOKED_AT_FIELD_NUMBER: _builtins.int
+    id: _builtins.str
+    label: _builtins.str
+    @_builtins.property
+    def issued_at(self) -> _timestamp_pb2.Timestamp: ...
+    @_builtins.property
+    def expires_at(self) -> _timestamp_pb2.Timestamp: ...
+    @_builtins.property
+    def revoked_at(self) -> _timestamp_pb2.Timestamp: ...
+    def __init__(
+        self,
+        *,
+        id: _builtins.str = ...,
+        label: _builtins.str = ...,
+        issued_at: _timestamp_pb2.Timestamp | None = ...,
+        expires_at: _timestamp_pb2.Timestamp | None = ...,
+        revoked_at: _timestamp_pb2.Timestamp | None = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["expires_at", b"expires_at", "issued_at", b"issued_at", "revoked_at", b"revoked_at"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["expires_at", b"expires_at", "id", b"id", "issued_at", b"issued_at", "label", b"label", "revoked_at", b"revoked_at"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___CredentialMetadata: _TypeAlias = CredentialMetadata  # noqa: Y015
+
+@_typing.final
+class AssignmentTarget(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    PRINCIPAL_FIELD_NUMBER: _builtins.int
+    NAMESPACE_FIELD_NUMBER: _builtins.int
+    namespace: _builtins.str
+    @_builtins.property
+    def principal(self) -> Global___PrincipalKey: ...
+    def __init__(
+        self,
+        *,
+        principal: Global___PrincipalKey | None = ...,
+        namespace: _builtins.str = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["principal", b"principal"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["namespace", b"namespace", "principal", b"principal"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___AssignmentTarget: _TypeAlias = AssignmentTarget  # noqa: Y015
+
+@_typing.final
+class CredentialTarget(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    PRINCIPAL_FIELD_NUMBER: _builtins.int
+    CREDENTIAL_ID_FIELD_NUMBER: _builtins.int
+    credential_id: _builtins.str
+    @_builtins.property
+    def principal(self) -> Global___PrincipalKey: ...
+    def __init__(
+        self,
+        *,
+        principal: Global___PrincipalKey | None = ...,
+        credential_id: _builtins.str = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["principal", b"principal"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["credential_id", b"credential_id", "principal", b"principal"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___CredentialTarget: _TypeAlias = CredentialTarget  # noqa: Y015
+
+@_typing.final
+class ManagementTarget(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    PRINCIPAL_FIELD_NUMBER: _builtins.int
+    NAMESPACE_FIELD_NUMBER: _builtins.int
+    ASSIGNMENT_FIELD_NUMBER: _builtins.int
+    CREDENTIAL_FIELD_NUMBER: _builtins.int
+    namespace: _builtins.str
+    @_builtins.property
+    def principal(self) -> Global___PrincipalKey: ...
+    @_builtins.property
+    def assignment(self) -> Global___AssignmentTarget: ...
+    @_builtins.property
+    def credential(self) -> Global___CredentialTarget: ...
+    def __init__(
+        self,
+        *,
+        principal: Global___PrincipalKey | None = ...,
+        namespace: _builtins.str = ...,
+        assignment: Global___AssignmentTarget | None = ...,
+        credential: Global___CredentialTarget | None = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["assignment", b"assignment", "credential", b"credential", "namespace", b"namespace", "principal", b"principal", "target", b"target"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["assignment", b"assignment", "credential", b"credential", "namespace", b"namespace", "principal", b"principal", "target", b"target"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    _WhichOneofReturnType_target: _TypeAlias = _typing.Literal["principal", "namespace", "assignment", "credential"]  # noqa: Y015
+    _WhichOneofArgType_target: _TypeAlias = _typing.Literal["target", b"target"]  # noqa: Y015
+    def WhichOneof(self, oneof_group: _WhichOneofArgType_target) -> _WhichOneofReturnType_target | None: ...
+
+Global___ManagementTarget: _TypeAlias = ManagementTarget  # noqa: Y015
+
+@_typing.final
+class ManagementReceiptKey(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    REQUEST_ID_FIELD_NUMBER: _builtins.int
+    OPERATION_FIELD_NUMBER: _builtins.int
+    TARGET_FIELD_NUMBER: _builtins.int
+    request_id: _builtins.str
+    operation: Global___ManagementOperation.ValueType
+    @_builtins.property
+    def target(self) -> Global___ManagementTarget: ...
+    def __init__(
+        self,
+        *,
+        request_id: _builtins.str = ...,
+        operation: Global___ManagementOperation.ValueType = ...,
+        target: Global___ManagementTarget | None = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["target", b"target"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["operation", b"operation", "request_id", b"request_id", "target", b"target"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___ManagementReceiptKey: _TypeAlias = ManagementReceiptKey  # noqa: Y015
+
+@_typing.final
+class ManagementResult(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    ASSIGNMENT_ROLE_FIELD_NUMBER: _builtins.int
+    ACCESS_ADMIN_FIELD_NUMBER: _builtins.int
+    CREDENTIAL_FIELD_NUMBER: _builtins.int
+    assignment_role: Global___NamespaceRole.ValueType
+    access_admin: _builtins.bool
+    @_builtins.property
+    def credential(self) -> Global___CredentialMetadata: ...
+    def __init__(
+        self,
+        *,
+        assignment_role: Global___NamespaceRole.ValueType = ...,
+        access_admin: _builtins.bool | None = ...,
+        credential: Global___CredentialMetadata | None = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["_access_admin", b"_access_admin", "access_admin", b"access_admin", "credential", b"credential"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["_access_admin", b"_access_admin", "access_admin", b"access_admin", "assignment_role", b"assignment_role", "credential", b"credential"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    _WhichOneofReturnType__access_admin: _TypeAlias = _typing.Literal["access_admin"]  # noqa: Y015
+    _WhichOneofArgType__access_admin: _TypeAlias = _typing.Literal["_access_admin", b"_access_admin"]  # noqa: Y015
+    def WhichOneof(self, oneof_group: _WhichOneofArgType__access_admin) -> _WhichOneofReturnType__access_admin | None: ...
+
+Global___ManagementResult: _TypeAlias = ManagementResult  # noqa: Y015
+
+@_typing.final
+class AuditEvent(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    SEQUENCE_FIELD_NUMBER: _builtins.int
+    KEY_FIELD_NUMBER: _builtins.int
+    ACTOR_FIELD_NUMBER: _builtins.int
+    OCCURRED_AT_FIELD_NUMBER: _builtins.int
+    RESULT_FIELD_NUMBER: _builtins.int
+    sequence: _builtins.int
+    @_builtins.property
+    def key(self) -> Global___ManagementReceiptKey: ...
+    @_builtins.property
+    def actor(self) -> Global___PrincipalKey: ...
+    @_builtins.property
+    def occurred_at(self) -> _timestamp_pb2.Timestamp: ...
+    @_builtins.property
+    def result(self) -> Global___ManagementResult: ...
+    def __init__(
+        self,
+        *,
+        sequence: _builtins.int = ...,
+        key: Global___ManagementReceiptKey | None = ...,
+        actor: Global___PrincipalKey | None = ...,
+        occurred_at: _timestamp_pb2.Timestamp | None = ...,
+        result: Global___ManagementResult | None = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["actor", b"actor", "key", b"key", "occurred_at", b"occurred_at", "result", b"result"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["actor", b"actor", "key", b"key", "occurred_at", b"occurred_at", "result", b"result", "sequence", b"sequence"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___AuditEvent: _TypeAlias = AuditEvent  # noqa: Y015
+
+@_typing.final
+class ManagementReceipt(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    AUTHORITY_ID_FIELD_NUMBER: _builtins.int
+    EVENT_FIELD_NUMBER: _builtins.int
+    authority_id: _builtins.str
+    @_builtins.property
+    def event(self) -> Global___AuditEvent: ...
+    def __init__(
+        self,
+        *,
+        authority_id: _builtins.str = ...,
+        event: Global___AuditEvent | None = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["event", b"event"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["authority_id", b"authority_id", "event", b"event"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___ManagementReceipt: _TypeAlias = ManagementReceipt  # noqa: Y015
+
+@_typing.final
+class CreatePrincipalRequest(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    REQUEST_ID_FIELD_NUMBER: _builtins.int
+    PRINCIPAL_FIELD_NUMBER: _builtins.int
+    request_id: _builtins.str
+    @_builtins.property
+    def principal(self) -> Global___PrincipalKey: ...
+    def __init__(
+        self,
+        *,
+        request_id: _builtins.str = ...,
+        principal: Global___PrincipalKey | None = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["principal", b"principal"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["principal", b"principal", "request_id", b"request_id"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___CreatePrincipalRequest: _TypeAlias = CreatePrincipalRequest  # noqa: Y015
+
+@_typing.final
+class CreatePrincipalResponse(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    RECEIPT_FIELD_NUMBER: _builtins.int
+    @_builtins.property
+    def receipt(self) -> Global___ManagementReceipt: ...
+    def __init__(
+        self,
+        *,
+        receipt: Global___ManagementReceipt | None = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["receipt", b"receipt"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["receipt", b"receipt"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___CreatePrincipalResponse: _TypeAlias = CreatePrincipalResponse  # noqa: Y015
+
+@_typing.final
+class DisablePrincipalRequest(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    REQUEST_ID_FIELD_NUMBER: _builtins.int
+    PRINCIPAL_FIELD_NUMBER: _builtins.int
+    request_id: _builtins.str
+    @_builtins.property
+    def principal(self) -> Global___PrincipalKey: ...
+    def __init__(
+        self,
+        *,
+        request_id: _builtins.str = ...,
+        principal: Global___PrincipalKey | None = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["principal", b"principal"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["principal", b"principal", "request_id", b"request_id"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___DisablePrincipalRequest: _TypeAlias = DisablePrincipalRequest  # noqa: Y015
+
+@_typing.final
+class DisablePrincipalResponse(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    RECEIPT_FIELD_NUMBER: _builtins.int
+    @_builtins.property
+    def receipt(self) -> Global___ManagementReceipt: ...
+    def __init__(
+        self,
+        *,
+        receipt: Global___ManagementReceipt | None = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["receipt", b"receipt"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["receipt", b"receipt"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___DisablePrincipalResponse: _TypeAlias = DisablePrincipalResponse  # noqa: Y015
+
+@_typing.final
+class CreateNamespaceRequest(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    REQUEST_ID_FIELD_NUMBER: _builtins.int
+    NAMESPACE_FIELD_NUMBER: _builtins.int
+    request_id: _builtins.str
+    namespace: _builtins.str
+    def __init__(
+        self,
+        *,
+        request_id: _builtins.str = ...,
+        namespace: _builtins.str = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["namespace", b"namespace", "request_id", b"request_id"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___CreateNamespaceRequest: _TypeAlias = CreateNamespaceRequest  # noqa: Y015
+
+@_typing.final
+class CreateNamespaceResponse(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    RECEIPT_FIELD_NUMBER: _builtins.int
+    @_builtins.property
+    def receipt(self) -> Global___ManagementReceipt: ...
+    def __init__(
+        self,
+        *,
+        receipt: Global___ManagementReceipt | None = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["receipt", b"receipt"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["receipt", b"receipt"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___CreateNamespaceResponse: _TypeAlias = CreateNamespaceResponse  # noqa: Y015
+
+@_typing.final
+class SetAssignmentRequest(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    REQUEST_ID_FIELD_NUMBER: _builtins.int
+    PRINCIPAL_FIELD_NUMBER: _builtins.int
+    NAMESPACE_FIELD_NUMBER: _builtins.int
+    ROLE_FIELD_NUMBER: _builtins.int
+    request_id: _builtins.str
+    namespace: _builtins.str
+    role: Global___NamespaceRole.ValueType
+    @_builtins.property
+    def principal(self) -> Global___PrincipalKey: ...
+    def __init__(
+        self,
+        *,
+        request_id: _builtins.str = ...,
+        principal: Global___PrincipalKey | None = ...,
+        namespace: _builtins.str = ...,
+        role: Global___NamespaceRole.ValueType = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["principal", b"principal"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["namespace", b"namespace", "principal", b"principal", "request_id", b"request_id", "role", b"role"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___SetAssignmentRequest: _TypeAlias = SetAssignmentRequest  # noqa: Y015
+
+@_typing.final
+class SetAssignmentResponse(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    RECEIPT_FIELD_NUMBER: _builtins.int
+    @_builtins.property
+    def receipt(self) -> Global___ManagementReceipt: ...
+    def __init__(
+        self,
+        *,
+        receipt: Global___ManagementReceipt | None = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["receipt", b"receipt"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["receipt", b"receipt"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___SetAssignmentResponse: _TypeAlias = SetAssignmentResponse  # noqa: Y015
+
+@_typing.final
+class RemoveAssignmentRequest(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    REQUEST_ID_FIELD_NUMBER: _builtins.int
+    PRINCIPAL_FIELD_NUMBER: _builtins.int
+    NAMESPACE_FIELD_NUMBER: _builtins.int
+    request_id: _builtins.str
+    namespace: _builtins.str
+    @_builtins.property
+    def principal(self) -> Global___PrincipalKey: ...
+    def __init__(
+        self,
+        *,
+        request_id: _builtins.str = ...,
+        principal: Global___PrincipalKey | None = ...,
+        namespace: _builtins.str = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["principal", b"principal"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["namespace", b"namespace", "principal", b"principal", "request_id", b"request_id"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___RemoveAssignmentRequest: _TypeAlias = RemoveAssignmentRequest  # noqa: Y015
+
+@_typing.final
+class RemoveAssignmentResponse(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    RECEIPT_FIELD_NUMBER: _builtins.int
+    @_builtins.property
+    def receipt(self) -> Global___ManagementReceipt: ...
+    def __init__(
+        self,
+        *,
+        receipt: Global___ManagementReceipt | None = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["receipt", b"receipt"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["receipt", b"receipt"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___RemoveAssignmentResponse: _TypeAlias = RemoveAssignmentResponse  # noqa: Y015
+
+@_typing.final
+class SetAdminRequest(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    REQUEST_ID_FIELD_NUMBER: _builtins.int
+    PRINCIPAL_FIELD_NUMBER: _builtins.int
+    ACCESS_ADMIN_FIELD_NUMBER: _builtins.int
+    request_id: _builtins.str
+    access_admin: _builtins.bool
+    @_builtins.property
+    def principal(self) -> Global___PrincipalKey: ...
+    def __init__(
+        self,
+        *,
+        request_id: _builtins.str = ...,
+        principal: Global___PrincipalKey | None = ...,
+        access_admin: _builtins.bool | None = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["_access_admin", b"_access_admin", "access_admin", b"access_admin", "principal", b"principal"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["_access_admin", b"_access_admin", "access_admin", b"access_admin", "principal", b"principal", "request_id", b"request_id"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    _WhichOneofReturnType__access_admin: _TypeAlias = _typing.Literal["access_admin"]  # noqa: Y015
+    _WhichOneofArgType__access_admin: _TypeAlias = _typing.Literal["_access_admin", b"_access_admin"]  # noqa: Y015
+    def WhichOneof(self, oneof_group: _WhichOneofArgType__access_admin) -> _WhichOneofReturnType__access_admin | None: ...
+
+Global___SetAdminRequest: _TypeAlias = SetAdminRequest  # noqa: Y015
+
+@_typing.final
+class SetAdminResponse(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    RECEIPT_FIELD_NUMBER: _builtins.int
+    @_builtins.property
+    def receipt(self) -> Global___ManagementReceipt: ...
+    def __init__(
+        self,
+        *,
+        receipt: Global___ManagementReceipt | None = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["receipt", b"receipt"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["receipt", b"receipt"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___SetAdminResponse: _TypeAlias = SetAdminResponse  # noqa: Y015
+
+@_typing.final
+class IssueCredentialRequest(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    REQUEST_ID_FIELD_NUMBER: _builtins.int
+    PRINCIPAL_FIELD_NUMBER: _builtins.int
+    LABEL_FIELD_NUMBER: _builtins.int
+    EXPIRES_AT_FIELD_NUMBER: _builtins.int
+    request_id: _builtins.str
+    label: _builtins.str
+    @_builtins.property
+    def principal(self) -> Global___PrincipalKey: ...
+    @_builtins.property
+    def expires_at(self) -> _timestamp_pb2.Timestamp: ...
+    def __init__(
+        self,
+        *,
+        request_id: _builtins.str = ...,
+        principal: Global___PrincipalKey | None = ...,
+        label: _builtins.str = ...,
+        expires_at: _timestamp_pb2.Timestamp | None = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["expires_at", b"expires_at", "principal", b"principal"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["expires_at", b"expires_at", "label", b"label", "principal", b"principal", "request_id", b"request_id"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___IssueCredentialRequest: _TypeAlias = IssueCredentialRequest  # noqa: Y015
+
+@_typing.final
+class IssueCredentialResponse(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    RECEIPT_FIELD_NUMBER: _builtins.int
+    BEARER_FIELD_NUMBER: _builtins.int
+    bearer: _builtins.str
+    """Present only in the original successful response; replay is metadata-only."""
+    @_builtins.property
+    def receipt(self) -> Global___ManagementReceipt: ...
+    def __init__(
+        self,
+        *,
+        receipt: Global___ManagementReceipt | None = ...,
+        bearer: _builtins.str | None = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["_bearer", b"_bearer", "bearer", b"bearer", "receipt", b"receipt"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["_bearer", b"_bearer", "bearer", b"bearer", "receipt", b"receipt"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    _WhichOneofReturnType__bearer: _TypeAlias = _typing.Literal["bearer"]  # noqa: Y015
+    _WhichOneofArgType__bearer: _TypeAlias = _typing.Literal["_bearer", b"_bearer"]  # noqa: Y015
+    def WhichOneof(self, oneof_group: _WhichOneofArgType__bearer) -> _WhichOneofReturnType__bearer | None: ...
+
+Global___IssueCredentialResponse: _TypeAlias = IssueCredentialResponse  # noqa: Y015
+
+@_typing.final
+class RevokeCredentialRequest(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    REQUEST_ID_FIELD_NUMBER: _builtins.int
+    PRINCIPAL_FIELD_NUMBER: _builtins.int
+    CREDENTIAL_ID_FIELD_NUMBER: _builtins.int
+    request_id: _builtins.str
+    credential_id: _builtins.str
+    @_builtins.property
+    def principal(self) -> Global___PrincipalKey: ...
+    def __init__(
+        self,
+        *,
+        request_id: _builtins.str = ...,
+        principal: Global___PrincipalKey | None = ...,
+        credential_id: _builtins.str = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["principal", b"principal"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["credential_id", b"credential_id", "principal", b"principal", "request_id", b"request_id"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___RevokeCredentialRequest: _TypeAlias = RevokeCredentialRequest  # noqa: Y015
+
+@_typing.final
+class RevokeCredentialResponse(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    RECEIPT_FIELD_NUMBER: _builtins.int
+    @_builtins.property
+    def receipt(self) -> Global___ManagementReceipt: ...
+    def __init__(
+        self,
+        *,
+        receipt: Global___ManagementReceipt | None = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["receipt", b"receipt"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["receipt", b"receipt"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___RevokeCredentialResponse: _TypeAlias = RevokeCredentialResponse  # noqa: Y015
+
+@_typing.final
+class ListPrincipalsRequest(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    NAMESPACE_FIELD_NUMBER: _builtins.int
+    AFTER_PRINCIPAL_FIELD_NUMBER: _builtins.int
+    PAGE_SIZE_FIELD_NUMBER: _builtins.int
+    namespace: _builtins.str
+    """Optional selection filter, not an authorization scope."""
+    page_size: _builtins.int
+    @_builtins.property
+    def after_principal(self) -> Global___PrincipalKey: ...
+    def __init__(
+        self,
+        *,
+        namespace: _builtins.str = ...,
+        after_principal: Global___PrincipalKey | None = ...,
+        page_size: _builtins.int = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["after_principal", b"after_principal"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["after_principal", b"after_principal", "namespace", b"namespace", "page_size", b"page_size"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___ListPrincipalsRequest: _TypeAlias = ListPrincipalsRequest  # noqa: Y015
+
+@_typing.final
+class ListPrincipalsResponse(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    AUTHORITY_ID_FIELD_NUMBER: _builtins.int
+    PRINCIPALS_FIELD_NUMBER: _builtins.int
+    NEXT_PRINCIPAL_FIELD_NUMBER: _builtins.int
+    authority_id: _builtins.str
+    @_builtins.property
+    def principals(self) -> _containers.RepeatedCompositeFieldContainer[Global___PrincipalMetadata]: ...
+    @_builtins.property
+    def next_principal(self) -> Global___PrincipalKey: ...
+    def __init__(
+        self,
+        *,
+        authority_id: _builtins.str = ...,
+        principals: _abc.Iterable[Global___PrincipalMetadata] | None = ...,
+        next_principal: Global___PrincipalKey | None = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["next_principal", b"next_principal"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["authority_id", b"authority_id", "next_principal", b"next_principal", "principals", b"principals"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___ListPrincipalsResponse: _TypeAlias = ListPrincipalsResponse  # noqa: Y015
+
+@_typing.final
+class ListNamespacesRequest(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    AFTER_NAMESPACE_FIELD_NUMBER: _builtins.int
+    PAGE_SIZE_FIELD_NUMBER: _builtins.int
+    after_namespace: _builtins.str
+    page_size: _builtins.int
+    def __init__(
+        self,
+        *,
+        after_namespace: _builtins.str = ...,
+        page_size: _builtins.int = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["after_namespace", b"after_namespace", "page_size", b"page_size"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___ListNamespacesRequest: _TypeAlias = ListNamespacesRequest  # noqa: Y015
+
+@_typing.final
+class ListNamespacesResponse(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    AUTHORITY_ID_FIELD_NUMBER: _builtins.int
+    NAMESPACES_FIELD_NUMBER: _builtins.int
+    NEXT_NAMESPACE_FIELD_NUMBER: _builtins.int
+    authority_id: _builtins.str
+    next_namespace: _builtins.str
+    @_builtins.property
+    def namespaces(self) -> _containers.RepeatedScalarFieldContainer[_builtins.str]: ...
+    def __init__(
+        self,
+        *,
+        authority_id: _builtins.str = ...,
+        namespaces: _abc.Iterable[_builtins.str] | None = ...,
+        next_namespace: _builtins.str = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["authority_id", b"authority_id", "namespaces", b"namespaces", "next_namespace", b"next_namespace"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___ListNamespacesResponse: _TypeAlias = ListNamespacesResponse  # noqa: Y015
+
+@_typing.final
+class GetPrincipalRequest(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    PRINCIPAL_FIELD_NUMBER: _builtins.int
+    AFTER_NAMESPACE_FIELD_NUMBER: _builtins.int
+    ASSIGNMENT_PAGE_SIZE_FIELD_NUMBER: _builtins.int
+    AFTER_CREDENTIAL_ID_FIELD_NUMBER: _builtins.int
+    CREDENTIAL_PAGE_SIZE_FIELD_NUMBER: _builtins.int
+    after_namespace: _builtins.str
+    assignment_page_size: _builtins.int
+    after_credential_id: _builtins.str
+    credential_page_size: _builtins.int
+    @_builtins.property
+    def principal(self) -> Global___PrincipalKey: ...
+    def __init__(
+        self,
+        *,
+        principal: Global___PrincipalKey | None = ...,
+        after_namespace: _builtins.str = ...,
+        assignment_page_size: _builtins.int = ...,
+        after_credential_id: _builtins.str = ...,
+        credential_page_size: _builtins.int = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["principal", b"principal"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["after_credential_id", b"after_credential_id", "after_namespace", b"after_namespace", "assignment_page_size", b"assignment_page_size", "credential_page_size", b"credential_page_size", "principal", b"principal"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___GetPrincipalRequest: _TypeAlias = GetPrincipalRequest  # noqa: Y015
+
+@_typing.final
+class GetPrincipalResponse(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    AUTHORITY_ID_FIELD_NUMBER: _builtins.int
+    PRINCIPAL_FIELD_NUMBER: _builtins.int
+    ASSIGNMENTS_FIELD_NUMBER: _builtins.int
+    NEXT_NAMESPACE_FIELD_NUMBER: _builtins.int
+    CREDENTIALS_FIELD_NUMBER: _builtins.int
+    NEXT_CREDENTIAL_ID_FIELD_NUMBER: _builtins.int
+    authority_id: _builtins.str
+    next_namespace: _builtins.str
+    next_credential_id: _builtins.str
+    @_builtins.property
+    def principal(self) -> Global___PrincipalMetadata: ...
+    @_builtins.property
+    def assignments(self) -> _containers.RepeatedCompositeFieldContainer[Global___Assignment]: ...
+    @_builtins.property
+    def credentials(self) -> _containers.RepeatedCompositeFieldContainer[Global___CredentialMetadata]: ...
+    def __init__(
+        self,
+        *,
+        authority_id: _builtins.str = ...,
+        principal: Global___PrincipalMetadata | None = ...,
+        assignments: _abc.Iterable[Global___Assignment] | None = ...,
+        next_namespace: _builtins.str = ...,
+        credentials: _abc.Iterable[Global___CredentialMetadata] | None = ...,
+        next_credential_id: _builtins.str = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["principal", b"principal"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["assignments", b"assignments", "authority_id", b"authority_id", "credentials", b"credentials", "next_credential_id", b"next_credential_id", "next_namespace", b"next_namespace", "principal", b"principal"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___GetPrincipalResponse: _TypeAlias = GetPrincipalResponse  # noqa: Y015
+
+@_typing.final
+class GetNamespaceRequest(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    NAMESPACE_FIELD_NUMBER: _builtins.int
+    AFTER_PRINCIPAL_FIELD_NUMBER: _builtins.int
+    PAGE_SIZE_FIELD_NUMBER: _builtins.int
+    namespace: _builtins.str
+    page_size: _builtins.int
+    @_builtins.property
+    def after_principal(self) -> Global___PrincipalKey: ...
+    def __init__(
+        self,
+        *,
+        namespace: _builtins.str = ...,
+        after_principal: Global___PrincipalKey | None = ...,
+        page_size: _builtins.int = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["after_principal", b"after_principal"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["after_principal", b"after_principal", "namespace", b"namespace", "page_size", b"page_size"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___GetNamespaceRequest: _TypeAlias = GetNamespaceRequest  # noqa: Y015
+
+@_typing.final
+class GetNamespaceResponse(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    AUTHORITY_ID_FIELD_NUMBER: _builtins.int
+    NAMESPACE_FIELD_NUMBER: _builtins.int
+    ASSIGNMENTS_FIELD_NUMBER: _builtins.int
+    NEXT_PRINCIPAL_FIELD_NUMBER: _builtins.int
+    authority_id: _builtins.str
+    namespace: _builtins.str
+    @_builtins.property
+    def assignments(self) -> _containers.RepeatedCompositeFieldContainer[Global___Assignment]: ...
+    @_builtins.property
+    def next_principal(self) -> Global___PrincipalKey: ...
+    def __init__(
+        self,
+        *,
+        authority_id: _builtins.str = ...,
+        namespace: _builtins.str = ...,
+        assignments: _abc.Iterable[Global___Assignment] | None = ...,
+        next_principal: Global___PrincipalKey | None = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["next_principal", b"next_principal"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["assignments", b"assignments", "authority_id", b"authority_id", "namespace", b"namespace", "next_principal", b"next_principal"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___GetNamespaceResponse: _TypeAlias = GetNamespaceResponse  # noqa: Y015
+
+@_typing.final
+class ListAuditRequest(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    AFTER_SEQUENCE_FIELD_NUMBER: _builtins.int
+    PAGE_SIZE_FIELD_NUMBER: _builtins.int
+    after_sequence: _builtins.int
+    page_size: _builtins.int
+    def __init__(
+        self,
+        *,
+        after_sequence: _builtins.int = ...,
+        page_size: _builtins.int = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["after_sequence", b"after_sequence", "page_size", b"page_size"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___ListAuditRequest: _TypeAlias = ListAuditRequest  # noqa: Y015
+
+@_typing.final
+class ListAuditResponse(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    AUTHORITY_ID_FIELD_NUMBER: _builtins.int
+    EVENTS_FIELD_NUMBER: _builtins.int
+    NEXT_SEQUENCE_FIELD_NUMBER: _builtins.int
+    authority_id: _builtins.str
+    next_sequence: _builtins.int
+    @_builtins.property
+    def events(self) -> _containers.RepeatedCompositeFieldContainer[Global___AuditEvent]: ...
+    def __init__(
+        self,
+        *,
+        authority_id: _builtins.str = ...,
+        events: _abc.Iterable[Global___AuditEvent] | None = ...,
+        next_sequence: _builtins.int = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["authority_id", b"authority_id", "events", b"events", "next_sequence", b"next_sequence"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___ListAuditResponse: _TypeAlias = ListAuditResponse  # noqa: Y015
+
+@_typing.final
+class GetManagementReceiptRequest(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    KEY_FIELD_NUMBER: _builtins.int
+    @_builtins.property
+    def key(self) -> Global___ManagementReceiptKey: ...
+    def __init__(
+        self,
+        *,
+        key: Global___ManagementReceiptKey | None = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["key", b"key"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["key", b"key"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___GetManagementReceiptRequest: _TypeAlias = GetManagementReceiptRequest  # noqa: Y015
+
+@_typing.final
+class GetManagementReceiptResponse(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    RECEIPT_FIELD_NUMBER: _builtins.int
+    @_builtins.property
+    def receipt(self) -> Global___ManagementReceipt: ...
+    def __init__(
+        self,
+        *,
+        receipt: Global___ManagementReceipt | None = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["receipt", b"receipt"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["receipt", b"receipt"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___GetManagementReceiptResponse: _TypeAlias = GetManagementReceiptResponse  # noqa: Y015
