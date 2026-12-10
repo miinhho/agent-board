@@ -26,7 +26,8 @@ CREATE TABLE IF NOT EXISTS execution_workload_assignment_receipts (
     owner_id {{identity}} NOT NULL,
     workload_id {{identity}} NOT NULL,
     expected_revision BIGINT NOT NULL CHECK (expected_revision >= 0),
-    committed_revision BIGINT NOT NULL CHECK (committed_revision = expected_revision + 1),
+    committed_revision BIGINT NOT NULL,
+    CHECK (committed_revision = expected_revision + 1),
     UNIQUE (namespace, operator_hash, request_hash)
 ){{engine}};
 CREATE TABLE IF NOT EXISTS execution_task_inbox_consumers (
