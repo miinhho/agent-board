@@ -51,6 +51,9 @@ func OpenSQLiteStore(ctx context.Context, path string) (Store, error) {
 	if err := ensureTaskDiscoveryIndex(ctx, store.queries); err != nil {
 		return nil, errors.Join(fmt.Errorf("initialize execution Task discovery: %w", err), db.Close())
 	}
+	if err := ensureCommandStopDispatch(ctx, store.queries); err != nil {
+		return nil, errors.Join(fmt.Errorf("initialize execution command stop dispatch: %w", err), db.Close())
+	}
 	return store, nil
 }
 
@@ -478,7 +481,7 @@ func recordedAttemptReason(status AttemptStatus, stored string) AttemptReason {
 		if status == AttemptExpired {
 			return reason
 		}
-	case AttemptRunCanceled:
+	case AttemptRunCanceled, AttemptAdmissionDenied, AttemptAdmissionUnavailable:
 		if status == AttemptCanceled {
 			return reason
 		}

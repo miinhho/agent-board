@@ -250,6 +250,10 @@ func protoAttemptReason(reason execution.AttemptReason) executionv1.AttemptReaso
 		return executionv1.AttemptReason_ATTEMPT_REASON_RUN_DEADLINE
 	case execution.AttemptRunCanceled:
 		return executionv1.AttemptReason_ATTEMPT_REASON_CANCELED
+	case execution.AttemptAdmissionDenied:
+		return executionv1.AttemptReason_ATTEMPT_REASON_ADMISSION_DENIED
+	case execution.AttemptAdmissionUnavailable:
+		return executionv1.AttemptReason_ATTEMPT_REASON_ADMISSION_UNAVAILABLE
 	default:
 		return executionv1.AttemptReason_ATTEMPT_REASON_UNSPECIFIED
 	}

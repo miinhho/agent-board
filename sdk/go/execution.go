@@ -99,13 +99,15 @@ type RunSummaryPage struct {
 type AttemptReason = wire.AttemptReason
 
 const (
-	AttemptReasonUnspecified  = wire.AttemptReason_ATTEMPT_REASON_UNSPECIFIED
-	AttemptReasonNonzeroExit  = wire.AttemptReason_ATTEMPT_REASON_NONZERO_EXIT
-	AttemptReasonRunnerError  = wire.AttemptReason_ATTEMPT_REASON_RUNNER_ERROR
-	AttemptReasonInvalidWait  = wire.AttemptReason_ATTEMPT_REASON_INVALID_WAIT
-	AttemptReasonLeaseExpired = wire.AttemptReason_ATTEMPT_REASON_LEASE_EXPIRED
-	AttemptReasonRunDeadline  = wire.AttemptReason_ATTEMPT_REASON_RUN_DEADLINE
-	AttemptReasonCanceled     = wire.AttemptReason_ATTEMPT_REASON_CANCELED
+	AttemptReasonUnspecified          = wire.AttemptReason_ATTEMPT_REASON_UNSPECIFIED
+	AttemptReasonNonzeroExit          = wire.AttemptReason_ATTEMPT_REASON_NONZERO_EXIT
+	AttemptReasonRunnerError          = wire.AttemptReason_ATTEMPT_REASON_RUNNER_ERROR
+	AttemptReasonInvalidWait          = wire.AttemptReason_ATTEMPT_REASON_INVALID_WAIT
+	AttemptReasonLeaseExpired         = wire.AttemptReason_ATTEMPT_REASON_LEASE_EXPIRED
+	AttemptReasonRunDeadline          = wire.AttemptReason_ATTEMPT_REASON_RUN_DEADLINE
+	AttemptReasonCanceled             = wire.AttemptReason_ATTEMPT_REASON_CANCELED
+	AttemptReasonAdmissionDenied      = wire.AttemptReason_ATTEMPT_REASON_ADMISSION_DENIED
+	AttemptReasonAdmissionUnavailable = wire.AttemptReason_ATTEMPT_REASON_ADMISSION_UNAVAILABLE
 )
 
 type Attempt struct {

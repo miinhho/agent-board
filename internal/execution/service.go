@@ -38,7 +38,8 @@ type Store interface {
 	// CancelRun fences the Run and persists its stop target before returning
 	// the pending attempt ID. Replaying it returns that same target.
 	CancelRun(ctx context.Context, actor identity.Actor, id string) (run Run, stopAttemptID string, err error)
-	ConfirmCommandStop(ctx context.Context, actor identity.Actor, runID, attemptID string) error
+	ClaimCommandStop(ctx context.Context, runID, attemptID string) (CommandStopClaim, error)
+	SettleCommandStop(ctx context.Context, claim CommandStopClaim, confirmed bool) error
 	CommitSignal(context.Context, Task, string, Signal, RunOrigin) (SignalCommit, error)
 	InboxBindings(context.Context) ([]InboxBinding, error)
 	ScheduleOccurrences(context.Context, RunOrigin) error
@@ -303,19 +304,21 @@ func (s *Service) CancelRun(ctx context.Context, actor identity.Actor, id string
 	if attemptID == "" || !ok {
 		return run, nil
 	}
-	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), commandStopTimeout+2*time.Second)
 	defer cancel()
-	task, err := s.store.GetTask(stopCtx, actor, run.TaskID)
+	claim, err := s.store.ClaimCommandStop(stopCtx, run.ID, attemptID)
 	if err != nil {
 		return Run{}, err
 	}
-	confirmed, err := stopper.StopAttempt(stopCtx, actor, task.Spec.WorkspaceID, attemptID)
-	if err != nil || !confirmed {
+	if claim.RunID == "" {
 		return run, nil
 	}
-	if err := s.store.ConfirmCommandStop(stopCtx, actor, id, attemptID); err != nil {
+	confirmed, err := s.performCommandStop(stopCtx, stopper, claim)
+	if err != nil && !errors.Is(err, errStaleCommandStop) {
 		return Run{}, err
 	}
-	run.CommandStop = "confirmed"
+	if confirmed {
+		run.CommandStop = "confirmed"
+	}
 	return run, nil
 }

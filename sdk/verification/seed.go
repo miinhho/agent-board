@@ -17,6 +17,8 @@ import (
 	ex "github.com/miinhho/agent-board/gen/go/execution/v1"
 	gw "github.com/miinhho/agent-board/gen/go/gateway/v1"
 	ws "github.com/miinhho/agent-board/gen/go/workspace/v1"
+	"github.com/miinhho/agent-board/internal/execution"
+	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
@@ -30,11 +32,54 @@ func must[T any](value T, err error) T {
 	return value
 }
 
+const namespace = "sdk-smoke"
+
+// Seed real attempt history before the application workers start, without a
+// production adapter that can emit these outcomes.
+func seedAdmissionHistory(ctx context.Context, path string) {
+	store := must(execution.OpenSQLiteStore(ctx, path))
+	defer store.Close()
+	owner := identity.Actor{Namespace: namespace, Principal: identity.Principal{Kind: identity.User, SubjectID: "sdk-consumer"}}
+	vars := make(map[string]string)
+	for _, fixture := range []struct {
+		name   string
+		reason execution.AttemptReason
+	}{
+		{"DENIED", execution.AttemptAdmissionDenied},
+		{"UNAVAILABLE", execution.AttemptAdmissionUnavailable},
+	} {
+		task := must(store.CreateTask(ctx, owner, fixture.name, execution.TaskSpec{
+			WorkspaceID: "fixture-admission-history", Argv: []string{"fixture-admission-history"},
+			Schedule: execution.Schedule{Kind: execution.ScheduleManual}, RunTimeout: time.Minute,
+			AttemptTimeout: 10 * time.Second, MaxFailures: 1,
+		}, nil))
+		run := must(store.StartRun(ctx, owner, task.ID, fixture.name, nil, nil))
+		claim := must(store.Claim(ctx, 1, false))
+		if claim.Run.ID != run.ID || claim.Attempt.ID == "" {
+			log.Fatalf("admission fixture claimed Run %q, want %q", claim.Run.ID, run.ID)
+		}
+		must(store.CompleteAttempt(ctx, claim.AttemptInput, execution.Outcome{}, &execution.AttemptNotSubmitted{
+			Owner: owner, RunID: run.ID, WorkspaceID: task.Spec.WorkspaceID,
+			AttemptID: claim.Attempt.ID, Reason: fixture.reason,
+		}))
+		if _, _, err := store.CancelRun(ctx, owner, run.ID); err != nil {
+			log.Fatal(err)
+		}
+		vars["AGENT_BOARD_VERIFY_ADMISSION_"+fixture.name] = run.ID
+	}
+	if err := json.NewEncoder(os.Stdout).Encode(vars); err != nil {
+		log.Fatal(err)
+	}
+}
+
 func main() {
-	const namespace = "sdk-smoke"
 	console := os.Getenv("AGENT_BOARD_VERIFY_CONSOLE") == "1"
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
+	if len(os.Args) == 3 && os.Args[1] == "--admission-history" {
+		seedAdmissionHistory(ctx, os.Args[2])
+		return
+	}
 	ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+os.Getenv("AGENT_BOARD_SDK_TOKEN"))
 	transport := must(credentials.NewClientTLSFromFile(os.Getenv("AGENT_BOARD_SDK_CA"), ""))
 	conn := must(grpc.NewClient(os.Getenv("AGENT_BOARD_SDK_ENDPOINT"), grpc.WithTransportCredentials(transport)))

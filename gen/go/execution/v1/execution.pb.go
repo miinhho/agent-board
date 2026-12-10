@@ -84,13 +84,15 @@ func (ScheduleKind) EnumDescriptor() ([]byte, []int) {
 type AttemptReason int32
 
 const (
-	AttemptReason_ATTEMPT_REASON_UNSPECIFIED   AttemptReason = 0
-	AttemptReason_ATTEMPT_REASON_NONZERO_EXIT  AttemptReason = 1
-	AttemptReason_ATTEMPT_REASON_RUNNER_ERROR  AttemptReason = 2
-	AttemptReason_ATTEMPT_REASON_INVALID_WAIT  AttemptReason = 3
-	AttemptReason_ATTEMPT_REASON_LEASE_EXPIRED AttemptReason = 4
-	AttemptReason_ATTEMPT_REASON_RUN_DEADLINE  AttemptReason = 5
-	AttemptReason_ATTEMPT_REASON_CANCELED      AttemptReason = 6
+	AttemptReason_ATTEMPT_REASON_UNSPECIFIED           AttemptReason = 0
+	AttemptReason_ATTEMPT_REASON_NONZERO_EXIT          AttemptReason = 1
+	AttemptReason_ATTEMPT_REASON_RUNNER_ERROR          AttemptReason = 2
+	AttemptReason_ATTEMPT_REASON_INVALID_WAIT          AttemptReason = 3
+	AttemptReason_ATTEMPT_REASON_LEASE_EXPIRED         AttemptReason = 4
+	AttemptReason_ATTEMPT_REASON_RUN_DEADLINE          AttemptReason = 5
+	AttemptReason_ATTEMPT_REASON_CANCELED              AttemptReason = 6
+	AttemptReason_ATTEMPT_REASON_ADMISSION_DENIED      AttemptReason = 7
+	AttemptReason_ATTEMPT_REASON_ADMISSION_UNAVAILABLE AttemptReason = 8
 )
 
 // Enum value maps for AttemptReason.
@@ -103,15 +105,19 @@ var (
 		4: "ATTEMPT_REASON_LEASE_EXPIRED",
 		5: "ATTEMPT_REASON_RUN_DEADLINE",
 		6: "ATTEMPT_REASON_CANCELED",
+		7: "ATTEMPT_REASON_ADMISSION_DENIED",
+		8: "ATTEMPT_REASON_ADMISSION_UNAVAILABLE",
 	}
 	AttemptReason_value = map[string]int32{
-		"ATTEMPT_REASON_UNSPECIFIED":   0,
-		"ATTEMPT_REASON_NONZERO_EXIT":  1,
-		"ATTEMPT_REASON_RUNNER_ERROR":  2,
-		"ATTEMPT_REASON_INVALID_WAIT":  3,
-		"ATTEMPT_REASON_LEASE_EXPIRED": 4,
-		"ATTEMPT_REASON_RUN_DEADLINE":  5,
-		"ATTEMPT_REASON_CANCELED":      6,
+		"ATTEMPT_REASON_UNSPECIFIED":           0,
+		"ATTEMPT_REASON_NONZERO_EXIT":          1,
+		"ATTEMPT_REASON_RUNNER_ERROR":          2,
+		"ATTEMPT_REASON_INVALID_WAIT":          3,
+		"ATTEMPT_REASON_LEASE_EXPIRED":         4,
+		"ATTEMPT_REASON_RUN_DEADLINE":          5,
+		"ATTEMPT_REASON_CANCELED":              6,
+		"ATTEMPT_REASON_ADMISSION_DENIED":      7,
+		"ATTEMPT_REASON_ADMISSION_UNAVAILABLE": 8,
 	}
 )
 
@@ -2916,7 +2922,7 @@ const file_execution_v1_execution_proto_rawDesc = "" +
 	"\x17SCHEDULE_KIND_IMMEDIATE\x10\x02\x12\x16\n" +
 	"\x12SCHEDULE_KIND_ONCE\x10\x03\x12\x1b\n" +
 	"\x17SCHEDULE_KIND_RECURRING\x10\x04\x12\x17\n" +
-	"\x13SCHEDULE_KIND_EVENT\x10\x05*\xf2\x01\n" +
+	"\x13SCHEDULE_KIND_EVENT\x10\x05*\xc1\x02\n" +
 	"\rAttemptReason\x12\x1e\n" +
 	"\x1aATTEMPT_REASON_UNSPECIFIED\x10\x00\x12\x1f\n" +
 	"\x1bATTEMPT_REASON_NONZERO_EXIT\x10\x01\x12\x1f\n" +
@@ -2924,7 +2930,9 @@ const file_execution_v1_execution_proto_rawDesc = "" +
 	"\x1bATTEMPT_REASON_INVALID_WAIT\x10\x03\x12 \n" +
 	"\x1cATTEMPT_REASON_LEASE_EXPIRED\x10\x04\x12\x1f\n" +
 	"\x1bATTEMPT_REASON_RUN_DEADLINE\x10\x05\x12\x1b\n" +
-	"\x17ATTEMPT_REASON_CANCELED\x10\x06*\x80\x01\n" +
+	"\x17ATTEMPT_REASON_CANCELED\x10\x06\x12#\n" +
+	"\x1fATTEMPT_REASON_ADMISSION_DENIED\x10\a\x12(\n" +
+	"$ATTEMPT_REASON_ADMISSION_UNAVAILABLE\x10\b*\x80\x01\n" +
 	"\aRunPart\x12\x18\n" +
 	"\x14RUN_PART_UNSPECIFIED\x10\x00\x12\x11\n" +
 	"\rRUN_PART_FULL\x10\x01\x12\x12\n" +

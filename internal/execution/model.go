@@ -127,12 +127,14 @@ const (
 type AttemptReason string
 
 const (
-	AttemptNonzeroExit  AttemptReason = "program exited unsuccessfully"
-	AttemptRunnerError  AttemptReason = "runner error"
-	AttemptInvalidWait  AttemptReason = "program requested an unprepared or invalid wait"
-	AttemptLeaseExpired AttemptReason = "attempt lease expired"
-	AttemptRunDeadline  AttemptReason = "run deadline exceeded"
-	AttemptRunCanceled  AttemptReason = "run canceled"
+	AttemptNonzeroExit          AttemptReason = "program exited unsuccessfully"
+	AttemptRunnerError          AttemptReason = "runner error"
+	AttemptInvalidWait          AttemptReason = "program requested an unprepared or invalid wait"
+	AttemptLeaseExpired         AttemptReason = "attempt lease expired"
+	AttemptRunDeadline          AttemptReason = "run deadline exceeded"
+	AttemptRunCanceled          AttemptReason = "run canceled"
+	AttemptAdmissionDenied      AttemptReason = "launch admission denied before submission"
+	AttemptAdmissionUnavailable AttemptReason = "launch admission unavailable before submission"
 )
 
 type Attempt struct {

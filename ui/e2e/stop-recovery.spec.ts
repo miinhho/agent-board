@@ -1,3 +1,4 @@
+import type { AgentBoard } from "@agent-board/sdk";
 import {
   button,
   consolePath,
@@ -15,42 +16,64 @@ type StopWitness = {
   interrupts: number;
   exit_code: number | null;
   finished_at: string | null;
+  status_drops: number;
+  background_held: boolean;
 };
+
+const fixtureLimit = {
+  annotation: {
+    type: "fixture limit",
+    description:
+      "Uses the OpenSandbox-compatible HTTP boundary and a supervised local child, not a container.",
+  },
+};
+
+async function startStopFixture(operator: AgentBoard) {
+  const { tasks, runs } = operator.execution;
+  const task = await tasks.create(unique("stop-recovery"), {
+    workspaceId: fixtureValue("AGENT_BOARD_SDK_WORKSPACE"),
+    argv: ["sdk-stop-recovery"],
+    schedule: { kind: "manual" },
+  });
+  const { id } = await runs.start(task.id, unique("stop"), Buffer.alloc(0));
+  const started = await providerWitness("run-started", { run_id: id });
+  expect(started.status, "the selected Run reached the provider").toBe(204);
+  const attempts = await runs.listAttempts(id);
+  expect(attempts.map((attempt) => attempt.state)).toEqual(["running"]);
+  const attemptId = attempts[0].id;
+  const query = { run_id: id, attempt_id: attemptId };
+  const witness = async (): Promise<StopWitness> => {
+    const response = await providerWitness("stop-recovery", query);
+    expect(response.status, "provider witness for this Run and Attempt").toBe(200);
+    return response.json();
+  };
+  const control = async (
+    mode: "interrupt" | "observe" | "hold-background" | "release-background",
+  ) => {
+    const response = await providerWitness("stop-recovery", query, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ mode }),
+    });
+    expect(response.status, `set ${mode} for this Run and Attempt`).toBe(200);
+    await response.body?.cancel();
+  };
+  const initial = await witness();
+  expect(initial).toMatchObject({ interrupts: 0, exit_code: null, finished_at: null });
+  expect(initial.handle).not.toBe("");
+  return { id, attemptId, initial, witness, control };
+}
 
 for (const delivery of ["received", "lost"] as const) {
   test(
-    `Execution: retry a terminal Run's pending remote stop after reload (${delivery} reply)`,
-    {
-      annotation: {
-        type: "fixture limit",
-        description:
-          "Exercises the OpenSandbox-compatible HTTP boundary and a supervised local child, not a real container.",
-      },
-    },
+    `Execution: manual retry keeps an unconfirmed stop pending (${delivery} reply)`,
+    fixtureLimit,
     async ({ page, consoleURL, operator }) => {
-      const { tasks, runs } = operator.execution;
-      const task = await tasks.create(unique("stop-recovery"), {
-        workspaceId: fixtureValue("AGENT_BOARD_SDK_WORKSPACE"),
-        argv: ["sdk-stop-recovery"],
-        schedule: { kind: "manual" },
-      });
+      const { runs } = operator.execution;
+      const target = await startStopFixture(operator);
+      await target.control("hold-background");
+      const runId = target.id;
       await signIn(page, consoleURL);
-      const { id: runId } = await runs.start(task.id, unique("stop"), Buffer.alloc(0));
-      const started = await providerWitness("run-started", { run_id: runId });
-      expect(started.status, "the selected Run reached the provider").toBe(204);
-      const attempts = await runs.listAttempts(runId);
-      expect(attempts.map((attempt) => attempt.state)).toEqual(["running"]);
-      const attemptId = attempts[0].id;
-      const query = { run_id: runId, attempt_id: attemptId };
-      const witness = async (): Promise<StopWitness> => {
-        const response = await providerWitness("stop-recovery", query);
-        expect(response.status, "provider witness for this Run and Attempt").toBe(200);
-        return response.json();
-      };
-      const initial = await witness();
-      expect(initial).toMatchObject({ interrupts: 0, exit_code: null, finished_at: null });
-      expect(initial.handle).not.toBe("");
-
       await page.goto(consolePath(consoleURL, "/", { run: runId }));
       const detail = page.getByRole("region", { name: "Run", exact: true });
       const definition = (value: string) => text(detail, value).and(detail.getByRole("definition"));
@@ -60,18 +83,18 @@ for (const delivery of ["received", "lost"] as const) {
       await button(detail, "Confirm cancellation").click();
       await expect(definition("Canceled")).toBeVisible();
       await expect(definition("Confirmation pending")).toBeVisible();
-      await expect.poll(async () => (await witness()).interrupts).toBe(1);
-      expect(await witness()).toEqual({ ...initial, interrupts: 1 });
+      const afterCancel = await target.witness();
+      expect(afterCancel).toMatchObject({ handle: target.initial.handle, background_held: true });
+      expect(afterCancel.interrupts).toBeGreaterThan(0);
       const canceled = await runs.summary(runId);
       const canceledAttempts = await runs.listAttempts(runId);
       expect(canceled).toMatchObject({ state: "canceled", commandStop: "pending" });
       expect(canceledAttempts.map(({ id, state }) => ({ id, state }))).toEqual([
-        { id: attemptId, state: "canceled" },
+        { id: target.attemptId, state: "canceled" },
       ]);
 
       await page.reload();
       await expect(text(detail, runId)).toBeVisible();
-      await expect(definition("Canceled")).toBeVisible();
       await expect(definition("Confirmation pending")).toBeVisible();
       await expect(retry).toBeVisible();
       await expect(button(detail, "Cancel Run")).toHaveCount(0);
@@ -84,18 +107,8 @@ for (const delivery of ["received", "lost"] as const) {
       await refresh.click();
       expect(await (await read).finished()).toBeNull();
       await expect(definition("Confirmation pending")).toBeVisible();
-      expect(await witness()).toEqual({ ...initial, interrupts: 1 });
-
-      await retry.press("Enter");
-      await expect(
-        text(detail, "Stop retry request completed. See Remote command stop for the result."),
-      ).toBeVisible();
-      const stopped = await witness();
-      expect(stopped).toMatchObject({ handle: initial.handle, interrupts: 2 });
-      expect(stopped.exit_code).toEqual(expect.any(Number));
-      expect(stopped.finished_at).toEqual(expect.any(String));
-      await expect(definition("Confirmation pending")).toBeVisible();
-      expect(await runs.summary(runId)).toEqual(canceled);
+      // Only the browser's manual retry can now claim this exact pending stop.
+      expect(await target.witness()).toEqual(afterCancel);
 
       const lostNotice = detail.getByRole("alert").filter({ hasText: "stop retry response" });
       if (delivery === "lost") {
@@ -112,26 +125,80 @@ for (const delivery of ["received", "lost"] as const) {
       await retry.press("Enter");
       if (delivery === "lost") {
         await expect(lostNotice).toBeVisible();
-        await expect(definition("Confirmation pending")).toBeVisible();
-        await refresh.click();
-        await expect(lostNotice).toHaveCount(0);
       } else {
-        await expect(detail.getByRole("region", { name: "Run actions" })).toBeFocused();
+        await expect(
+          text(detail, "Stop retry request completed. See Remote command stop for the result."),
+        ).toBeVisible();
       }
+      // The exact provider saw this action while automatic dispatch was held,
+      // but it still cannot confirm termination.
+      await expect(definition("Confirmation pending")).toBeVisible();
+      expect(await target.witness()).toMatchObject({
+        handle: target.initial.handle,
+        interrupts: afterCancel.interrupts + 1,
+        background_held: true,
+        exit_code: null,
+        finished_at: null,
+      });
+      expect(await runs.summary(runId)).toEqual(canceled);
+
+      await target.control("observe");
+      await target.control("release-background");
+      await expect.poll(async () => (await runs.summary(runId)).commandStop).toBe("confirmed");
+      await refresh.click();
+      await expect(lostNotice).toHaveCount(0);
       await expect(definition("Confirmed")).toBeVisible();
       await expect(definition("Canceled")).toBeVisible();
       await expect(retry).toHaveCount(0);
-      expect(await witness()).toEqual({ ...stopped, interrupts: 3 });
-
-      await page.reload();
-      await expect(definition("Confirmed")).toBeVisible();
-      await expect(retry).toHaveCount(0);
       expect(await runs.summary(runId)).toEqual({ ...canceled, commandStop: "confirmed" });
       expect(await runs.listAttempts(runId)).toEqual(canceledAttempts);
-      expect(await witness()).toEqual({ ...stopped, interrupts: 3 });
     },
   );
 }
+
+test(
+  "Execution: reconcile a pending stop in the background without stopping another Run",
+  fixtureLimit,
+  async ({ page, consoleURL, operator }) => {
+    const { runs } = operator.execution;
+    const target = await startStopFixture(operator);
+    const unrelated = await startStopFixture(operator);
+    await signIn(page, consoleURL);
+    await page.goto(consolePath(consoleURL, "/", { run: target.id }));
+    const detail = page.getByRole("region", { name: "Run", exact: true });
+    const definition = (value: string) => text(detail, value).and(detail.getByRole("definition"));
+    await button(detail, "Cancel Run").click();
+    await button(detail, "Confirm cancellation").click();
+    await expect(definition("Confirmation pending")).toBeVisible();
+
+    // No Retry or second Cancel after the first cancellation returns.
+    await target.control("interrupt");
+    await expect.poll(async () => (await target.witness()).exit_code).not.toBeNull();
+    await expect.poll(async () => (await target.witness()).status_drops).toBeGreaterThan(0);
+    expect(await runs.summary(target.id)).toMatchObject({
+      state: "canceled",
+      commandStop: "pending",
+    });
+    const stopped = await target.witness();
+    expect(stopped.handle).toBe(target.initial.handle);
+    expect(stopped.background_held).toBe(false);
+    expect(stopped.finished_at).toEqual(expect.any(String));
+    await target.control("observe");
+    await expect.poll(async () => (await runs.summary(target.id)).commandStop).toBe("confirmed");
+    await page.reload();
+    await expect(definition("Confirmed")).toBeVisible();
+    await expect(button(detail, "Retry remote stop")).toHaveCount(0);
+    expect(await target.witness()).toMatchObject({
+      handle: stopped.handle,
+      exit_code: stopped.exit_code,
+      finished_at: stopped.finished_at,
+    });
+    expect(await unrelated.witness()).toEqual(unrelated.initial);
+    expect(await runs.summary(unrelated.id)).toMatchObject({ state: "running" });
+    await unrelated.control("observe");
+    await runs.cancel(unrelated.id);
+  },
+);
 
 test("Execution: a terminal Run without a recorded stop cannot retry it", async ({
   page,

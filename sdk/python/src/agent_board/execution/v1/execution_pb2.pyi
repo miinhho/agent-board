@@ -57,6 +57,8 @@ class _AttemptReasonEnumTypeWrapper(_enum_type_wrapper._EnumTypeWrapper[_Attempt
     ATTEMPT_REASON_LEASE_EXPIRED: _AttemptReason.ValueType  # 4
     ATTEMPT_REASON_RUN_DEADLINE: _AttemptReason.ValueType  # 5
     ATTEMPT_REASON_CANCELED: _AttemptReason.ValueType  # 6
+    ATTEMPT_REASON_ADMISSION_DENIED: _AttemptReason.ValueType  # 7
+    ATTEMPT_REASON_ADMISSION_UNAVAILABLE: _AttemptReason.ValueType  # 8
 
 class AttemptReason(_AttemptReason, metaclass=_AttemptReasonEnumTypeWrapper): ...
 
@@ -67,6 +69,8 @@ ATTEMPT_REASON_INVALID_WAIT: AttemptReason.ValueType  # 3
 ATTEMPT_REASON_LEASE_EXPIRED: AttemptReason.ValueType  # 4
 ATTEMPT_REASON_RUN_DEADLINE: AttemptReason.ValueType  # 5
 ATTEMPT_REASON_CANCELED: AttemptReason.ValueType  # 6
+ATTEMPT_REASON_ADMISSION_DENIED: AttemptReason.ValueType  # 7
+ATTEMPT_REASON_ADMISSION_UNAVAILABLE: AttemptReason.ValueType  # 8
 Global___AttemptReason: _TypeAlias = AttemptReason  # noqa: Y015
 
 class _RunPart:

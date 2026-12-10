@@ -1,6 +1,6 @@
 """Run a native SDK consumer against a fresh, loopback-only Agent Board."""
 
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 import datetime as dt
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -11,6 +11,7 @@ import queue
 import re
 import secrets
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -28,6 +29,7 @@ NAMESPACE, USER, WORKER = "sdk-smoke", "sdk-consumer", "sdk-worker"
 SECOND_NAMESPACE = "sdk-other"
 IMAGE = "sdk:fixture"
 RECONCILE_IMAGE = "sdk:lost-create-reply"
+MANUAL_STOP_HOLD = 2**63 - 1
 
 
 class LifecycleWitness:
@@ -38,7 +40,31 @@ class LifecycleWitness:
         self.mode = "normal"
 
 
-def sandbox_fixture(expiry, started, disconnected, *, console=False):
+def install_manual_stop_hold(path):
+    # Fixture-only scheduling gate. Manual claims ignore retry_at but still
+    # take the real lease. The gate does not change the stop target or evidence.
+    with closing(sqlite3.connect(path)) as db:
+        db.executescript(f"""
+            CREATE TABLE fixture_manual_stop_hold (run_id TEXT PRIMARY KEY);
+            CREATE TRIGGER fixture_hold_new_stop AFTER INSERT ON execution_command_stops
+            WHEN NEW.state = 'pending' AND EXISTS (
+                SELECT 1 FROM fixture_manual_stop_hold WHERE run_id = NEW.run_id
+            )
+            BEGIN
+                INSERT INTO execution_command_stop_dispatch (run_id, lease_id, lease_until, retry_at)
+                VALUES (NEW.run_id, '', 0, {MANUAL_STOP_HOLD});
+            END;
+            CREATE TRIGGER fixture_hold_stop_retry AFTER UPDATE OF retry_at ON execution_command_stop_dispatch
+            WHEN NEW.retry_at <> {MANUAL_STOP_HOLD} AND EXISTS (
+                SELECT 1 FROM fixture_manual_stop_hold WHERE run_id = NEW.run_id
+            )
+            BEGIN
+                UPDATE execution_command_stop_dispatch SET retry_at = {MANUAL_STOP_HOLD} WHERE run_id = NEW.run_id;
+            END;
+        """)
+
+
+def sandbox_fixture(expiry, started, disconnected, *, console=False, execution_db=None):
     class RecoveryCommand:
         def __init__(self, run_id, attempt_id):
             self.run_id = run_id
@@ -48,11 +74,13 @@ def sandbox_fixture(expiry, started, disconnected, *, console=False):
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             )
             self.interrupts = 0
+            self.status_drops = 0
             self.finished_at = None
+            self.mode = "held"
 
         def interrupt(self):
             self.interrupts += 1
-            if self.interrupts == 2 and self.process.poll() is None:
+            if self.mode != "held" and self.process.poll() is None:
                 self.process.kill()
                 self.process.wait(timeout=2)
                 self.finished_at = dt.datetime.now(dt.timezone.utc).isoformat()
@@ -188,6 +216,50 @@ def sandbox_fixture(expiry, started, disconnected, *, console=False):
                 return
             self.reply_json(200, snapshot)
 
+        def stop_recovery_control(self, route, *, update=False):
+            query = parse_qs(route.query)
+            run_id = query.get("run_id", [""])[0]
+            attempt_id = query.get("attempt_id", [""])[0]
+            mode = None
+            if update:
+                request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                mode = request.get("mode")
+                if mode not in ("interrupt", "observe", "hold-background", "release-background"):
+                    self.send_error(400, "unknown stop recovery mode")
+                    return
+            with lock:
+                matches = [
+                    (handle, command) for handle, command in recovery_commands.items()
+                    if (command.run_id, command.attempt_id) == (run_id, attempt_id)
+                ]
+                if len(matches) != 1:
+                    self.send_error(404)
+                    return
+                handle, command = matches[0]
+                if mode in ("interrupt", "observe"):
+                    command.mode = mode
+                snapshot = {
+                    "handle": handle, "interrupts": command.interrupts,
+                    "exit_code": command.process.poll(), "finished_at": command.finished_at,
+                    "status_drops": command.status_drops,
+                }
+            with closing(sqlite3.connect(execution_db)) as db, db:
+                if mode == "hold-background":
+                    db.execute("INSERT INTO fixture_manual_stop_hold (run_id) VALUES (?)", (run_id,))
+                elif mode == "release-background":
+                    db.execute("DELETE FROM fixture_manual_stop_hold WHERE run_id = ?", (run_id,))
+                    db.execute(
+                        "UPDATE execution_command_stop_dispatch SET retry_at = 0 WHERE run_id = ? AND retry_at = ?",
+                        (run_id, MANUAL_STOP_HOLD),
+                    )
+                snapshot["background_held"] = db.execute(
+                    """SELECT 1 FROM execution_command_stops s
+                       JOIN execution_command_stop_dispatch d ON d.run_id = s.run_id
+                       WHERE s.run_id = ? AND s.attempt_id = ? AND s.state = 'pending' AND d.retry_at = ?""",
+                    (run_id, attempt_id, MANUAL_STOP_HOLD),
+                ).fetchone() is not None
+            self.reply_json(200, snapshot)
+
         def do_POST(self):
             if console and self.path == "/__verify/gateway-traces":
                 body = self.rfile.read(int(self.headers["Content-Length"]))
@@ -204,6 +276,9 @@ def sandbox_fixture(expiry, started, disconnected, *, console=False):
             route = urlsplit(self.path)
             if route.path == "/__verify/sandbox-lifecycle" and console:
                 self.lifecycle_control(route, update=True)
+                return
+            if route.path == "/__verify/stop-recovery" and console:
+                self.stop_recovery_control(route, update=True)
                 return
             if self.path != "/v1/sandboxes":
                 self.send_error(404)
@@ -263,22 +338,7 @@ def sandbox_fixture(expiry, started, disconnected, *, console=False):
                 self.end_headers()
                 return
             if route.path == "/__verify/stop-recovery" and console:
-                query = parse_qs(route.query)
-                run_id = query.get("run_id", [""])[0]
-                attempt_id = query.get("attempt_id", [""])[0]
-                with lock:
-                    matches = [
-                        (handle, command) for handle, command in recovery_commands.items()
-                        if (command.run_id, command.attempt_id) == (run_id, attempt_id)
-                    ]
-                    if len(matches) != 1:
-                        self.send_error(404)
-                        return
-                    handle, command = matches[0]
-                    self.reply_json(200, {
-                        "handle": handle, "interrupts": command.interrupts,
-                        "exit_code": command.process.poll(), "finished_at": command.finished_at,
-                    })
+                self.stop_recovery_control(route)
                 return
             status_prefix = "/execd/command/status/"
             if route.path.startswith(status_prefix):
@@ -287,7 +347,11 @@ def sandbox_fixture(expiry, started, disconnected, *, console=False):
                     command = recovery_commands.get(handle)
                     if command is None:
                         self.send_error(404)
-                    elif command.interrupts < 3:
+                    elif command.mode == "interrupt" and command.finished_at is not None:
+                        # The exact child exited, but the provider drops the status reply.
+                        command.status_drops += 1
+                        self.close_connection = True
+                    elif command.mode != "observe" or command.finished_at is None:
                         # An acknowledged interrupt (even after exit) may have no status receipt.
                         self.send_error(503, "exit observation unavailable")
                     else:
@@ -520,8 +584,20 @@ def main(command, *, console=False):
                        cwd=ROOT, env=build_env, check=True)
         seed = directory / ("seed.exe" if os.name == "nt" else "seed")
         subprocess.run(["go", "build", "-o", str(seed), str(HERE / "seed.go")], cwd=ROOT, env=build_env, check=True)
+        execution_data = directory / ("execution-data" if split_required else "data")
+        execution_db = execution_data / "execution.sqlite"
+        console_fixtures = {}
+        if console:
+            execution_data.mkdir()
+            console_fixtures = json.loads(subprocess.check_output(
+                [str(seed), "--admission-history", str(execution_db)],
+                env=build_env, timeout=15,
+            ))
+            install_manual_stop_hold(execution_db)
         started, disconnected = threading.Event(), threading.Event()
-        with sandbox_fixture(expires_at, started, disconnected, console=console) as sandbox, ExitStack() as fixtures:
+        with sandbox_fixture(
+            expires_at, started, disconnected, console=console, execution_db=execution_db,
+        ) as sandbox, ExitStack() as fixtures:
             threading.Thread(target=sandbox.serve_forever, daemon=True).start()
             try:
                 tls = tls_files(directory)
@@ -643,7 +719,7 @@ def main(command, *, console=False):
                     if split_required:
                         execution_config = directory / "execution.json"
                         execution_config.write_text(json.dumps({
-                            **base, "data_dir": str(directory / "execution-data"),
+                            **base, "data_dir": str(execution_data),
                             "workspace_delegation_secret": delegation,
                             "execution": {
                                 "workloads": workloads,
@@ -656,7 +732,7 @@ def main(command, *, console=False):
                         )
                         execution_env["AGENT_BOARD_SDK_EXECUTION_ENDPOINT"] = execution_endpoint
                         print("Packaged consumer uses Execution-only RPC and explicit remote TLS backend links", flush=True)
-                    env = {**build_env, **execution_env, "AGENT_BOARD_SDK_ENDPOINT": endpoint,
+                    env = {**build_env, **execution_env, **console_fixtures, "AGENT_BOARD_SDK_ENDPOINT": endpoint,
                            "AGENT_BOARD_SDK_INBOX_ENDPOINT": inbox_endpoint,
                            "AGENT_BOARD_SDK_CA": str(directory / "ca.pem"), "AGENT_BOARD_SDK_TOKEN": token,
                            "AGENT_BOARD_SDK_WORKLOAD_TOKEN": worker_token,

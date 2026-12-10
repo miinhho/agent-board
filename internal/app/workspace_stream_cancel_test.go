@@ -174,11 +174,11 @@ func TestCancelRunCancelsWorkspaceProviderStream(t *testing.T) {
 				t.Fatal("provider never received the command-specific interrupt")
 			}
 			close(statusAvailable)
-			retried, err := execution.CancelRun(ownerCtx, &executionv1.CancelRunRequest{Namespace: owner.Namespace, RunId: runID})
-			mustWork(t, err)
-			if retried.GetRun().GetCommandStop() != "confirmed" || retried.GetRun().GetState() != "canceled" {
-				t.Fatalf("retry did not reconcile the fenced Run: %v", retried.GetRun())
-			}
+			awaitLiveSandbox(t, ctx, "pending stop to reconcile without another CancelRun", func() bool {
+				current, err := execution.GetRun(ownerCtx, &executionv1.GetRunRequest{Namespace: owner.Namespace, RunId: runID})
+				mustWork(t, err)
+				return current.GetRun().GetCommandStop() == "confirmed" && current.GetRun().GetState() == "canceled"
+			})
 			current, err := execution.GetRun(ownerCtx, &executionv1.GetRunRequest{Namespace: owner.Namespace, RunId: runID})
 			mustWork(t, err)
 			var streamed executionv1.Run
