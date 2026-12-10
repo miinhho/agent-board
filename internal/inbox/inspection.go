@@ -2,11 +2,22 @@ package inbox
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/miinhho/agent-board/internal/platform/identity"
 )
 
 const MaxSubscriptionIDBytes = 1024
+
+var ErrInvalidCursor = fmt.Errorf("%w: invalid inbox cursor", ErrInvalidArgument)
+
+type SubscriptionFilter struct {
+	ID, Topic string
+}
+
+type DeliveryFilter struct {
+	MessageID, State string
+}
 
 type SubscriptionSummary struct {
 	ID, Topic, WorkloadID           string
@@ -48,17 +59,28 @@ func (s *Service) RegisterSubscription(ctx context.Context, actor identity.Actor
 }
 
 func (s *Service) ListSubscriptions(ctx context.Context, actor identity.Actor, after string, size int) ([]SubscriptionSummary, string, error) {
+	return s.SearchSubscriptions(ctx, actor, after, size, SubscriptionFilter{})
+}
+
+func (s *Service) SearchSubscriptions(ctx context.Context, actor identity.Actor, after string, size int, filter SubscriptionFilter) ([]SubscriptionSummary, string, error) {
 	if !s.isOperator(actor) {
 		return nil, "", ErrPermissionDenied
 	}
 	size, ok := inspectionPageSize(size)
-	if !ok || len(after) > MaxSubscriptionIDBytes {
+	if len(after) > MaxSubscriptionIDBytes {
+		return nil, "", ErrInvalidCursor
+	}
+	if !ok || len(filter.ID) > MaxSubscriptionIDBytes {
 		return nil, "", ErrInvalidArgument
 	}
-	return s.store.ListSubscriptions(ctx, actor.Namespace, after, size)
+	return s.store.SearchSubscriptions(ctx, actor.Namespace, after, size, filter)
 }
 
 func (s *Service) ListDeliveries(ctx context.Context, actor identity.Actor, subscriptionID, after string, size int) ([]DeliverySummary, string, error) {
+	return s.SearchDeliveries(ctx, actor, subscriptionID, after, size, DeliveryFilter{})
+}
+
+func (s *Service) SearchDeliveries(ctx context.Context, actor identity.Actor, subscriptionID, after string, size int, filter DeliveryFilter) ([]DeliverySummary, string, error) {
 	if !s.isOperator(actor) {
 		return nil, "", ErrPermissionDenied
 	}
@@ -66,7 +88,12 @@ func (s *Service) ListDeliveries(ctx context.Context, actor identity.Actor, subs
 	if !ok || !validSubscriptionID(subscriptionID) {
 		return nil, "", ErrInvalidArgument
 	}
-	return s.store.ListDeliveries(ctx, actor.Namespace, subscriptionID, after, size)
+	switch filter.State {
+	case "", "pending", "acked", "rejected":
+	default:
+		return nil, "", ErrInvalidArgument
+	}
+	return s.store.SearchDeliveries(ctx, actor.Namespace, subscriptionID, after, size, filter)
 }
 
 func (s *Service) GetDelivery(ctx context.Context, actor identity.Actor, subscriptionID, deliveryID string) (DeliveryView, error) {

@@ -124,6 +124,10 @@ test("Inbox: a publish refreshes the subscription opened while it was pending", 
     messageId = unique("message");
   await signIn(page, consoleURL);
   await link(page, "Inbox").click();
+  const filters = page.getByRole("form", { name: "Filter subscriptions" });
+  await filters.getByRole("textbox", { name: "Subscription ID", exact: true }).fill(subscription);
+  await button(filters, "Search subscriptions").click();
+  await expect(text(page, "No subscriptions match these filters.")).toBeVisible();
   await text(page, "Assign a subscription").click();
   const register = page.getByRole("form", { name: "Register subscription" });
   await register.getByRole("textbox", { name: /^Topic/ }).fill(topic);

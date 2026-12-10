@@ -4,7 +4,7 @@ import * as stylex from "@stylexjs/stylex";
 import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import type { ApiFailure } from "../../server/session.server";
-import type { InboxSearch } from "./inbox-input";
+import type { InboxLocation } from "./inbox-input";
 
 export const inboxStyles = stylex.create({
   page: { maxWidth: "78rem", marginInline: "auto", padding: spacingVars["--spacing-6"] },
@@ -80,10 +80,12 @@ export function InboxProblem({ reason, retry }: { reason: ApiFailure; retry?: ()
 export function InboxLink({
   search,
   itemId,
+  resetScroll,
   children,
 }: {
-  search: InboxSearch;
+  search: InboxLocation;
   itemId?: string;
+  resetScroll?: boolean;
   children: ReactNode;
 }) {
   return (
@@ -91,6 +93,7 @@ export function InboxLink({
       to="/inbox"
       search={search}
       preload={false}
+      resetScroll={resetScroll}
       data-inbox-item={itemId}
       {...stylex.props(inboxStyles.link)}
     >

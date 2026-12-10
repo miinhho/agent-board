@@ -1,11 +1,16 @@
 import { createServerFn } from "@tanstack/react-start";
 import { privateResponse } from "../../server/private-response";
-import { inboxChange, inboxSearch } from "./inbox-input";
-import { applyInboxChange, loadInbox } from "./inbox.server";
+import { inboxChange, inboxRead } from "./inbox-input";
+import { applyInboxChange, loadInbox, verifyInboxScope } from "./inbox.server";
 
-export const getInbox = createServerFn({ method: "GET" })
+export const verifyOpaqueInboxRead = createServerFn({ method: "POST" })
   .middleware([privateResponse])
-  .validator(inboxSearch)
+  .validator(inboxRead.shape.namespace)
+  .handler(({ data }) => verifyInboxScope(data));
+
+export const getInbox = createServerFn({ method: "POST" })
+  .middleware([privateResponse])
+  .validator(inboxRead)
   .handler(({ data }) => loadInbox(data));
 
 export const writeInbox = createServerFn({ method: "POST" })

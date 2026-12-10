@@ -231,6 +231,30 @@ try {
 			[`${id}-legacy`],
 		);
 		assert.equal(tail.nextAfterSubscriptionId, "");
+		assert.deepEqual(
+			await original.inbox.searchSubscriptions({
+				subscriptionId: `${id}-legacy`,
+				topic: `${id}-legacy`,
+				pageSize: 1,
+			}),
+			tail,
+		);
+		assert.deepEqual(
+			await original.inbox.searchSubscriptions({
+				subscriptionId: `${id}-legacy`,
+				topic: id,
+			}),
+			{ subscriptions: [], nextAfterSubscriptionId: "" },
+		);
+		await assert.rejects(
+			original.inbox.searchSubscriptions({
+				afterSubscriptionId: `${id}-missing`,
+			}),
+			{ code: RpcStatus.INVALID_ARGUMENT },
+		);
+		await assert.rejects(split.inbox.searchSubscriptions(), {
+			code: RpcStatus.PERMISSION_DENIED,
+		});
 		await assert.rejects(split.inbox.listSubscriptions(), {
 			code: RpcStatus.PERMISSION_DENIED,
 		});
@@ -252,6 +276,14 @@ try {
 			messageIdOmitted: false,
 			publisherSubjectIdOmitted: false,
 		});
+		assert.deepEqual(
+			await original.inbox.searchDeliveries(id, {
+				messageId: id,
+				state: "pending",
+				pageSize: 1,
+			}),
+			page,
+		);
 		assert.deepEqual(await original.inbox.getDelivery(id, pending.deliveryId), {
 			delivery: pending,
 			payloadPreview: payload.subarray(0, limit),
@@ -283,6 +315,20 @@ try {
 		assert.equal(detail.delivery.state, "rejected");
 		assert.equal(detail.rejectionReason, "not accepted");
 		assert.equal(detail.rejectionReasonOmitted, false);
+		assert.deepEqual(
+			await original.inbox.searchDeliveries(id, {
+				state: "rejected",
+				pageSize: 1,
+			}),
+			{ deliveries: [detail.delivery], nextAfterDeliveryId: "" },
+		);
+		assert.deepEqual(
+			await original.inbox.searchDeliveries(id, {
+				messageId: id,
+				state: "rejected",
+			}),
+			{ deliveries: [], nextAfterDeliveryId: "" },
+		);
 		const first = await original.inbox.listDeliveries(id, { pageSize: 1 });
 		assert.equal(first.deliveries.length, 1);
 		assert.ok(first.nextAfterDeliveryId);

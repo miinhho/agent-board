@@ -43,6 +43,11 @@ export interface ListSubscriptionsOptions extends CallOptions {
 	readonly pageSize?: number;
 }
 
+export interface SearchSubscriptionsOptions extends ListSubscriptionsOptions {
+	readonly subscriptionId?: string;
+	readonly topic?: string;
+}
+
 export interface DeliverySummary {
 	readonly deliveryId: string;
 	readonly messageId: string;
@@ -61,6 +66,13 @@ export interface DeliveryPage {
 export interface ListDeliveriesOptions extends CallOptions {
 	readonly afterDeliveryId?: string;
 	readonly pageSize?: number;
+}
+
+export type DeliveryState = "pending" | "acked" | "rejected";
+
+export interface SearchDeliveriesOptions extends ListDeliveriesOptions {
+	readonly messageId?: string;
+	readonly state?: DeliveryState;
 }
 
 export interface DeliveryDetail {
@@ -150,6 +162,27 @@ export class Inbox {
 		);
 	}
 
+	searchSubscriptions(
+		options?: SearchSubscriptionsOptions,
+	): Promise<SubscriptionPage> {
+		return this.#rpc.unary(
+			(c, m, o, cb) =>
+				c.searchSubscriptions(
+					{
+						namespace: this.#rpc.namespace,
+						afterSubscriptionId: options?.afterSubscriptionId ?? "",
+						pageSize: options?.pageSize ?? 0,
+						subscriptionId: options?.subscriptionId ?? "",
+						topic: options?.topic ?? "",
+					},
+					m,
+					o,
+					cb,
+				),
+			options,
+		);
+	}
+
 	listDeliveries(
 		subscriptionId: string,
 		options?: ListDeliveriesOptions,
@@ -162,6 +195,29 @@ export class Inbox {
 						subscriptionId,
 						afterDeliveryId: options?.afterDeliveryId ?? "",
 						pageSize: options?.pageSize ?? 0,
+					},
+					m,
+					o,
+					cb,
+				),
+			options,
+		);
+	}
+
+	searchDeliveries(
+		subscriptionId: string,
+		options?: SearchDeliveriesOptions,
+	): Promise<DeliveryPage> {
+		return this.#rpc.unary(
+			(c, m, o, cb) =>
+				c.searchDeliveries(
+					{
+						namespace: this.#rpc.namespace,
+						subscriptionId,
+						afterDeliveryId: options?.afterDeliveryId ?? "",
+						pageSize: options?.pageSize ?? 0,
+						messageId: options?.messageId ?? "",
+						state: options?.state ?? "",
 					},
 					m,
 					o,

@@ -7,35 +7,65 @@ import (
 )
 
 type inspectionQueries struct {
-	subscription, subscriptions  string
-	deliveryPosition, deliveries string
-	detail                       string
+	subscription, deliveryPosition, detail string
+	subscriptions, deliveries              inspectionPageQueries
 }
 
-func makeInspectionQueries(prepare func(string) string, subScope, deliveries, deliveryFilter, sequence string) inspectionQueries {
+const (
+	firstInspectionFilter = 1 << iota
+	secondInspectionFilter
+)
+
+type inspectionPageQueries [4]string
+
+func makeInspectionPageQueries(prepare func(string) string, base, order, first, second string) (out inspectionPageQueries) {
+	for i := range out {
+		query := base
+		if i&firstInspectionFilter != 0 {
+			query += ` AND ` + first + ` = ?`
+		}
+		if i&secondInspectionFilter != 0 {
+			query += ` AND ` + second + ` = ?`
+		}
+		out[i] = prepare(query + ` ORDER BY ` + order + ` LIMIT ?`)
+	}
+	return out
+}
+
+func makeInspectionQueries(prepare func(string) string, subScope, deliveries, deliveryScope, sequence, stateColumn string) inspectionQueries {
 	const subColumns = `s.name, CASE WHEN octet_length(s.topic) <= 1024 THEN s.topic END,
 		CASE WHEN octet_length(s.workload_id) <= 1024 THEN s.workload_id END`
 	const deliveryColumns = `d.id, CASE WHEN octet_length(m.message_id) <= 1024 THEN m.message_id END,
 		CASE WHEN octet_length(m.publisher_id) <= 1024 THEN m.publisher_id END, m.publisher_kind, d.state`
+	// Message sequence identifies the publication, not the delivery. Use the
+	// delivery ID to break ties even on stores without a uniqueness constraint
+	// on the subscription and message pair.
+	deliveryOrder := sequence + `, d.id`
 	return inspectionQueries{
 		subscription:     prepare(`SELECT s.id` + subScope + ` AND s.name = ?`),
-		subscriptions:    prepare(`SELECT ` + subColumns + subScope + ` AND s.id > ? ORDER BY s.id LIMIT ?`),
-		deliveryPosition: prepare(`SELECT ` + sequence + ` FROM inbox_deliveries d` + deliveryFilter + ` AND d.id = ?`),
-		deliveries:       prepare(`SELECT ` + deliveryColumns + deliveries + deliveryFilter + ` AND ` + sequence + ` > ? ORDER BY ` + sequence + ` LIMIT ?`),
+		subscriptions:    makeInspectionPageQueries(prepare, `SELECT `+subColumns+subScope+` AND s.id > ?`, `s.id`, `s.name`, `s.topic`),
+		deliveryPosition: prepare(`SELECT ` + sequence + ` FROM inbox_deliveries d` + deliveryScope + ` AND d.id = ?`),
+		deliveries: makeInspectionPageQueries(prepare, `SELECT `+deliveryColumns+deliveries+deliveryScope+
+			` AND (`+deliveryOrder+`) > (?, ?)`, deliveryOrder, `m.message_id`, stateColumn),
 		detail: prepare(`SELECT ` + deliveryColumns + `, substr(m.payload, 1, 16384), octet_length(m.payload) > 16384,
-			CASE WHEN octet_length(d.reason) <= 1024 THEN d.reason END, COALESCE(octet_length(d.reason), 0) > 1024` + deliveries + deliveryFilter + ` AND d.id = ?`),
+			CASE WHEN octet_length(d.reason) <= 1024 THEN d.reason END, COALESCE(octet_length(d.reason), 0) > 1024` + deliveries + deliveryScope + ` AND d.id = ?`),
 	}
 }
 
 var sqliteInspection = makeInspectionQueries(func(q string) string { return q },
 	` FROM inbox_subscriptions s WHERE s.namespace = ?`,
-	` FROM inbox_deliveries d JOIN inbox_messages m ON m.sequence = d.message`, ` WHERE d.subscription = ?`, `d.message`)
+	` FROM inbox_deliveries d JOIN inbox_messages m ON m.sequence = d.message`, ` WHERE d.subscription = ?`, `d.message`, `d.state`)
 
 var serverInspection = func() (out [2]inspectionQueries) {
 	for _, d := range []dialect{mysql, postgres} {
+		stateColumn := `d.state`
+		if d == mysql {
+			// MySQL's default text collation is not byte-exact.
+			stateColumn = `CAST(d.state AS BINARY)`
+		}
 		out[d] = makeInspectionQueries(func(q string) string { return statement(q)[d] },
 			` FROM inbox_subscriptions s JOIN inbox_namespaces n ON n.id = s.namespace WHERE n.namespace_key = ? AND n.namespace_id = ?`,
-			` FROM inbox_deliveries d JOIN inbox_messages m ON m.seq = d.message_seq`, ` WHERE d.subscription_id = ?`, `d.message_seq`)
+			` FROM inbox_deliveries d JOIN inbox_messages m ON m.seq = d.message_seq`, ` WHERE d.subscription_id = ?`, `d.message_seq`, stateColumn)
 	}
 	return out
 }()
@@ -71,19 +101,29 @@ func (r inspectionReader) subscription(ctx context.Context, id string) (int64, e
 	return number, err
 }
 
-func (r inspectionReader) listSubscriptions(ctx context.Context, after string, size int) ([]SubscriptionSummary, string, error) {
+func (r inspectionReader) searchSubscriptions(ctx context.Context, after string, size int, filter SubscriptionFilter) ([]SubscriptionSummary, string, error) {
 	var position int64
 	if after != "" {
 		var err error
 		position, err = r.subscription(ctx, after)
 		if err != nil {
 			if errors.Is(err, ErrNotFound) {
-				err = ErrInvalidArgument
+				err = ErrInvalidCursor
 			}
 			return nil, "", err
 		}
 	}
-	rows, err := r.db.QueryContext(ctx, r.queries.subscriptions, append(r.scope, position, size+1)...)
+	args := append(r.scope, position)
+	query := 0
+	if filter.ID != "" {
+		query |= firstInspectionFilter
+		args = append(args, r.id(filter.ID))
+	}
+	if filter.Topic != "" {
+		query |= secondInspectionFilter
+		args = append(args, r.id(filter.Topic))
+	}
+	rows, err := r.db.QueryContext(ctx, r.queries.subscriptions[query], append(args, size+1)...)
 	if err != nil {
 		return nil, "", err
 	}
@@ -97,22 +137,33 @@ func (r inspectionReader) listSubscriptions(ctx context.Context, after string, s
 	})
 }
 
-func (r inspectionReader) listDeliveries(ctx context.Context, subscriptionID, after string, size int) ([]DeliverySummary, string, error) {
+func (r inspectionReader) searchDeliveries(ctx context.Context, subscriptionID, after string, size int, filter DeliveryFilter) ([]DeliverySummary, string, error) {
 	sub, err := r.subscription(ctx, subscriptionID)
 	if err != nil {
 		return nil, "", err
 	}
 	var position int64
+	anchor := r.id(after)
 	if after != "" {
-		err := r.db.QueryRowContext(ctx, r.queries.deliveryPosition, sub, r.id(after)).Scan(&position)
+		err := r.db.QueryRowContext(ctx, r.queries.deliveryPosition, sub, anchor).Scan(&position)
 		if err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
-				err = ErrInvalidArgument
+				err = ErrInvalidCursor
 			}
 			return nil, "", err
 		}
 	}
-	rows, err := r.db.QueryContext(ctx, r.queries.deliveries, sub, position, size+1)
+	args := []any{sub, position, anchor}
+	query := 0
+	if filter.MessageID != "" {
+		query |= firstInspectionFilter
+		args = append(args, r.id(filter.MessageID))
+	}
+	if filter.State != "" {
+		query |= secondInspectionFilter
+		args = append(args, filter.State)
+	}
+	rows, err := r.db.QueryContext(ctx, r.queries.deliveries[query], append(args, size+1)...)
 	if err != nil {
 		return nil, "", err
 	}
@@ -167,20 +218,20 @@ func readInspectionPage[T any](rows *sql.Rows, size int, scan func(*sql.Rows) (T
 	return items, "", rows.Err()
 }
 
-func (s *SQLiteStore) ListSubscriptions(ctx context.Context, namespace, after string, size int) ([]SubscriptionSummary, string, error) {
-	return s.inspection(namespace).listSubscriptions(ctx, after, size)
+func (s *SQLiteStore) SearchSubscriptions(ctx context.Context, namespace, after string, size int, filter SubscriptionFilter) ([]SubscriptionSummary, string, error) {
+	return s.inspection(namespace).searchSubscriptions(ctx, after, size, filter)
 }
 
-func (s *ServerStore) ListSubscriptions(ctx context.Context, namespace, after string, size int) ([]SubscriptionSummary, string, error) {
-	return s.inspection(namespace).listSubscriptions(ctx, after, size)
+func (s *ServerStore) SearchSubscriptions(ctx context.Context, namespace, after string, size int, filter SubscriptionFilter) ([]SubscriptionSummary, string, error) {
+	return s.inspection(namespace).searchSubscriptions(ctx, after, size, filter)
 }
 
-func (s *SQLiteStore) ListDeliveries(ctx context.Context, namespace, subscriptionID, after string, size int) ([]DeliverySummary, string, error) {
-	return s.inspection(namespace).listDeliveries(ctx, subscriptionID, after, size)
+func (s *SQLiteStore) SearchDeliveries(ctx context.Context, namespace, subscriptionID, after string, size int, filter DeliveryFilter) ([]DeliverySummary, string, error) {
+	return s.inspection(namespace).searchDeliveries(ctx, subscriptionID, after, size, filter)
 }
 
-func (s *ServerStore) ListDeliveries(ctx context.Context, namespace, subscriptionID, after string, size int) ([]DeliverySummary, string, error) {
-	return s.inspection(namespace).listDeliveries(ctx, subscriptionID, after, size)
+func (s *ServerStore) SearchDeliveries(ctx context.Context, namespace, subscriptionID, after string, size int, filter DeliveryFilter) ([]DeliverySummary, string, error) {
+	return s.inspection(namespace).searchDeliveries(ctx, subscriptionID, after, size, filter)
 }
 
 func (s *SQLiteStore) GetDelivery(ctx context.Context, namespace, subscriptionID, deliveryID string) (DeliveryView, error) {

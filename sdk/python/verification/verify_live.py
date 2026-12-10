@@ -144,6 +144,17 @@ def verify_inbox(agent: AgentBoard, consumer: AgentBoard, prefix: str) -> None:
         f"{subscription}-legacy",
     )
     assert tail.next_after_subscription_id == ""
+    assert (
+        agent.inbox.search_subscriptions(
+            subscription_id=f"{subscription}-legacy",
+            topic=f"{topic}-legacy",
+            page_size=1,
+        )
+        == tail
+    )
+    assert not agent.inbox.search_subscriptions(
+        subscription_id=f"{subscription}-legacy", topic=topic
+    ).subscriptions
     agent.inbox.publish(topic, message_id, payload)
     page = agent.inbox.list_deliveries(subscription, page_size=1)
     (pending,) = page.deliveries
@@ -155,6 +166,12 @@ def verify_inbox(agent: AgentBoard, consumer: AgentBoard, prefix: str) -> None:
     assert agent.inbox.get_delivery(
         subscription, pending.delivery_id
     ) == DeliveryDetail(pending, payload[:limit], True, "", False)
+    assert (
+        agent.inbox.search_deliveries(
+            subscription, message_id=message_id, state="pending", page_size=1
+        )
+        == page
+    )
     expect_status(grpc.StatusCode.PERMISSION_DENIED, agent.inbox.claim, subscription)
     delivery = consumer.inbox.claim(subscription)
     assert delivery is not None
@@ -174,6 +191,12 @@ def verify_inbox(agent: AgentBoard, consumer: AgentBoard, prefix: str) -> None:
     assert delivery is not None and delivery.message_id == f"{message_id}-reject"
     delivery.reject("fixture rejection")
     rejected = agent.inbox.get_delivery(subscription, delivery.lease.delivery_id)
+    assert agent.inbox.search_deliveries(
+        subscription, state="rejected", page_size=1
+    ).deliveries == (rejected.delivery,)
+    assert not agent.inbox.search_deliveries(
+        subscription, message_id=message_id, state="rejected"
+    ).deliveries
     assert rejected.delivery.state == "rejected"
     assert rejected.rejection_reason == "fixture rejection"
     assert not rejected.rejection_reason_omitted

@@ -15,7 +15,7 @@ const meta = preview.meta({
       </StoryRoute>
     ),
   ],
-  args: { search: { namespace }, refresh: fn() },
+  args: { search: { namespace }, refresh: fn(), onSearch: fn() },
 });
 
 export const Subscriptions = meta.story({

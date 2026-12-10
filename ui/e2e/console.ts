@@ -55,7 +55,7 @@ async function listeningURL(lines: AsyncIterable<string>) {
 }
 
 export async function withConsole(
-  executionRoute: "execution" | "inbox",
+  route: "execution" | "inbox" | "inbox-unavailable",
   provide: Use<string>,
   workspaceAddress?: string,
 ) {
@@ -69,8 +69,11 @@ export async function withConsole(
         ),
       ),
       AGENT_BOARD_ADDRESS: roles.primary,
-      AGENT_BOARD_EXECUTION_ADDRESS: roles[executionRoute],
-      AGENT_BOARD_INBOX_ADDRESS: roles.inbox,
+      AGENT_BOARD_EXECUTION_ADDRESS: route === "inbox" ? roles.inbox : roles.execution,
+      AGENT_BOARD_INBOX_ADDRESS:
+        route === "inbox-unavailable"
+          ? new URL(fixtureValue("AGENT_BOARD_SDK_COMMAND_STARTED_URL")).host
+          : roles.inbox,
       AGENT_BOARD_WORKSPACE_ADDRESS: workspaceAddress,
       AGENT_BOARD_MCP_ORIGIN: fixtureValue("AGENT_BOARD_VERIFY_MCP_ORIGIN"),
       AGENT_BOARD_MCP_PATHS: fixtureValue("AGENT_BOARD_VERIFY_MCP_PATHS"),
@@ -105,7 +108,13 @@ export async function withConsole(
 }
 
 export const test = base.extend<
-  { operator: AgentBoard; workload: AgentBoard; guestPage: Page; degradedURL: string },
+  {
+    operator: AgentBoard;
+    workload: AgentBoard;
+    guestPage: Page;
+    degradedURL: string;
+    inboxUnavailableURL: string;
+  },
   { consoleURL: string }
 >({
   consoleURL: [
@@ -113,6 +122,7 @@ export const test = base.extend<
     { scope: "worker", timeout: 15_000 },
   ],
   degradedURL: async ({}, provide) => withConsole("inbox", provide),
+  inboxUnavailableURL: async ({}, provide) => withConsole("inbox-unavailable", provide),
   operator: async ({}, provide) => {
     const client = sdk("operator");
     try {

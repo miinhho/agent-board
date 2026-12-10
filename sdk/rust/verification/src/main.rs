@@ -10,9 +10,10 @@ use std::{
 use agent_board_sdk::workspace::v1::WorkspaceSummary as WireWorkspaceSummary;
 use agent_board_sdk::{
     AgentBoard, AgentBoardOptions, Capability, CommandTarget, ConnectionOptions, Credential,
-    Error as SdkError, Gateway, Grant, Inbox, ManagedMcpTarget, ManagedMcpTargetKind, Protocol,
-    RunPart, Runs, Schedule, ScheduleKind, SignalPublisher, TaskSpec, TemporaryError, Timestamp,
-    TlsOptions, ToolBinding, Upstream, VirtualServer, WaitOptions, WorkspaceInspectOptions,
+    DeliveryState, Error as SdkError, Gateway, Grant, Inbox, ManagedMcpTarget,
+    ManagedMcpTargetKind, Protocol, RunPart, Runs, Schedule, ScheduleKind, SearchDeliveriesOptions,
+    SearchSubscriptionsOptions, SignalPublisher, TaskSpec, TemporaryError, Timestamp, TlsOptions,
+    ToolBinding, Upstream, VirtualServer, WaitOptions, WorkspaceInspectOptions,
     WorkspaceListOptions, WorkspaceProviderObservationStatus, WorkspaceSummary, Workspaces,
 };
 use futures_util::TryStreamExt;
@@ -318,6 +319,17 @@ async fn verify_inbox(sender: Inbox, consumer: Inbox) -> Check {
         "rust-subscription-legacy"
     );
     assert!(tail.next_after_subscription_id.is_none());
+    assert_eq!(
+        sender
+            .search_subscriptions(SearchSubscriptionsOptions {
+                subscription_id: Some("rust-subscription-legacy"),
+                topic: Some("rust-topic-legacy"),
+                page_size: 1,
+                ..Default::default()
+            })
+            .await?,
+        tail
+    );
     assert!(consumer.claim(subscription).await?.is_none());
     sender.publish(topic, "rust-ack", payload.clone()).await?;
     let page = sender.list_deliveries(subscription, None, 1).await?;
@@ -331,6 +343,20 @@ async fn verify_inbox(sender: Inbox, consumer: Inbox) -> Check {
     assert_eq!(pending.publisher_kind, "user");
     assert_eq!(pending.state, "pending");
     assert!(!pending.message_id_omitted && !pending.publisher_subject_id_omitted);
+    assert_eq!(
+        sender
+            .search_deliveries(
+                subscription,
+                SearchDeliveriesOptions {
+                    message_id: Some("rust-ack"),
+                    state: Some(DeliveryState::Pending),
+                    page_size: 1,
+                    ..Default::default()
+                },
+            )
+            .await?,
+        page
+    );
     let detail = sender
         .get_delivery(subscription, &pending.delivery_id)
         .await?;
@@ -370,6 +396,18 @@ async fn verify_inbox(sender: Inbox, consumer: Inbox) -> Check {
     assert_eq!(rejected.delivery.state, "rejected");
     assert_eq!(rejected.rejection_reason, "intentionally rejected");
     assert!(!rejected.rejection_reason_omitted);
+    let found = sender
+        .search_deliveries(
+            subscription,
+            SearchDeliveriesOptions {
+                state: Some(DeliveryState::Rejected),
+                page_size: 1,
+                ..Default::default()
+            },
+        )
+        .await?;
+    assert_eq!(found.deliveries, [rejected.delivery]);
+    assert!(found.next_after_delivery_id.is_none());
     let page = sender.list_deliveries(subscription, None, 1).await?;
     assert_eq!(page.deliveries.len(), 1);
     let first = &page.deliveries[0];

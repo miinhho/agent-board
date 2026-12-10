@@ -60,8 +60,8 @@ type Store interface {
 	Claim(ctx context.Context, actor identity.Actor, subscriptionID string, duration time.Duration) (Delivery, bool, error)
 	Ack(ctx context.Context, actor identity.Actor, lease Lease) error
 	Reject(ctx context.Context, actor identity.Actor, lease Lease, reason string) error
-	ListSubscriptions(ctx context.Context, namespace, after string, size int) ([]SubscriptionSummary, string, error)
-	ListDeliveries(ctx context.Context, namespace, subscriptionID, after string, size int) ([]DeliverySummary, string, error)
+	SearchSubscriptions(ctx context.Context, namespace, after string, size int, filter SubscriptionFilter) ([]SubscriptionSummary, string, error)
+	SearchDeliveries(ctx context.Context, namespace, subscriptionID, after string, size int, filter DeliveryFilter) ([]DeliverySummary, string, error)
 	GetDelivery(ctx context.Context, namespace, subscriptionID, deliveryID string) (DeliveryView, error)
 }
 

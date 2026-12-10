@@ -11,7 +11,9 @@ service InboxService {
   rpc Subscribe(SubscribeRequest) returns (SubscribeResponse);
   rpc RegisterSubscription(RegisterSubscriptionRequest) returns (RegisterSubscriptionResponse);
   rpc ListSubscriptions(ListSubscriptionsRequest) returns (ListSubscriptionsResponse);
+  rpc SearchSubscriptions(SearchSubscriptionsRequest) returns (SearchSubscriptionsResponse);
   rpc ListDeliveries(ListDeliveriesRequest) returns (ListDeliveriesResponse);
+  rpc SearchDeliveries(SearchDeliveriesRequest) returns (SearchDeliveriesResponse);
   rpc GetDelivery(GetDeliveryRequest) returns (GetDeliveryResponse);
   rpc Claim(ClaimRequest) returns (ClaimResponse);
   rpc Ack(AckRequest) returns (AckResponse);
@@ -58,6 +60,20 @@ message ListSubscriptionsResponse {
   repeated SubscriptionSummary subscriptions = 1;
   string next_after_subscription_id = 2;
 }
+message SearchSubscriptionsRequest {
+  // Exclusive cursor resolved in this namespace, whether or not it matches the filters.
+  string after_subscription_id = 1;
+  // Zero selects the default (50); maximum 100.
+  int32 page_size = 2;
+  // Nonempty filters match stored values exactly (case-sensitive) and are combined with AND before paging.
+  string subscription_id = 3;
+  string topic = 4;
+  string namespace = 100;
+}
+message SearchSubscriptionsResponse {
+  repeated SubscriptionSummary subscriptions = 1;
+  string next_after_subscription_id = 2;
+}
 message DeliverySummary {
   string delivery_id = 1;
   string message_id = 2;
@@ -77,6 +93,23 @@ message ListDeliveriesRequest {
   string namespace = 100;
 }
 message ListDeliveriesResponse {
+  repeated DeliverySummary deliveries = 1;
+  string next_after_delivery_id = 2;
+}
+message SearchDeliveriesRequest {
+  string subscription_id = 1;
+  // Exclusive cursor resolved in this subscription even if the delivery's outcome has changed.
+  // Pages reflect current data, not a snapshot.
+  string after_delivery_id = 2;
+  // Zero selects the default (50); maximum 100.
+  int32 page_size = 3;
+  // Nonempty filters match stored values exactly (case-sensitive) and are combined with AND before paging.
+  string message_id = 4;
+  // Stored outcome: pending, acked or rejected. Pending does not mean currently claimable.
+  string state = 5;
+  string namespace = 100;
+}
+message SearchDeliveriesResponse {
   repeated DeliverySummary deliveries = 1;
   string next_after_delivery_id = 2;
 }

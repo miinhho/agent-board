@@ -160,6 +160,15 @@ func inbox(ctx context.Context, endpoint agentboard.Endpoint, inboxTarget, workl
 	tail := must(publisher.Inbox.ListSubscriptions(ctx, subscriptions.NextAfterSubscriptionID, 1))
 	require(len(tail.Subscriptions) == 1 && tail.Subscriptions[0].SubscriptionID == sub+"-legacy" &&
 		tail.NextAfterSubscriptionID == "", "Inbox returned the wrong next subscription page: %+v", tail)
+	search := must(publisher.Inbox.SearchSubscriptions(ctx, agentboard.SearchSubscriptionsOptions{
+		SubscriptionID: sub + "-legacy", Topic: topic + "-legacy", PageSize: 1,
+	}))
+	require(slices.Equal(search.Subscriptions, tail.Subscriptions) && search.NextAfterSubscriptionID == "",
+		"Inbox search missed the off-page subscription: %+v", search)
+	search = must(publisher.Inbox.SearchSubscriptions(ctx, agentboard.SearchSubscriptionsOptions{
+		SubscriptionID: sub + "-legacy", Topic: topic, PageSize: 1,
+	}))
+	require(len(search.Subscriptions) == 0 && search.NextAfterSubscriptionID == "", "Inbox ignored a subscription filter: %+v", search)
 	check(publisher.Inbox.Publish(ctx, topic, message, payload))
 	page := must(publisher.Inbox.ListDeliveries(ctx, sub, "", 1))
 	require(len(page.Deliveries) == 1 && page.NextAfterDeliveryID == "", "Inbox returned the wrong pending page: %+v", page)
@@ -167,6 +176,10 @@ func inbox(ctx context.Context, endpoint agentboard.Endpoint, inboxTarget, workl
 	require(pending.DeliveryID != "" && pending.MessageID == message && pending.PublisherSubjectID == "sdk-consumer" &&
 		pending.PublisherKind == "user" && pending.State == "pending" && !pending.MessageIDOmitted &&
 		!pending.PublisherSubjectIDOmitted, "Inbox returned the wrong delivery summary: %+v", pending)
+	found := must(publisher.Inbox.SearchDeliveries(ctx, sub, agentboard.SearchDeliveriesOptions{
+		MessageID: message, State: agentboard.DeliveryPending, PageSize: 1,
+	}))
+	require(slices.Equal(found.Deliveries, page.Deliveries) && found.NextAfterDeliveryID == "", "Inbox search missed a pending delivery: %+v", found)
 	detail := must(publisher.Inbox.GetDelivery(ctx, sub, pending.DeliveryID))
 	require(detail.Delivery == pending && bytes.Equal(detail.PayloadPreview, payload[:previewLimit]) &&
 		detail.PayloadTruncated && detail.RejectionReason == "" && !detail.RejectionReasonOmitted,
@@ -184,6 +197,15 @@ func inbox(ctx context.Context, endpoint agentboard.Endpoint, inboxTarget, workl
 	require(delivery != nil && delivery.MessageID == message+"-reject", "Inbox returned wrong second delivery")
 	check(delivery.Reject(ctx, "not accepted"))
 	rejected := must(publisher.Inbox.GetDelivery(ctx, sub, delivery.ID))
+	found = must(publisher.Inbox.SearchDeliveries(ctx, sub, agentboard.SearchDeliveriesOptions{
+		State: agentboard.DeliveryRejected, PageSize: 1,
+	}))
+	require(slices.Equal(found.Deliveries, []agentboard.DeliverySummary{rejected.Delivery}) && found.NextAfterDeliveryID == "",
+		"Inbox search missed the rejected outcome: %+v", found)
+	found = must(publisher.Inbox.SearchDeliveries(ctx, sub, agentboard.SearchDeliveriesOptions{
+		MessageID: message, State: agentboard.DeliveryRejected, PageSize: 1,
+	}))
+	require(len(found.Deliveries) == 0 && found.NextAfterDeliveryID == "", "Inbox ignored a delivery filter: %+v", found)
 	require(rejected.Delivery.State == "rejected" && rejected.RejectionReason == "not accepted" &&
 		!rejected.RejectionReasonOmitted, "Inbox returned the wrong rejected detail: %+v", rejected.Delivery)
 	page = must(publisher.Inbox.ListDeliveries(ctx, sub, "", 1))
@@ -208,6 +230,8 @@ func inbox(ctx context.Context, endpoint agentboard.Endpoint, inboxTarget, workl
 	defer otherReader.Close()
 	otherPublisher := must(agentboard.New(agentboard.Config{Namespace: "sdk-other", Inbox: agentboard.EndpointOverride{Target: inboxTarget, Token: endpoint.Token, TLS: &endpoint.TLS}}))
 	defer otherPublisher.Close()
+	_, err = otherPublisher.Inbox.SearchSubscriptions(ctx, agentboard.SearchSubscriptionsOptions{SubscriptionID: sub})
+	require(status.Code(err) == codes.PermissionDenied, "Inbox search leaked into a member-only namespace: %v", err)
 	_, err = otherPublisher.Inbox.ListSubscriptions(ctx, "", 1)
 	require(status.Code(err) == codes.PermissionDenied, "Inbox operator leaked into a member-only namespace: %v", err)
 	check(otherReader.Inbox.Subscribe(ctx, topic, sub))

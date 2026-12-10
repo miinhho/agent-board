@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Literal
 
 from ._transport import Instant, _instant, _Role
 from .inbox.v1 import inbox_pb2 as wire
 from .inbox.v1.inbox_pb2_grpc import InboxServiceStub
+
+DeliveryState = Literal["pending", "acked", "rejected"]
 
 
 @dataclass(frozen=True)
@@ -156,6 +159,35 @@ class Inbox:
             metadata=role.metadata,
             timeout=role.timeout,
         )
+        return self._subscription_page(reply)
+
+    def search_subscriptions(
+        self,
+        *,
+        subscription_id: str = "",
+        topic: str = "",
+        after_subscription_id: str = "",
+        page_size: int = 0,
+    ) -> SubscriptionPage:
+        """Match nonempty filters exactly before paging within this namespace."""
+        role = self._role
+        reply = role.rpc.SearchSubscriptions(
+            wire.SearchSubscriptionsRequest(
+                namespace=role.namespace,
+                subscription_id=subscription_id,
+                topic=topic,
+                after_subscription_id=after_subscription_id,
+                page_size=page_size,
+            ),
+            metadata=role.metadata,
+            timeout=role.timeout,
+        )
+        return self._subscription_page(reply)
+
+    @staticmethod
+    def _subscription_page(
+        reply: wire.ListSubscriptionsResponse | wire.SearchSubscriptionsResponse,
+    ) -> SubscriptionPage:
         return SubscriptionPage(
             tuple(
                 SubscriptionSummary(
@@ -184,6 +216,37 @@ class Inbox:
             metadata=role.metadata,
             timeout=role.timeout,
         )
+        return self._delivery_page(reply)
+
+    def search_deliveries(
+        self,
+        subscription_id: str,
+        *,
+        message_id: str = "",
+        state: DeliveryState | None = None,
+        after_delivery_id: str = "",
+        page_size: int = 0,
+    ) -> DeliveryPage:
+        """Match exact message IDs and stored outcomes before paging."""
+        role = self._role
+        reply = role.rpc.SearchDeliveries(
+            wire.SearchDeliveriesRequest(
+                namespace=role.namespace,
+                subscription_id=subscription_id,
+                message_id=message_id,
+                state=state or "",
+                after_delivery_id=after_delivery_id,
+                page_size=page_size,
+            ),
+            metadata=role.metadata,
+            timeout=role.timeout,
+        )
+        return self._delivery_page(reply)
+
+    @staticmethod
+    def _delivery_page(
+        reply: wire.ListDeliveriesResponse | wire.SearchDeliveriesResponse,
+    ) -> DeliveryPage:
         return DeliveryPage(
             tuple(DeliverySummary._from_wire(item) for item in reply.deliveries),
             reply.next_after_delivery_id,
