@@ -5,6 +5,7 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import * as stylex from "@stylexjs/stylex";
 import { Fragment, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import { useRevealFocusOnResize } from "../../components/use-reveal-focus-on-resize";
 import { InboxDeliveries, InboxPagination, InboxSubscriptions } from "./InboxLists";
 import { deliveryOutcomes, inboxSearch } from "./inbox-input";
 import type { InboxLocation, InboxSearch } from "./inbox-input";
@@ -53,6 +54,8 @@ export function InboxInspection({
   const view = result.ok ? result.value : undefined;
   const pane = useRef<HTMLElement>(null);
   const previous = useRef(search);
+
+  useRevealFocusOnResize(pane, "a[data-inbox-item], #inbox-results");
 
   useEffect(() => {
     const prior = previous.current;

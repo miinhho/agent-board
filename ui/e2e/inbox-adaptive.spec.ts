@@ -9,6 +9,14 @@ async function expectNoPageOverflow(page: Page) {
   ).toBe(0);
 }
 
+function scrollAfterLayout(page: Page) {
+  return page.evaluate(async () => {
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    return scrollY;
+  });
+}
+
 test("Inbox: page and inspect 55 deliveries across work area widths", async ({
   page,
   consoleURL,
@@ -121,13 +129,28 @@ test("Inbox: page and inspect 55 deliveries across work area widths", async ({
     body: await page.screenshot(),
     contentType: "image/png",
   });
+  await selected.press("Enter");
+  await expect(heading(page, message(53))).toBeVisible();
+  await link(page, "Back to deliveries").press("Enter");
+  await expect(page).toHaveURL(secondPage);
+  await expect(selected).toBeFocused();
+  await expect(selected).toBeInViewport({ ratio: 1 });
+  expect(await selected.evaluate((node) => node.matches(":focus-visible"))).toBe(true);
+  const wideScroll = await page.evaluate(() => scrollY);
+  await page.setViewportSize({ width: 1440, height: 970 });
+  expect(await scrollAfterLayout(page)).toBe(wideScroll);
 
   await page.setViewportSize({ width: 850, height: 850 });
   await expect(narrowPublisher).toBeVisible();
   await expect(selected).toBeFocused();
+  await expect(selected).toBeInViewport({ ratio: 1 });
   await expect(page).toHaveURL(secondPage);
   await expect(table.getByRole("link")).toHaveText(order);
   await expectNoPageOverflow(page);
+  await page.keyboard.press("Tab");
+  await expect(link(table, message(54))).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(selected).toBeFocused();
 
   // Model 200% desktop layout zoom with the corresponding CSS viewport and pixel density.
   const cdp = await page.context().newCDPSession(page);
@@ -139,6 +162,7 @@ test("Inbox: page and inspect 55 deliveries across work area widths", async ({
   });
   await expect(narrowPublisher).toBeVisible();
   await expect(selected).toBeFocused();
+  await expect(selected).toBeInViewport({ ratio: 1 });
   await expect(page).toHaveURL(secondPage);
   await expect(table.getByRole("link")).toHaveText(order);
   await expectNoPageOverflow(page);
@@ -149,4 +173,19 @@ test("Inbox: page and inspect 55 deliveries across work area widths", async ({
       return range.getClientRects().length;
     }),
   ).toBe(1);
+
+  await text(page, "Compose a message").click();
+  const draft = page
+    .getByRole("region", { name: "Publishing" })
+    .getByRole("textbox", { name: "Payload (UTF-8)", exact: true });
+  await draft.fill("unsubmitted publication");
+  await page.mouse.wheel(0, -10_000);
+  await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
+  await expect(draft).not.toBeInViewport();
+  await page.setViewportSize({ width: 680, height: 550 });
+  expect(await scrollAfterLayout(page)).toBe(0);
+  await expect(draft).toBeFocused();
+  await expect(draft).toHaveValue("unsubmitted publication");
+  await expect(draft).not.toBeInViewport();
+  await expect(page).toHaveURL(secondPage);
 });
