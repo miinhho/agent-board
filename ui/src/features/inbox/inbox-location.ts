@@ -85,7 +85,22 @@ export function clearInboxQueries() {
   retainedBytes = 0;
 }
 
-function rememberQuery(query: InboxQuery) {
+function liveQuery(location: InboxLocation, generation: string, kind: InboxQuery["kind"]) {
+  const handle = kind === "subscriptions" ? location.subscriptionQuery : location.deliveryQuery;
+  if (handle === undefined) return;
+  const entry = queries.get(handle);
+  const query = entry?.query;
+  if (
+    query?.kind === kind &&
+    query.namespace === location.namespace &&
+    query.generation === generation &&
+    (query.kind !== "deliveries" || query.subscriptionId === location.subscriptionId)
+  ) {
+    return entry;
+  }
+}
+
+function rememberQuery(query: InboxQuery, destination: InboxLocation) {
   const handle = crypto.randomUUID();
   const filterUnits =
     query.kind === "subscriptions"
@@ -94,9 +109,16 @@ function rememberQuery(query: InboxQuery) {
   // Budget for two bytes per JavaScript code unit, including scope and handle.
   const bytes =
     2 * (filterUnits + query.generation.length + (query.namespace?.length ?? 0) + handle.length);
-  if (bytes > maxRetainedBytes) return handle;
-  while (queries.size >= maxRetainedEntries || retainedBytes + bytes > maxRetainedBytes) {
-    const [oldest, entry] = queries.entries().next().value!;
+  // Keep the other handle needed by this location before evicting older history.
+  const keep = liveQuery(
+    destination,
+    query.generation,
+    query.kind === "subscriptions" ? "deliveries" : "subscriptions",
+  );
+  if (bytes + (keep?.bytes ?? 0) > maxRetainedBytes) return handle;
+  for (const [oldest, entry] of queries) {
+    if (queries.size < maxRetainedEntries && retainedBytes + bytes <= maxRetainedBytes) break;
+    if (entry === keep) continue;
     queries.delete(oldest);
     retainedBytes -= entry.bytes;
   }
@@ -118,13 +140,19 @@ export function compactInboxLocation(search: InboxLocation, generation: string):
   ) {
     const subscriptionQuery =
       search.subscriptionQuery ??
-      rememberQuery({ kind: "subscriptions", namespace, generation, filterSubscriptionId, topic });
+      rememberQuery(
+        { kind: "subscriptions", namespace, generation, filterSubscriptionId, topic },
+        compact,
+      );
     compact = { ...compact, filterSubscriptionId: undefined, topic: undefined, subscriptionQuery };
   }
   if (messageId && (search.deliveryQuery !== undefined || !fitsInline({ messageId }))) {
     const deliveryQuery =
       search.deliveryQuery ??
-      rememberQuery({ kind: "deliveries", namespace, generation, subscriptionId, messageId });
+      rememberQuery(
+        { kind: "deliveries", namespace, generation, subscriptionId, messageId },
+        compact,
+      );
     compact = { ...compact, messageId: undefined, deliveryQuery };
   }
   return compact;
@@ -138,27 +166,14 @@ export function restoreInboxSearch(
   if (!generation) return;
   const { subscriptionQuery, deliveryQuery, ...search } = location;
   if (subscriptionQuery !== undefined) {
-    const saved = queries.get(subscriptionQuery)?.query;
-    if (
-      saved?.kind !== "subscriptions" ||
-      saved.namespace !== search.namespace ||
-      saved.generation !== generation
-    ) {
-      return;
-    }
+    const saved = liveQuery(location, generation, "subscriptions")?.query;
+    if (saved?.kind !== "subscriptions") return;
     search.filterSubscriptionId = saved.filterSubscriptionId;
     search.topic = saved.topic;
   }
   if (deliveryQuery !== undefined) {
-    const saved = queries.get(deliveryQuery)?.query;
-    if (
-      saved?.kind !== "deliveries" ||
-      saved.namespace !== search.namespace ||
-      saved.generation !== generation ||
-      saved.subscriptionId !== search.subscriptionId
-    ) {
-      return;
-    }
+    const saved = liveQuery(location, generation, "deliveries")?.query;
+    if (saved?.kind !== "deliveries") return;
     search.messageId = saved.messageId;
   }
   return search;

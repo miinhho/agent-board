@@ -108,6 +108,20 @@ describe("Document-only Inbox queries", () => {
     expect(inboxReadRequest(newest, generation)).toMatchObject(delivery);
   });
 
+  it("keeps the live subscription source while evicting obsolete delivery searches", () => {
+    const topic = "x".repeat(1_024);
+    const source = compactInboxLocation({ ...scope, topic }, generation);
+    const delivery = { ...source, subscriptionId: "sub" };
+    const oldest = compactInboxLocation({ ...delivery, messageId: `old-${topic}` }, generation);
+    for (let i = 0; i < 30; i++)
+      compactInboxLocation({ ...delivery, messageId: `${i}-${topic}` }, generation);
+    const messageId = `new-${topic}`;
+    const newest = compactInboxLocation({ ...delivery, messageId }, generation);
+    expect(inboxReadRequest(oldest, generation)).toEqual(expired);
+    expect(inboxReadRequest(newest, generation)).toMatchObject({ messageId });
+    expect(inboxReadRequest(source, generation)).toMatchObject({ topic });
+  });
+
   it("evicts retained text before the combined byte budget is exceeded", () => {
     const topic = "한".repeat(2 * 1024 * 1024 + 1);
     const oldest = compactInboxLocation({ ...scope, topic }, generation);
@@ -116,6 +130,22 @@ describe("Document-only Inbox queries", () => {
     const newest = compactInboxLocation(delivery, generation);
     expect(inboxReadRequest(oldest, generation)).toEqual(expired);
     expect(inboxReadRequest(newest, generation).messageId).toBe(topic);
+  });
+
+  it("expires a destination that cannot fit with its source without evicting live searches", () => {
+    const topic = "한".repeat(2 * 1024 * 1024 + 1);
+    const source = compactInboxLocation({ ...scope, topic }, generation);
+    const delivery = { ...source, subscriptionId: "sub" };
+    const messageId = "x".repeat(1_500_000);
+    const oldest = compactInboxLocation({ ...delivery, messageId }, generation);
+    const newest = compactInboxLocation({ ...delivery, messageId: `${messageId}2` }, generation);
+    expect(inboxReadRequest(oldest, generation)).toEqual(expired);
+    expect(inboxReadRequest(newest, generation).messageId).toBe(`${messageId}2`);
+
+    const tooLarge = compactInboxLocation({ ...delivery, messageId: topic }, generation);
+    expect(inboxReadRequest(tooLarge, generation)).toEqual(expired);
+    expect(inboxReadRequest(newest, generation).messageId).toBe(`${messageId}2`);
+    expect(inboxReadRequest(source, generation).topic).toBe(topic);
   });
 });
 

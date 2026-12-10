@@ -368,7 +368,7 @@ test("Inbox: literal URLs and escaped filters return distinct deliveries", async
   }
 });
 
-test("Inbox: oversized exact filters stay in the document and use POST", async ({
+test("Inbox: oversized filters use POST and keep their exact source under eviction", async ({
   page,
   consoleURL,
   operator,
@@ -377,10 +377,14 @@ test("Inbox: oversized exact filters stay in the document and use POST", async (
   const subscription = unique("long-filter-subscription");
   const messageId = `${unique("long-message")}${"m".repeat(20 * 1024)}`;
   const decoy = unique("long-filter-decoy");
+  const earlierSearches = Array.from({ length: 32 }, (_, i) => `cycling-${i}-${"c".repeat(800)}`);
   const payload = "The delivery with the long exact message ID";
   await operator.inbox.registerSubscription(topic, subscription, "sdk-worker");
   await operator.inbox.publish(topic, decoy, Buffer.from("Decoy delivery"));
   await operator.inbox.publish(topic, messageId, Buffer.from(payload));
+  for (const earlier of earlierSearches) {
+    await operator.inbox.publish(topic, earlier, Buffer.from("Earlier search"));
+  }
   const {
     deliveries: [target],
   } = await operator.inbox.searchDeliveries(subscription, { messageId });
@@ -400,12 +404,24 @@ test("Inbox: oversized exact filters stay in the document and use POST", async (
     (url) => url.searchParams.has("subscriptionQuery") && !url.searchParams.has("topic"),
   );
   const subscriptionsURL = page.url();
+  const sourceHandle = new URL(subscriptionsURL).searchParams.get("subscriptionQuery");
+  await expect(subscriptionLink).toHaveAttribute(
+    "href",
+    new RegExp(`[?&]subscriptionQuery=${sourceHandle}(?:&|$)`),
+  );
 
   await subscriptionLink.press("Enter");
   const deliveryFilters = page.getByRole("form", { name: "Filter deliveries" });
   const messageInput = deliveryFilters.getByRole("textbox", { name: "Message ID", exact: true });
   const table = page.getByRole("table", { name: "Inbox deliveries" });
   await expect(link(table, decoy)).toBeVisible();
+  // Cross the shared cache's 32-entry limit without leaving this subscription source.
+  for (const earlier of earlierSearches) {
+    await messageInput.fill(earlier);
+    await messageInput.press("Enter");
+    await expect(table.getByRole("row")).toHaveCount(2);
+    await expect(link(table, earlier)).toBeVisible();
+  }
   await messageInput.fill(messageId);
   const [request] = await Promise.all([
     page.waitForRequest((candidate) => candidate.postData()?.includes(messageId) === true),
@@ -416,7 +432,7 @@ test("Inbox: oversized exact filters stay in the document and use POST", async (
   expect(new URL(request.url()).search).toBe("");
   await expect(page).toHaveURL(
     (url) =>
-      url.searchParams.has("subscriptionQuery") &&
+      url.searchParams.get("subscriptionQuery") === sourceHandle &&
       url.searchParams.has("deliveryQuery") &&
       !url.searchParams.has("messageId") &&
       url.pathname.length + url.search.length < 512,
