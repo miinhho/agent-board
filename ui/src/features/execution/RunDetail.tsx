@@ -160,6 +160,8 @@ function Attempts({ attempts, refresh }: { attempts: ApiResult<Attempt[]>; refre
   );
 }
 
+type RunAction = "cancel" | "retryStop";
+
 export function RunDetail({
   run,
   attempts,
@@ -175,24 +177,36 @@ export function RunDetail({
   search: ExecutionSearch;
   refresh: () => void;
 }) {
-  const [receipt, setReceipt] = useState<{ prior: RunSummary; summary: RunSummary } | null>(null);
+  const [receipt, setReceipt] = useState<{
+    action: RunAction;
+    prior: RunSummary;
+    summary: RunSummary;
+  } | null>(null);
   const [confirm, setConfirm] = useState(false);
   const [pending, setPending] = useState(false);
-  const [problem, setProblem] = useState<ApiFailure>();
+  const [actionProblem, setProblem] = useState<{ action: RunAction; reason: ApiFailure }>();
   const [checkpointView, setCheckpointView] = useState(0);
   const inFlight = useRef(false);
+  const actions = useRef<HTMLElement>(null);
   const shown = receipt?.prior === run ? receipt.summary : run;
   const canCancel =
     shown.state === "queued" || shown.state === "running" || shown.state === "waiting";
+  const canRetryStop =
+    (shown.state === "canceled" || shown.state === "deadline_exceeded") &&
+    shown.commandStop === "pending";
+  const problem =
+    actionProblem && (actionProblem.action === "retryStop" ? canRetryStop : canCancel)
+      ? actionProblem
+      : undefined;
 
   function refreshSnapshot() {
     setCheckpointView((revision) => revision + 1);
     refresh();
   }
 
-  async function cancel() {
-    if (inFlight.current) return;
-    if (!confirm && problem !== "unavailable") {
+  async function requestAction(action: RunAction, trigger?: HTMLButtonElement) {
+    if (inFlight.current || !(action === "retryStop" ? canRetryStop : canCancel)) return;
+    if (action === "cancel" && !confirm && problem?.reason !== "unavailable") {
       setConfirm(true);
       return;
     }
@@ -202,13 +216,20 @@ export function RunDetail({
     try {
       const result = await requestRunCancel({ data: { namespace, runId: run.id } });
       if (result.ok) {
-        setReceipt({ prior: run, summary: result.value });
+        if (
+          action === "retryStop" &&
+          result.value.commandStop !== "pending" &&
+          document.activeElement === trigger
+        ) {
+          actions.current?.focus();
+        }
+        setReceipt({ action, prior: run, summary: result.value });
         refreshSnapshot();
       } else {
-        setProblem(result.reason);
+        setProblem({ action, reason: result.reason });
       }
     } catch {
-      setProblem("unavailable");
+      setProblem({ action, reason: "unavailable" });
     } finally {
       setConfirm(false);
       setPending(false);
@@ -233,19 +254,32 @@ export function RunDetail({
           No remote command-stop result recorded.
         </Text>
       )}
-      <section {...stylex.props(executionStyles.row)} aria-label="Run actions" aria-busy={pending}>
+      <section
+        ref={actions}
+        tabIndex={-1}
+        {...stylex.props(executionStyles.row)}
+        aria-label="Run actions"
+        aria-busy={pending}
+      >
         <Button label="Refresh Run" onClick={refreshSnapshot} isDisabled={pending} />
         {canCancel && (
           <Button
             label={
               confirm
                 ? "Confirm cancellation"
-                : problem === "unavailable"
+                : problem?.reason === "unavailable"
                   ? "Retry cancellation"
                   : "Cancel Run"
             }
             variant="destructive"
-            onClick={cancel}
+            onClick={() => requestAction("cancel")}
+            isLoading={pending}
+          />
+        )}
+        {canRetryStop && (
+          <Button
+            label="Retry remote stop"
+            onClick={(event) => requestAction("retryStop", event.currentTarget)}
             isLoading={pending}
           />
         )}
@@ -258,12 +292,20 @@ export function RunDetail({
           Cancel this Run? Cancellation does not confirm that its remote command stopped.
         </Text>
       )}
-      {receipt && <output>Cancel response: {runStateLabel(receipt.summary.state)}.</output>}
+      {receipt && !pending && !problem && (
+        <output>
+          {receipt.action === "retryStop"
+            ? "Stop retry request completed. See Remote command stop for the result."
+            : `Cancel response: ${runStateLabel(receipt.summary.state)}.`}
+        </output>
+      )}
       {problem && (
         <p role="alert" {...stylex.props(executionStyles.error)}>
-          {problem === "unavailable"
-            ? "Cancellation could not be verified. Refresh the Run or retry cancellation for this same Run."
-            : failureMessages[problem]}
+          {problem.reason === "unavailable"
+            ? problem.action === "retryStop"
+              ? "The stop retry response was unavailable. Refresh the Run or retry the remote stop."
+              : "Cancellation could not be verified. Refresh the Run or retry cancellation for this same Run."
+            : failureMessages[problem.reason]}
         </p>
       )}
       <dl {...stylex.props(executionStyles.facts)}>

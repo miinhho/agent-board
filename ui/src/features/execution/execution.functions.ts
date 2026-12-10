@@ -23,15 +23,15 @@ export const submitRun = createServerFn({ method: "POST" })
   .middleware([privateResponse])
   .validator(
     operation.extend({
+      subject: z.string().min(1),
       taskId: resourceId,
       input: z
         .string()
         .max(maxRunInputBytes)
-        .refine((input) => new TextEncoder().encode(input).length <= maxRunInputBytes)
-        .optional(),
+        .refine((input) => new TextEncoder().encode(input).length <= maxRunInputBytes),
     }),
   )
-  .handler(({ data }) => startRun(data.namespace, data.taskId, data.operationId, data.input));
+  .handler(({ data }) => startRun(data));
 
 export const requestRunCancel = createServerFn({ method: "POST" })
   .middleware([privateResponse])

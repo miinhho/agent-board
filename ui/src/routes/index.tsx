@@ -81,6 +81,7 @@ function Home() {
         {active ? (
           <ExecutionConsole
             key={JSON.stringify([session.user.subject, active])}
+            subject={session.user.subject}
             namespace={active}
             result={result}
             search={search}
@@ -117,7 +118,14 @@ function Home() {
       </main>
     );
   }
-  return <SignIn onSignedIn={() => router.invalidate()} />;
+  return (
+    <SignIn
+      onSignedIn={() => {
+        router.startIntents.clear();
+        return router.invalidate();
+      }}
+    />
+  );
 }
 
 function SignIn({ onSignedIn }: { onSignedIn: () => Promise<void> }) {
