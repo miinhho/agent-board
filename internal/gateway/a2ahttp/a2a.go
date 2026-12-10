@@ -37,6 +37,10 @@ func NewHandlerWithTransport(svc *gateway.Service, capabilityID string, resolve 
 }
 
 func newHandler(svc *gateway.Service, capabilityID string, resolve gateway.PrincipalResolver, transport http.RoundTripper, push *PushRelay) (http.Handler, error) {
+	return mountedHandler(svc, capabilityID, resolve, transport, push, nil)
+}
+
+func mountedHandler(svc *gateway.Service, capabilityID string, resolve gateway.PrincipalResolver, transport http.RoundTripper, push *PushRelay, unwrap func(http.Handler) http.Handler) (http.Handler, error) {
 	if err := gateway.ValidateID(capabilityID); err != nil {
 		return nil, err
 	}
@@ -49,10 +53,14 @@ func newHandler(svc *gateway.Service, capabilityID string, resolve gateway.Princ
 		upstream:     upstreamhttp.NewClient(transport),
 		push:         push,
 	})
+	var next http.Handler = requireVersion(captureMessageData(handler))
+	if unwrap != nil {
+		next = unwrap(next)
+	}
 	return ingress.Authenticate(resolve, func(ctx context.Context, p identity.Actor) error {
 		_, err := svc.ResolveA2A(ctx, p, capabilityID)
 		return err
-	}, requireVersion(captureMessageData(handler))), nil
+	}, next), nil
 }
 
 func requireVersion(next http.Handler) http.Handler {
@@ -257,12 +265,17 @@ func (h *messageEndpoint) prepareSend(ctx context.Context, req *a2a.SendMessageR
 	taskID := req.Message.TaskID
 	var route gateway.A2ATaskRoute
 	if taskID == "" {
-		route.Endpoint, err = h.service.ResolveA2A(ctx, p, h.capabilityID)
+		var target gateway.A2ATarget
+		target, err = h.service.ResolveA2A(ctx, p, h.capabilityID)
+		route.Endpoint, route.RegistryUpstreamID = target.Endpoint, target.UpstreamID
 	} else {
 		route, err = h.service.ResolveA2ATask(ctx, p, h.capabilityID, string(taskID))
 	}
 	if err != nil {
 		return nil, taskScope{}, publicError(err)
+	}
+	if err := checkVerification(ctx, route); err != nil {
+		return nil, taskScope{}, err
 	}
 	if req.Message.ContextID != "" && req.Message.ContextID != route.ContextID {
 		return nil, taskScope{}, a2a.ErrInvalidParams
@@ -416,6 +429,9 @@ func (h *messageEndpoint) GetTask(ctx context.Context, req *a2a.GetTaskRequest) 
 	route, err := h.service.ResolveA2ATask(ctx, ingress.Principal(ctx), h.capabilityID, string(req.ID))
 	if err != nil {
 		return nil, publicError(err)
+	}
+	if err := checkVerification(ctx, route); err != nil {
+		return nil, err
 	}
 	return h.taskUnary(ctx, route, req.ID, methodGetTask, &a2a.GetTaskRequest{ID: a2a.TaskID(route.UpstreamID), HistoryLength: req.HistoryLength}, req.HistoryLength)
 }

@@ -6,6 +6,7 @@ import type {
   Upstream,
 } from "@agent-board/sdk";
 import type { ApiFailure, ApiResult } from "../../server/session.server";
+import type { A2ARoute } from "./a2a-types";
 import type { PayloadPreview } from "./payload-preview";
 
 export type GatewayFailure = ApiFailure | "route-unconfigured";
@@ -28,6 +29,7 @@ export type GatewayView = Access &
     | { area: "tools"; tools: ApiResult<VisibleRevision[]> }
     | { area: "mcp"; ids: ApiResult<string[]> }
     | { area: "mcp"; publication: string; tools: GatewayResult<LiveTool[]> }
+    | { area: "a2a"; routes: ApiResult<A2ARoute[]> }
     | { area: "blocked"; access: { ok: false; reason: ApiFailure } }
     | { area: "upstreams" | "revisions"; upstreams: Upstream[] }
     | { area: "grants"; grants: ApiResult<Grant[]> }

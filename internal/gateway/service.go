@@ -115,7 +115,8 @@ type Store interface {
 	ListTools(ctx context.Context, actor identity.Actor, serverID string) ([]ToolRoute, error)
 	ResolveTool(ctx context.Context, actor identity.Actor, serverID, alias string) (ToolRoute, error)
 	ResolveRevision(ctx context.Context, actor identity.Actor, capabilityID, revision string) (ToolRoute, error)
-	ResolveA2A(ctx context.Context, actor identity.Actor, capabilityID string) (string, error)
+	ResolveA2A(ctx context.Context, actor identity.Actor, capabilityID string) (A2ATarget, error)
+	InspectA2A(ctx context.Context, namespace, capabilityID string) (A2ATarget, error)
 	// Bind only while the grant and original endpoint still match. Replays of
 	// the same binding return the original handle without transferring ownership.
 	BindA2ATask(ctx context.Context, actor identity.Actor, capabilityID, endpointKey string, route A2ATaskRoute) (string, error)
@@ -347,12 +348,12 @@ func (s *Service) ResolveTool(ctx context.Context, p identity.Actor, serverID, a
 
 // ResolveA2A returns the configured destination after a namespace and grant
 // check. Only trusted protocol adapters should use the returned endpoint.
-func (s *Service) ResolveA2A(ctx context.Context, p identity.Actor, capabilityID string) (string, error) {
+func (s *Service) ResolveA2A(ctx context.Context, p identity.Actor, capabilityID string) (A2ATarget, error) {
 	if err := ValidatePrincipal(p); err != nil {
-		return "", err
+		return A2ATarget{}, err
 	}
 	if err := ValidateID(capabilityID); err != nil {
-		return "", err
+		return A2ATarget{}, err
 	}
 	return s.store.ResolveA2A(ctx, p, capabilityID)
 }

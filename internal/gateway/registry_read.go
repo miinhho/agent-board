@@ -163,10 +163,19 @@ JOIN gateway_grants g ON g.namespace = c.namespace AND g.permission = c.permissi
 JOIN gateway_upstreams u ON u.namespace = c.namespace AND u.id = c.upstream_id
 WHERE c.namespace = ? AND c.id = ? AND c.protocol = 'a2a' AND g.kind = ? AND g.subject = ?`
 
-func (s *registryReader) ResolveA2A(ctx context.Context, p identity.Actor, id string) (string, error) {
-	var endpoint string
-	err := s.row(ctx, `SELECT u.endpoint `+authorizedA2ARoute, p.Namespace, id, p.Kind, p.SubjectID).Scan(&endpoint)
-	return endpoint, classifyLookup(err)
+func (s *registryReader) ResolveA2A(ctx context.Context, p identity.Actor, id string) (A2ATarget, error) {
+	var target A2ATarget
+	err := s.row(ctx, `SELECT u.id,u.endpoint `+authorizedA2ARoute, p.Namespace, id, p.Kind, p.SubjectID).Scan(&target.UpstreamID, &target.Endpoint)
+	return target, classifyLookup(err)
+}
+
+func (s *registryReader) InspectA2A(ctx context.Context, namespace, id string) (A2ATarget, error) {
+	var target A2ATarget
+	err := s.row(ctx, `
+SELECT u.id,u.endpoint FROM gateway_capabilities c
+JOIN gateway_upstreams u ON u.namespace=c.namespace AND u.id=c.upstream_id AND u.protocol='a2a'
+WHERE c.namespace=? AND c.id=? AND c.protocol='a2a'`, namespace, id).Scan(&target.UpstreamID, &target.Endpoint)
+	return target, classifyLookup(err)
 }
 
 func (s *registryReader) ResolveA2ATask(ctx context.Context, p identity.Actor, capabilityID, id string) (A2ATaskRoute, error) {
@@ -178,13 +187,13 @@ func (s *registryReader) ResolveA2ATask(ctx context.Context, p identity.Actor, c
 		handle = []byte(id)
 	}
 	err := s.row(ctx, `
-SELECT t.endpoint, t.upstream_id, t.context_id
+SELECT t.endpoint, t.upstream_id, t.context_id, u.id
 FROM gateway_a2a_tasks t
 JOIN gateway_capabilities c ON c.namespace = t.namespace AND c.id = t.capability_id AND c.protocol = 'a2a'
 JOIN gateway_upstreams u ON u.namespace = c.namespace AND u.id = c.upstream_id AND u.endpoint = t.endpoint
 JOIN gateway_grants g ON g.namespace = t.namespace AND g.kind = t.kind AND g.subject = t.subject AND g.permission = c.permission
 WHERE t.id = ? AND t.namespace = ? AND t.kind = ? AND t.subject = ? AND t.capability_id = ?`,
-		handle, p.Namespace, p.Kind, p.SubjectID, capabilityID).Scan(&route.Endpoint, &route.UpstreamID, &route.ContextID)
+		handle, p.Namespace, p.Kind, p.SubjectID, capabilityID).Scan(&route.Endpoint, &route.UpstreamID, &route.ContextID, &route.RegistryUpstreamID)
 	return route, classifyLookup(err)
 }
 

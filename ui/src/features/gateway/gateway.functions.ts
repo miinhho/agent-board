@@ -1,10 +1,13 @@
 import { createServerFn } from "@tanstack/react-start";
+import { z } from "zod";
 import { privateResponse } from "../../server/private-response";
+import { verifyA2ARoute } from "./a2a.server";
 import {
   approvedCardInput,
   configureInput,
   directCall,
   gatewaySearch,
+  gatewayScope,
   liveCall,
   publicationScope,
 } from "./gateway-input";
@@ -40,6 +43,19 @@ export const runMcpTool = createServerFn({ method: "POST" })
   .handler(({ data }) =>
     invokeLiveTool(data.namespace, data.publication, data.tool, data.argumentsJson),
   );
+
+export const runA2AVerification = createServerFn({ method: "POST" })
+  .middleware([privateResponse])
+  .validator(
+    gatewayScope.extend({
+      path: z.string().startsWith("/").max(4096),
+      tag: z
+        .string()
+        .length(64)
+        .regex(/^[a-f0-9]+$/),
+    }),
+  )
+  .handler(({ data }) => verifyA2ARoute(data.namespace, data.path, data.tag));
 
 export const writeGateway = createServerFn({ method: "POST" })
   .middleware([privateResponse])

@@ -9,13 +9,14 @@ const protocol = z.enum(["mcp", "a2a"]);
 export const gatewaySearch = z.object({
   namespace: namespace.optional().catch(undefined),
   area: z
-    .enum(["tools", "mcp", "upstreams", "revisions", "grants", "publications"])
+    .enum(["tools", "mcp", "a2a", "upstreams", "revisions", "grants", "publications"])
     .optional()
     .catch(undefined),
   capability: registryId.optional().catch(undefined),
   revision: registryId.optional().catch(undefined),
   publication: registryId.optional().catch(undefined),
   tool: toolName.optional().catch(undefined),
+  a2aPath: z.string().startsWith("/").optional().catch(undefined),
   create: z.literal(true).optional().catch(undefined),
 });
 
