@@ -377,7 +377,9 @@ test(
     expect(identity.left).toBeGreaterThanOrEqual(bounds.left);
     expect(identity.right).toBeLessThanOrEqual(exit.left);
     expect(exit.right).toBeLessThanOrEqual(bounds.right + 1);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      391,
+    );
 
     await link(page, "Back to runs").press("Enter");
     await expect(page).toHaveURL(resultsURL);

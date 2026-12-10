@@ -40,7 +40,8 @@ function TaskPageLink({ search, children }: { search: ExecutionSearch; children:
   const router = useRouter();
 
   async function activate(event: MouseEvent<HTMLAnchorElement>) {
-    if (event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    if (event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey)
+      return;
     const href = event.currentTarget.href;
     event.preventDefault();
     await router.navigate({ to: "/", search });
