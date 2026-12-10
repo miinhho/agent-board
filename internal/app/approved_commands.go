@@ -271,7 +271,7 @@ func (r *commandRouter) Deployment(namespace string, binding gateway.CommandBind
 	if !ok {
 		return gateway.CommandDeployment{}
 	}
-	if _, allowed := command.commandPolicy.allowed[namespace]; !allowed {
+	if _, allowed := command.allowed[namespace]; !allowed {
 		return gateway.CommandDeployment{}
 	}
 	if command.program != nil {
