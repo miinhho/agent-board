@@ -1,10 +1,251 @@
 import type { Page } from "@playwright/test";
-import { button, consolePath, expect, guest, heading, link, signIn, test, text } from "./console";
+import {
+  button,
+  consolePath,
+  expect,
+  foreignNamespace,
+  guest,
+  heading,
+  link,
+  signIn,
+  test,
+  text,
+  unique,
+} from "./console";
 
 async function openManaged(page: Page, base: string, publication: string) {
   await page.goto(consolePath(base, "/gateway", { area: "publications", publication }));
   await expect(heading(page, publication)).toBeVisible();
 }
+
+async function answerDiscard(
+  page: Page,
+  confirm: boolean,
+  trigger: () => Promise<unknown>,
+  message = "Discard unsaved changes to this publication?",
+) {
+  const waiting = page.waitForEvent("dialog");
+  const action = trigger();
+  const dialog = await waiting;
+  try {
+    expect(dialog.type()).toBe("confirm");
+    expect(dialog.message()).toBe(message);
+  } finally {
+    if (confirm) await dialog.accept();
+    else await dialog.dismiss();
+  }
+  await action;
+}
+
+test("Gateway: keep an exact publication draft when cancelling scope, Back, or reload", async ({
+  page,
+  consoleURL,
+  operator,
+}) => {
+  const publication = "console-mcp-legacy";
+  const servers = operator.gateway.admin.virtualServers;
+  const before = await servers.getManaged(publication);
+  const list = consolePath(consoleURL, "/gateway", { area: "publications" });
+  const detail = consolePath(consoleURL, "/gateway", { area: "publications", publication });
+  await signIn(page, consoleURL);
+  await page.goto(list);
+  await link(page, publication).click();
+  await expect(heading(page, publication)).toBeVisible();
+
+  const alias = page.getByRole("textbox", { name: /^Alias\b/ });
+  await button(page, "Remove hidden-probe").click();
+  await alias.fill("unstaged-alias");
+  await answerDiscard(
+    page,
+    false,
+    () => button(page, "Edit replaceable-echo").click(),
+    "Discard unstaged changes to the binding fields?",
+  );
+  await expect(alias).toHaveValue("unstaged-alias");
+  const selecting = page.getByRole("combobox", { name: "Namespace", exact: true });
+  await selecting.click();
+  await answerDiscard(page, false, () =>
+    page.getByRole("option", { name: foreignNamespace, exact: true }).click(),
+  );
+  await expect(page).toHaveURL(detail);
+  await expect(alias).toHaveValue("unstaged-alias");
+  await expect(button(page, "Keep hidden-probe")).toBeVisible();
+
+  await answerDiscard(page, false, () => link(page, "Tool catalog").click());
+  await expect(page).toHaveURL(detail);
+  await answerDiscard(page, false, () => page.evaluate(() => history.back()));
+  await expect(page).toHaveURL(detail);
+  await expect(alias).toHaveValue("unstaged-alias");
+
+  const reloading = page.waitForEvent("dialog");
+  await page.evaluate(() => setTimeout(() => location.reload(), 0));
+  const dialog = await reloading;
+  try {
+    expect(dialog.type()).toBe("beforeunload");
+  } finally {
+    await dialog.dismiss();
+  }
+  await expect(alias).toHaveValue("unstaged-alias");
+  await expect(button(page, "Keep hidden-probe")).toBeVisible();
+
+  await answerDiscard(page, true, () => page.evaluate(() => history.back()));
+  await expect(page).toHaveURL(list);
+  await link(page, publication).click();
+  await expect(alias).toHaveValue("");
+  await expect(button(page, "Remove hidden-probe")).toBeVisible();
+  expect(await servers.getManaged(publication)).toEqual(before);
+
+  await button(page, "Remove hidden-probe").click();
+  await button(page, "Keep hidden-probe").click();
+  const prompts: string[] = [];
+  page.on("dialog", async (unexpected) => {
+    prompts.push(unexpected.type());
+    await unexpected.dismiss();
+  });
+  await link(page, "All managed publications").click();
+  await expect(page).toHaveURL(list);
+  expect(prompts).toEqual([]);
+});
+
+test("Gateway: confirm sign-out before losing the session and its draft", async ({
+  page,
+  consoleURL,
+}) => {
+  await signIn(page, consoleURL);
+  await openManaged(page, consoleURL, "console-mcp-legacy");
+  const alias = page.getByRole("textbox", { name: /^Alias\b/ });
+  await alias.fill("unsaved-at-sign-out");
+  await answerDiscard(page, false, () => button(page, "Sign out").click());
+  await expect(alias).toHaveValue("unsaved-at-sign-out");
+  await expect(link(page, "All managed publications")).toBeVisible();
+  const sameSession = await page.context().newPage();
+  try {
+    await openManaged(sameSession, consoleURL, "console-mcp-legacy");
+  } finally {
+    await sameSession.close();
+  }
+
+  await page.route("**/_serverFn/**", (route) => route.abort("failed"), { times: 1 });
+  await answerDiscard(page, true, () => button(page, "Sign out").click());
+  await expect(page.getByRole("alert")).toHaveText("Sign-out failed. Try again.");
+  await expect(alias).toHaveValue("unsaved-at-sign-out");
+  await answerDiscard(page, true, () => button(page, "Sign out").click());
+  await expect(page.getByLabel("User token")).toBeVisible();
+});
+
+test("Gateway: an expired session drops the protected draft rather than offering to keep it", async ({
+  page,
+  consoleURL,
+}) => {
+  const publication = "console-mcp-legacy";
+  await signIn(page, consoleURL);
+  await openManaged(page, consoleURL, publication);
+  await button(page, "Remove hidden-probe").click();
+  await page.context().clearCookies();
+  const prompts: string[] = [];
+  page.on("dialog", async (dialog) => {
+    prompts.push(dialog.type());
+    await dialog.dismiss();
+  });
+  await button(page, "Replace publication").click();
+  await expect(page.getByRole("alert")).toHaveText("Sign in to continue.");
+  await expect(page.getByRole("list", { name: "Publication bindings" })).toHaveCount(0);
+  await link(page, "All managed publications").click();
+  await expect(link(page, "Sign in to Agent Board")).toBeVisible();
+  expect(prompts).toEqual([]);
+  await signIn(page, consoleURL);
+  await openManaged(page, consoleURL, publication);
+  await expect(button(page, "Remove hidden-probe")).toBeVisible();
+});
+
+test("Gateway: a late create reply cannot take over a different draft at the same URL", async ({
+  page,
+  consoleURL,
+  operator,
+}) => {
+  await signIn(page, consoleURL);
+  await page.goto(consolePath(consoleURL, "/gateway", { area: "publications" }));
+  await link(page, "Create publication").click();
+  const id = page.getByRole("textbox", { name: "Publication ID" });
+  const first = unique("draft-first");
+  const second = unique("draft-second");
+  await id.fill(first);
+
+  let requestHeld!: () => void;
+  const held = new Promise<void>((resolve) => {
+    requestHeld = resolve;
+  });
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const reply = page.waitForResponse(
+    (response) => response.url().includes("/_serverFn/") && response.request().method() === "POST",
+  );
+  let holding = false;
+  await page.route("**/_serverFn/**", async (route) => {
+    if (holding || route.request().method() !== "POST") return route.continue();
+    holding = true;
+    const response = await route.fetch();
+    requestHeld();
+    await gate;
+    await route.fulfill({ response });
+  });
+  try {
+    await button(page, "Create publication").click();
+    await held;
+    await answerDiscard(page, true, () => link(page, "All managed publications").click());
+    await link(page, "Create publication").click();
+    await id.fill(second);
+  } finally {
+    release();
+  }
+  await (await reply).finished();
+  await answerDiscard(page, false, () => link(page, "All managed publications").click());
+  await expect(id).toHaveValue(second);
+  const created = await operator.gateway.admin.virtualServers.getManaged(first);
+  expect(created.virtualServer.tools).toEqual([]);
+});
+
+test("Gateway: retain a conflicting draft until the operator confirms a re-read", async ({
+  page,
+  consoleURL,
+  operator,
+}) => {
+  const publication = "console-mcp-legacy";
+  const servers = operator.gateway.admin.virtualServers;
+  const before = await servers.getManaged(publication);
+  const sibling = { alias: "concurrent-alias", capabilityId: "console-probe", revision: "r1" };
+  await signIn(page, consoleURL);
+  await openManaged(page, consoleURL, publication);
+  await button(page, "Remove hidden-probe").click();
+  await servers.replace(
+    { ...before.virtualServer, tools: [...before.virtualServer.tools, sibling] },
+    before.contentTag,
+  );
+  try {
+    await button(page, "Replace publication").click();
+    await expect(text(page, "The publication changed. This draft was not saved.")).toBeVisible();
+    await answerDiscard(page, false, () => button(page, "Re-read configuration").click());
+    await expect(button(page, "Keep hidden-probe")).toBeVisible();
+    await expect(button(page, "Remove concurrent-alias")).toHaveCount(0);
+    await answerDiscard(page, true, () => button(page, "Re-read configuration").click());
+    await expect(button(page, "Remove concurrent-alias")).toBeVisible();
+    await expect(button(page, "Remove hidden-probe")).toBeVisible();
+
+    await button(page, "Remove concurrent-alias").click();
+    await button(page, "Replace publication").click();
+    await expect(
+      text(page, "Publication replaced. Re-read its current configuration before editing again."),
+    ).toBeVisible();
+    await button(page, "Re-read configuration").click();
+    await expect(text(page, "Current complete configuration loaded.")).toBeVisible();
+    expect((await servers.getManaged(publication)).virtualServer).toEqual(before.virtualServer);
+  } finally {
+    const { contentTag } = await servers.getManaged(publication);
+    await servers.replace(before.virtualServer, contentTag);
+  }
+});
 
 async function invoke(page: Page, input: string, expected: string) {
   await page.getByRole("textbox", { name: /^Arguments/ }).fill(JSON.stringify({ text: input }));

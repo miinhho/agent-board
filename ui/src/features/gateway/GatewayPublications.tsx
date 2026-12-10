@@ -4,16 +4,25 @@ import { Heading } from "@astryxdesign/core/Heading";
 import { Selector } from "@astryxdesign/core/Selector";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import * as stylex from "@stylexjs/stylex";
-import { useMemo, useRef, useState } from "react";
-import type { FormEvent } from "react";
+import { useBlocker } from "@tanstack/react-router";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { FormEvent, RefObject } from "react";
 import type { ApiResult } from "../../server/session.server";
-import { Field, field } from "./GatewayConfiguration";
 import { getManagedPublication, writeGateway } from "./gateway.functions";
-import { bindingInput, publicationInput, replacementInput } from "./gateway-input";
-import type { ManagedPublication } from "./gateway-types";
+import { bindingInput, gatewaySearch, publicationInput, replacementInput } from "./gateway-input";
+import type { GatewayResult, ManagedPublication } from "./gateway-types";
 import { GatewayLink, Problem, gatewayStyles as styles, useGatewayAction } from "./gateway-ui";
 
 type Props = { namespace: string; retry: () => void };
+type EditorScope = {
+  namespace: string;
+  subject: string;
+  signOutGuardRef: RefObject<(() => boolean) | null>;
+};
+
+function confirmDiscard() {
+  return window.confirm("Discard unsaved changes to this publication?");
+}
 
 export function PublicationList({ namespace, ids, retry }: Props & { ids: ApiResult<string[]> }) {
   const base = { namespace, area: "publications" as const };
@@ -42,10 +51,16 @@ export function PublicationList({ namespace, ids, retry }: Props & { ids: ApiRes
 
 export function ManagedPublicationEditor({
   namespace,
+  subject,
+  signOutGuardRef,
   snapshot,
   selectedAlias,
   retry,
-}: Props & { snapshot: ApiResult<ManagedPublication>; selectedAlias?: string }) {
+}: EditorScope & {
+  snapshot: ApiResult<ManagedPublication>;
+  selectedAlias?: string;
+  retry: () => void;
+}) {
   return (
     <section {...stylex.props(styles.stack)}>
       <GatewayLink search={{ namespace, area: "publications" }}>
@@ -55,6 +70,8 @@ export function ManagedPublicationEditor({
         <PublicationEditor
           key={JSON.stringify([snapshot.value.virtualServer.id, selectedAlias])}
           namespace={namespace}
+          subject={subject}
+          signOutGuardRef={signOutGuardRef}
           initial={snapshot.value}
           selectedAlias={selectedAlias}
         />
@@ -77,41 +94,191 @@ function targetName({ target }: ManagedMcpTarget) {
     : `MCP upstream ${target.upstreamId} / ${target.tool}`;
 }
 
-type EditorProps = { namespace: string } & (
-  | { initial: ManagedPublication; selectedAlias?: string; targets?: never; onCreate?: never }
-  | {
-      initial?: never;
-      selectedAlias?: never;
-      targets: ManagedMcpTarget[];
-      onCreate: (id: string) => void;
-    }
-);
+type EditorProps = EditorScope &
+  (
+    | { initial: ManagedPublication; selectedAlias?: string; targets?: never; onCreate?: never }
+    | {
+        initial?: never;
+        selectedAlias?: never;
+        targets: ManagedMcpTarget[];
+        onCreate: (id: string) => void;
+      }
+  );
 
-export function PublicationEditor({
+function accessFailure(result?: GatewayResult<unknown>) {
+  if (!result || result.ok) return;
+  if (
+    result.reason === "signed-out" ||
+    result.reason === "denied" ||
+    result.reason === "namespace-required"
+  ) {
+    return result.reason;
+  }
+}
+
+function usePublicationPersistence({ namespace, subject, initial }: EditorProps) {
+  const [snapshot, setSnapshot] = useState(initial);
+  const write = useGatewayAction<ToolBinding[]>();
+  const reread = useGatewayAction<ManagedPublication>();
+  const active = useRef(false);
+  useLayoutEffect(() => {
+    active.current = true;
+    return () => {
+      active.current = false;
+    };
+  }, []);
+
+  const busy = write.pending || reread.pending;
+  const needsRead =
+    !!write.result &&
+    (write.result.ok ||
+      (!!snapshot &&
+        (write.result.reason === "conflict" || write.result.reason === "unavailable")));
+  const unavailableAccess =
+    accessFailure(write.result) ?? accessFailure(reread.result) ?? accessFailure(snapshot?.targets);
+
+  async function save(publication: { id: string; tools: ToolBinding[] }) {
+    const result = await write.send(async () => {
+      const result = await writeGateway({
+        data: snapshot
+          ? {
+              operation: "replace-publication",
+              namespace,
+              subject,
+              publication,
+              contentTag: snapshot.contentTag,
+            }
+          : { operation: "create-publication", namespace, subject, publication },
+      });
+      return result.ok ? { ok: true, value: publication.tools } : result;
+    });
+    if (active.current) return result;
+  }
+
+  async function read(publication: string) {
+    const result = await reread.send(() =>
+      getManagedPublication({ data: { namespace, subject, publication } }),
+    );
+    if (!active.current) return;
+    if (result?.ok) {
+      setSnapshot(result.value);
+      write.reset();
+    }
+    return result;
+  }
+
+  return {
+    snapshot,
+    confirmedTools: write.result?.ok ? write.result.value : snapshot?.virtualServer.tools,
+    busy,
+    needsRead,
+    unavailableAccess,
+    write,
+    reread,
+    save,
+    read,
+  };
+}
+
+export function PublicationEditor(props: EditorProps) {
+  const persistence = usePublicationPersistence(props);
+  if (persistence.unavailableAccess) return <Problem reason={persistence.unavailableAccess} />;
+  return <PublicationDraftEditor {...props} persistence={persistence} />;
+}
+
+function usePublicationDraftGuard(
+  signOutGuardRef: EditorScope["signOutGuardRef"],
+  dirty: boolean,
+  namespace: string,
+  publication: string | undefined,
+  selectedAlias: string | undefined,
+) {
+  useLayoutEffect(() => {
+    signOutGuardRef.current = dirty ? confirmDiscard : null;
+    return () => {
+      signOutGuardRef.current = null;
+    };
+  }, [dirty, signOutGuardRef]);
+
+  useEffect(() => {
+    function onPageShow(event: PageTransitionEvent) {
+      if (!event.persisted || !signOutGuardRef.current) return;
+      // A document restored from the back-forward cache already left this editor.
+      signOutGuardRef.current = null;
+      window.location.reload();
+    }
+    window.addEventListener("pageshow", onPageShow);
+    return () => window.removeEventListener("pageshow", onPageShow);
+  }, [signOutGuardRef]);
+
+  const shouldBlockFn = useCallback(
+    ({
+      current,
+      next,
+    }: {
+      current: { routeId: string; search: unknown };
+      next: { routeId: string; search: unknown };
+    }) => {
+      const confirm = signOutGuardRef.current;
+      if (!confirm) return false;
+      function matches(location: { routeId: string; search: unknown }) {
+        if (location.routeId !== "/gateway") return false;
+        const search = gatewaySearch.parse(location.search);
+        if (search.namespace !== namespace || search.area !== "publications") return false;
+        return publication === undefined
+          ? search.create === true
+          : !search.create && search.publication === publication && search.tool === selectedAlias;
+      }
+      return matches(current) && !matches(next) && !confirm();
+    },
+    [namespace, publication, selectedAlias, signOutGuardRef],
+  );
+  const enableBeforeUnload = useCallback(() => signOutGuardRef.current !== null, [signOutGuardRef]);
+  useBlocker({ shouldBlockFn, enableBeforeUnload });
+}
+
+type BindingFields = { alias: string; chosenKey: string | null };
+
+function bindingFields(alias: string, binding?: ToolBinding): BindingFields {
+  return { alias, chosenKey: binding?.revision ? targetKey(binding) : null };
+}
+
+function bindingChanges(draft: DraftBinding[], saved: ReadonlyMap<string, ToolBinding>) {
+  let count = 0;
+  for (const binding of draft) {
+    if (binding.removed) continue;
+    count++;
+    const previous = saved.get(binding.alias);
+    if (previous?.capabilityId !== binding.capabilityId || previous.revision !== binding.revision) {
+      return true;
+    }
+  }
+  return count !== saved.size;
+}
+
+function PublicationDraftEditor({
   namespace,
-  initial,
   selectedAlias,
   targets,
   onCreate,
-}: EditorProps) {
-  const [snapshot, setSnapshot] = useState(initial);
-  const [draft, setDraft] = useState<DraftBinding[]>(initial?.virtualServer.tools ?? []);
+  signOutGuardRef,
+  persistence,
+}: EditorProps & { persistence: ReturnType<typeof usePublicationPersistence> }) {
+  const { snapshot, confirmedTools, busy, needsRead, write, reread } = persistence;
+  const [draft, setDraft] = useState<DraftBinding[]>(snapshot?.virtualServer.tools ?? []);
   const [error, setError] = useState("");
   const [bindingError, setBindingError] = useState("");
-  const [alias, setAlias] = useState(selectedAlias ?? "");
-  const [chosenKey, setChosenKey] = useState(() => {
-    const selected = initial?.virtualServer.tools.find(
-      (binding) => binding.alias === selectedAlias,
-    );
-    return selected?.revision ? targetKey(selected) : null;
-  });
+  const [binding, setBinding] = useState(() =>
+    bindingFields(
+      selectedAlias ?? "",
+      snapshot?.virtualServer.tools.find((row) => row.alias === selectedAlias),
+    ),
+  );
+  const [bindingBase, setBindingBase] = useState(binding);
+  const [id, setId] = useState("");
   const [notice, setNotice] = useState("");
-  const [needsRead, setNeedsRead] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const bindingHeading = useRef<HTMLHeadingElement>(null);
-  const write = useGatewayAction<null>();
-  const reread = useGatewayAction<ManagedPublication>();
-  const busy = write.pending || reread.pending;
   const locked = busy || needsRead;
   const targetResult = snapshot?.targets;
   const metadata = targets ?? (targetResult?.ok ? targetResult.value : undefined);
@@ -131,16 +298,34 @@ export function PublicationEditor({
     }
     return { byTarget, choices };
   }, [metadata]);
+  const { alias, chosenKey } = binding;
   const chosen = chosenKey ? byTarget.get(chosenKey) : undefined;
   const savedBindings = useMemo(
-    () => new Map(snapshot?.virtualServer.tools.map((binding) => [binding.alias, binding])),
-    [snapshot],
+    () => new Map(confirmedTools?.map((row) => [row.alias, row])),
+    [confirmedTools],
+  );
+  const bindingDirty = alias !== bindingBase.alias || chosenKey !== bindingBase.chosenKey;
+  const dirty =
+    bindingDirty ||
+    (!snapshot && !write.result?.ok && id !== "") ||
+    bindingChanges(draft, savedBindings);
+  usePublicationDraftGuard(
+    signOutGuardRef,
+    dirty,
+    namespace,
+    snapshot?.virtualServer.id,
+    selectedAlias,
   );
 
-  function editBinding(binding: ToolBinding) {
-    setAlias(binding.alias);
-    setChosenKey(binding.revision ? targetKey(binding) : null);
+  function loadBinding(fields: BindingFields) {
+    setBinding(fields);
+    setBindingBase(fields);
     setBindingError("");
+  }
+
+  function editBinding(row: ToolBinding) {
+    if (bindingDirty && !window.confirm("Discard unstaged changes to the binding fields?")) return;
+    loadBinding(bindingFields(row.alias, row));
     bindingHeading.current?.focus();
   }
 
@@ -165,56 +350,52 @@ export function PublicationEditor({
       );
       return;
     }
-    const binding = parsed.data;
-    setBindingError("");
-    setNotice(`Staged ${binding.alias}.`);
+    const staged = parsed.data;
+    loadBinding(bindingFields(staged.alias, staged));
+    setNotice(`Staged ${staged.alias}.`);
     setDraft((previous) =>
-      previous.some((item) => item.alias === binding.alias)
-        ? previous.map((item) => (item.alias === binding.alias ? binding : item))
-        : [...previous, binding],
+      previous.some((item) => item.alias === staged.alias)
+        ? previous.map((item) => (item.alias === staged.alias ? staged : item))
+        : [...previous, staged],
     );
   }
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (locked) return;
-    const id = snapshot?.virtualServer.id ?? field(new FormData(event.currentTarget), "id");
     const tools = draft.flatMap(({ removed, alias, capabilityId, revision }) =>
       removed ? [] : [{ alias, capabilityId, revision }],
     );
-    const publication = { id, tools };
-    if (!(snapshot ? replacementInput : publicationInput).safeParse(publication).success) {
+    const parsed = (snapshot ? replacementInput : publicationInput).safeParse({
+      id: snapshot?.virtualServer.id ?? id.trim(),
+      tools,
+    });
+    if (!parsed.success) {
       setError("Enter a valid publication ID and check each binding.");
+      return;
+    }
+    if (
+      bindingDirty &&
+      !window.confirm("Save the staged bindings and discard the unstaged changes?")
+    ) {
       return;
     }
     setError("");
     setNotice("");
-    const result = await write.send(() =>
-      writeGateway({
-        data: snapshot
-          ? {
-              operation: "replace-publication",
-              namespace,
-              publication,
-              contentTag: snapshot.contentTag,
-            }
-          : { operation: "create-publication", namespace, publication },
-      }),
-    );
+    const result = await persistence.save(parsed.data);
     if (result?.ok) {
-      setNeedsRead(true);
+      if (bindingDirty) loadBinding(bindingBase);
       setNotice(
         snapshot
           ? "Publication replaced. Re-read its current configuration before editing again."
           : "Publication created.",
       );
-      if (!snapshot) onCreate?.(id);
+      if (!snapshot) onCreate?.(parsed.data.id);
     } else if (
       snapshot &&
       result &&
       (result.reason === "conflict" || result.reason === "unavailable")
     ) {
-      setNeedsRead(true);
       setNotice(
         result.reason === "conflict"
           ? "The publication changed. This draft was not saved."
@@ -224,19 +405,15 @@ export function PublicationEditor({
   }
 
   async function reload() {
-    if (!snapshot || busy) return;
-    const result = await reread.send(() =>
-      getManagedPublication({ data: { namespace, publication: snapshot.virtualServer.id } }),
-    );
+    if (!snapshot || busy || (dirty && !confirmDiscard())) return;
+    const result = await persistence.read(snapshot.virtualServer.id);
     if (result?.ok) {
-      setSnapshot(result.value);
       setDraft(result.value.virtualServer.tools);
-      const selected = result.value.virtualServer.tools.find((binding) => binding.alias === alias);
-      setChosenKey(selected?.revision ? targetKey(selected) : null);
-      write.reset();
-      setBindingError("");
+      const selection =
+        result.value.virtualServer.tools.find((row) => row.alias === bindingBase.alias) ??
+        result.value.virtualServer.tools.find((row) => row.alias === selectedAlias);
+      loadBinding(bindingFields(selection?.alias ?? selectedAlias ?? "", selection));
       setError("");
-      setNeedsRead(false);
       setNotice("Current complete configuration loaded.");
       heading.current?.focus();
     }
@@ -273,7 +450,13 @@ export function PublicationEditor({
         <h3 ref={bindingHeading} tabIndex={-1}>
           Set a binding
         </h3>
-        <TextInput label="Alias" value={alias} onChange={setAlias} isRequired isDisabled={locked} />
+        <TextInput
+          label="Alias"
+          value={alias}
+          onChange={(next) => setBinding((previous) => ({ ...previous, alias: next }))}
+          isRequired
+          isDisabled={locked}
+        />
         {targetResult && !targetResult.ok ? (
           <Problem reason={targetResult.reason} />
         ) : choices.length ? (
@@ -282,7 +465,7 @@ export function PublicationEditor({
             hasClear
             options={choices}
             value={chosenKey}
-            onChange={setChosenKey}
+            onChange={(next) => setBinding((previous) => ({ ...previous, chosenKey: next }))}
             isDisabled={locked}
             width="100%"
           />
@@ -300,7 +483,15 @@ export function PublicationEditor({
         )}
       </form>
       <form onSubmit={save} {...stylex.props(styles.form)}>
-        {!snapshot && <Field label="Publication ID" name="id" disabled={locked} />}
+        {!snapshot && (
+          <TextInput
+            label="Publication ID"
+            value={id}
+            onChange={setId}
+            isRequired
+            isDisabled={locked}
+          />
+        )}
         <section {...stylex.props(styles.row)}>
           <Button
             label={snapshot ? "Replace publication" : "Create publication"}
@@ -330,12 +521,13 @@ export function PublicationEditor({
       <output aria-live="polite">{notice}</output>
       {snapshot && (needsRead || (targetResult && !targetResult.ok)) && (
         <section {...stylex.props(styles.stack)}>
-          <p>Re-reading loads the current complete configuration and discards this draft.</p>
+          <p>Re-reading loads the current complete configuration.</p>
           <section {...stylex.props(styles.row)}>
             <Button
               label="Re-read configuration"
               onClick={() => void reload()}
               isLoading={reread.pending}
+              isDisabled={write.pending}
             />
           </section>
           {reread.result && !reread.result.ok && <Problem reason={reread.result.reason} />}

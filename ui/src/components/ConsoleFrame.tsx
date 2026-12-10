@@ -36,12 +36,14 @@ export function ConsoleFrame({
   user,
   namespace,
   onNamespaceChange,
+  confirmSignOut,
   children,
 }: {
   area: Area;
   user: { subject: string; namespaces: string[] };
   namespace: string | null;
   onNamespaceChange: (namespace: string | null) => void;
+  confirmSignOut?: () => boolean;
   children: ReactNode;
 }) {
   const router = useRouter();
@@ -61,13 +63,19 @@ export function ConsoleFrame({
   }
 
   async function leave() {
+    if (confirmSignOut && !confirmSignOut()) return;
     setSigningOut(true);
     setSignOutFailed(false);
     try {
       await signOut();
       router.startIntents.clear();
       router.clearCache();
-      await navigate({ to: "/", search: {}, replace: true });
+      await navigate({
+        to: "/",
+        search: {},
+        replace: true,
+        ignoreBlocker: confirmSignOut !== undefined,
+      });
       await router.invalidate();
     } catch {
       setSignOutFailed(true);

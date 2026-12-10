@@ -2,6 +2,7 @@ import { Button } from "@astryxdesign/core/Button";
 import { Heading } from "@astryxdesign/core/Heading";
 import * as stylex from "@stylexjs/stylex";
 import { Link, createFileRoute, useRouter, useRouterState } from "@tanstack/react-router";
+import { useRef, type RefObject } from "react";
 import { ConsoleFrame } from "../components/ConsoleFrame";
 import { useRouteRetry } from "../components/use-route-retry";
 import {
@@ -72,6 +73,7 @@ function Gateway() {
   const router = useRouter();
   const origin = useRouterState({ select: (state) => state.location.href });
   const namespace = search.namespace;
+  const signOutGuardRef = useRef<(() => boolean) | null>(null);
   const active =
     session.state === "signed-in" && namespace && session.user.namespaces.includes(namespace)
       ? namespace
@@ -106,6 +108,7 @@ function Gateway() {
       user={session.user}
       namespace={active}
       onNamespaceChange={(next) => void navigate({ search: next ? { namespace: next, area } : {} })}
+      confirmSignOut={() => signOutGuardRef.current?.() ?? true}
     >
       <Heading level={1}>Gateway</Heading>
       {!result.ok ? (
@@ -156,6 +159,8 @@ function Gateway() {
                 active,
                 configurationActive ? area : "caller",
               ])}
+              subject={session.user.subject}
+              signOutGuardRef={signOutGuardRef}
               view={view}
               namespace={active}
               search={search}
@@ -165,6 +170,7 @@ function Gateway() {
                   void navigate({
                     search: { namespace: active, area: "publications", publication },
                     replace: true,
+                    ignoreBlocker: true,
                   });
                 }
               }}
@@ -185,12 +191,16 @@ function Gateway() {
 function GatewayContent({
   view,
   namespace,
+  subject,
+  signOutGuardRef,
   search,
   refresh,
   onCreate,
 }: {
   view: GatewayView;
   namespace: string;
+  subject: string;
+  signOutGuardRef: RefObject<(() => boolean) | null>;
   search: GatewaySearch;
   refresh: () => void;
   onCreate: (id: string) => void;
@@ -226,6 +236,8 @@ function GatewayContent({
           {view.targets.ok ? (
             <PublicationEditor
               namespace={namespace}
+              subject={subject}
+              signOutGuardRef={signOutGuardRef}
               targets={view.targets.value}
               onCreate={onCreate}
             />
@@ -240,6 +252,8 @@ function GatewayContent({
       return (
         <ManagedPublicationEditor
           namespace={namespace}
+          subject={subject}
+          signOutGuardRef={signOutGuardRef}
           snapshot={view.snapshot}
           selectedAlias={search.tool}
           retry={refresh}
