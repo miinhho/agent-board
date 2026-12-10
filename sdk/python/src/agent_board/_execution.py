@@ -138,6 +138,33 @@ class Task:
 
 
 @dataclass(frozen=True)
+class TaskListItem:
+    id: str
+    workspace_id: str
+    executable: str
+    schedule_kind: ScheduleKind
+    created_at: Instant | None
+    workspace_id_omitted: bool
+
+    @staticmethod
+    def _from_wire(value: wire.TaskListItem) -> TaskListItem:
+        return TaskListItem(
+            value.id,
+            value.workspace_id,
+            value.executable,
+            ScheduleKind(value.schedule_kind),
+            _instant(value.created_at) if value.HasField("created_at") else None,
+            value.workspace_id_omitted,
+        )
+
+
+@dataclass(frozen=True)
+class TaskPage:
+    tasks: tuple[TaskListItem, ...]
+    next_page_token: str
+
+
+@dataclass(frozen=True)
 class Run:
     id: str
     task_id: str
@@ -174,6 +201,45 @@ class Run:
             value.exit_code if value.HasField("exit_code") else None,
             value.command_stop,
         )
+
+
+@dataclass(frozen=True)
+class RunSummary:
+    id: str
+    task_id: str
+    state: str
+    created_at: Instant | None
+    deadline: Instant | None
+    finished_at: Instant | None
+    exit_code: int | None
+    command_stop: str
+    has_checkpoint: bool
+    wait_key: str
+    wait_key_omitted: bool
+
+    @staticmethod
+    def _from_wire(value: wire.RunSummary) -> RunSummary:
+        if not value.id:
+            raise RuntimeError("Execution returned no Run ID")
+        return RunSummary(
+            value.id,
+            value.task_id,
+            value.state,
+            _instant(value.created_at) if value.HasField("created_at") else None,
+            _instant(value.deadline) if value.HasField("deadline") else None,
+            _instant(value.finished_at) if value.HasField("finished_at") else None,
+            value.exit_code if value.HasField("exit_code") else None,
+            value.command_stop,
+            value.has_checkpoint,
+            value.wait_key,
+            value.wait_key_omitted,
+        )
+
+
+@dataclass(frozen=True)
+class RunSummaryPage:
+    runs: tuple[RunSummary, ...]
+    next_page_token: str
 
 
 @dataclass(frozen=True)
@@ -246,24 +312,55 @@ class Tasks:
             raise RuntimeError("GetTask returned no Task")
         return Task._from_wire(reply.task)
 
+    def list(
+        self, *, workspace_id: str = "", page_token: str = "", page_size: int = 0
+    ) -> TaskPage:
+        role = self._role
+        reply = role.rpc.ListTasks(
+            wire.ListTasksRequest(
+                namespace=role.namespace,
+                workspace_id=workspace_id,
+                page_token=page_token,
+                page_size=page_size,
+            ),
+            metadata=role.metadata,
+            timeout=role.timeout,
+        )
+        return TaskPage(
+            tuple(TaskListItem._from_wire(item) for item in reply.tasks),
+            reply.next_page_token,
+        )
+
 
 class Runs:
     def __init__(self, role: _Role[ExecutionServiceStub]) -> None:
         self._role = role
 
     def start(self, task_id: str, operation_id: str, input: bytes = b"") -> Run:
+        reply = self._start(task_id, operation_id, input, summary_only=False)
+        return Run._from_wire(reply.run)
+
+    def start_summary(
+        self, task_id: str, operation_id: str, input: bytes = b""
+    ) -> RunSummary:
+        reply = self._start(task_id, operation_id, input, summary_only=True)
+        return RunSummary._from_wire(reply.summary)
+
+    def _start(
+        self, task_id: str, operation_id: str, input: bytes, *, summary_only: bool
+    ) -> wire.StartRunResponse:
         role = self._role
-        reply = role.rpc.StartRun(
+        return role.rpc.StartRun(
             wire.StartRunRequest(
                 namespace=self._role.namespace,
                 task_id=task_id,
                 operation_id=operation_id,
                 input=input,
+                summary_only=summary_only,
             ),
             metadata=role.metadata,
             timeout=role.timeout,
         )
-        return Run._from_wire(reply.run)
 
     def get(self, run_id: str) -> Run:
         return self._get(run_id, self._role.timeout)
@@ -285,6 +382,34 @@ class Runs:
             timeout=role.timeout,
         )
         return tuple(Run._from_wire(item) for item in reply.runs)
+
+    def summary(self, run_id: str) -> RunSummary:
+        role = self._role
+        reply = role.rpc.GetRunSummary(
+            wire.GetRunSummaryRequest(namespace=role.namespace, run_id=run_id),
+            metadata=role.metadata,
+            timeout=role.timeout,
+        )
+        return RunSummary._from_wire(reply.summary)
+
+    def list_summaries(
+        self, task_id: str = "", *, page_token: str = "", page_size: int = 0
+    ) -> RunSummaryPage:
+        role = self._role
+        reply = role.rpc.ListRunSummaries(
+            wire.ListRunSummariesRequest(
+                namespace=role.namespace,
+                task_id=task_id,
+                page_token=page_token,
+                page_size=page_size,
+            ),
+            metadata=role.metadata,
+            timeout=role.timeout,
+        )
+        return RunSummaryPage(
+            tuple(RunSummary._from_wire(item) for item in reply.runs),
+            reply.next_page_token,
+        )
 
     def list_ids(
         self, task_id: str, *, after: str = "", page_size: int = 0
@@ -323,13 +448,22 @@ class Runs:
 
     def cancel(self, run_id: str) -> Run:
         """Request cancellation; query the Run to reconcile an ambiguous RPC error."""
+        reply = self._cancel(run_id, summary_only=False)
+        return Run._from_wire(reply.run)
+
+    def cancel_summary(self, run_id: str) -> RunSummary:
+        reply = self._cancel(run_id, summary_only=True)
+        return RunSummary._from_wire(reply.summary)
+
+    def _cancel(self, run_id: str, *, summary_only: bool) -> wire.CancelRunResponse:
         role = self._role
-        reply = role.rpc.CancelRun(
-            wire.CancelRunRequest(namespace=self._role.namespace, run_id=run_id),
+        return role.rpc.CancelRun(
+            wire.CancelRunRequest(
+                namespace=role.namespace, run_id=run_id, summary_only=summary_only
+            ),
             metadata=role.metadata,
             timeout=role.timeout,
         )
-        return Run._from_wire(reply.run)
 
     def read(
         self, run_id: str, part: RunPart

@@ -33,8 +33,11 @@ class ExecutionServiceStub:
     def __new__(cls, channel: _aio.Channel) -> ExecutionServiceAsyncStub: ...
     CreateTask: _grpc.UnaryUnaryMultiCallable[_execution_pb2.CreateTaskRequest, _execution_pb2.CreateTaskResponse]
     GetTask: _grpc.UnaryUnaryMultiCallable[_execution_pb2.GetTaskRequest, _execution_pb2.GetTaskResponse]
+    ListTasks: _grpc.UnaryUnaryMultiCallable[_execution_pb2.ListTasksRequest, _execution_pb2.ListTasksResponse]
     StartRun: _grpc.UnaryUnaryMultiCallable[_execution_pb2.StartRunRequest, _execution_pb2.StartRunResponse]
     GetRun: _grpc.UnaryUnaryMultiCallable[_execution_pb2.GetRunRequest, _execution_pb2.GetRunResponse]
+    GetRunSummary: _grpc.UnaryUnaryMultiCallable[_execution_pb2.GetRunSummaryRequest, _execution_pb2.GetRunSummaryResponse]
+    ListRunSummaries: _grpc.UnaryUnaryMultiCallable[_execution_pb2.ListRunSummariesRequest, _execution_pb2.ListRunSummariesResponse]
     ListRuns: _grpc.UnaryUnaryMultiCallable[_execution_pb2.ListRunsRequest, _execution_pb2.ListRunsResponse]
     ReadRun: _grpc.UnaryStreamMultiCallable[_execution_pb2.ReadRunRequest, _execution_pb2.ReadRunResponse]
     """Bounded alternatives to the full unary GetRun and ListRuns replies."""
@@ -50,8 +53,11 @@ class ExecutionServiceAsyncStub(ExecutionServiceStub):
     def __init__(self, channel: _aio.Channel) -> None: ...
     CreateTask: _aio.UnaryUnaryMultiCallable[_execution_pb2.CreateTaskRequest, _execution_pb2.CreateTaskResponse]  # type: ignore[assignment]
     GetTask: _aio.UnaryUnaryMultiCallable[_execution_pb2.GetTaskRequest, _execution_pb2.GetTaskResponse]  # type: ignore[assignment]
+    ListTasks: _aio.UnaryUnaryMultiCallable[_execution_pb2.ListTasksRequest, _execution_pb2.ListTasksResponse]  # type: ignore[assignment]
     StartRun: _aio.UnaryUnaryMultiCallable[_execution_pb2.StartRunRequest, _execution_pb2.StartRunResponse]  # type: ignore[assignment]
     GetRun: _aio.UnaryUnaryMultiCallable[_execution_pb2.GetRunRequest, _execution_pb2.GetRunResponse]  # type: ignore[assignment]
+    GetRunSummary: _aio.UnaryUnaryMultiCallable[_execution_pb2.GetRunSummaryRequest, _execution_pb2.GetRunSummaryResponse]  # type: ignore[assignment]
+    ListRunSummaries: _aio.UnaryUnaryMultiCallable[_execution_pb2.ListRunSummariesRequest, _execution_pb2.ListRunSummariesResponse]  # type: ignore[assignment]
     ListRuns: _aio.UnaryUnaryMultiCallable[_execution_pb2.ListRunsRequest, _execution_pb2.ListRunsResponse]  # type: ignore[assignment]
     ReadRun: _aio.UnaryStreamMultiCallable[_execution_pb2.ReadRunRequest, _execution_pb2.ReadRunResponse]  # type: ignore[assignment]
     """Bounded alternatives to the full unary GetRun and ListRuns replies."""
@@ -78,6 +84,13 @@ class ExecutionServiceServicer(metaclass=_abc_1.ABCMeta):
     ) -> _typing.Union[_execution_pb2.GetTaskResponse, _abc.Awaitable[_execution_pb2.GetTaskResponse]]: ...
 
     @_abc_1.abstractmethod
+    def ListTasks(
+        self,
+        request: _execution_pb2.ListTasksRequest,
+        context: _ServicerContext,
+    ) -> _typing.Union[_execution_pb2.ListTasksResponse, _abc.Awaitable[_execution_pb2.ListTasksResponse]]: ...
+
+    @_abc_1.abstractmethod
     def StartRun(
         self,
         request: _execution_pb2.StartRunRequest,
@@ -90,6 +103,20 @@ class ExecutionServiceServicer(metaclass=_abc_1.ABCMeta):
         request: _execution_pb2.GetRunRequest,
         context: _ServicerContext,
     ) -> _typing.Union[_execution_pb2.GetRunResponse, _abc.Awaitable[_execution_pb2.GetRunResponse]]: ...
+
+    @_abc_1.abstractmethod
+    def GetRunSummary(
+        self,
+        request: _execution_pb2.GetRunSummaryRequest,
+        context: _ServicerContext,
+    ) -> _typing.Union[_execution_pb2.GetRunSummaryResponse, _abc.Awaitable[_execution_pb2.GetRunSummaryResponse]]: ...
+
+    @_abc_1.abstractmethod
+    def ListRunSummaries(
+        self,
+        request: _execution_pb2.ListRunSummariesRequest,
+        context: _ServicerContext,
+    ) -> _typing.Union[_execution_pb2.ListRunSummariesResponse, _abc.Awaitable[_execution_pb2.ListRunSummariesResponse]]: ...
 
     @_abc_1.abstractmethod
     def ListRuns(

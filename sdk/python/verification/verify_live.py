@@ -149,6 +149,11 @@ def verify_execution(
         stored
     )
     assert not runs.list(task.id)
+    task_page = execution.tasks.list(workspace_id=space)
+    assert [(item.id, item.workspace_id) for item in task_page.tasks] == [
+        (task.id, space)
+    ]
+    assert not execution.tasks.list(workspace_id=f"{space}-missing").tasks
 
     topic, subscription = f"{prefix}-signals", f"{prefix}-worker"
     consumer.inbox.subscribe(topic, subscription)
@@ -176,6 +181,13 @@ def verify_execution(
     worker.prepare_wait("sdk-wake")
     worker.park("sdk-wake")
     expect_status(grpc.StatusCode.RESOURCE_EXHAUSTED, runs.get, run.id)
+    summary = runs.summary(run.id)
+    assert (summary.id, summary.task_id, summary.has_checkpoint) == (
+        run.id,
+        program.id,
+        True,
+    )
+    assert tuple(item.id for item in runs.list_summaries(program.id).runs) == (run.id,)
     try:
         runs.wait(run.id, timeout=3, max_bytes=1024)
     except RunSizeLimitError as error:
@@ -212,7 +224,12 @@ def verify_execution(
     expect_status(grpc.StatusCode.FAILED_PRECONDITION, worker.checkpoint, b"stale")
 
     cancel = runs.start(program.id, f"{prefix}-canceled")
+    replay = runs.start_summary(program.id, f"{prefix}-canceled")
+    assert replay.id == cancel.id
     wait_for_worker(cancel.id, active_attempt(agent, cancel.id))
+    compact_cancel = runs.cancel_summary(cancel.id)
+    assert (compact_cancel.id, compact_cancel.state) == (cancel.id, "canceled")
+    assert compact_cancel.command_stop in {"pending", "confirmed", "unconfirmed"}
     assert runs.cancel(cancel.id).state == "canceled"
     assert runs.get(cancel.id).state == "canceled"
 

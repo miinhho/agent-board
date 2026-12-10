@@ -399,6 +399,19 @@ async fn verify_execution(
         ScheduleKind::Manual
     );
     assert_eq!(tasks.get(&definition.id).await?, definition);
+    let task_page = tasks.list(Some(&workspace.id), None, 0).await?;
+    assert_eq!(task_page.tasks.len(), 1);
+    assert_eq!(task_page.tasks[0].id, definition.id);
+    assert_eq!(task_page.tasks[0].workspace_id, workspace.id);
+    assert_eq!(task_page.tasks[0].schedule_kind, ScheduleKind::Manual);
+    let missing_workspace = format!("{}-missing", workspace.id);
+    assert!(
+        tasks
+            .list(Some(&missing_workspace), None, 0)
+            .await?
+            .tasks
+            .is_empty()
+    );
     let worker_spec = TaskSpec {
         argv: vec!["sdk-wait-once".into()],
         signal_subscription_id: subscription.into(),
@@ -471,6 +484,13 @@ async fn verify_execution(
         oversized.code(),
         Some(Code::OutOfRange | Code::ResourceExhausted)
     ));
+    let summary = runs.summary(&run.id).await?;
+    assert_eq!(summary.id, run.id);
+    assert_eq!(summary.task_id, worker_task.id);
+    assert!(summary.has_checkpoint);
+    let run_page = runs.list_summaries(Some(&worker_task.id), None, 0).await?;
+    assert_eq!(run_page.runs.len(), 1);
+    assert_eq!(run_page.runs[0].id, run.id);
     let cap = WaitOptions {
         max_snapshot_bytes: 1 << 20,
         ..WaitOptions::default()
@@ -539,6 +559,17 @@ async fn verify_execution(
     let canceled = runs
         .start(&worker_task.id, "rust-cancel-run", vec![])
         .await?;
+    let replay = runs
+        .start_summary(&worker_task.id, "rust-cancel-run", vec![])
+        .await?;
+    assert_eq!(replay.id, canceled.id);
+    let compact_cancel = runs.cancel_summary(&canceled.id).await?;
+    assert_eq!(compact_cancel.id, canceled.id);
+    assert_eq!(compact_cancel.state, "canceled");
+    assert!(matches!(
+        compact_cancel.command_stop.as_deref(),
+        None | Some("pending" | "confirmed" | "unconfirmed")
+    ));
     assert_eq!(runs.cancel(&canceled.id).await?.state, "canceled");
     assert_eq!(runs.get(&canceled.id).await?.state, "canceled");
     app.workspaces().delete(&workspace.id).await?;

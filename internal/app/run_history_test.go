@@ -158,6 +158,23 @@ func TestRunHistoryDefaultSDKAcrossRestart(t *testing.T) {
 		if status.Code(err) != codes.ResourceExhausted {
 			t.Fatalf("oversize unary run: %v", err)
 		}
+		tasks, err := exec.ListTasks(user, &executionv1.ListTasksRequest{Namespace: owner.Namespace, PageSize: 1})
+		mustWork(t, err)
+		if len(tasks.Tasks) != 1 || tasks.Tasks[0].Id != taskID || tasks.Tasks[0].Executable != "program" || tasks.NextPageToken != "" {
+			t.Fatalf("unexpected Task discovery: %v", tasks)
+		}
+		summaries, err := exec.ListRunSummaries(user, &executionv1.ListRunSummariesRequest{Namespace: owner.Namespace, PageSize: 3})
+		mustWork(t, err)
+		if len(summaries.Runs) != 3 || summaries.NextPageToken != "" {
+			t.Fatalf("unexpected Run discovery: %v", summaries)
+		}
+		replay, err := exec.StartRun(user, &executionv1.StartRunRequest{
+			Namespace: owner.Namespace, TaskId: taskID, OperationId: "first", Input: input, SummaryOnly: true,
+		})
+		mustWork(t, err)
+		if replay.Run != nil || replay.GetSummary().GetId() != ids[0] || !replay.GetSummary().GetHasCheckpoint() {
+			t.Fatalf("compact replay lost its original Run: %v", replay)
+		}
 		for _, id := range ids {
 			var run executionv1.Run
 			mustWork(t, proto.Unmarshal(readRunBytes(t, user, exec, owner.Namespace, id, executionv1.RunPart_RUN_PART_FULL), &run))
@@ -190,10 +207,22 @@ func TestRunHistoryDefaultSDKAcrossRestart(t *testing.T) {
 		if status.Code(err) != codes.NotFound {
 			t.Fatalf("another owner's history: %v", err)
 		}
+		_, err = exec.GetRunSummary(other, &executionv1.GetRunSummaryRequest{Namespace: owner.Namespace, RunId: ids[0]})
+		if status.Code(err) != codes.NotFound {
+			t.Fatalf("another owner's Run summary: %v", err)
+		}
 		stream, err := exec.ReadRun(other, &executionv1.ReadRunRequest{Namespace: owner.Namespace, RunId: ids[0], Part: executionv1.RunPart_RUN_PART_INPUT})
 		mustWork(t, err)
 		if _, err := stream.Recv(); status.Code(err) != codes.NotFound {
 			t.Fatalf("another owner's input: %v", err)
+		}
+		canceled, err := exec.CancelRun(user, &executionv1.CancelRunRequest{Namespace: owner.Namespace, RunId: ids[0], SummaryOnly: true})
+		mustWork(t, err)
+		view, err := exec.GetRunSummary(user, &executionv1.GetRunSummaryRequest{Namespace: owner.Namespace, RunId: ids[0]})
+		mustWork(t, err)
+		if got, observed := canceled.GetSummary(), view.GetSummary(); canceled.Run != nil ||
+			got.GetId() != ids[0] || got.GetState() != observed.GetState() || !observed.GetHasCheckpoint() {
+			t.Fatalf("compact cancel and observed Run disagree: %v, %v", canceled, view)
 		}
 	})
 }

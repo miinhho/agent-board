@@ -10,8 +10,11 @@ option go_package = "github.com/miinhho/agent-board/gen/go/execution/v1;executio
 service ExecutionService {
   rpc CreateTask(CreateTaskRequest) returns (CreateTaskResponse);
   rpc GetTask(GetTaskRequest) returns (GetTaskResponse);
+  rpc ListTasks(ListTasksRequest) returns (ListTasksResponse);
   rpc StartRun(StartRunRequest) returns (StartRunResponse);
   rpc GetRun(GetRunRequest) returns (GetRunResponse);
+  rpc GetRunSummary(GetRunSummaryRequest) returns (GetRunSummaryResponse);
+  rpc ListRunSummaries(ListRunSummariesRequest) returns (ListRunSummariesResponse);
   rpc ListRuns(ListRunsRequest) returns (ListRunsResponse);
   // Bounded alternatives to the full unary GetRun and ListRuns replies.
   rpc ReadRun(ReadRunRequest) returns (stream ReadRunResponse);
@@ -95,14 +98,40 @@ message GetTaskRequest {
 message GetTaskResponse {
   Task task = 1;
 }
+message TaskListItem {
+  string id = 1;
+  string workspace_id = 2;
+  // A display preview of the executable name, not the full command.
+  string executable = 3;
+  ScheduleKind schedule_kind = 4;
+  google.protobuf.Timestamp created_at = 5;
+  bool workspace_id_omitted = 6;
+}
+message ListTasksRequest {
+  // Use tokens only with the same filter and caller. Traversal is live.
+  string page_token = 1;
+  // Zero selects the default (50); maximum 100.
+  int32 page_size = 2;
+  // Match an exact configured workspace reference, not current provider state.
+  string workspace_id = 3;
+  string namespace = 100;
+}
+message ListTasksResponse {
+  // Newest first. A filtered page can be empty and still have a next token.
+  repeated TaskListItem tasks = 1;
+  string next_page_token = 2;
+}
 message StartRunRequest {
   string task_id = 1;
   string operation_id = 2;
   bytes input = 3;
+  // Return summary instead of run, including when replaying an operation.
+  bool summary_only = 4;
   string namespace = 100;
 }
 message StartRunResponse {
   Run run = 1;
+  RunSummary summary = 2;
 }
 message GetRunRequest {
   string run_id = 1;
@@ -110,6 +139,41 @@ message GetRunRequest {
 }
 message GetRunResponse {
   Run run = 1;
+}
+message RunSummary {
+  string id = 1;
+  string task_id = 2;
+  string state = 3;
+  google.protobuf.Timestamp created_at = 4;
+  google.protobuf.Timestamp deadline = 5;
+  google.protobuf.Timestamp finished_at = 6;
+  optional int32 exit_code = 7;
+  // Empty if no stop was recorded; otherwise pending, confirmed or unconfirmed.
+  string command_stop = 8;
+  bool has_checkpoint = 9;
+  string wait_key = 10;
+  bool wait_key_omitted = 11;
+}
+message GetRunSummaryRequest {
+  string run_id = 1;
+  string namespace = 100;
+}
+message GetRunSummaryResponse {
+  RunSummary summary = 1;
+}
+message ListRunSummariesRequest {
+  // Omit to list Runs across the caller's Tasks in this namespace.
+  string task_id = 1;
+  // Use tokens only with the same filter and caller. Traversal is live.
+  string page_token = 2;
+  // Zero selects the default (50); maximum 100.
+  int32 page_size = 3;
+  string namespace = 100;
+}
+message ListRunSummariesResponse {
+  // Newest first; no payload bytes are included.
+  repeated RunSummary runs = 1;
+  string next_page_token = 2;
 }
 message ListRunsRequest {
   string task_id = 1;
@@ -158,10 +222,13 @@ message ListAttemptsResponse {
 }
 message CancelRunRequest {
   string run_id = 1;
+  // Return summary instead of run.
+  bool summary_only = 2;
   string namespace = 100;
 }
 message CancelRunResponse {
   Run run = 1;
+  RunSummary summary = 2;
 }
 message SaveCheckpointRequest {
   string run_id = 1;
