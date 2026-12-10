@@ -225,6 +225,8 @@ def verify_execution(
         (task.id, space)
     ]
     assert not execution.tasks.list(workspace_id=f"{space}-missing").tasks
+    found = execution.tasks.search(workspace_id=space, executable_query=" OGRAM ")
+    assert [item.id for item in found.tasks] == [task.id] and not found.next_page_token
 
     topic, subscription = f"{prefix}-signals", f"{prefix}-worker"
     consumer.inbox.subscribe(topic, subscription)
@@ -258,7 +260,11 @@ def verify_execution(
         program.id,
         True,
     )
-    assert tuple(item.id for item in runs.list_summaries(program.id).runs) == (run.id,)
+    page = runs.list_summaries(program.id)
+    assert tuple(item.id for item in page.runs) == (run.id,)
+    assert tuple((item.id, item.executable) for item in page.parents) == (
+        (program.id, "sdk-wait-once"),
+    )
     try:
         runs.wait(run.id, timeout=3, max_bytes=1024)
     except RunSizeLimitError as error:
@@ -292,6 +298,8 @@ def verify_execution(
     assert (
         len(attempts) == 2 and attempts[0].id == attempt and attempts[1].id != attempt
     ), attempts
+    assert [item.number for item in attempts] == [1, 2]
+    assert (attempts[0].resumed_as_attempt, attempts[0].retried_as_attempt) == (2, 0)
     expect_status(grpc.StatusCode.FAILED_PRECONDITION, worker.checkpoint, b"stale")
 
     cancel = runs.start(program.id, f"{prefix}-canceled")

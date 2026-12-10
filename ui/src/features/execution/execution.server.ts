@@ -1,17 +1,11 @@
-import type {
-  AgentBoard,
-  Attempt,
-  RunSummary,
-  RunSummaryPage,
-  Task,
-  TaskPage,
-} from "@agent-board/sdk";
+import type { AgentBoard, Attempt, RunSummary, RunSummaryPage, Task } from "@agent-board/sdk";
 import { createServerOnlyFn } from "@tanstack/react-start";
 import { getRequest } from "@tanstack/react-start/server";
 import type { ApiResult } from "../../server/session.server";
 import { rpcResult, withScopedApi } from "../../server/session.server";
 import type { ExecutionSearch } from "./execution-search";
 import type { StartRequest } from "./start-intents";
+import { type TaskDiscoveryPage, searchTaskPage } from "./task-discovery";
 import { toTaskSpec } from "./task-spec";
 import type { TaskDefinition } from "./task-spec";
 
@@ -21,7 +15,7 @@ const checkpointLimit = 16 * 1024;
 export type ExecutionView =
   | {
       mode: "lists";
-      tasks: ApiResult<TaskPage> | null;
+      tasks: ApiResult<TaskDiscoveryPage> | null;
       runs: ApiResult<RunSummaryPage>;
       taskName?: string;
     }
@@ -89,7 +83,21 @@ export const loadExecution = createServerOnlyFn((search: ExecutionSearch) =>
     }
     const [taskPage, runResults] = await Promise.all([
       rpcResult(() =>
-        tasks.list({ workspaceId: search.workspace, pageToken: search.taskPage, pageSize, signal }),
+        search.workspace || search.executable
+          ? searchTaskPage(
+              search.taskResume ?? search.taskPage,
+              (pageToken, deadline) =>
+                tasks.search({
+                  workspaceId: search.workspace,
+                  executableQuery: search.executable,
+                  pageToken,
+                  pageSize,
+                  signal,
+                  deadline,
+                }),
+              signal,
+            )
+          : tasks.list({ pageToken: search.taskPage, pageSize, signal }),
       ),
       runPage,
     ]);

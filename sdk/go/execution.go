@@ -92,13 +92,30 @@ type RunSummary struct {
 
 type RunSummaryPage struct {
 	Runs          []RunSummary
+	Parents       []TaskListItem
 	NextPageToken string
 }
 
+type AttemptReason = wire.AttemptReason
+
+const (
+	AttemptReasonUnspecified  = wire.AttemptReason_ATTEMPT_REASON_UNSPECIFIED
+	AttemptReasonNonzeroExit  = wire.AttemptReason_ATTEMPT_REASON_NONZERO_EXIT
+	AttemptReasonRunnerError  = wire.AttemptReason_ATTEMPT_REASON_RUNNER_ERROR
+	AttemptReasonInvalidWait  = wire.AttemptReason_ATTEMPT_REASON_INVALID_WAIT
+	AttemptReasonLeaseExpired = wire.AttemptReason_ATTEMPT_REASON_LEASE_EXPIRED
+	AttemptReasonRunDeadline  = wire.AttemptReason_ATTEMPT_REASON_RUN_DEADLINE
+	AttemptReasonCanceled     = wire.AttemptReason_ATTEMPT_REASON_CANCELED
+)
+
 type Attempt struct {
-	ID, State             string
-	StartedAt, FinishedAt time.Time
-	ExitCode              *int32
+	ID, State                          string
+	StartedAt, FinishedAt              time.Time
+	ExitCode                           *int32
+	Number                             int32
+	Reason                             AttemptReason
+	RetriedAsAttempt, ResumedAsAttempt int32
+	RetryEligibleAt                    time.Time
 }
 
 type RunIDPage struct {
@@ -132,17 +149,28 @@ func (e *Tasks) Get(ctx context.Context, id string) (*Task, error) {
 }
 
 // List fetches a page of Tasks. An empty workspaceID leaves the list unfiltered.
+// A page with a next token may be empty without exhausting the list.
 func (e *Tasks) List(ctx context.Context, workspaceID, pageToken string, pageSize int32) (TaskPage, error) {
 	res, err := unary(ctx, *e.role, wire.NewExecutionServiceClient, wire.ExecutionServiceClient.ListTasks, &wire.ListTasksRequest{Namespace: e.role.namespace, WorkspaceId: workspaceID, PageToken: pageToken, PageSize: pageSize})
 	if err != nil {
 		return TaskPage{}, err
 	}
-	tasks := make([]TaskListItem, len(res.GetTasks()))
-	for i, t := range res.GetTasks() {
-		tasks[i] = TaskListItem{ID: t.GetId(), WorkspaceID: t.GetWorkspaceId(), Executable: t.GetExecutable(),
-			ScheduleKind: ScheduleKind(t.GetScheduleKind()), CreatedAt: timestamp(t.GetCreatedAt()), WorkspaceIDOmitted: t.GetWorkspaceIdOmitted()}
+	return TaskPage{Tasks: mapSlice(res.GetTasks(), taskListItemValue), NextPageToken: res.GetNextPageToken()}, nil
+}
+
+// Search matches the executable and exact Workspace within the selected namespace.
+// Pass the token with the same filters, even when the batch contains no Tasks.
+func (e *Tasks) Search(ctx context.Context, workspaceID, executableQuery, pageToken string, pageSize int32) (TaskPage, error) {
+	res, err := unary(ctx, *e.role, wire.NewExecutionServiceClient, wire.ExecutionServiceClient.SearchTasks, &wire.SearchTasksRequest{Namespace: e.role.namespace, WorkspaceId: workspaceID, ExecutableQuery: executableQuery, PageToken: pageToken, PageSize: pageSize})
+	if err != nil {
+		return TaskPage{}, err
 	}
-	return TaskPage{Tasks: tasks, NextPageToken: res.GetNextPageToken()}, nil
+	return TaskPage{Tasks: mapSlice(res.GetTasks(), taskListItemValue), NextPageToken: res.GetNextPageToken()}, nil
+}
+
+func taskListItemValue(t *wire.TaskListItem) TaskListItem {
+	return TaskListItem{ID: t.GetId(), WorkspaceID: t.GetWorkspaceId(), Executable: t.GetExecutable(),
+		ScheduleKind: ScheduleKind(t.GetScheduleKind()), CreatedAt: timestamp(t.GetCreatedAt()), WorkspaceIDOmitted: t.GetWorkspaceIdOmitted()}
 }
 
 func (e *Runs) Start(ctx context.Context, taskID, operationID string, input []byte) (*Run, error) {
@@ -210,7 +238,7 @@ func (e *Runs) ListSummaries(ctx context.Context, taskID, pageToken string, page
 		}
 		runs[i] = runSummaryFields(r)
 	}
-	return RunSummaryPage{Runs: runs, NextPageToken: res.GetNextPageToken()}, nil
+	return RunSummaryPage{Runs: runs, Parents: mapSlice(res.GetParents(), taskListItemValue), NextPageToken: res.GetNextPageToken()}, nil
 }
 
 // ListIDs fetches a page in insertion order. Pass NextAfterRunID as the
@@ -250,7 +278,9 @@ func (e *Runs) ListAttempts(ctx context.Context, id string) ([]Attempt, error) {
 		return nil, err
 	}
 	return mapSlice(res.GetAttempts(), func(a *wire.Attempt) Attempt {
-		return Attempt{ID: a.GetId(), State: a.GetState(), StartedAt: timestamp(a.GetStartedAt()), FinishedAt: timestamp(a.GetFinishedAt()), ExitCode: a.ExitCode}
+		return Attempt{ID: a.GetId(), State: a.GetState(), StartedAt: timestamp(a.GetStartedAt()), FinishedAt: timestamp(a.GetFinishedAt()), ExitCode: a.ExitCode,
+			Number: a.GetNumber(), Reason: a.GetReason(), RetriedAsAttempt: a.GetRetriedAsAttempt(),
+			ResumedAsAttempt: a.GetResumedAsAttempt(), RetryEligibleAt: timestamp(a.GetRetryEligibleAt())}
 	}), nil
 }
 

@@ -34,6 +34,7 @@ class ExecutionServiceStub:
     CreateTask: _grpc.UnaryUnaryMultiCallable[_execution_pb2.CreateTaskRequest, _execution_pb2.CreateTaskResponse]
     GetTask: _grpc.UnaryUnaryMultiCallable[_execution_pb2.GetTaskRequest, _execution_pb2.GetTaskResponse]
     ListTasks: _grpc.UnaryUnaryMultiCallable[_execution_pb2.ListTasksRequest, _execution_pb2.ListTasksResponse]
+    SearchTasks: _grpc.UnaryUnaryMultiCallable[_execution_pb2.SearchTasksRequest, _execution_pb2.SearchTasksResponse]
     StartRun: _grpc.UnaryUnaryMultiCallable[_execution_pb2.StartRunRequest, _execution_pb2.StartRunResponse]
     GetRun: _grpc.UnaryUnaryMultiCallable[_execution_pb2.GetRunRequest, _execution_pb2.GetRunResponse]
     GetRunSummary: _grpc.UnaryUnaryMultiCallable[_execution_pb2.GetRunSummaryRequest, _execution_pb2.GetRunSummaryResponse]
@@ -54,6 +55,7 @@ class ExecutionServiceAsyncStub(ExecutionServiceStub):
     CreateTask: _aio.UnaryUnaryMultiCallable[_execution_pb2.CreateTaskRequest, _execution_pb2.CreateTaskResponse]  # type: ignore[assignment]
     GetTask: _aio.UnaryUnaryMultiCallable[_execution_pb2.GetTaskRequest, _execution_pb2.GetTaskResponse]  # type: ignore[assignment]
     ListTasks: _aio.UnaryUnaryMultiCallable[_execution_pb2.ListTasksRequest, _execution_pb2.ListTasksResponse]  # type: ignore[assignment]
+    SearchTasks: _aio.UnaryUnaryMultiCallable[_execution_pb2.SearchTasksRequest, _execution_pb2.SearchTasksResponse]  # type: ignore[assignment]
     StartRun: _aio.UnaryUnaryMultiCallable[_execution_pb2.StartRunRequest, _execution_pb2.StartRunResponse]  # type: ignore[assignment]
     GetRun: _aio.UnaryUnaryMultiCallable[_execution_pb2.GetRunRequest, _execution_pb2.GetRunResponse]  # type: ignore[assignment]
     GetRunSummary: _aio.UnaryUnaryMultiCallable[_execution_pb2.GetRunSummaryRequest, _execution_pb2.GetRunSummaryResponse]  # type: ignore[assignment]
@@ -89,6 +91,13 @@ class ExecutionServiceServicer(metaclass=_abc_1.ABCMeta):
         request: _execution_pb2.ListTasksRequest,
         context: _ServicerContext,
     ) -> _typing.Union[_execution_pb2.ListTasksResponse, _abc.Awaitable[_execution_pb2.ListTasksResponse]]: ...
+
+    @_abc_1.abstractmethod
+    def SearchTasks(
+        self,
+        request: _execution_pb2.SearchTasksRequest,
+        context: _ServicerContext,
+    ) -> _typing.Union[_execution_pb2.SearchTasksResponse, _abc.Awaitable[_execution_pb2.SearchTasksResponse]]: ...
 
     @_abc_1.abstractmethod
     def StartRun(

@@ -91,7 +91,7 @@ func (s *sqlStore) currentTime(ctx context.Context, q queries) (time.Time, error
 	}
 	stmt := `SELECT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000000)::bigint`
 	if q.driver == "mysql" {
-		stmt = `SELECT TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00', UTC_TIMESTAMP(6))`
+		stmt = `SELECT ` + mysqlClockMicros
 	}
 	var at int64
 	if err := q.QueryRowContext(ctx, stmt).Scan(&at); err != nil {
@@ -99,6 +99,8 @@ func (s *sqlStore) currentTime(ctx context.Context, q queries) (time.Time, error
 	}
 	return instant(at), nil
 }
+
+const mysqlClockMicros = `TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00', UTC_TIMESTAMP(6))`
 
 type scanner interface{ Scan(...any) error }
 
@@ -393,32 +395,92 @@ func (s *sqlStore) createRun(ctx context.Context, tx queries, task Task, trigger
 	return run, nil
 }
 
-func scanAttempt(row scanner) (Attempt, error) {
-	var a Attempt
-	var started, deadline, finished int64
-	err := row.Scan(&a.ID, &a.RunID, &a.Number, &a.Status, &started, &deadline, &finished, &a.ExitCode, &a.Error)
-	a.StartedAt, a.Deadline, a.FinishedAt = instant(started), instant(deadline), instant(finished)
-	return a, err
-}
-
 func (s *sqlStore) ListAttempts(ctx context.Context, actor identity.Actor, runID string) ([]Attempt, error) {
-	var found int
-	err := s.QueryRowContext(ctx, `SELECT 1 FROM execution_runs r JOIN execution_tasks t ON t.id = r.task_id WHERE r.id = ? AND t.namespace = ? AND t.owner = ?`, s.value(runID), s.value(actor.Namespace), s.value(actor.SubjectID)).Scan(&found)
-	if err != nil {
-		return nil, asNotFound(err)
+	clock := `(EXTRACT(EPOCH FROM statement_timestamp()) * 1000000)::bigint`
+	if s.driver == "mysql" {
+		clock = mysqlClockMicros
 	}
-	rows, err := s.QueryContext(ctx, `SELECT id, run_id, number, status, started_at, deadline, finished_at, exit_code, error FROM execution_attempts WHERE run_id = ? ORDER BY number`, s.value(runID))
+	var args []any
+	if s.now != nil {
+		clock = `CAST(? AS BIGINT)`
+		if s.driver == "mysql" {
+			clock = `CAST(? AS SIGNED)`
+		}
+		args = append(args, micros(clockTime(s.now())))
+	}
+	args = append(args, s.value(runID), s.value(actor.Namespace), s.value(actor.SubjectID))
+	rows, err := s.QueryContext(ctx, `SELECT r.status, r.ready_at, r.deadline, `+clock+`,
+		a.id, a.number, a.status, a.started_at, a.deadline, a.finished_at, a.exit_code, a.error
+		FROM execution_runs r JOIN execution_tasks t ON t.id = r.task_id
+		LEFT JOIN execution_attempts a ON a.run_id = r.id
+		WHERE r.id = ? AND t.namespace = ? AND t.owner = ? ORDER BY a.number`, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
 	var attempts []Attempt
+	var runStatus RunStatus
+	var ready, deadline, readAt int64
+	found := false
 	for rows.Next() {
-		a, err := scanAttempt(rows)
-		if err != nil {
+		found = true
+		a := Attempt{RunID: runID}
+		var id, status, reason sql.NullString
+		var number, started, attemptDeadline, finished sql.NullInt64
+		if err := rows.Scan(&runStatus, &ready, &deadline, &readAt, &id, &number, &status,
+			&started, &attemptDeadline, &finished, &a.ExitCode, &reason); err != nil {
 			return nil, err
+		}
+		if !id.Valid {
+			continue
+		}
+		a.ID, a.Number, a.Status, a.Error = id.String, int(number.Int64), AttemptStatus(status.String), reason.String
+		a.StartedAt, a.Deadline, a.FinishedAt = instant(started.Int64), instant(attemptDeadline.Int64), instant(finished.Int64)
+		a.Reason = recordedAttemptReason(a.Status, a.Error)
+		if len(attempts) > 0 {
+			prev := &attempts[len(attempts)-1]
+			if prev.Status == AttemptWaiting {
+				prev.ResumedAsAttempt = a.Number
+			} else if retryableReason(prev.Reason) {
+				prev.RetriedAsAttempt = a.Number
+			}
 		}
 		attempts = append(attempts, a)
 	}
-	return attempts, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, ErrNotFound
+	}
+	if len(attempts) != 0 && runStatus == RunQueued && ready != 0 && ready < deadline && readAt < deadline {
+		last := &attempts[len(attempts)-1]
+		if retryableReason(last.Reason) {
+			last.RetryEligibleAt = instant(ready)
+		}
+	}
+	return attempts, nil
+}
+
+func recordedAttemptReason(status AttemptStatus, stored string) AttemptReason {
+	reason := AttemptReason(stored)
+	switch reason {
+	case AttemptNonzeroExit, AttemptRunnerError, AttemptInvalidWait:
+		if status == AttemptFailed {
+			return reason
+		}
+	case AttemptLeaseExpired, AttemptRunDeadline:
+		if status == AttemptExpired {
+			return reason
+		}
+	case AttemptRunCanceled:
+		if status == AttemptCanceled {
+			return reason
+		}
+	}
+	return ""
+}
+
+func retryableReason(reason AttemptReason) bool {
+	return reason == AttemptNonzeroExit || reason == AttemptRunnerError || reason == AttemptLeaseExpired
 }

@@ -1,3 +1,4 @@
+import { AttemptReason, type Timestamp } from "@agent-board/sdk";
 import {
   button,
   consolePath,
@@ -203,3 +204,147 @@ test("Execution: a direct Run URL keeps its actual parent distinct from the comp
   await link(detail, "Back to runs").click();
   await expect(heading(page, "Runs for other-command")).toBeVisible();
 });
+
+test("Execution: search older Tasks and return to the exact filtered page", async ({
+  page,
+  consoleURL,
+  operator,
+}) => {
+  const workspaceId = fixtureValue("AGENT_BOARD_SDK_WORKSPACE");
+  const executable = unique("discovery");
+  const create = (argument: string) =>
+    operator.execution.tasks.create(unique("search-task"), {
+      workspaceId,
+      argv: [executable, argument],
+      schedule: { kind: "manual" },
+    });
+  const old = await create("first-config");
+  const other = await create("second-config");
+  for (let number = 0; number < 12; number++) await create(`new-${number}`);
+
+  await signIn(page, consoleURL);
+  const results = page.getByRole("region", { name: "Tasks", exact: true });
+  await results.getByLabel("Command executable").fill(executable.toUpperCase());
+  await results.getByLabel("Workspace ID").fill(workspaceId);
+  await button(results, "Find Tasks").press("Enter");
+  await expect(page).toHaveURL(
+    (url) => url.searchParams.get("executable") === executable.toUpperCase(),
+  );
+  await expect(results.locator(`[id="task-${old.id}"]`)).toHaveCount(0);
+  await link(results, "Next page").click();
+  await expect(page).toHaveURL((url) => Boolean(url.searchParams.get("taskPage")));
+  const resultsURL = page.url();
+  const firstLink = results.locator(`[id="task-${old.id}"]`);
+  const secondLink = results.locator(`[id="task-${other.id}"]`);
+  await expect(results.getByRole("link", { name: executable, exact: true })).toHaveCount(2);
+  await expect(results.getByText("first-config", { exact: true })).toHaveCount(0);
+
+  await firstLink.press("Enter");
+  await expect(heading(page, `Task: ${executable}`)).toBeVisible();
+  await page.getByText("Command arguments", { exact: true }).click();
+  await expect(page.locator("pre").filter({ hasText: "first-config" })).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(resultsURL);
+  await expect(firstLink).toBeFocused();
+  await expect(results.getByLabel("Workspace ID")).toHaveValue(workspaceId);
+
+  await page.setViewportSize({ width: 400, height: 760 });
+  await secondLink.press("Enter");
+  await expect(heading(page, `Task: ${executable}`)).toBeVisible();
+  await page.getByText("Command arguments", { exact: true }).press("Enter");
+  await expect(page.locator("pre").filter({ hasText: "second-config" })).toBeVisible();
+  await link(page, "Back to Execution").press("Enter");
+  await expect(page).toHaveURL(resultsURL);
+  await expect(secondLink).toBeFocused();
+});
+
+function elapsedMs(start: Timestamp | undefined, end: Timestamp | undefined) {
+  if (!start || !end) throw new Error("The fixture did not record both timestamps");
+  return Number(end.seconds - start.seconds) * 1000 + (end.nanos - start.nanos) / 1e6;
+}
+
+function displayedMs(label: string) {
+  const match = /^(\d+(?:\.\d+)?) (ms|s)$/.exec(label);
+  if (!match) throw new Error(`Unexpected duration: ${label}`);
+  return Number(match[1]) * (match[2] === "ms" ? 1 : 1000);
+}
+
+test(
+  "Execution: identify a Run outside the Task results and explain its real retry",
+  {
+    annotation: { type: "fixture limit", description: localSandbox },
+  },
+  async ({ page, consoleURL, operator }) => {
+    const { tasks, runs } = operator.execution;
+    const task = await tasks.create(unique("retry-task"), {
+      workspaceId: fixtureValue("AGENT_BOARD_SDK_WORKSPACE"),
+      argv: ["sdk-retry-once"],
+      schedule: { kind: "manual" },
+      retryDelay: { seconds: 0n, nanos: 300_000_000 },
+      maxFailures: 2,
+    });
+    const run = await runs.startSummary(task.id, unique("retry-run"));
+    await runs.wait(run.id, { deadline: Date.now() + 8_000 });
+    const [summary, attempts] = await Promise.all([
+      runs.summary(run.id),
+      runs.listAttempts(run.id),
+    ]);
+    expect(summary.state).toBe("succeeded");
+    expect(
+      attempts.map(({ number, state, exitCode, retriedAsAttempt }) => ({
+        number,
+        state,
+        exitCode,
+        retriedAsAttempt,
+      })),
+    ).toEqual([
+      { number: 1, state: "failed", exitCode: 23, retriedAsAttempt: 2 },
+      { number: 2, state: "succeeded", exitCode: 0, retriedAsAttempt: 0 },
+    ]);
+    expect(attempts[0].reason).toBe(AttemptReason.ATTEMPT_REASON_NONZERO_EXIT);
+    const [first, second] = attempts;
+    const durations = attempts.map(({ startedAt, finishedAt }) => elapsedMs(startedAt, finishedAt));
+    const retryGap = elapsedMs(first.finishedAt, second.startedAt);
+    const runElapsed = elapsedMs(summary.createdAt, summary.finishedAt);
+    expect(retryGap).toBeGreaterThanOrEqual(300);
+    expect(runElapsed).toBeGreaterThan(durations[0] + durations[1]);
+
+    await signIn(page, consoleURL);
+    await page.goto(consolePath(consoleURL, "/", { executable: unique("not-matched") }));
+    await expect(text(page, "No Tasks match these filters.")).toBeVisible();
+    const runLink = page.locator(`[id="run-${run.id}"]`);
+    const runRow = page.getByRole("row").filter({ has: runLink });
+    await expect(link(runRow, "sdk-retry-once")).toHaveAttribute(
+      "href",
+      new RegExp(`runTask=${task.id}`),
+    );
+    const resultsURL = page.url();
+    await runLink.press("Enter");
+    await expect(heading(page, "Run: sdk-retry-once")).toBeVisible();
+    const table = page.getByRole("region", { name: "Attempts" }).getByRole("table");
+    const rows = table.getByRole("row");
+    await expect(rows).toHaveCount(3);
+    await expect(rows.nth(1)).toContainText(first.id);
+    await expect(rows.nth(1)).toContainText("Nonzero exit");
+    await expect(rows.nth(1)).toContainText("Retried as Attempt 2");
+    await expect(rows.nth(2)).toContainText(second.id);
+    await expect(rows.nth(2)).toContainText("Succeeded");
+    for (const [index, duration] of durations.entries()) {
+      expect(
+        displayedMs(
+          await rows
+            .nth(index + 1)
+            .getByRole("cell")
+            .nth(4)
+            .innerText(),
+        ),
+      ).toBeCloseTo(duration, 6);
+    }
+    expect(
+      displayedMs(await page.locator("dt:has-text('Run elapsed since creation') + dd").innerText()),
+    ).toBeCloseTo(runElapsed, 6);
+    await link(page, "Back to runs").press("Enter");
+    await expect(page).toHaveURL(resultsURL);
+    await expect(runLink).toBeFocused();
+  },
+);

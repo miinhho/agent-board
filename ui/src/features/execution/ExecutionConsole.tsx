@@ -3,6 +3,7 @@ import { Heading } from "@astryxdesign/core/Heading";
 import * as stylex from "@stylexjs/stylex";
 import { Link, useRouter, useRouterState } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
+import type { MouseEvent } from "react";
 import type { ApiResult } from "../../server/session.server";
 import { ExecutionLists } from "./ExecutionLists";
 import { RunDetail } from "./RunDetail";
@@ -15,6 +16,7 @@ import { ExecutionLink, Problem, executionStyles } from "./execution-ui";
 declare module "@tanstack/history" {
   interface HistoryState {
     executionRunReturn?: boolean;
+    executionTaskReturn?: boolean;
   }
 }
 
@@ -40,6 +42,9 @@ export function ExecutionConsole({
   const fromRunList = useRouterState({
     select: (state) => state.location.state.executionRunReturn,
   });
+  const fromTaskList = useRouterState({
+    select: (state) => state.location.state.executionTaskReturn,
+  });
   const selected = search.create
     ? "create"
     : search.run
@@ -53,9 +58,13 @@ export function ExecutionConsole({
     const prior = previous.current;
     previous.current = selected;
     if (selected === prior) return;
-    const focus = (!selected && prior ? document.getElementById(prior) : null) ?? pane.current;
+    const resultsHeading =
+      prior.startsWith("run-") || search.runTask ? "runs-heading" : "tasks-heading";
+    const focus =
+      (!selected && (document.getElementById(prior) ?? document.getElementById(resultsHeading))) ||
+      pane.current;
     focus?.focus({ preventScroll: true });
-  }, [selected]);
+  }, [selected, search.runTask]);
 
   const lists = { ...search, create: undefined, task: undefined, run: undefined };
   const detail = result.ok ? result.value : undefined;
@@ -80,6 +89,20 @@ export function ExecutionConsole({
         (detail?.mode === "run" && detail.run.ok ? detail.run.value.taskId : undefined)),
   };
 
+  function historyReturn(event: MouseEvent<HTMLAnchorElement>) {
+    if (
+      !router.history.canGoBack() ||
+      event.button !== 0 ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey ||
+      event.altKey
+    )
+      return;
+    event.preventDefault();
+    router.history.back();
+  }
+
   return (
     <section ref={pane} tabIndex={-1} aria-label={page} {...stylex.props(executionStyles.stack)}>
       {selected && (
@@ -89,25 +112,21 @@ export function ExecutionConsole({
               to="/"
               search={returnToRuns}
               preload={false}
-              onClick={(event) => {
-                if (
-                  fromRunList &&
-                  router.history.canGoBack() &&
-                  !event.ctrlKey &&
-                  !event.metaKey &&
-                  !event.shiftKey &&
-                  !event.altKey
-                ) {
-                  event.preventDefault();
-                  router.history.back();
-                }
-              }}
+              onClick={fromRunList ? historyReturn : undefined}
               {...stylex.props(executionStyles.link)}
             >
               Back to runs
             </Link>
           ) : (
-            <ExecutionLink search={lists}>Back to Execution</ExecutionLink>
+            <Link
+              to="/"
+              search={lists}
+              preload={false}
+              onClick={fromTaskList ? historyReturn : undefined}
+              {...stylex.props(executionStyles.link)}
+            >
+              Back to Execution
+            </Link>
           )}
           {search.run && search.task && (
             <ExecutionLink search={{ ...search, run: undefined }}>Back to Task</ExecutionLink>

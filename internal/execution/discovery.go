@@ -2,10 +2,13 @@ package execution
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -107,6 +110,25 @@ func (s *Service) ListTasks(ctx context.Context, actor identity.Actor, workspace
 	return tasks, discoveryToken("tasks", workspaceID, next), err
 }
 
+func (s *Service) SearchTasks(ctx context.Context, actor identity.Actor, workspaceID, executableQuery, token string, size int) ([]TaskListItem, string, error) {
+	if !verifiedUser(actor) {
+		return nil, "", ErrUnauthorized
+	}
+	query := strings.ToLower(strings.TrimSpace(executableQuery))
+	if len(workspaceID) > 512 || len(query) > 512 {
+		return nil, "", ErrInvalid
+	}
+	scope, _ := json.Marshal([4]string{actor.Namespace, actor.SubjectID, workspaceID, query})
+	digest := sha256.Sum256(scope)
+	filter := hex.EncodeToString(digest[:])
+	after, size, err := discoveryPage("task-search", filter, token, size)
+	if err != nil {
+		return nil, "", err
+	}
+	tasks, next, err := s.store.SearchTasks(ctx, actor, workspaceID, query, after, size)
+	return tasks, discoveryToken("task-search", filter, next), err
+}
+
 func (s *Service) GetRunSummary(ctx context.Context, actor identity.Actor, id string) (RunSummary, error) {
 	if !verifiedUser(actor) {
 		return RunSummary{}, ErrUnauthorized
@@ -114,19 +136,23 @@ func (s *Service) GetRunSummary(ctx context.Context, actor identity.Actor, id st
 	return s.store.GetRunSummary(ctx, actor, id)
 }
 
-func (s *Service) ListRunSummaries(ctx context.Context, actor identity.Actor, taskID, token string, size int) ([]RunSummary, string, error) {
+func (s *Service) ListRunSummaries(ctx context.Context, actor identity.Actor, taskID, token string, size int) ([]RunSummary, []TaskListItem, string, error) {
 	if !verifiedUser(actor) {
-		return nil, "", ErrUnauthorized
+		return nil, nil, "", ErrUnauthorized
 	}
 	after, size, err := discoveryPage("runs", taskID, token, size)
 	if err != nil {
-		return nil, "", err
+		return nil, nil, "", err
 	}
-	runs, next, err := s.store.ListRunSummaries(ctx, actor, taskID, after, size)
-	return runs, discoveryToken("runs", taskID, next), err
+	runs, parents, next, err := s.store.ListRunSummaries(ctx, actor, taskID, after, size)
+	return runs, parents, discoveryToken("runs", taskID, next), err
 }
 
 func (s *sqlStore) ListTasks(ctx context.Context, actor identity.Actor, workspaceID, after string, size int) ([]TaskListItem, string, error) {
+	return s.SearchTasks(ctx, actor, workspaceID, "", after, size)
+}
+
+func (s *sqlStore) SearchTasks(ctx context.Context, actor identity.Actor, workspaceID, query, after string, size int) ([]TaskListItem, string, error) {
 	stmt := `SELECT ` + taskColumns + ` FROM execution_tasks WHERE namespace = ? AND owner = ?`
 	args := []any{s.value(actor.Namespace), s.value(actor.SubjectID)}
 	if after != "" {
@@ -138,7 +164,7 @@ func (s *sqlStore) ListTasks(ctx context.Context, actor identity.Actor, workspac
 		args = append(args, at, at, s.value(after))
 	}
 	budget := size
-	if workspaceID != "" {
+	if workspaceID != "" || query != "" {
 		// Decode existing specs instead of sending legacy JSON through differing SQL JSON parsers.
 		budget = maxDiscoveryPage
 	}
@@ -158,9 +184,13 @@ func (s *sqlStore) ListTasks(ctx context.Context, actor identity.Actor, workspac
 			return nil, "", err
 		}
 		last = task.ID
-		if workspaceID == "" || task.Spec.WorkspaceID == workspaceID {
-			tasks = append(tasks, taskListItem(task))
+		if workspaceID != "" && task.Spec.WorkspaceID != workspaceID {
+			continue
 		}
+		if query != "" && (len(task.Spec.Argv) == 0 || !strings.Contains(strings.ToLower(task.Spec.Argv[0]), query)) {
+			continue
+		}
+		tasks = append(tasks, taskListItem(task))
 	}
 	return tasks, "", rows.Err()
 }
@@ -191,12 +221,12 @@ func (s *sqlStore) GetRunSummary(ctx context.Context, actor identity.Actor, id s
 		maxSummaryWaitKey, maxSummaryWaitKey, s.value(actor.Namespace), s.value(actor.SubjectID), s.value(id)))
 }
 
-func (s *sqlStore) ListRunSummaries(ctx context.Context, actor identity.Actor, taskID, after string, size int) ([]RunSummary, string, error) {
+func (s *sqlStore) ListRunSummaries(ctx context.Context, actor identity.Actor, taskID, after string, size int) ([]RunSummary, []TaskListItem, string, error) {
 	where := runSummaryOwner
 	args := []any{s.value(actor.Namespace), s.value(actor.SubjectID)}
 	if taskID != "" {
 		if err := s.checkTaskOwner(ctx, actor, taskID, false); err != nil {
-			return nil, "", err
+			return nil, nil, "", err
 		}
 		where += ` AND r.task_id = ?`
 		args = append(args, s.value(taskID))
@@ -204,7 +234,7 @@ func (s *sqlStore) ListRunSummaries(ctx context.Context, actor identity.Actor, t
 	if after != "" {
 		var at int64
 		if err := s.QueryRowContext(ctx, `SELECT r.created_at`+runSummaryScope+where+` AND r.id = ?`, append(args, s.value(after))...).Scan(&at); err != nil {
-			return nil, "", cursorError(err)
+			return nil, nil, "", cursorError(err)
 		}
 		where += ` AND (r.created_at < ? OR (r.created_at = ? AND r.id < ?))`
 		args = append(args, at, at, s.value(after))
@@ -212,21 +242,60 @@ func (s *sqlStore) ListRunSummaries(ctx context.Context, actor identity.Actor, t
 	rows, err := s.QueryContext(ctx, runSummaryColumns+runSummaryScope+runSummaryStop+where+` ORDER BY r.created_at DESC, r.id DESC LIMIT ?`,
 		append([]any{maxSummaryWaitKey, maxSummaryWaitKey}, append(args, size+1)...)...)
 	if err != nil {
-		return nil, "", err
+		return nil, nil, "", err
 	}
 	defer func() { _ = rows.Close() }()
 	var runs []RunSummary
+	var next string
 	for rows.Next() {
 		if len(runs) == size {
-			return runs, runs[len(runs)-1].ID, nil
+			next = runs[len(runs)-1].ID
+			break
 		}
 		r, err := scanRunSummary(rows)
 		if err != nil {
-			return nil, "", err
+			return nil, nil, "", err
 		}
 		runs = append(runs, r)
 	}
-	return runs, "", rows.Err()
+	if err := rows.Close(); err != nil {
+		return nil, nil, "", err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, "", err
+	}
+	parents, err := s.runPageParents(ctx, actor, runs)
+	return runs, parents, next, err
+}
+
+func (s *sqlStore) runPageParents(ctx context.Context, actor identity.Actor, runs []RunSummary) ([]TaskListItem, error) {
+	if len(runs) == 0 {
+		return nil, nil
+	}
+	seen := make(map[string]struct{}, len(runs))
+	args := make([]any, 0, len(runs)+2)
+	args = append(args, s.value(actor.Namespace), s.value(actor.SubjectID))
+	for _, run := range runs {
+		if _, ok := seen[run.TaskID]; !ok {
+			seen[run.TaskID] = struct{}{}
+			args = append(args, s.value(run.TaskID))
+		}
+	}
+	rows, err := s.QueryContext(ctx, `SELECT `+taskColumns+` FROM execution_tasks WHERE namespace = ? AND owner = ? AND id IN (?`+
+		strings.Repeat(", ?", len(seen)-1)+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	parents := make([]TaskListItem, 0, len(seen))
+	for rows.Next() {
+		task, err := scanTask(rows)
+		if err != nil {
+			return nil, err
+		}
+		parents = append(parents, taskListItem(task))
+	}
+	return parents, rows.Err()
 }
 
 func cursorError(err error) error {

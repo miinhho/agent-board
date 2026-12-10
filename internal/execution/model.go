@@ -124,16 +124,30 @@ const (
 	AttemptWaiting   AttemptStatus = "waiting"
 )
 
+type AttemptReason string
+
+const (
+	AttemptNonzeroExit  AttemptReason = "program exited unsuccessfully"
+	AttemptRunnerError  AttemptReason = "runner error"
+	AttemptInvalidWait  AttemptReason = "program requested an unprepared or invalid wait"
+	AttemptLeaseExpired AttemptReason = "attempt lease expired"
+	AttemptRunDeadline  AttemptReason = "run deadline exceeded"
+	AttemptRunCanceled  AttemptReason = "run canceled"
+)
+
 type Attempt struct {
-	ID         string
-	RunID      string
-	Number     int
-	Status     AttemptStatus
-	StartedAt  time.Time
-	Deadline   time.Time
-	FinishedAt time.Time
-	ExitCode   *int
-	Error      string
+	ID                                 string
+	RunID                              string
+	Number                             int
+	Status                             AttemptStatus
+	StartedAt                          time.Time
+	Deadline                           time.Time
+	FinishedAt                         time.Time
+	ExitCode                           *int
+	Error                              string
+	Reason                             AttemptReason
+	RetriedAsAttempt, ResumedAsAttempt int
+	RetryEligibleAt                    time.Time
 }
 
 type AttemptInput struct {

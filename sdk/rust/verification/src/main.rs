@@ -640,6 +640,11 @@ async fn verify_execution(
             .tasks
             .is_empty()
     );
+    let matches = tasks
+        .search(Some(&workspace.id), Some(" FINISH "), None, 0)
+        .await?;
+    assert_eq!(matches.tasks, task_page.tasks);
+    assert_eq!(matches.next_page_token, None);
     let worker_spec = TaskSpec {
         argv: vec!["sdk-wait-once".into()],
         signal_subscription_id: subscription.into(),
@@ -719,6 +724,9 @@ async fn verify_execution(
     let run_page = runs.list_summaries(Some(&worker_task.id), None, 0).await?;
     assert_eq!(run_page.runs.len(), 1);
     assert_eq!(run_page.runs[0].id, run.id);
+    assert_eq!(run_page.parents.len(), 1);
+    assert_eq!(run_page.parents[0].id, worker_task.id);
+    assert_eq!(run_page.parents[0].executable, "sdk-wait-once");
     let cap = WaitOptions {
         max_snapshot_bytes: 1 << 20,
         ..WaitOptions::default()
@@ -769,16 +777,15 @@ async fn verify_execution(
         json!({"ready": true})
     );
     let attempts = runs.list_attempts(&run.id).await?;
-    assert!(
-        attempts
-            .iter()
-            .any(|item| item.id == attempt && item.state == "waiting")
-    );
-    assert!(
-        attempts
-            .iter()
-            .any(|item| item.id != attempt && item.state == "succeeded")
-    );
+    assert_eq!(attempts.len(), 2);
+    assert_eq!(attempts[0].id, attempt);
+    assert_eq!(attempts[0].state, "waiting");
+    assert_eq!(attempts[0].number, 1);
+    assert_eq!(attempts[0].resumed_as_attempt, 2);
+    assert_eq!(attempts[0].retried_as_attempt, 0);
+    assert_ne!(attempts[1].id, attempt);
+    assert_eq!(attempts[1].state, "succeeded");
+    assert_eq!(attempts[1].number, 2);
     assert_eq!(
         worker.checkpoint(vec![2]).await.unwrap_err().code(),
         Some(Code::FailedPrecondition)

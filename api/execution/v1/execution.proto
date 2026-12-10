@@ -11,6 +11,7 @@ service ExecutionService {
   rpc CreateTask(CreateTaskRequest) returns (CreateTaskResponse);
   rpc GetTask(GetTaskRequest) returns (GetTaskResponse);
   rpc ListTasks(ListTasksRequest) returns (ListTasksResponse);
+  rpc SearchTasks(SearchTasksRequest) returns (SearchTasksResponse);
   rpc StartRun(StartRunRequest) returns (StartRunResponse);
   rpc GetRun(GetRunRequest) returns (GetRunResponse);
   rpc GetRunSummary(GetRunSummaryRequest) returns (GetRunSummaryResponse);
@@ -76,12 +77,27 @@ message Run {
   // Empty if no stop was recorded; otherwise pending, confirmed or unconfirmed.
   string command_stop = 12;
 }
+enum AttemptReason {
+  ATTEMPT_REASON_UNSPECIFIED = 0;
+  ATTEMPT_REASON_NONZERO_EXIT = 1;
+  ATTEMPT_REASON_RUNNER_ERROR = 2;
+  ATTEMPT_REASON_INVALID_WAIT = 3;
+  ATTEMPT_REASON_LEASE_EXPIRED = 4;
+  ATTEMPT_REASON_RUN_DEADLINE = 5;
+  ATTEMPT_REASON_CANCELED = 6;
+}
 message Attempt {
   string id = 1;
   string state = 2;
   google.protobuf.Timestamp started_at = 3;
   google.protobuf.Timestamp finished_at = 4;
   optional int32 exit_code = 5;
+  int32 number = 6;
+  AttemptReason reason = 7;
+  int32 retried_as_attempt = 8;
+  int32 resumed_as_attempt = 9;
+  // Current eligibility, not a scheduled start. Absent for historical attempts.
+  google.protobuf.Timestamp retry_eligible_at = 10;
 }
 message CreateTaskRequest {
   string operation_id = 1;
@@ -118,6 +134,21 @@ message ListTasksRequest {
 }
 message ListTasksResponse {
   // Newest first. A filtered page can be empty and still have a next token.
+  repeated TaskListItem tasks = 1;
+  string next_page_token = 2;
+}
+message SearchTasksRequest {
+  // Use only SearchTasks tokens with the same caller and filters. Traversal is live.
+  string page_token = 1;
+  // Zero selects the default (50); maximum 100.
+  int32 page_size = 2;
+  string workspace_id = 3;
+  // Trimmed, case-insensitive substring of the full executable (argv[0]).
+  string executable_query = 4;
+  string namespace = 100;
+}
+message SearchTasksResponse {
+  // Newest first. An empty batch is exhausted only if it has no next token.
   repeated TaskListItem tasks = 1;
   string next_page_token = 2;
 }
@@ -174,6 +205,8 @@ message ListRunSummariesResponse {
   // Newest first; no payload bytes are included.
   repeated RunSummary runs = 1;
   string next_page_token = 2;
+  // Bounded labels for distinct parent Task IDs on this Run page.
+  repeated TaskListItem parents = 3;
 }
 message ListRunsRequest {
   string task_id = 1;

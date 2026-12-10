@@ -100,6 +100,15 @@ def sandbox_fixture(expiry, started, disconnected, *, console=False):
                     worker_ready.notify_all()
                     if len(attempts) > 1:
                         exit_code = 0
+            elif console and argv == ["sdk-retry-once"]:
+                run_id = env.get("AGENT_BOARD_RUN_ID")
+                attempt_id = env.get("AGENT_BOARD_ATTEMPT_ID")
+                if not run_id or not attempt_id:
+                    self.send_error(400, "retry fixture requires the Run and Attempt identity")
+                    return
+                with lock:
+                    first_attempt = retry_attempts.setdefault(run_id, attempt_id)
+                    exit_code = 23 if attempt_id == first_attempt else 0
             elif argv == ["sdk-check-env"]:
                 if request.get("envs") != {"SDK_TEST": "yes"}:
                     self.send_error(400, "unexpected test command environment")
@@ -348,6 +357,7 @@ def sandbox_fixture(expiry, started, disconnected, *, console=False):
     sandbox_metadata = {}
     lifecycle_by_workspace, lifecycle_by_provider = {}, {}
     worker_attempts = {}
+    retry_attempts = {}
     worker_ready = threading.Condition(lock)
     command_ready = threading.Condition(lock)
     command_runs, interrupted_runs, disconnected_runs = {}, set(), set()

@@ -1,4 +1,4 @@
-import type { RunSummaryPage, TaskPage } from "@agent-board/sdk";
+import type { RunSummaryPage } from "@agent-board/sdk";
 import { Button } from "@astryxdesign/core/Button";
 import { Heading } from "@astryxdesign/core/Heading";
 import { List, ListItem } from "@astryxdesign/core/List";
@@ -21,6 +21,7 @@ import type { ApiResult } from "../../server/session.server";
 import type { ExecutionSearch } from "./execution-search";
 import { ExecutionLink, Problem, Time, executionStyles, runStateLabel } from "./execution-ui";
 import { runElapsed } from "./run-elapsed";
+import type { TaskDiscoveryPage } from "./task-discovery";
 import { scheduleLabels } from "./task-spec";
 
 const ActionLink = createLink(Button);
@@ -31,39 +32,32 @@ const styles = stylex.create({
   disclosure: { cursor: "pointer", marginBlockEnd: spacingVars["--spacing-2"] },
 });
 
-type FilterName = "workspace" | "runTask";
 type PageName = "taskPage" | "runPage";
 
-function Filter({
-  label,
-  filter,
-  page,
+function RunFilter({
   search,
   onSearch,
 }: {
-  label: string;
-  filter: FilterName;
-  page: PageName;
   search: ExecutionSearch;
   onSearch: (search: ExecutionSearch) => void;
 }) {
-  const [value, setValue] = useState(search[filter] ?? "");
+  const [value, setValue] = useState(search.runTask ?? "");
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const nextFilter = value.trim();
     if (nextFilter.length > 4096) return;
-    onSearch({ ...search, [filter]: nextFilter || undefined, [page]: undefined });
+    onSearch({ ...search, runTask: nextFilter || undefined, runPage: undefined });
   }
 
   return (
     <form
       {...stylex.props(styles.filter)}
       onSubmit={handleSubmit}
-      aria-label={`Filter by ${label}`}
+      aria-label="Filter runs by Task ID"
     >
       <TextInput
-        label={label}
+        label="Task ID"
         value={value}
         onChange={setValue}
         width="15rem"
@@ -76,8 +70,8 @@ function Filter({
         }
       />
       <Button type="submit" label="Filter" size="sm" />
-      {search[filter] && (
-        <ExecutionLink search={{ ...search, [filter]: undefined, [page]: undefined }}>
+      {search.runTask && (
+        <ExecutionLink search={{ ...search, runTask: undefined, runPage: undefined }}>
           Clear filter
         </ExecutionLink>
       )}
@@ -85,15 +79,70 @@ function Filter({
   );
 }
 
+function TaskFilters({
+  search,
+  onSearch,
+}: {
+  search: ExecutionSearch;
+  onSearch: (search: ExecutionSearch) => void;
+}) {
+  const [executable, setExecutable] = useState(search.executable ?? "");
+  const [workspace, setWorkspace] = useState(search.workspace ?? "");
+  const valid =
+    new TextEncoder().encode(executable.trim()).length <= 512 &&
+    new TextEncoder().encode(workspace).length <= 512;
+  const first = { ...search, taskPage: undefined, taskResume: undefined };
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (valid) {
+      onSearch({
+        ...first,
+        executable: executable.trim() || undefined,
+        workspace: workspace || undefined,
+      });
+    }
+  }
+
+  return (
+    <form {...stylex.props(styles.filter)} onSubmit={submit} aria-label="Find Tasks">
+      <TextInput
+        label="Command executable"
+        value={executable}
+        onChange={setExecutable}
+        width="15rem"
+        size="sm"
+        hasSpellCheck={false}
+      />
+      <TextInput
+        label="Workspace ID"
+        value={workspace}
+        onChange={setWorkspace}
+        width="15rem"
+        size="sm"
+        hasSpellCheck={false}
+      />
+      <Button type="submit" label="Find Tasks" size="sm" />
+      {(search.workspace || search.executable) && (
+        <ExecutionLink search={{ ...first, executable: undefined, workspace: undefined }}>
+          Clear filters
+        </ExecutionLink>
+      )}
+      {!valid && <p role="alert">Use at most 512 bytes per filter.</p>}
+    </form>
+  );
+}
+
 function Pager({ search, page, next }: { search: ExecutionSearch; page: PageName; next?: string }) {
   const group = page === "taskPage" ? "Tasks" : "Runs";
-  if (!search[page] && !next) return null;
+  const pageStart = page === "taskPage" ? { ...search, taskResume: undefined } : search;
+  if (!search[page] && !next && !(page === "taskPage" && search.taskResume)) return null;
   return (
     <nav aria-label={`${group} pagination`} {...stylex.props(executionStyles.row)}>
-      {search[page] && (
-        <ExecutionLink search={{ ...search, [page]: undefined }}>First page</ExecutionLink>
+      {(search[page] || (page === "taskPage" && search.taskResume)) && (
+        <ExecutionLink search={{ ...pageStart, [page]: undefined }}>First page</ExecutionLink>
       )}
-      {next && <ExecutionLink search={{ ...search, [page]: next }}>Next page</ExecutionLink>}
+      {next && <ExecutionLink search={{ ...pageStart, [page]: next }}>Next page</ExecutionLink>}
     </nav>
   );
 }
@@ -106,7 +155,7 @@ export function ExecutionLists({
   onSearch,
   refresh,
 }: {
-  tasks: ApiResult<TaskPage> | null;
+  tasks: ApiResult<TaskDiscoveryPage> | null;
   runs: ApiResult<RunSummaryPage>;
   taskName?: string;
   search: ExecutionSearch;
@@ -114,14 +163,15 @@ export function ExecutionLists({
   refresh: () => void;
 }) {
   const knownTasks = new Map(
-    tasks?.ok ? tasks.value.tasks.map((task) => [task.id, task.executable]) : [],
+    runs.ok ? runs.value.parents.map((task) => [task.id, task.executable]) : [],
   );
+  const taskPage = tasks?.ok ? tasks.value : undefined;
   return (
     <section {...stylex.props(styles.lists)} aria-label="Execution records">
       {tasks && (
         <section {...stylex.props(executionStyles.stack)} aria-labelledby="tasks-heading">
           <header {...stylex.props(executionStyles.header)}>
-            <Heading level={2} id="tasks-heading">
+            <Heading level={2} id="tasks-heading" tabIndex={-1}>
               Tasks
             </Heading>
             <ActionLink
@@ -133,29 +183,55 @@ export function ExecutionLists({
               variant="primary"
             />
           </header>
-          <Text as="p" color="secondary">
-            Find a task by its command, then open its run history to compare results.
-          </Text>
+          <TaskFilters
+            key={JSON.stringify([search.executable, search.workspace])}
+            search={search}
+            onSearch={onSearch}
+          />
           {tasks.ok ? (
-            tasks.value.tasks.length ? (
+            "resumeToken" in tasks.value ? (
+              <>
+                <output>Search incomplete. Continue to look for more Tasks.</output>
+                {tasks.value.resumeToken &&
+                tasks.value.resumeToken !== (search.taskResume ?? search.taskPage) ? (
+                  <ExecutionLink search={{ ...search, taskResume: tasks.value.resumeToken }}>
+                    Continue search
+                  </ExecutionLink>
+                ) : (
+                  <Button label="Continue search" onClick={refresh} />
+                )}
+              </>
+            ) : tasks.value.tasks.length ? (
               <List hasDividers edge="flush">
                 {tasks.value.tasks.map((task) => (
                   <ListItem
                     key={task.id}
                     label={
-                      <ExecutionLink id={`task-${task.id}`} search={{ ...search, task: task.id }}>
+                      <Link
+                        to="/"
+                        search={{ ...search, task: task.id }}
+                        state={{ executionTaskReturn: true }}
+                        preload={false}
+                        id={`task-${task.id}`}
+                        {...stylex.props(executionStyles.link)}
+                      >
                         {task.executable || task.id}
-                      </ExecutionLink>
+                      </Link>
                     }
                     description={
-                      <Text type="supporting" display="block">
-                        {scheduleLabels[task.scheduleKind]}
-                        {task.workspaceIdOmitted
-                          ? " · Workspace reference omitted"
-                          : task.workspaceId
-                            ? ` · Workspace ${task.workspaceId}`
-                            : ""}
-                      </Text>
+                      <>
+                        <Text type="supporting" display="block">
+                          {scheduleLabels[task.scheduleKind]}
+                          {task.workspaceIdOmitted
+                            ? " · Workspace reference omitted"
+                            : task.workspaceId
+                              ? ` · Workspace ${task.workspaceId}`
+                              : ""}
+                        </Text>
+                        <Text type="supporting" display="block">
+                          <Time value={task.createdAt} compact /> · {task.id}
+                        </Text>
+                      </>
                     }
                     endContent={
                       <ExecutionLink
@@ -172,8 +248,8 @@ export function ExecutionLists({
               <Text as="p" color="secondary">
                 {search.taskPage
                   ? "No Tasks on this page."
-                  : search.workspace
-                    ? "No Tasks match this Workspace."
+                  : search.workspace || search.executable
+                    ? "No Tasks match these filters."
                     : "No Tasks yet."}
               </Text>
             )
@@ -183,24 +259,13 @@ export function ExecutionLists({
           <Pager
             search={search}
             page="taskPage"
-            next={tasks.ok ? tasks.value.nextPageToken : undefined}
+            next={taskPage && "nextPageToken" in taskPage ? taskPage.nextPageToken : undefined}
           />
-          <details open={search.workspace ? true : undefined}>
-            <summary {...stylex.props(styles.disclosure)}>Filter by Workspace ID</summary>
-            <Filter
-              key={search.workspace}
-              label="Workspace ID"
-              filter="workspace"
-              page="taskPage"
-              search={search}
-              onSearch={onSearch}
-            />
-          </details>
         </section>
       )}
       <section {...stylex.props(executionStyles.stack)} aria-label="Runs">
         <header {...stylex.props(executionStyles.header)}>
-          <Heading level={search.runTask ? 1 : 2}>
+          <Heading level={search.runTask ? 1 : 2} id="runs-heading" tabIndex={-1}>
             {search.runTask
               ? taskName
                 ? `Runs for ${taskName}`
@@ -229,7 +294,7 @@ export function ExecutionLists({
                   {!search.runTask && <TableHeaderCell>Task</TableHeaderCell>}
                   <TableHeaderCell>Created (UTC)</TableHeaderCell>
                   <TableHeaderCell>Result</TableHeaderCell>
-                  <TableHeaderCell>Elapsed</TableHeaderCell>
+                  <TableHeaderCell>Run elapsed</TableHeaderCell>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -240,8 +305,13 @@ export function ExecutionLists({
                         <ExecutionLink
                           search={{ ...search, runTask: run.taskId, runPage: undefined }}
                         >
-                          {knownTasks.get(run.taskId) || `Task ${run.taskId.slice(0, 8)}…`}
+                          {knownTasks.get(run.taskId) || run.taskId}
                         </ExecutionLink>
+                        {knownTasks.get(run.taskId) && (
+                          <Text type="supporting" display="block">
+                            {run.taskId}
+                          </Text>
+                        )}
                       </TableCell>
                     )}
                     <TableCell>
@@ -291,14 +361,7 @@ export function ExecutionLists({
         />
         <details>
           <summary {...stylex.props(styles.disclosure)}>Find runs by Task ID</summary>
-          <Filter
-            key={search.runTask}
-            label="Task ID"
-            filter="runTask"
-            page="runPage"
-            search={search}
-            onSearch={onSearch}
-          />
+          <RunFilter key={search.runTask} search={search} onSearch={onSearch} />
         </details>
       </section>
     </section>

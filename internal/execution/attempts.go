@@ -173,10 +173,10 @@ func (s *sqlStore) CancelRun(ctx context.Context, actor identity.Actor, id strin
 				return err
 			}
 		} else {
-			if err := finishAttempt(ctx, tx, r.ActiveAttemptID, AttemptCanceled, now, nil, "run canceled"); err != nil {
+			if err := finishAttempt(ctx, tx, r.ActiveAttemptID, AttemptCanceled, now, nil, string(AttemptRunCanceled)); err != nil {
 				return err
 			}
-			if err := finishRun(ctx, tx, id, RunCanceled, now, nil, "run canceled"); err != nil {
+			if err := finishRun(ctx, tx, id, RunCanceled, now, nil, string(AttemptRunCanceled)); err != nil {
 				return err
 			}
 		}
@@ -226,7 +226,7 @@ func finishRun(ctx context.Context, tx queries, id string, status RunStatus, now
 }
 
 func expireRun(ctx context.Context, tx queries, r storedRun, now time.Time) error {
-	const reason = "run deadline exceeded"
+	const reason = string(AttemptRunDeadline)
 	if err := finishAttempt(ctx, tx, r.ActiveAttemptID, AttemptExpired, now, nil, reason); err != nil {
 		return err
 	}
@@ -276,7 +276,7 @@ func (s *sqlStore) CompleteAttempt(ctx context.Context, input AttemptInput, resu
 					return err
 				}
 			}
-			const reason = "program requested an unprepared or invalid wait"
+			const reason = string(AttemptInvalidWait)
 			if err := finishAttempt(ctx, tx, id, AttemptFailed, now, nil, reason); err != nil {
 				return err
 			}
@@ -297,9 +297,9 @@ func (s *sqlStore) CompleteAttempt(ctx context.Context, input AttemptInput, resu
 			return finishRun(ctx, tx, r.ID, RunSucceeded, now, &result.ExitCode, "")
 		}
 		var exit *int
-		reason := "runner error"
+		reason := string(AttemptRunnerError)
 		if runErr == nil {
-			exit, reason = &result.ExitCode, "program exited unsuccessfully"
+			exit, reason = &result.ExitCode, string(AttemptNonzeroExit)
 		}
 		if err := finishAttempt(ctx, tx, id, AttemptFailed, now, exit, reason); err != nil {
 			return err

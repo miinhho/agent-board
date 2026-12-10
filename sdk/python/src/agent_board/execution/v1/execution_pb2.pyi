@@ -44,6 +44,31 @@ SCHEDULE_KIND_RECURRING: ScheduleKind.ValueType  # 4
 SCHEDULE_KIND_EVENT: ScheduleKind.ValueType  # 5
 Global___ScheduleKind: _TypeAlias = ScheduleKind  # noqa: Y015
 
+class _AttemptReason:
+    ValueType = _typing.NewType("ValueType", _builtins.int)
+    V: _TypeAlias = ValueType  # noqa: Y015
+
+class _AttemptReasonEnumTypeWrapper(_enum_type_wrapper._EnumTypeWrapper[_AttemptReason.ValueType], _builtins.type):
+    DESCRIPTOR: _descriptor.EnumDescriptor
+    ATTEMPT_REASON_UNSPECIFIED: _AttemptReason.ValueType  # 0
+    ATTEMPT_REASON_NONZERO_EXIT: _AttemptReason.ValueType  # 1
+    ATTEMPT_REASON_RUNNER_ERROR: _AttemptReason.ValueType  # 2
+    ATTEMPT_REASON_INVALID_WAIT: _AttemptReason.ValueType  # 3
+    ATTEMPT_REASON_LEASE_EXPIRED: _AttemptReason.ValueType  # 4
+    ATTEMPT_REASON_RUN_DEADLINE: _AttemptReason.ValueType  # 5
+    ATTEMPT_REASON_CANCELED: _AttemptReason.ValueType  # 6
+
+class AttemptReason(_AttemptReason, metaclass=_AttemptReasonEnumTypeWrapper): ...
+
+ATTEMPT_REASON_UNSPECIFIED: AttemptReason.ValueType  # 0
+ATTEMPT_REASON_NONZERO_EXIT: AttemptReason.ValueType  # 1
+ATTEMPT_REASON_RUNNER_ERROR: AttemptReason.ValueType  # 2
+ATTEMPT_REASON_INVALID_WAIT: AttemptReason.ValueType  # 3
+ATTEMPT_REASON_LEASE_EXPIRED: AttemptReason.ValueType  # 4
+ATTEMPT_REASON_RUN_DEADLINE: AttemptReason.ValueType  # 5
+ATTEMPT_REASON_CANCELED: AttemptReason.ValueType  # 6
+Global___AttemptReason: _TypeAlias = AttemptReason  # noqa: Y015
+
 class _RunPart:
     ValueType = _typing.NewType("ValueType", _builtins.int)
     V: _TypeAlias = ValueType  # noqa: Y015
@@ -259,13 +284,26 @@ class Attempt(_message.Message):
     STARTED_AT_FIELD_NUMBER: _builtins.int
     FINISHED_AT_FIELD_NUMBER: _builtins.int
     EXIT_CODE_FIELD_NUMBER: _builtins.int
+    NUMBER_FIELD_NUMBER: _builtins.int
+    REASON_FIELD_NUMBER: _builtins.int
+    RETRIED_AS_ATTEMPT_FIELD_NUMBER: _builtins.int
+    RESUMED_AS_ATTEMPT_FIELD_NUMBER: _builtins.int
+    RETRY_ELIGIBLE_AT_FIELD_NUMBER: _builtins.int
     id: _builtins.str
     state: _builtins.str
     exit_code: _builtins.int
+    number: _builtins.int
+    reason: Global___AttemptReason.ValueType
+    retried_as_attempt: _builtins.int
+    resumed_as_attempt: _builtins.int
     @_builtins.property
     def started_at(self) -> _timestamp_pb2.Timestamp: ...
     @_builtins.property
     def finished_at(self) -> _timestamp_pb2.Timestamp: ...
+    @_builtins.property
+    def retry_eligible_at(self) -> _timestamp_pb2.Timestamp:
+        """Current eligibility, not a scheduled start. Absent for historical attempts."""
+
     def __init__(
         self,
         *,
@@ -274,10 +312,15 @@ class Attempt(_message.Message):
         started_at: _timestamp_pb2.Timestamp | None = ...,
         finished_at: _timestamp_pb2.Timestamp | None = ...,
         exit_code: _builtins.int | None = ...,
+        number: _builtins.int = ...,
+        reason: Global___AttemptReason.ValueType = ...,
+        retried_as_attempt: _builtins.int = ...,
+        resumed_as_attempt: _builtins.int = ...,
+        retry_eligible_at: _timestamp_pb2.Timestamp | None = ...,
     ) -> None: ...
-    _HasFieldArgType: _TypeAlias = _typing.Literal["_exit_code", b"_exit_code", "exit_code", b"exit_code", "finished_at", b"finished_at", "started_at", b"started_at"]  # noqa: Y015
+    _HasFieldArgType: _TypeAlias = _typing.Literal["_exit_code", b"_exit_code", "exit_code", b"exit_code", "finished_at", b"finished_at", "retry_eligible_at", b"retry_eligible_at", "started_at", b"started_at"]  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _typing.Literal["_exit_code", b"_exit_code", "exit_code", b"exit_code", "finished_at", b"finished_at", "id", b"id", "started_at", b"started_at", "state", b"state"]  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["_exit_code", b"_exit_code", "exit_code", b"exit_code", "finished_at", b"finished_at", "id", b"id", "number", b"number", "reason", b"reason", "resumed_as_attempt", b"resumed_as_attempt", "retried_as_attempt", b"retried_as_attempt", "retry_eligible_at", b"retry_eligible_at", "started_at", b"started_at", "state", b"state"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     _WhichOneofReturnType__exit_code: _TypeAlias = _typing.Literal["exit_code"]  # noqa: Y015
     _WhichOneofArgType__exit_code: _TypeAlias = _typing.Literal["_exit_code", b"_exit_code"]  # noqa: Y015
@@ -464,6 +507,65 @@ class ListTasksResponse(_message.Message):
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 
 Global___ListTasksResponse: _TypeAlias = ListTasksResponse  # noqa: Y015
+
+@_typing.final
+class SearchTasksRequest(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    PAGE_TOKEN_FIELD_NUMBER: _builtins.int
+    PAGE_SIZE_FIELD_NUMBER: _builtins.int
+    WORKSPACE_ID_FIELD_NUMBER: _builtins.int
+    EXECUTABLE_QUERY_FIELD_NUMBER: _builtins.int
+    NAMESPACE_FIELD_NUMBER: _builtins.int
+    page_token: _builtins.str
+    """Use only SearchTasks tokens with the same caller and filters. Traversal is live."""
+    page_size: _builtins.int
+    """Zero selects the default (50); maximum 100."""
+    workspace_id: _builtins.str
+    executable_query: _builtins.str
+    """Trimmed, case-insensitive substring of the full executable (argv[0])."""
+    namespace: _builtins.str
+    def __init__(
+        self,
+        *,
+        page_token: _builtins.str = ...,
+        page_size: _builtins.int = ...,
+        workspace_id: _builtins.str = ...,
+        executable_query: _builtins.str = ...,
+        namespace: _builtins.str = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["executable_query", b"executable_query", "namespace", b"namespace", "page_size", b"page_size", "page_token", b"page_token", "workspace_id", b"workspace_id"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___SearchTasksRequest: _TypeAlias = SearchTasksRequest  # noqa: Y015
+
+@_typing.final
+class SearchTasksResponse(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    TASKS_FIELD_NUMBER: _builtins.int
+    NEXT_PAGE_TOKEN_FIELD_NUMBER: _builtins.int
+    next_page_token: _builtins.str
+    @_builtins.property
+    def tasks(self) -> _containers.RepeatedCompositeFieldContainer[Global___TaskListItem]:
+        """Newest first. An empty batch is exhausted only if it has no next token."""
+
+    def __init__(
+        self,
+        *,
+        tasks: _abc.Iterable[Global___TaskListItem] | None = ...,
+        next_page_token: _builtins.str = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["next_page_token", b"next_page_token", "tasks", b"tasks"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___SearchTasksResponse: _TypeAlias = SearchTasksResponse  # noqa: Y015
 
 @_typing.final
 class StartRunRequest(_message.Message):
@@ -697,20 +799,26 @@ class ListRunSummariesResponse(_message.Message):
 
     RUNS_FIELD_NUMBER: _builtins.int
     NEXT_PAGE_TOKEN_FIELD_NUMBER: _builtins.int
+    PARENTS_FIELD_NUMBER: _builtins.int
     next_page_token: _builtins.str
     @_builtins.property
     def runs(self) -> _containers.RepeatedCompositeFieldContainer[Global___RunSummary]:
         """Newest first; no payload bytes are included."""
+
+    @_builtins.property
+    def parents(self) -> _containers.RepeatedCompositeFieldContainer[Global___TaskListItem]:
+        """Bounded labels for distinct parent Task IDs on this Run page."""
 
     def __init__(
         self,
         *,
         runs: _abc.Iterable[Global___RunSummary] | None = ...,
         next_page_token: _builtins.str = ...,
+        parents: _abc.Iterable[Global___TaskListItem] | None = ...,
     ) -> None: ...
     _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _typing.Literal["next_page_token", b"next_page_token", "runs", b"runs"]  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["next_page_token", b"next_page_token", "parents", b"parents", "runs", b"runs"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 
