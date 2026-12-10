@@ -35,10 +35,15 @@ export const createAttempt = createValues.extend({
 
 export type CreateAttempt = z.infer<typeof createAttempt>;
 
-export const deleteRequest = z.object({
+export const inspectRequest = z.object({
   namespace: namespaceId,
   subject: resourceId,
   workspace: workspaceId,
+});
+
+export type InspectRequest = z.infer<typeof inspectRequest>;
+
+export const deleteRequest = inspectRequest.extend({
   review: z.string().regex(/^[a-f0-9]{64}$/),
 });
 

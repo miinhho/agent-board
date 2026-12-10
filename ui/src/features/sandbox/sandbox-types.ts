@@ -1,4 +1,4 @@
-import type { Timestamp, Workspace } from "@agent-board/sdk";
+import type { Timestamp, WorkspaceInspection } from "@agent-board/sdk";
 import type { ApiFailure, ApiResult } from "../../server/session.server";
 
 export type SandboxBinding = { id: string; image: string; recordedExpiresAt?: Timestamp };
@@ -11,8 +11,7 @@ export type ReferenceScan = { tasks: TaskReference[] } & (
 );
 
 export type SandboxDetail = {
-  binding: ApiResult<SandboxBinding | null>;
-  observation: ApiResult<Workspace>;
+  inspection: ApiResult<WorkspaceInspection>;
   references: ReferenceScan;
 };
 

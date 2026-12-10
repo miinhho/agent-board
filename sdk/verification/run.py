@@ -28,6 +28,13 @@ RECONCILE_IMAGE = "sdk:lost-create-reply"
 
 
 def sandbox_fixture(expiry, started, disconnected, *, console=False):
+    class LifecycleWitness:
+        def __init__(self, provider_id):
+            self.provider_id = provider_id
+            self.gets = 0
+            self.deletes = 0
+            self.mode = "normal"
+
     class Sandbox(BaseHTTPRequestHandler):
         def log_message(self, *_args):
             pass
@@ -101,9 +108,39 @@ def sandbox_fixture(expiry, started, disconnected, *, console=False):
                             disconnected_runs.add(run_id)
                             command_ready.notify_all()
 
+        def lifecycle_control(self, route, *, update=False):
+            workspace_id = parse_qs(route.query).get("workspace_id", [""])[0]
+            mode = None
+            if update:
+                request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                mode = request.get("mode")
+                if mode not in ("retain", "offline", "normal", "absent"):
+                    self.send_error(400, "unknown test lifecycle mode")
+                    return
+            with lock:
+                witness = lifecycle_by_workspace.get(workspace_id)
+                if witness is not None:
+                    if mode is not None:
+                        witness.mode = mode
+                        if mode == "absent":
+                            sandbox_ids.discard(witness.provider_id)
+                    snapshot = {
+                        "provider_id": witness.provider_id,
+                        "gets": witness.gets,
+                        "deletes": witness.deletes,
+                    }
+            if witness is None:
+                self.send_error(404)
+                return
+            self.reply_json(200, snapshot)
+
         def do_POST(self):
             if self.path == "/execd/command":
                 self.hold_command()
+                return
+            route = urlsplit(self.path)
+            if route.path == "/__verify/sandbox-lifecycle" and console:
+                self.lifecycle_control(route, update=True)
                 return
             if self.path != "/v1/sandboxes":
                 self.send_error(404)
@@ -116,6 +153,11 @@ def sandbox_fixture(expiry, started, disconnected, *, console=False):
             sandbox_id = secrets.token_hex(12)
             with lock:
                 sandbox_ids.add(sandbox_id)
+                workspace_id = request.get("metadata", {}).get("agent-board-workspace")
+                if console and workspace_id:
+                    witness = LifecycleWitness(sandbox_id)
+                    lifecycle_by_workspace[workspace_id] = witness
+                    lifecycle_by_provider[sandbox_id] = witness
                 if image == RECONCILE_IMAGE:
                     sandbox_metadata[sandbox_id] = request["metadata"]
             if image == RECONCILE_IMAGE:
@@ -125,6 +167,9 @@ def sandbox_fixture(expiry, started, disconnected, *, console=False):
 
         def do_GET(self):
             route = urlsplit(self.path)
+            if route.path == "/__verify/sandbox-lifecycle" and console:
+                self.lifecycle_control(route)
+                return
             if route.path in ("/__verify/run-started", "/__verify/run-stopped"):
                 run_id = parse_qs(route.query).get("run_id", [""])[0]
                 if route.path == "/__verify/run-started" and not run_id:
@@ -183,6 +228,13 @@ def sandbox_fixture(expiry, started, disconnected, *, console=False):
             sandbox_id = self.path.removeprefix("/v1/sandboxes/")
             with lock:
                 exists = sandbox_id in sandbox_ids
+                witness = lifecycle_by_provider.get(sandbox_id)
+                if witness is not None:
+                    witness.gets += 1
+                offline = witness is not None and witness.mode == "offline"
+            if offline:
+                self.send_error(503, "provider observation unavailable")
+                return
             if not exists:
                 self.send_error(404)
                 return
@@ -202,17 +254,22 @@ def sandbox_fixture(expiry, started, disconnected, *, console=False):
                 return
             sandbox_id = self.path.removeprefix("/v1/sandboxes/")
             with lock:
+                witness = lifecycle_by_provider.get(sandbox_id)
+                if witness is not None:
+                    witness.deletes += 1
                 if sandbox_id not in sandbox_ids:
                     self.send_error(404)
                     return
-                sandbox_ids.remove(sandbox_id)
-                sandbox_metadata.pop(sandbox_id, None)
+                if witness is None or witness.mode != "retain":
+                    sandbox_ids.remove(sandbox_id)
+                    sandbox_metadata.pop(sandbox_id, None)
             self.send_response(204)
             self.end_headers()
 
     lock = threading.Lock()
     sandbox_ids = set()
     sandbox_metadata = {}
+    lifecycle_by_workspace, lifecycle_by_provider = {}, {}
     worker_attempts = {}
     worker_ready = threading.Condition(lock)
     command_ready = threading.Condition(lock)

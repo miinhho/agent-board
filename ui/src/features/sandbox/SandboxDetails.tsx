@@ -1,12 +1,40 @@
+import type { WorkspaceInspection } from "@agent-board/sdk";
 import { Button } from "@astryxdesign/core/Button";
 import { Heading } from "@astryxdesign/core/Heading";
 import * as stylex from "@stylexjs/stylex";
 import { Link } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import { Fact, Time, executionStyles } from "../execution/execution-ui";
-import { removeSandbox } from "./sandbox.functions";
+import { checkSandboxProvider, removeSandbox } from "./sandbox.functions";
 import type { ReferenceScan, SandboxDetail } from "./sandbox-types";
 import { sandboxFailures, sandboxStyles as styles } from "./sandbox-ui";
+
+type ProviderCheck = {
+  read: SandboxDetail;
+  binding?: WorkspaceInspection;
+  checking?: boolean;
+  result?: SandboxDetail["inspection"];
+};
+
+const observationLabels = {
+  not_queried: "Not checked",
+  present: "Present",
+  absent: "Absent",
+  unavailable: "Unavailable",
+  unknown: "Unknown",
+} satisfies Record<WorkspaceInspection["providerObservation"]["status"], string>;
+
+function bindingStatus(inspection: WorkspaceInspection) {
+  const { workspace, bindingReadAt } = inspection;
+  if (workspace.deletionRecorded) return "Deletion recorded";
+  const expiry = workspace.recordedExpiresAt;
+  if (!expiry) return "No recorded expiry";
+  if (!bindingReadAt) return "Expiry not evaluated";
+  const expired =
+    expiry.seconds < bindingReadAt.seconds ||
+    (expiry.seconds === bindingReadAt.seconds && expiry.nanos <= bindingReadAt.nanos);
+  return expired ? "Expired" : "Not expired at read";
+}
 
 export function SandboxDetails({
   detail,
@@ -21,23 +49,48 @@ export function SandboxDetails({
   workspace: string;
   refresh: () => void;
 }) {
-  const { binding, observation } = detail;
+  const [check, setCheck] = useState<ProviderCheck>();
+  const currentCheck = check?.read === detail ? check : undefined;
+  const checking = currentCheck?.checking ?? false;
+  const checked = currentCheck?.result;
+  const binding = currentCheck?.binding ?? (detail.inspection.ok ? detail.inspection.value : null);
+  const observation = checked?.ok ? checked.value.providerObservation : undefined;
   const [recheck, setRecheck] = useState<{ previous: ReferenceScan; current: ReferenceScan }>();
   const references = recheck?.previous === detail.references ? recheck.current : detail.references;
   const [reviewed, setReviewed] = useState<string>();
   const [pending, setPending] = useState(false);
-  const [uncertain, setUncertain] = useState(false);
+  const [uncertainRead, setUncertainRead] = useState<SandboxDetail>();
   const [deleted, setDeleted] = useState(false);
   const [message, setMessage] = useState("");
   const busy = useRef(false);
-  const known = (binding.ok && binding.value !== null) || observation.ok;
-  const canReview = references.complete && (known || uncertain) && !deleted;
+  const recordedDeletion = binding?.workspace.deletionRecorded ?? false;
+  const known = binding !== null;
+  const needsRead = uncertainRead === detail;
+  const canReview = references.complete && known && !recordedDeletion && !deleted && !needsRead;
   const reviewConfirmed = canReview && reviewed === references.review;
 
+  async function checkProvider() {
+    if (!known || checking || busy.current) return;
+    const request = { read: detail, binding: currentCheck?.binding, checking: true };
+    setCheck(request);
+    let result: SandboxDetail["inspection"];
+    try {
+      result = await checkSandboxProvider({ data: { namespace, subject, workspace } });
+    } catch {
+      result = { ok: false, reason: "unavailable" };
+    }
+    setCheck((current) =>
+      current === request
+        ? { read: detail, binding: result.ok ? result.value : request.binding, result }
+        : current,
+    );
+  }
+
   async function remove() {
-    if (busy.current || !reviewConfirmed || !references.complete) return;
+    if (busy.current || checking || !reviewConfirmed || !references.complete) return;
     busy.current = true;
     setPending(true);
+    setCheck(undefined);
     setMessage("");
     try {
       const result = await removeSandbox({
@@ -45,7 +98,7 @@ export function SandboxDetails({
       });
       if (result.state === "deleted") {
         setDeleted(true);
-        setUncertain(false);
+        setUncertainRead(undefined);
         refresh();
       } else if (result.state === "blocked") {
         setRecheck({ previous: detail.references, current: result.references });
@@ -59,12 +112,14 @@ export function SandboxDetails({
         result.dispatched &&
         (result.reason === "unavailable" || result.reason === "conflict")
       ) {
-        setUncertain(true);
+        setReviewed(undefined);
+        setUncertainRead(detail);
       } else {
         setMessage(sandboxFailures[result.reason]);
       }
     } catch {
-      setUncertain(true);
+      setReviewed(undefined);
+      setUncertainRead(detail);
     } finally {
       busy.current = false;
       setPending(false);
@@ -83,6 +138,9 @@ export function SandboxDetails({
           isDisabled={pending}
           onClick={() => {
             setReviewed(undefined);
+            setCheck(
+              currentCheck?.binding ? { read: detail, binding: currentCheck.binding } : undefined,
+            );
             refresh();
           }}
         />
@@ -91,51 +149,80 @@ export function SandboxDetails({
         <Heading level={3} id="sandbox-record">
           Recorded binding
         </Heading>
-        {binding.ok ? (
-          binding.value ? (
-            <dl {...stylex.props(executionStyles.facts)}>
-              <Fact label="Image">{binding.value.image || "Not recorded"}</Fact>
-              <Fact label="Recorded expiry">
-                <Time value={binding.value.recordedExpiresAt} />
-              </Fact>
-            </dl>
-          ) : (
-            <p {...stylex.props(styles.marginless)}>
-              No binding is recorded for this Workspace ID.
-            </p>
-          )
-        ) : (
+        {binding ? (
+          <dl {...stylex.props(executionStyles.facts)}>
+            <Fact label="Binding status">{bindingStatus(binding)}</Fact>
+            <Fact label="Image">{binding.workspace.image || "Not recorded"}</Fact>
+            <Fact label="Recorded expiry">
+              <Time value={binding.workspace.recordedExpiresAt} />
+            </Fact>
+            <Fact label="Binding read at">
+              <Time value={binding.bindingReadAt} />
+            </Fact>
+          </dl>
+        ) : !detail.inspection.ok && detail.inspection.reason !== "not-found" ? (
           <p role="alert" {...stylex.props(styles.marginless)}>
-            Recorded binding could not be read. {sandboxFailures[binding.reason]}
+            Recorded binding could not be read. {sandboxFailures[detail.inspection.reason]}
           </p>
+        ) : (
+          <p {...stylex.props(styles.marginless)}>No binding is recorded for this Workspace ID.</p>
+        )}
+        {(deleted || recordedDeletion) && (
+          <output>
+            {recordedDeletion
+              ? "Agent Board recorded this deletion. It does not confirm provider termination or cleanup."
+              : `Delete acknowledged for ${workspace}. This does not confirm provider termination or cleanup.`}
+          </output>
         )}
       </section>
       <section aria-labelledby="sandbox-observation" {...stylex.props(styles.group)}>
-        <Heading level={3} id="sandbox-observation">
-          Live provider observation
-        </Heading>
-        {observation.ok ? (
-          <>
+        <header {...stylex.props(styles.row, styles.toolbar)}>
+          <Heading level={3} id="sandbox-observation">
+            Provider observation
+          </Heading>
+          {known && (
+            <Button
+              label="Check provider"
+              size="sm"
+              isDisabled={pending || checking}
+              isLoading={checking}
+              onClick={checkProvider}
+            />
+          )}
+        </header>
+        <section aria-live="polite" {...stylex.props(styles.group)}>
+          {checking ? (
+            <p {...stylex.props(styles.note)}>Checking provider…</p>
+          ) : checked && !checked.ok ? (
+            <p {...stylex.props(styles.note)}>
+              Provider check did not return an observation. {sandboxFailures[checked.reason]}
+            </p>
+          ) : (
             <dl {...stylex.props(executionStyles.facts)}>
-              <Fact label="Provider state">{observation.value.state || "Not reported"}</Fact>
-              {observation.value.expiresAt && (
-                <Fact label="Effective expiry">
-                  <Time value={observation.value.expiresAt} />
+              <Fact label="Observation status">
+                {observationLabels[observation?.status ?? "not_queried"]}
+              </Fact>
+              {observation?.checkedAt && (
+                <Fact label="Provider checked at">
+                  <Time value={observation.checkedAt} />
                 </Fact>
               )}
+              {observation?.status === "present" && (
+                <>
+                  <Fact label="Provider state">{observation.providerState || "Not reported"}</Fact>
+                  {observation.providerExpiresAt && (
+                    <Fact label="Provider expiry">
+                      <Time value={observation.providerExpiresAt} />
+                    </Fact>
+                  )}
+                </>
+              )}
             </dl>
-            <p {...stylex.props(styles.note)}>
-              Observed when these details were loaded. Effective expiry is the earlier of the
-              recorded and provider expiry.
-            </p>
-          </>
-        ) : (
-          <p {...stylex.props(styles.note)}>
-            {observation.reason === "not-found"
-              ? "No live observation was returned. This does not confirm that the sandbox stopped."
-              : `Provider state could not be observed. ${sandboxFailures[observation.reason]}`}
-          </p>
-        )}
+          )}
+        </section>
+        <p {...stylex.props(styles.note)}>
+          A provider check does not confirm process exit or cleanup.
+        </p>
       </section>
       <section aria-labelledby="sandbox-task-references" {...stylex.props(styles.group)}>
         <Heading level={3} id="sandbox-task-references">
@@ -178,60 +265,62 @@ export function SandboxDetails({
           </p>
         ) : null}
       </section>
-      <section
-        aria-labelledby="sandbox-delete"
-        aria-describedby="sandbox-detail"
-        {...stylex.props(styles.group, styles.review, styles.wrap)}
-      >
-        <Heading level={3} id="sandbox-delete">
-          Delete sandbox
-        </Heading>
-        <p {...stylex.props(styles.note)}>
-          Deleting {workspace} does not update Task configuration or send a Run cancellation.
-          References are checked again before the request is sent, but can change afterward.
-        </p>
-        {!deleted &&
-          (!references.complete ? (
+      {!deleted && !recordedDeletion && (
+        <section
+          aria-labelledby="sandbox-delete"
+          aria-describedby="sandbox-detail"
+          {...stylex.props(styles.group, styles.review, styles.wrap)}
+        >
+          <Heading level={3} id="sandbox-delete">
+            Delete sandbox
+          </Heading>
+          <p {...stylex.props(styles.note)}>
+            Deleting {workspace} does not update Task configuration or send a Run cancellation.
+            References are checked again before the request is sent, but can change afterward.
+          </p>
+          {!references.complete ? (
             <p {...stylex.props(styles.marginless)}>
               Delete is blocked until the Task reference scan completes. Refresh details to try
               again.
             </p>
-          ) : !known && !uncertain ? (
+          ) : !known ? (
             <p {...stylex.props(styles.marginless)}>
-              Delete is unavailable without a recorded binding or provider observation for this ID.
+              Delete is unavailable without a recorded binding for this ID.
             </p>
-          ) : null)}
-        <label {...stylex.props(styles.check)}>
-          <input
-            type="checkbox"
-            checked={reviewConfirmed}
-            disabled={!canReview || pending}
-            onChange={(event) =>
-              setReviewed(
-                event.currentTarget.checked && references.complete ? references.review : undefined,
-              )
-            }
-          />
-          I reviewed the Task references above.
-        </label>
-        <p {...stylex.props(styles.marginless)}>
-          <Button
-            label={uncertain ? "Retry delete" : "Delete sandbox"}
-            variant="destructive"
-            isDisabled={!reviewConfirmed}
-            isLoading={pending}
-            onClick={remove}
-          />
-        </p>
-        <p role="alert" {...stylex.props(styles.marginless)}>
-          {uncertain && "Delete outcome is unknown. Retry delete for this same Workspace ID. "}
-          {message}
-        </p>
-        <output>
-          {deleted &&
-            `Delete acknowledged for ${workspace}. This does not confirm provider termination or cleanup.`}
-        </output>
-      </section>
+          ) : null}
+          <label {...stylex.props(styles.check)}>
+            <input
+              type="checkbox"
+              checked={reviewConfirmed}
+              disabled={!canReview || pending}
+              onChange={(event) =>
+                setReviewed(
+                  event.currentTarget.checked && references.complete
+                    ? references.review
+                    : undefined,
+                )
+              }
+            />
+            I reviewed the Task references above.
+          </label>
+          <p {...stylex.props(styles.marginless)}>
+            <Button
+              label={uncertainRead && !needsRead ? "Retry delete" : "Delete sandbox"}
+              variant="destructive"
+              isDisabled={!reviewConfirmed || checking}
+              isLoading={pending}
+              onClick={remove}
+            />
+          </p>
+          <p role="alert" {...stylex.props(styles.marginless)}>
+            {uncertainRead &&
+              (needsRead
+                ? "Delete outcome is unknown. Refresh details before retrying."
+                : "Delete outcome is unknown. Review the Task references before retrying.")}
+            {message}
+          </p>
+        </section>
+      )}
     </section>
   );
 }

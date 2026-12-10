@@ -62,7 +62,7 @@ test(
     await expect(detail).toBeVisible();
     const workspace = new URL(page.url()).searchParams.get("workspace");
     if (!workspace) throw new Error("The retry did not select the recovered Workspace");
-    await expect(text(detail, "Running")).toBeVisible();
+    await expect(text(detail, lostImage)).toBeVisible();
     expect((await operator.workspaces.get(workspace)).image).toBe(lostImage);
     expect(await allocations(), "the retry reused the original provider allocation").toEqual(
       created,
@@ -94,10 +94,9 @@ test(
     const binding = detail.getByRole("region", { name: "Recorded binding" });
     await expect(text(binding, "Recorded expiry")).toBeVisible();
     await expect(text(binding, fixtureImage)).toBeVisible();
-    await expect(binding.locator("time")).toBeVisible();
-    const observation = detail.getByRole("region", { name: "Live provider observation" });
-    await expect(text(observation, "Running")).toBeVisible();
-    await expect(observation.locator("time")).toBeVisible();
+    await expect(binding.locator("time").first()).toBeVisible();
+    const observation = detail.getByRole("region", { name: "Provider observation" });
+    await expect(text(observation, "Not checked")).toBeVisible();
     const references = detail.getByRole("region", { name: "Task reference scan" });
     await expect(
       text(references, "No configured Task references found for this sandbox."),
@@ -128,9 +127,7 @@ test(
 
     await reviewed.check();
     await button(deletion, "Delete sandbox").click();
-    await expect(
-      deletion.getByText(/Delete acknowledged.*does not confirm provider termination/),
-    ).toBeVisible();
+    await expect(text(binding, "Deletion recorded")).toBeVisible();
     expect(
       (await operator.workspaces.list()).workspaces.map((workspace) => workspace.id),
     ).not.toContain(id);
@@ -158,7 +155,7 @@ test(
     await lookup.press("Enter");
     const detail = sandboxDetails(page);
     await expect(text(detail, workspace)).toBeVisible();
-    await expect(text(detail, "Running")).toBeVisible();
+    await expect(text(detail, "Not checked")).toBeVisible();
     await expect(
       detail.getByRole("alert").filter({ hasText: /Task reference scan incomplete/ }),
     ).toBeVisible();

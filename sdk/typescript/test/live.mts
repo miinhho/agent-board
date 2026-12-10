@@ -342,6 +342,23 @@ try {
 				.sort()
 				.map((id) => ({ id, image, recordedExpiresAt })),
 		);
+		const inspected = await app.workspaces.inspect(space.id, {
+			observeProvider: true,
+		});
+		assert.deepEqual(inspected.workspace, {
+			id: space.id,
+			image,
+			recordedExpiresAt,
+			deletionRecorded: false,
+		});
+		assert.ok(inspected.bindingReadAt);
+		assert.equal(inspected.providerObservation.status, "present");
+		assert.ok(inspected.providerObservation.checkedAt);
+		assert.equal(inspected.providerObservation.providerState, "Running");
+		assert.deepEqual(
+			inspected.providerObservation.providerExpiresAt,
+			recordedExpiresAt,
+		);
 		assert.equal(
 			await app.workspaces.run(space.id, ["sdk-check-env"], {
 				env: { SDK_TEST: "yes" },
@@ -506,6 +523,18 @@ try {
 	await assert.rejects(app.workspaces.get(space.id), {
 		code: RpcStatus.NOT_FOUND,
 	});
+	const recorded = await app.workspaces.inspect(space.id);
+	assert.equal(recorded.workspace.id, space.id);
+	assert.equal(recorded.workspace.deletionRecorded, true);
+	assert.deepEqual(recorded.workspace.recordedExpiresAt, space.expiresAt);
+	assert.equal(recorded.providerObservation.status, "not_queried");
+	assert.equal(recorded.providerObservation.checkedAt, undefined);
+	const observed = await app.workspaces.inspect(space.id, {
+		observeProvider: true,
+	});
+	assert.deepEqual(observed.workspace, recorded.workspace);
+	assert.equal(observed.providerObservation.status, "absent");
+	assert.ok(observed.providerObservation.checkedAt);
 	const remaining = await app.workspaces.list();
 	assert.deepEqual(
 		remaining.workspaces.map(({ id }) => id),

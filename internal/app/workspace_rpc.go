@@ -55,6 +55,27 @@ func (r *workspaceRPC) GetWorkspace(ctx context.Context, request *workspacev1.Ge
 	}
 	return &workspacev1.GetWorkspaceResponse{Workspace: protoWorkspace(result)}, nil
 }
+func (r *workspaceRPC) InspectWorkspace(ctx context.Context, request *workspacev1.InspectWorkspaceRequest) (*workspacev1.InspectWorkspaceResponse, error) {
+	actor, err := actorFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	result, err := r.svc.Inspect(ctx, actor, request.GetWorkspaceId(), request.GetObserveProvider())
+	if err != nil {
+		return nil, workspaceError(err)
+	}
+	observed := result.ProviderObservation
+	return &workspacev1.InspectWorkspaceResponse{
+		Workspace:     protoWorkspaceSummary(result.Workspace),
+		BindingReadAt: optionalTime(result.BindingReadAt),
+		ProviderObservation: &workspacev1.WorkspaceProviderObservation{
+			Status:            protoWorkspaceObservationStatus(observed.Status),
+			CheckedAt:         optionalTime(observed.CheckedAt),
+			ProviderState:     observed.ProviderState,
+			ProviderExpiresAt: optionalTime(observed.ProviderExpiresAt),
+		},
+	}, nil
+}
 func (r *workspaceRPC) DeleteWorkspace(ctx context.Context, request *workspacev1.DeleteWorkspaceRequest) (*workspacev1.DeleteWorkspaceResponse, error) {
 	actor, err := actorFrom(ctx)
 	if err != nil {
@@ -123,9 +144,28 @@ func (r *workspaceRPC) ListWorkspaces(ctx context.Context, request *workspacev1.
 	}
 	result := &workspacev1.ListWorkspacesResponse{NextAfterWorkspaceId: next, Workspaces: make([]*workspacev1.WorkspaceSummary, len(items))}
 	for i, item := range items {
-		result.Workspaces[i] = &workspacev1.WorkspaceSummary{Id: item.ID, Image: item.Image, RecordedExpiresAt: optionalTime(item.RecordedExpiresAt)}
+		result.Workspaces[i] = protoWorkspaceSummary(item)
 	}
 	return result, nil
+}
+
+func protoWorkspaceSummary(value workspace.Summary) *workspacev1.WorkspaceSummary {
+	return &workspacev1.WorkspaceSummary{Id: value.ID, Image: value.Image, RecordedExpiresAt: optionalTime(value.RecordedExpiresAt), DeletionRecorded: value.DeletionRecorded}
+}
+
+func protoWorkspaceObservationStatus(value workspace.ProviderObservationStatus) workspacev1.WorkspaceProviderObservationStatus {
+	switch value {
+	case workspace.ProviderNotQueried:
+		return workspacev1.WorkspaceProviderObservationStatus_WORKSPACE_PROVIDER_OBSERVATION_STATUS_NOT_QUERIED
+	case workspace.ProviderPresent:
+		return workspacev1.WorkspaceProviderObservationStatus_WORKSPACE_PROVIDER_OBSERVATION_STATUS_PRESENT
+	case workspace.ProviderAbsent:
+		return workspacev1.WorkspaceProviderObservationStatus_WORKSPACE_PROVIDER_OBSERVATION_STATUS_ABSENT
+	case workspace.ProviderUnavailable:
+		return workspacev1.WorkspaceProviderObservationStatus_WORKSPACE_PROVIDER_OBSERVATION_STATUS_UNAVAILABLE
+	default:
+		return workspacev1.WorkspaceProviderObservationStatus_WORKSPACE_PROVIDER_OBSERVATION_STATUS_UNSPECIFIED
+	}
 }
 
 func protoWorkspace(value workspace.Workspace) *workspacev1.Workspace {

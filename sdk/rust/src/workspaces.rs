@@ -40,6 +40,66 @@ pub struct WorkspaceSummary {
 }
 
 #[derive(Debug, Clone, Copy, Default)]
+pub struct WorkspaceInspectOptions {
+    pub observe_provider: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceBinding {
+    pub id: String,
+    pub image: String,
+    pub recorded_expires_at: Option<Timestamp>,
+    /// A recorded deletion does not establish provider absence or process exit.
+    pub deletion_recorded: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceInspection {
+    pub workspace: WorkspaceBinding,
+    /// The binding read is independent of any later provider observation.
+    pub binding_read_at: Option<Timestamp>,
+    pub provider_observation: WorkspaceProviderObservation,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum WorkspaceProviderObservationStatus {
+    NotQueried,
+    Present,
+    Absent,
+    Unavailable,
+    #[default]
+    Unknown,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WorkspaceProviderObservation {
+    pub status: WorkspaceProviderObservationStatus,
+    pub checked_at: Option<Timestamp>,
+    pub provider_state: String,
+    pub provider_expires_at: Option<Timestamp>,
+}
+
+impl From<wire::WorkspaceProviderObservation> for WorkspaceProviderObservation {
+    fn from(value: wire::WorkspaceProviderObservation) -> Self {
+        use wire::WorkspaceProviderObservationStatus as Status;
+
+        let status = match Status::try_from(value.status) {
+            Ok(Status::NotQueried) => WorkspaceProviderObservationStatus::NotQueried,
+            Ok(Status::Present) => WorkspaceProviderObservationStatus::Present,
+            Ok(Status::Absent) => WorkspaceProviderObservationStatus::Absent,
+            Ok(Status::Unavailable) => WorkspaceProviderObservationStatus::Unavailable,
+            Err(_) => WorkspaceProviderObservationStatus::Unknown,
+        };
+        Self {
+            status,
+            checked_at: value.checked_at.map(Into::into),
+            provider_state: value.provider_state,
+            provider_expires_at: value.provider_expires_at.map(Into::into),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
 pub struct WorkspaceListOptions<'a> {
     pub after_workspace_id: Option<&'a str>,
     pub page_size: i32,
@@ -115,6 +175,45 @@ impl Workspaces {
             )
             .await?;
         Ok(required(reply.workspace, "missing Workspace")?.into())
+    }
+
+    /// Reads an exact binding, including expired and deleted bindings.
+    /// By default it does not query the provider.
+    pub async fn inspect(
+        &self,
+        id: &str,
+        options: WorkspaceInspectOptions,
+    ) -> Result<WorkspaceInspection> {
+        let reply = self
+            .0
+            .call(
+                None,
+                wire::InspectWorkspaceRequest {
+                    namespace: self.0.namespace().to_owned(),
+                    workspace_id: id.into(),
+                    observe_provider: options.observe_provider,
+                },
+                |channel, request| async move {
+                    WorkspaceServiceClient::new(channel)
+                        .inspect_workspace(request)
+                        .await
+                },
+            )
+            .await?;
+        let space = required(reply.workspace, "missing inspected Workspace")?;
+        Ok(WorkspaceInspection {
+            workspace: WorkspaceBinding {
+                id: space.id,
+                image: space.image,
+                recorded_expires_at: space.recorded_expires_at.map(Into::into),
+                deletion_recorded: space.deletion_recorded,
+            },
+            binding_read_at: reply.binding_read_at.map(Into::into),
+            provider_observation: reply
+                .provider_observation
+                .map(Into::into)
+                .unwrap_or_default(),
+        })
     }
 
     /// Lists recorded Workspace bindings in the configured namespace.
