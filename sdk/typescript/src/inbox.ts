@@ -1,4 +1,8 @@
-import type { ClaimResponse, InboxServiceClient } from "./gen/inbox/v1/inbox";
+import type {
+	ClaimResponse,
+	GetDeliveryResponse,
+	InboxServiceClient,
+} from "./gen/inbox/v1/inbox";
 import type { Timestamp } from "./time";
 import {
 	type CallOptions,
@@ -19,6 +23,52 @@ export interface Delivery {
 	readonly expiresAt?: Timestamp;
 	ack(options?: CallOptions): Promise<void>;
 	reject(reason: string, options?: CallOptions): Promise<void>;
+}
+
+export interface SubscriptionSummary {
+	readonly subscriptionId: string;
+	readonly topic: string;
+	readonly workloadId: string;
+	readonly topicOmitted: boolean;
+	readonly workloadIdOmitted: boolean;
+}
+
+export interface SubscriptionPage {
+	readonly subscriptions: SubscriptionSummary[];
+	readonly nextAfterSubscriptionId: string;
+}
+
+export interface ListSubscriptionsOptions extends CallOptions {
+	readonly afterSubscriptionId?: string;
+	readonly pageSize?: number;
+}
+
+export interface DeliverySummary {
+	readonly deliveryId: string;
+	readonly messageId: string;
+	readonly publisherSubjectId: string;
+	readonly publisherKind: string;
+	readonly state: string;
+	readonly messageIdOmitted: boolean;
+	readonly publisherSubjectIdOmitted: boolean;
+}
+
+export interface DeliveryPage {
+	readonly deliveries: DeliverySummary[];
+	readonly nextAfterDeliveryId: string;
+}
+
+export interface ListDeliveriesOptions extends CallOptions {
+	readonly afterDeliveryId?: string;
+	readonly pageSize?: number;
+}
+
+export interface DeliveryDetail {
+	readonly delivery: DeliverySummary;
+	readonly payloadPreview: Buffer;
+	readonly payloadTruncated: boolean;
+	readonly rejectionReason: string;
+	readonly rejectionReasonOmitted: boolean;
 }
 
 export class Inbox {
@@ -61,6 +111,82 @@ export class Inbox {
 				),
 			options,
 		);
+	}
+
+	async registerSubscription(
+		topic: string,
+		subscriptionId: string,
+		workloadId: string,
+		options?: CallOptions,
+	): Promise<void> {
+		await this.#rpc.unary(
+			(c, m, o, cb) =>
+				c.registerSubscription(
+					{ namespace: this.#rpc.namespace, topic, subscriptionId, workloadId },
+					m,
+					o,
+					cb,
+				),
+			options,
+		);
+	}
+
+	listSubscriptions(
+		options?: ListSubscriptionsOptions,
+	): Promise<SubscriptionPage> {
+		return this.#rpc.unary(
+			(c, m, o, cb) =>
+				c.listSubscriptions(
+					{
+						namespace: this.#rpc.namespace,
+						afterSubscriptionId: options?.afterSubscriptionId ?? "",
+						pageSize: options?.pageSize ?? 0,
+					},
+					m,
+					o,
+					cb,
+				),
+			options,
+		);
+	}
+
+	listDeliveries(
+		subscriptionId: string,
+		options?: ListDeliveriesOptions,
+	): Promise<DeliveryPage> {
+		return this.#rpc.unary(
+			(c, m, o, cb) =>
+				c.listDeliveries(
+					{
+						namespace: this.#rpc.namespace,
+						subscriptionId,
+						afterDeliveryId: options?.afterDeliveryId ?? "",
+						pageSize: options?.pageSize ?? 0,
+					},
+					m,
+					o,
+					cb,
+				),
+			options,
+		);
+	}
+
+	async getDelivery(
+		subscriptionId: string,
+		deliveryId: string,
+		options?: CallOptions,
+	): Promise<DeliveryDetail> {
+		const reply = await this.#rpc.unary<GetDeliveryResponse>(
+			(c, m, o, cb) =>
+				c.getDelivery(
+					{ namespace: this.#rpc.namespace, subscriptionId, deliveryId },
+					m,
+					o,
+					cb,
+				),
+			options,
+		);
+		return { ...reply, delivery: required(reply.delivery, "delivery summary") };
 	}
 
 	async claim(

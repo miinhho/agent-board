@@ -42,7 +42,16 @@ from ._gateway import (
     VirtualServer,
     VirtualServers,
 )
-from ._inbox import Delivery, Inbox, Lease
+from ._inbox import (
+    Delivery,
+    DeliveryDetail,
+    DeliveryPage,
+    DeliverySummary,
+    Inbox,
+    Lease,
+    SubscriptionPage,
+    SubscriptionSummary,
+)
 from ._transport import Instant, RoleOptions
 from ._workspaces import Command, Workspace, WorkspaceCleanupError, Workspaces
 
@@ -55,6 +64,9 @@ __all__ = [
     "Command",
     "CommandTarget",
     "Delivery",
+    "DeliveryDetail",
+    "DeliveryPage",
+    "DeliverySummary",
     "Execution",
     "Gateway",
     "GatewayAdmin",
@@ -77,6 +89,8 @@ __all__ = [
     "RunSummary",
     "RunSummaryPage",
     "Schedule",
+    "SubscriptionPage",
+    "SubscriptionSummary",
     "ScheduleKind",
     "Task",
     "TaskListItem",

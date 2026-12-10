@@ -9,6 +9,10 @@ option go_package = "github.com/miinhho/agent-board/gen/go/inbox/v1;inboxv1";
 service InboxService {
   rpc Publish(PublishRequest) returns (PublishResponse);
   rpc Subscribe(SubscribeRequest) returns (SubscribeResponse);
+  rpc RegisterSubscription(RegisterSubscriptionRequest) returns (RegisterSubscriptionResponse);
+  rpc ListSubscriptions(ListSubscriptionsRequest) returns (ListSubscriptionsResponse);
+  rpc ListDeliveries(ListDeliveriesRequest) returns (ListDeliveriesResponse);
+  rpc GetDelivery(GetDeliveryRequest) returns (GetDeliveryResponse);
   rpc Claim(ClaimRequest) returns (ClaimResponse);
   rpc Ack(AckRequest) returns (AckResponse);
   rpc Reject(RejectRequest) returns (RejectResponse);
@@ -28,6 +32,66 @@ message SubscribeRequest {
   string namespace = 100;
 }
 message SubscribeResponse {}
+message RegisterSubscriptionRequest {
+  string topic = 1;
+  string subscription_id = 2;
+  // An admitted workload in this namespace. Existing ownership is immutable.
+  string workload_id = 3;
+  string namespace = 100;
+}
+message RegisterSubscriptionResponse {}
+message SubscriptionSummary {
+  string subscription_id = 1;
+  string topic = 2;
+  string workload_id = 3;
+  bool topic_omitted = 4;
+  bool workload_id_omitted = 5;
+}
+message ListSubscriptionsRequest {
+  // Exclusive cursor from the preceding page in this namespace.
+  string after_subscription_id = 1;
+  // Zero selects the default (50); maximum 100.
+  int32 page_size = 2;
+  string namespace = 100;
+}
+message ListSubscriptionsResponse {
+  repeated SubscriptionSummary subscriptions = 1;
+  string next_after_subscription_id = 2;
+}
+message DeliverySummary {
+  string delivery_id = 1;
+  string message_id = 2;
+  string publisher_subject_id = 3;
+  string publisher_kind = 4;
+  // The stored delivery outcome: pending, acked or rejected. Not lease history.
+  string state = 5;
+  bool message_id_omitted = 6;
+  bool publisher_subject_id_omitted = 7;
+}
+message ListDeliveriesRequest {
+  string subscription_id = 1;
+  // Exclusive cursor from the preceding page of this subscription.
+  string after_delivery_id = 2;
+  // Zero selects the default (50); maximum 100.
+  int32 page_size = 3;
+  string namespace = 100;
+}
+message ListDeliveriesResponse {
+  repeated DeliverySummary deliveries = 1;
+  string next_after_delivery_id = 2;
+}
+message GetDeliveryRequest {
+  string subscription_id = 1;
+  string delivery_id = 2;
+  string namespace = 100;
+}
+message GetDeliveryResponse {
+  DeliverySummary delivery = 1;
+  bytes payload_preview = 2;
+  bool payload_truncated = 3;
+  string rejection_reason = 4;
+  bool rejection_reason_omitted = 5;
+}
 
 message ClaimRequest {
   string subscription_id = 1;

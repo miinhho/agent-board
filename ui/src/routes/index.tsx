@@ -20,6 +20,7 @@ const styles = stylex.create({
     gap: "0.75rem",
   },
   form: { display: "grid", gap: "0.625rem", marginBlockStart: "1rem" },
+  views: { display: "flex", flexWrap: "wrap", gap: spacingVars["--spacing-4"] },
   context: {
     display: "flex",
     flexWrap: "wrap",
@@ -144,11 +145,14 @@ function Home() {
         />
       )}
       {active && (
-        <p>
+        <nav aria-label="Agent Board views" {...stylex.props(styles.views)}>
           <Link to="/gateway" search={{ namespace: active }} preload={false}>
             Gateway
           </Link>
-        </p>
+          <Link to="/inbox" search={{ namespace: active }} preload={false}>
+            Inbox
+          </Link>
+        </nav>
       )}
       {session.state === "signed-in" && active && (
         <ExecutionConsole

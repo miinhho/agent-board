@@ -36,7 +36,7 @@ func openInboxServer(t *testing.T, driver, dsn string) *ServerStore {
 
 func inboxServerService(t *testing.T, store *ServerStore, lease time.Duration) *Service {
 	t.Helper()
-	s, err := NewService(store, lease)
+	s, err := NewService(store, lease, identity.Namespaces{})
 	requireInboxError(t, err, nil)
 	return s
 }

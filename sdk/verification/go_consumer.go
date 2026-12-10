@@ -132,13 +132,33 @@ func inbox(ctx context.Context, endpoint agentboard.Endpoint, inboxTarget, workl
 	defer reader.Close()
 	publisher := must(agentboard.New(agentboard.Config{Namespace: "sdk-smoke", Inbox: agentboard.EndpointOverride{Target: inboxTarget, Token: endpoint.Token, TLS: &endpoint.TLS}}))
 	defer publisher.Close()
-	payload := []byte{0x00, 0xfe, 0x80, 0x41}
-	check(reader.Inbox.Subscribe(ctx, topic, sub))
+	const previewLimit = 16 << 10
+	payload := bytes.Repeat([]byte{0x00, 0xfe, 0x80, 0x41}, previewLimit/4+1)
+	payload[previewLimit] = 0x42
+	check(publisher.Inbox.RegisterSubscription(ctx, topic, sub, "sdk-worker"))
+	check(reader.Inbox.Subscribe(ctx, topic+"-legacy", sub+"-legacy"))
+	subscriptions := must(publisher.Inbox.ListSubscriptions(ctx, "", 1))
+	require(len(subscriptions.Subscriptions) == 1 && subscriptions.Subscriptions[0] == (agentboard.SubscriptionSummary{
+		SubscriptionID: sub, Topic: topic, WorkloadID: "sdk-worker",
+	}) && subscriptions.NextAfterSubscriptionID == sub, "Inbox returned the wrong subscription page: %+v", subscriptions)
+	tail := must(publisher.Inbox.ListSubscriptions(ctx, subscriptions.NextAfterSubscriptionID, 1))
+	require(len(tail.Subscriptions) == 1 && tail.Subscriptions[0].SubscriptionID == sub+"-legacy" &&
+		tail.NextAfterSubscriptionID == "", "Inbox returned the wrong next subscription page: %+v", tail)
 	check(publisher.Inbox.Publish(ctx, topic, message, payload))
+	page := must(publisher.Inbox.ListDeliveries(ctx, sub, "", 1))
+	require(len(page.Deliveries) == 1 && page.NextAfterDeliveryID == "", "Inbox returned the wrong pending page: %+v", page)
+	pending := page.Deliveries[0]
+	require(pending.DeliveryID != "" && pending.MessageID == message && pending.PublisherSubjectID == "sdk-consumer" &&
+		pending.PublisherKind == "user" && pending.State == "pending" && !pending.MessageIDOmitted &&
+		!pending.PublisherSubjectIDOmitted, "Inbox returned the wrong delivery summary: %+v", pending)
+	detail := must(publisher.Inbox.GetDelivery(ctx, sub, pending.DeliveryID))
+	require(detail.Delivery == pending && bytes.Equal(detail.PayloadPreview, payload[:previewLimit]) &&
+		detail.PayloadTruncated && detail.RejectionReason == "" && !detail.RejectionReasonOmitted,
+		"Inbox returned the wrong pending detail: %+v (preview: %d bytes, truncated: %t)", detail.Delivery, len(detail.PayloadPreview), detail.PayloadTruncated)
 	delivery := must(reader.Inbox.Claim(ctx, sub))
 	require(delivery != nil && delivery.MessageID == message && bytes.Equal(delivery.Payload, payload) &&
 		delivery.Namespace() == "sdk-smoke" && delivery.PublisherSubjectID == "sdk-consumer" &&
-		delivery.PublisherKind == "user" && delivery.SubscriptionID == sub && delivery.ID != "" && !delivery.ExpiresAt.IsZero(),
+		delivery.PublisherKind == "user" && delivery.SubscriptionID == sub && delivery.ID == pending.DeliveryID && !delivery.ExpiresAt.IsZero(),
 		"Inbox returned incorrect claimed delivery: %+v", delivery)
 	check(delivery.Ack(ctx))
 	err := delivery.Ack(ctx)
@@ -147,6 +167,18 @@ func inbox(ctx context.Context, endpoint agentboard.Endpoint, inboxTarget, workl
 	delivery = must(reader.Inbox.Claim(ctx, sub))
 	require(delivery != nil && delivery.MessageID == message+"-reject", "Inbox returned wrong second delivery")
 	check(delivery.Reject(ctx, "not accepted"))
+	rejected := must(publisher.Inbox.GetDelivery(ctx, sub, delivery.ID))
+	require(rejected.Delivery.State == "rejected" && rejected.RejectionReason == "not accepted" &&
+		!rejected.RejectionReasonOmitted, "Inbox returned the wrong rejected detail: %+v", rejected.Delivery)
+	page = must(publisher.Inbox.ListDeliveries(ctx, sub, "", 1))
+	require(len(page.Deliveries) == 1 && page.NextAfterDeliveryID == page.Deliveries[0].DeliveryID &&
+		page.NextAfterDeliveryID != "", "Inbox returned an invalid delivery cursor: %+v", page)
+	next := must(publisher.Inbox.ListDeliveries(ctx, sub, page.NextAfterDeliveryID, 1))
+	require(len(next.Deliveries) == 1 && next.NextAfterDeliveryID == "" &&
+		next.Deliveries[0].DeliveryID != page.NextAfterDeliveryID &&
+		slices.Contains([]string{page.Deliveries[0].State, next.Deliveries[0].State}, "acked") &&
+		slices.Contains([]string{page.Deliveries[0].State, next.Deliveries[0].State}, "rejected"),
+		"Inbox returned the wrong settled pages: %+v, %+v", page, next)
 	err = delivery.Reject(ctx, "stale")
 	require(status.Code(err) == codes.FailedPrecondition, "Inbox rejected an already settled lease: %v", err)
 	require(must(reader.Inbox.Claim(ctx, sub)) == nil, "Inbox redelivered a settled message")
@@ -160,6 +192,8 @@ func inbox(ctx context.Context, endpoint agentboard.Endpoint, inboxTarget, workl
 	defer otherReader.Close()
 	otherPublisher := must(agentboard.New(agentboard.Config{Namespace: "sdk-other", Inbox: agentboard.EndpointOverride{Target: inboxTarget, Token: endpoint.Token, TLS: &endpoint.TLS}}))
 	defer otherPublisher.Close()
+	_, err = otherPublisher.Inbox.ListSubscriptions(ctx, "", 1)
+	require(status.Code(err) == codes.PermissionDenied, "Inbox operator leaked into a member-only namespace: %v", err)
 	check(otherReader.Inbox.Subscribe(ctx, topic, sub))
 	otherPayload := []byte("different content")
 	check(otherPublisher.Inbox.Publish(ctx, topic, message, otherPayload))
@@ -167,7 +201,7 @@ func inbox(ctx context.Context, endpoint agentboard.Endpoint, inboxTarget, workl
 	otherDelivery := must(otherReader.Inbox.Claim(ctx, sub))
 	require(otherDelivery != nil && otherDelivery.Namespace() == "sdk-other" && bytes.Equal(otherDelivery.Payload, otherPayload), "other namespace returned wrong delivery: %+v", otherDelivery)
 	check(otherDelivery.Ack(ctx))
-	log.Println("Inbox: binary delivery, publisher identity and exact lease settlement")
+	log.Println("Inbox: operator registration, paged inspection, binary preview, and exact lease settlement")
 }
 
 func workspace(ctx context.Context, workspaces *agentboard.Workspaces) *agentboard.Workspace {

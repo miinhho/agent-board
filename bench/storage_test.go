@@ -77,7 +77,7 @@ func BenchmarkInboxPublishClaimAck(b *testing.B) {
 		var err error
 		store, err = inbox.OpenSQLite(ctx, path)
 		requireOK(b, err)
-		service, err := inbox.NewService(store, time.Minute)
+		service, err := inbox.NewService(store, time.Minute, identity.Namespaces{})
 		requireOK(b, err)
 		requireOK(b, service.Subscribe(ctx, consumer, inbox.SubscribeRequest{Topic: topic, SubscriptionID: subscription}))
 		return service

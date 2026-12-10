@@ -17,12 +17,15 @@ import grpc
 
 from agent_board import (
     AgentBoard,
+    DeliveryDetail,
+    DeliverySummary,
     Grant,
     Protocol,
     Publisher,
     RoleOptions,
     RunPart,
     RunSizeLimitError,
+    SubscriptionSummary,
     TaskSpec,
     ToolBinding,
     Upstream,
@@ -110,9 +113,33 @@ def verify_inbox(agent: AgentBoard, consumer: AgentBoard, prefix: str) -> None:
     topic, subscription, message_id = (
         f"{prefix}-{suffix}" for suffix in ("topic", "sub", "msg")
     )
-    consumer.inbox.subscribe(topic, subscription)
-    payload = b"\x00\xff\x80sdk\x00"
+    limit = 16 * 1024
+    payload = b"\x00\xff\x80\x41" * (limit // 4) + b"tail"
+    agent.inbox.register_subscription(topic, subscription, "sdk-worker")
+    consumer.inbox.subscribe(f"{topic}-legacy", f"{subscription}-legacy")
+    subs = agent.inbox.list_subscriptions(page_size=1)
+    assert subs.subscriptions == (
+        SubscriptionSummary(subscription, topic, "sdk-worker", False, False),
+    )
+    assert subs.next_after_subscription_id == subscription
+    tail = agent.inbox.list_subscriptions(
+        after_subscription_id=subs.next_after_subscription_id, page_size=1
+    )
+    assert tuple(sub.subscription_id for sub in tail.subscriptions) == (
+        f"{subscription}-legacy",
+    )
+    assert tail.next_after_subscription_id == ""
     agent.inbox.publish(topic, message_id, payload)
+    page = agent.inbox.list_deliveries(subscription, page_size=1)
+    (pending,) = page.deliveries
+    assert page.next_after_delivery_id == ""
+    assert pending.delivery_id
+    assert pending == DeliverySummary(
+        pending.delivery_id, message_id, "sdk-consumer", "user", "pending", False, False
+    )
+    assert agent.inbox.get_delivery(
+        subscription, pending.delivery_id
+    ) == DeliveryDetail(pending, payload[:limit], True, "", False)
     expect_status(grpc.StatusCode.PERMISSION_DENIED, agent.inbox.claim, subscription)
     delivery = consumer.inbox.claim(subscription)
     assert delivery is not None
@@ -123,6 +150,7 @@ def verify_inbox(agent: AgentBoard, consumer: AgentBoard, prefix: str) -> None:
     ), delivery
     assert delivery.lease.namespace == "sdk-smoke", delivery.lease
     assert delivery.lease.subscription_id == subscription, delivery.lease
+    assert delivery.lease.delivery_id == pending.delivery_id, delivery.lease
     delivery.ack()
     expect_status(grpc.StatusCode.FAILED_PRECONDITION, delivery.ack)
     assert consumer.inbox.claim(subscription) is None, "ACK did not empty subscription"
@@ -130,6 +158,19 @@ def verify_inbox(agent: AgentBoard, consumer: AgentBoard, prefix: str) -> None:
     delivery = consumer.inbox.claim(subscription)
     assert delivery is not None and delivery.message_id == f"{message_id}-reject"
     delivery.reject("fixture rejection")
+    rejected = agent.inbox.get_delivery(subscription, delivery.lease.delivery_id)
+    assert rejected.delivery.state == "rejected"
+    assert rejected.rejection_reason == "fixture rejection"
+    assert not rejected.rejection_reason_omitted
+    page = agent.inbox.list_deliveries(subscription, page_size=1)
+    (first,) = page.deliveries
+    assert page.next_after_delivery_id == first.delivery_id
+    tail = agent.inbox.list_deliveries(
+        subscription, after_delivery_id=page.next_after_delivery_id, page_size=1
+    )
+    (last,) = tail.deliveries
+    assert tail.next_after_delivery_id == ""
+    assert {first.state, last.state} == {"acked", "rejected"}
     expect_status(grpc.StatusCode.FAILED_PRECONDITION, delivery.reject, "stale")
     assert consumer.inbox.claim(subscription) is None, (
         "reject did not empty subscription"

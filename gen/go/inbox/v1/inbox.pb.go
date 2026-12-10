@@ -222,6 +222,652 @@ func (*SubscribeResponse) Descriptor() ([]byte, []int) {
 	return file_inbox_v1_inbox_proto_rawDescGZIP(), []int{3}
 }
 
+type RegisterSubscriptionRequest struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	Topic          string                 `protobuf:"bytes,1,opt,name=topic,proto3" json:"topic,omitempty"`
+	SubscriptionId string                 `protobuf:"bytes,2,opt,name=subscription_id,json=subscriptionId,proto3" json:"subscription_id,omitempty"`
+	// An admitted workload in this namespace. Existing ownership is immutable.
+	WorkloadId    string `protobuf:"bytes,3,opt,name=workload_id,json=workloadId,proto3" json:"workload_id,omitempty"`
+	Namespace     string `protobuf:"bytes,100,opt,name=namespace,proto3" json:"namespace,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RegisterSubscriptionRequest) Reset() {
+	*x = RegisterSubscriptionRequest{}
+	mi := &file_inbox_v1_inbox_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RegisterSubscriptionRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RegisterSubscriptionRequest) ProtoMessage() {}
+
+func (x *RegisterSubscriptionRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_inbox_v1_inbox_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RegisterSubscriptionRequest.ProtoReflect.Descriptor instead.
+func (*RegisterSubscriptionRequest) Descriptor() ([]byte, []int) {
+	return file_inbox_v1_inbox_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *RegisterSubscriptionRequest) GetTopic() string {
+	if x != nil {
+		return x.Topic
+	}
+	return ""
+}
+
+func (x *RegisterSubscriptionRequest) GetSubscriptionId() string {
+	if x != nil {
+		return x.SubscriptionId
+	}
+	return ""
+}
+
+func (x *RegisterSubscriptionRequest) GetWorkloadId() string {
+	if x != nil {
+		return x.WorkloadId
+	}
+	return ""
+}
+
+func (x *RegisterSubscriptionRequest) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
+	}
+	return ""
+}
+
+type RegisterSubscriptionResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RegisterSubscriptionResponse) Reset() {
+	*x = RegisterSubscriptionResponse{}
+	mi := &file_inbox_v1_inbox_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RegisterSubscriptionResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RegisterSubscriptionResponse) ProtoMessage() {}
+
+func (x *RegisterSubscriptionResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_inbox_v1_inbox_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RegisterSubscriptionResponse.ProtoReflect.Descriptor instead.
+func (*RegisterSubscriptionResponse) Descriptor() ([]byte, []int) {
+	return file_inbox_v1_inbox_proto_rawDescGZIP(), []int{5}
+}
+
+type SubscriptionSummary struct {
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	SubscriptionId    string                 `protobuf:"bytes,1,opt,name=subscription_id,json=subscriptionId,proto3" json:"subscription_id,omitempty"`
+	Topic             string                 `protobuf:"bytes,2,opt,name=topic,proto3" json:"topic,omitempty"`
+	WorkloadId        string                 `protobuf:"bytes,3,opt,name=workload_id,json=workloadId,proto3" json:"workload_id,omitempty"`
+	TopicOmitted      bool                   `protobuf:"varint,4,opt,name=topic_omitted,json=topicOmitted,proto3" json:"topic_omitted,omitempty"`
+	WorkloadIdOmitted bool                   `protobuf:"varint,5,opt,name=workload_id_omitted,json=workloadIdOmitted,proto3" json:"workload_id_omitted,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *SubscriptionSummary) Reset() {
+	*x = SubscriptionSummary{}
+	mi := &file_inbox_v1_inbox_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SubscriptionSummary) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SubscriptionSummary) ProtoMessage() {}
+
+func (x *SubscriptionSummary) ProtoReflect() protoreflect.Message {
+	mi := &file_inbox_v1_inbox_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SubscriptionSummary.ProtoReflect.Descriptor instead.
+func (*SubscriptionSummary) Descriptor() ([]byte, []int) {
+	return file_inbox_v1_inbox_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *SubscriptionSummary) GetSubscriptionId() string {
+	if x != nil {
+		return x.SubscriptionId
+	}
+	return ""
+}
+
+func (x *SubscriptionSummary) GetTopic() string {
+	if x != nil {
+		return x.Topic
+	}
+	return ""
+}
+
+func (x *SubscriptionSummary) GetWorkloadId() string {
+	if x != nil {
+		return x.WorkloadId
+	}
+	return ""
+}
+
+func (x *SubscriptionSummary) GetTopicOmitted() bool {
+	if x != nil {
+		return x.TopicOmitted
+	}
+	return false
+}
+
+func (x *SubscriptionSummary) GetWorkloadIdOmitted() bool {
+	if x != nil {
+		return x.WorkloadIdOmitted
+	}
+	return false
+}
+
+type ListSubscriptionsRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Exclusive cursor from the preceding page in this namespace.
+	AfterSubscriptionId string `protobuf:"bytes,1,opt,name=after_subscription_id,json=afterSubscriptionId,proto3" json:"after_subscription_id,omitempty"`
+	// Zero selects the default (50); maximum 100.
+	PageSize      int32  `protobuf:"varint,2,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	Namespace     string `protobuf:"bytes,100,opt,name=namespace,proto3" json:"namespace,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListSubscriptionsRequest) Reset() {
+	*x = ListSubscriptionsRequest{}
+	mi := &file_inbox_v1_inbox_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListSubscriptionsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListSubscriptionsRequest) ProtoMessage() {}
+
+func (x *ListSubscriptionsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_inbox_v1_inbox_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListSubscriptionsRequest.ProtoReflect.Descriptor instead.
+func (*ListSubscriptionsRequest) Descriptor() ([]byte, []int) {
+	return file_inbox_v1_inbox_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *ListSubscriptionsRequest) GetAfterSubscriptionId() string {
+	if x != nil {
+		return x.AfterSubscriptionId
+	}
+	return ""
+}
+
+func (x *ListSubscriptionsRequest) GetPageSize() int32 {
+	if x != nil {
+		return x.PageSize
+	}
+	return 0
+}
+
+func (x *ListSubscriptionsRequest) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
+	}
+	return ""
+}
+
+type ListSubscriptionsResponse struct {
+	state                   protoimpl.MessageState `protogen:"open.v1"`
+	Subscriptions           []*SubscriptionSummary `protobuf:"bytes,1,rep,name=subscriptions,proto3" json:"subscriptions,omitempty"`
+	NextAfterSubscriptionId string                 `protobuf:"bytes,2,opt,name=next_after_subscription_id,json=nextAfterSubscriptionId,proto3" json:"next_after_subscription_id,omitempty"`
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
+}
+
+func (x *ListSubscriptionsResponse) Reset() {
+	*x = ListSubscriptionsResponse{}
+	mi := &file_inbox_v1_inbox_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListSubscriptionsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListSubscriptionsResponse) ProtoMessage() {}
+
+func (x *ListSubscriptionsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_inbox_v1_inbox_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListSubscriptionsResponse.ProtoReflect.Descriptor instead.
+func (*ListSubscriptionsResponse) Descriptor() ([]byte, []int) {
+	return file_inbox_v1_inbox_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *ListSubscriptionsResponse) GetSubscriptions() []*SubscriptionSummary {
+	if x != nil {
+		return x.Subscriptions
+	}
+	return nil
+}
+
+func (x *ListSubscriptionsResponse) GetNextAfterSubscriptionId() string {
+	if x != nil {
+		return x.NextAfterSubscriptionId
+	}
+	return ""
+}
+
+type DeliverySummary struct {
+	state              protoimpl.MessageState `protogen:"open.v1"`
+	DeliveryId         string                 `protobuf:"bytes,1,opt,name=delivery_id,json=deliveryId,proto3" json:"delivery_id,omitempty"`
+	MessageId          string                 `protobuf:"bytes,2,opt,name=message_id,json=messageId,proto3" json:"message_id,omitempty"`
+	PublisherSubjectId string                 `protobuf:"bytes,3,opt,name=publisher_subject_id,json=publisherSubjectId,proto3" json:"publisher_subject_id,omitempty"`
+	PublisherKind      string                 `protobuf:"bytes,4,opt,name=publisher_kind,json=publisherKind,proto3" json:"publisher_kind,omitempty"`
+	// The stored delivery outcome: pending, acked or rejected. Not lease history.
+	State                     string `protobuf:"bytes,5,opt,name=state,proto3" json:"state,omitempty"`
+	MessageIdOmitted          bool   `protobuf:"varint,6,opt,name=message_id_omitted,json=messageIdOmitted,proto3" json:"message_id_omitted,omitempty"`
+	PublisherSubjectIdOmitted bool   `protobuf:"varint,7,opt,name=publisher_subject_id_omitted,json=publisherSubjectIdOmitted,proto3" json:"publisher_subject_id_omitted,omitempty"`
+	unknownFields             protoimpl.UnknownFields
+	sizeCache                 protoimpl.SizeCache
+}
+
+func (x *DeliverySummary) Reset() {
+	*x = DeliverySummary{}
+	mi := &file_inbox_v1_inbox_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeliverySummary) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeliverySummary) ProtoMessage() {}
+
+func (x *DeliverySummary) ProtoReflect() protoreflect.Message {
+	mi := &file_inbox_v1_inbox_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeliverySummary.ProtoReflect.Descriptor instead.
+func (*DeliverySummary) Descriptor() ([]byte, []int) {
+	return file_inbox_v1_inbox_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *DeliverySummary) GetDeliveryId() string {
+	if x != nil {
+		return x.DeliveryId
+	}
+	return ""
+}
+
+func (x *DeliverySummary) GetMessageId() string {
+	if x != nil {
+		return x.MessageId
+	}
+	return ""
+}
+
+func (x *DeliverySummary) GetPublisherSubjectId() string {
+	if x != nil {
+		return x.PublisherSubjectId
+	}
+	return ""
+}
+
+func (x *DeliverySummary) GetPublisherKind() string {
+	if x != nil {
+		return x.PublisherKind
+	}
+	return ""
+}
+
+func (x *DeliverySummary) GetState() string {
+	if x != nil {
+		return x.State
+	}
+	return ""
+}
+
+func (x *DeliverySummary) GetMessageIdOmitted() bool {
+	if x != nil {
+		return x.MessageIdOmitted
+	}
+	return false
+}
+
+func (x *DeliverySummary) GetPublisherSubjectIdOmitted() bool {
+	if x != nil {
+		return x.PublisherSubjectIdOmitted
+	}
+	return false
+}
+
+type ListDeliveriesRequest struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	SubscriptionId string                 `protobuf:"bytes,1,opt,name=subscription_id,json=subscriptionId,proto3" json:"subscription_id,omitempty"`
+	// Exclusive cursor from the preceding page of this subscription.
+	AfterDeliveryId string `protobuf:"bytes,2,opt,name=after_delivery_id,json=afterDeliveryId,proto3" json:"after_delivery_id,omitempty"`
+	// Zero selects the default (50); maximum 100.
+	PageSize      int32  `protobuf:"varint,3,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	Namespace     string `protobuf:"bytes,100,opt,name=namespace,proto3" json:"namespace,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListDeliveriesRequest) Reset() {
+	*x = ListDeliveriesRequest{}
+	mi := &file_inbox_v1_inbox_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListDeliveriesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListDeliveriesRequest) ProtoMessage() {}
+
+func (x *ListDeliveriesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_inbox_v1_inbox_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListDeliveriesRequest.ProtoReflect.Descriptor instead.
+func (*ListDeliveriesRequest) Descriptor() ([]byte, []int) {
+	return file_inbox_v1_inbox_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *ListDeliveriesRequest) GetSubscriptionId() string {
+	if x != nil {
+		return x.SubscriptionId
+	}
+	return ""
+}
+
+func (x *ListDeliveriesRequest) GetAfterDeliveryId() string {
+	if x != nil {
+		return x.AfterDeliveryId
+	}
+	return ""
+}
+
+func (x *ListDeliveriesRequest) GetPageSize() int32 {
+	if x != nil {
+		return x.PageSize
+	}
+	return 0
+}
+
+func (x *ListDeliveriesRequest) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
+	}
+	return ""
+}
+
+type ListDeliveriesResponse struct {
+	state               protoimpl.MessageState `protogen:"open.v1"`
+	Deliveries          []*DeliverySummary     `protobuf:"bytes,1,rep,name=deliveries,proto3" json:"deliveries,omitempty"`
+	NextAfterDeliveryId string                 `protobuf:"bytes,2,opt,name=next_after_delivery_id,json=nextAfterDeliveryId,proto3" json:"next_after_delivery_id,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
+}
+
+func (x *ListDeliveriesResponse) Reset() {
+	*x = ListDeliveriesResponse{}
+	mi := &file_inbox_v1_inbox_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListDeliveriesResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListDeliveriesResponse) ProtoMessage() {}
+
+func (x *ListDeliveriesResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_inbox_v1_inbox_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListDeliveriesResponse.ProtoReflect.Descriptor instead.
+func (*ListDeliveriesResponse) Descriptor() ([]byte, []int) {
+	return file_inbox_v1_inbox_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *ListDeliveriesResponse) GetDeliveries() []*DeliverySummary {
+	if x != nil {
+		return x.Deliveries
+	}
+	return nil
+}
+
+func (x *ListDeliveriesResponse) GetNextAfterDeliveryId() string {
+	if x != nil {
+		return x.NextAfterDeliveryId
+	}
+	return ""
+}
+
+type GetDeliveryRequest struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	SubscriptionId string                 `protobuf:"bytes,1,opt,name=subscription_id,json=subscriptionId,proto3" json:"subscription_id,omitempty"`
+	DeliveryId     string                 `protobuf:"bytes,2,opt,name=delivery_id,json=deliveryId,proto3" json:"delivery_id,omitempty"`
+	Namespace      string                 `protobuf:"bytes,100,opt,name=namespace,proto3" json:"namespace,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *GetDeliveryRequest) Reset() {
+	*x = GetDeliveryRequest{}
+	mi := &file_inbox_v1_inbox_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetDeliveryRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetDeliveryRequest) ProtoMessage() {}
+
+func (x *GetDeliveryRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_inbox_v1_inbox_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetDeliveryRequest.ProtoReflect.Descriptor instead.
+func (*GetDeliveryRequest) Descriptor() ([]byte, []int) {
+	return file_inbox_v1_inbox_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *GetDeliveryRequest) GetSubscriptionId() string {
+	if x != nil {
+		return x.SubscriptionId
+	}
+	return ""
+}
+
+func (x *GetDeliveryRequest) GetDeliveryId() string {
+	if x != nil {
+		return x.DeliveryId
+	}
+	return ""
+}
+
+func (x *GetDeliveryRequest) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
+	}
+	return ""
+}
+
+type GetDeliveryResponse struct {
+	state                  protoimpl.MessageState `protogen:"open.v1"`
+	Delivery               *DeliverySummary       `protobuf:"bytes,1,opt,name=delivery,proto3" json:"delivery,omitempty"`
+	PayloadPreview         []byte                 `protobuf:"bytes,2,opt,name=payload_preview,json=payloadPreview,proto3" json:"payload_preview,omitempty"`
+	PayloadTruncated       bool                   `protobuf:"varint,3,opt,name=payload_truncated,json=payloadTruncated,proto3" json:"payload_truncated,omitempty"`
+	RejectionReason        string                 `protobuf:"bytes,4,opt,name=rejection_reason,json=rejectionReason,proto3" json:"rejection_reason,omitempty"`
+	RejectionReasonOmitted bool                   `protobuf:"varint,5,opt,name=rejection_reason_omitted,json=rejectionReasonOmitted,proto3" json:"rejection_reason_omitted,omitempty"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
+}
+
+func (x *GetDeliveryResponse) Reset() {
+	*x = GetDeliveryResponse{}
+	mi := &file_inbox_v1_inbox_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetDeliveryResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetDeliveryResponse) ProtoMessage() {}
+
+func (x *GetDeliveryResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_inbox_v1_inbox_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetDeliveryResponse.ProtoReflect.Descriptor instead.
+func (*GetDeliveryResponse) Descriptor() ([]byte, []int) {
+	return file_inbox_v1_inbox_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *GetDeliveryResponse) GetDelivery() *DeliverySummary {
+	if x != nil {
+		return x.Delivery
+	}
+	return nil
+}
+
+func (x *GetDeliveryResponse) GetPayloadPreview() []byte {
+	if x != nil {
+		return x.PayloadPreview
+	}
+	return nil
+}
+
+func (x *GetDeliveryResponse) GetPayloadTruncated() bool {
+	if x != nil {
+		return x.PayloadTruncated
+	}
+	return false
+}
+
+func (x *GetDeliveryResponse) GetRejectionReason() string {
+	if x != nil {
+		return x.RejectionReason
+	}
+	return ""
+}
+
+func (x *GetDeliveryResponse) GetRejectionReasonOmitted() bool {
+	if x != nil {
+		return x.RejectionReasonOmitted
+	}
+	return false
+}
+
 type ClaimRequest struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	SubscriptionId string                 `protobuf:"bytes,1,opt,name=subscription_id,json=subscriptionId,proto3" json:"subscription_id,omitempty"`
@@ -232,7 +878,7 @@ type ClaimRequest struct {
 
 func (x *ClaimRequest) Reset() {
 	*x = ClaimRequest{}
-	mi := &file_inbox_v1_inbox_proto_msgTypes[4]
+	mi := &file_inbox_v1_inbox_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -244,7 +890,7 @@ func (x *ClaimRequest) String() string {
 func (*ClaimRequest) ProtoMessage() {}
 
 func (x *ClaimRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_inbox_v1_inbox_proto_msgTypes[4]
+	mi := &file_inbox_v1_inbox_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -257,7 +903,7 @@ func (x *ClaimRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClaimRequest.ProtoReflect.Descriptor instead.
 func (*ClaimRequest) Descriptor() ([]byte, []int) {
-	return file_inbox_v1_inbox_proto_rawDescGZIP(), []int{4}
+	return file_inbox_v1_inbox_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *ClaimRequest) GetSubscriptionId() string {
@@ -283,7 +929,7 @@ type ClaimResponse struct {
 
 func (x *ClaimResponse) Reset() {
 	*x = ClaimResponse{}
-	mi := &file_inbox_v1_inbox_proto_msgTypes[5]
+	mi := &file_inbox_v1_inbox_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -295,7 +941,7 @@ func (x *ClaimResponse) String() string {
 func (*ClaimResponse) ProtoMessage() {}
 
 func (x *ClaimResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_inbox_v1_inbox_proto_msgTypes[5]
+	mi := &file_inbox_v1_inbox_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -308,7 +954,7 @@ func (x *ClaimResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClaimResponse.ProtoReflect.Descriptor instead.
 func (*ClaimResponse) Descriptor() ([]byte, []int) {
-	return file_inbox_v1_inbox_proto_rawDescGZIP(), []int{5}
+	return file_inbox_v1_inbox_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *ClaimResponse) GetDelivery() *Delivery {
@@ -331,7 +977,7 @@ type Lease struct {
 
 func (x *Lease) Reset() {
 	*x = Lease{}
-	mi := &file_inbox_v1_inbox_proto_msgTypes[6]
+	mi := &file_inbox_v1_inbox_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -343,7 +989,7 @@ func (x *Lease) String() string {
 func (*Lease) ProtoMessage() {}
 
 func (x *Lease) ProtoReflect() protoreflect.Message {
-	mi := &file_inbox_v1_inbox_proto_msgTypes[6]
+	mi := &file_inbox_v1_inbox_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -356,7 +1002,7 @@ func (x *Lease) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Lease.ProtoReflect.Descriptor instead.
 func (*Lease) Descriptor() ([]byte, []int) {
-	return file_inbox_v1_inbox_proto_rawDescGZIP(), []int{6}
+	return file_inbox_v1_inbox_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *Lease) GetSubscriptionId() string {
@@ -407,7 +1053,7 @@ type Delivery struct {
 
 func (x *Delivery) Reset() {
 	*x = Delivery{}
-	mi := &file_inbox_v1_inbox_proto_msgTypes[7]
+	mi := &file_inbox_v1_inbox_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -419,7 +1065,7 @@ func (x *Delivery) String() string {
 func (*Delivery) ProtoMessage() {}
 
 func (x *Delivery) ProtoReflect() protoreflect.Message {
-	mi := &file_inbox_v1_inbox_proto_msgTypes[7]
+	mi := &file_inbox_v1_inbox_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -432,7 +1078,7 @@ func (x *Delivery) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Delivery.ProtoReflect.Descriptor instead.
 func (*Delivery) Descriptor() ([]byte, []int) {
-	return file_inbox_v1_inbox_proto_rawDescGZIP(), []int{7}
+	return file_inbox_v1_inbox_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *Delivery) GetLease() *Lease {
@@ -480,7 +1126,7 @@ type AckRequest struct {
 
 func (x *AckRequest) Reset() {
 	*x = AckRequest{}
-	mi := &file_inbox_v1_inbox_proto_msgTypes[8]
+	mi := &file_inbox_v1_inbox_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -492,7 +1138,7 @@ func (x *AckRequest) String() string {
 func (*AckRequest) ProtoMessage() {}
 
 func (x *AckRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_inbox_v1_inbox_proto_msgTypes[8]
+	mi := &file_inbox_v1_inbox_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -505,7 +1151,7 @@ func (x *AckRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AckRequest.ProtoReflect.Descriptor instead.
 func (*AckRequest) Descriptor() ([]byte, []int) {
-	return file_inbox_v1_inbox_proto_rawDescGZIP(), []int{8}
+	return file_inbox_v1_inbox_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *AckRequest) GetLease() *Lease {
@@ -530,7 +1176,7 @@ type AckResponse struct {
 
 func (x *AckResponse) Reset() {
 	*x = AckResponse{}
-	mi := &file_inbox_v1_inbox_proto_msgTypes[9]
+	mi := &file_inbox_v1_inbox_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -542,7 +1188,7 @@ func (x *AckResponse) String() string {
 func (*AckResponse) ProtoMessage() {}
 
 func (x *AckResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_inbox_v1_inbox_proto_msgTypes[9]
+	mi := &file_inbox_v1_inbox_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -555,7 +1201,7 @@ func (x *AckResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AckResponse.ProtoReflect.Descriptor instead.
 func (*AckResponse) Descriptor() ([]byte, []int) {
-	return file_inbox_v1_inbox_proto_rawDescGZIP(), []int{9}
+	return file_inbox_v1_inbox_proto_rawDescGZIP(), []int{19}
 }
 
 type RejectRequest struct {
@@ -569,7 +1215,7 @@ type RejectRequest struct {
 
 func (x *RejectRequest) Reset() {
 	*x = RejectRequest{}
-	mi := &file_inbox_v1_inbox_proto_msgTypes[10]
+	mi := &file_inbox_v1_inbox_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -581,7 +1227,7 @@ func (x *RejectRequest) String() string {
 func (*RejectRequest) ProtoMessage() {}
 
 func (x *RejectRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_inbox_v1_inbox_proto_msgTypes[10]
+	mi := &file_inbox_v1_inbox_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -594,7 +1240,7 @@ func (x *RejectRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RejectRequest.ProtoReflect.Descriptor instead.
 func (*RejectRequest) Descriptor() ([]byte, []int) {
-	return file_inbox_v1_inbox_proto_rawDescGZIP(), []int{10}
+	return file_inbox_v1_inbox_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *RejectRequest) GetLease() *Lease {
@@ -626,7 +1272,7 @@ type RejectResponse struct {
 
 func (x *RejectResponse) Reset() {
 	*x = RejectResponse{}
-	mi := &file_inbox_v1_inbox_proto_msgTypes[11]
+	mi := &file_inbox_v1_inbox_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -638,7 +1284,7 @@ func (x *RejectResponse) String() string {
 func (*RejectResponse) ProtoMessage() {}
 
 func (x *RejectResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_inbox_v1_inbox_proto_msgTypes[11]
+	mi := &file_inbox_v1_inbox_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -651,7 +1297,7 @@ func (x *RejectResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RejectResponse.ProtoReflect.Descriptor instead.
 func (*RejectResponse) Descriptor() ([]byte, []int) {
-	return file_inbox_v1_inbox_proto_rawDescGZIP(), []int{11}
+	return file_inbox_v1_inbox_proto_rawDescGZIP(), []int{21}
 }
 
 var File_inbox_v1_inbox_proto protoreflect.FileDescriptor
@@ -670,7 +1316,59 @@ const file_inbox_v1_inbox_proto_rawDesc = "" +
 	"\x05topic\x18\x01 \x01(\tR\x05topic\x12'\n" +
 	"\x0fsubscription_id\x18\x02 \x01(\tR\x0esubscriptionId\x12\x1c\n" +
 	"\tnamespace\x18d \x01(\tR\tnamespace\"\x13\n" +
-	"\x11SubscribeResponse\"U\n" +
+	"\x11SubscribeResponse\"\x9b\x01\n" +
+	"\x1bRegisterSubscriptionRequest\x12\x14\n" +
+	"\x05topic\x18\x01 \x01(\tR\x05topic\x12'\n" +
+	"\x0fsubscription_id\x18\x02 \x01(\tR\x0esubscriptionId\x12\x1f\n" +
+	"\vworkload_id\x18\x03 \x01(\tR\n" +
+	"workloadId\x12\x1c\n" +
+	"\tnamespace\x18d \x01(\tR\tnamespace\"\x1e\n" +
+	"\x1cRegisterSubscriptionResponse\"\xca\x01\n" +
+	"\x13SubscriptionSummary\x12'\n" +
+	"\x0fsubscription_id\x18\x01 \x01(\tR\x0esubscriptionId\x12\x14\n" +
+	"\x05topic\x18\x02 \x01(\tR\x05topic\x12\x1f\n" +
+	"\vworkload_id\x18\x03 \x01(\tR\n" +
+	"workloadId\x12#\n" +
+	"\rtopic_omitted\x18\x04 \x01(\bR\ftopicOmitted\x12.\n" +
+	"\x13workload_id_omitted\x18\x05 \x01(\bR\x11workloadIdOmitted\"\x89\x01\n" +
+	"\x18ListSubscriptionsRequest\x122\n" +
+	"\x15after_subscription_id\x18\x01 \x01(\tR\x13afterSubscriptionId\x12\x1b\n" +
+	"\tpage_size\x18\x02 \x01(\x05R\bpageSize\x12\x1c\n" +
+	"\tnamespace\x18d \x01(\tR\tnamespace\"\x9d\x01\n" +
+	"\x19ListSubscriptionsResponse\x12C\n" +
+	"\rsubscriptions\x18\x01 \x03(\v2\x1d.inbox.v1.SubscriptionSummaryR\rsubscriptions\x12;\n" +
+	"\x1anext_after_subscription_id\x18\x02 \x01(\tR\x17nextAfterSubscriptionId\"\xaf\x02\n" +
+	"\x0fDeliverySummary\x12\x1f\n" +
+	"\vdelivery_id\x18\x01 \x01(\tR\n" +
+	"deliveryId\x12\x1d\n" +
+	"\n" +
+	"message_id\x18\x02 \x01(\tR\tmessageId\x120\n" +
+	"\x14publisher_subject_id\x18\x03 \x01(\tR\x12publisherSubjectId\x12%\n" +
+	"\x0epublisher_kind\x18\x04 \x01(\tR\rpublisherKind\x12\x14\n" +
+	"\x05state\x18\x05 \x01(\tR\x05state\x12,\n" +
+	"\x12message_id_omitted\x18\x06 \x01(\bR\x10messageIdOmitted\x12?\n" +
+	"\x1cpublisher_subject_id_omitted\x18\a \x01(\bR\x19publisherSubjectIdOmitted\"\xa7\x01\n" +
+	"\x15ListDeliveriesRequest\x12'\n" +
+	"\x0fsubscription_id\x18\x01 \x01(\tR\x0esubscriptionId\x12*\n" +
+	"\x11after_delivery_id\x18\x02 \x01(\tR\x0fafterDeliveryId\x12\x1b\n" +
+	"\tpage_size\x18\x03 \x01(\x05R\bpageSize\x12\x1c\n" +
+	"\tnamespace\x18d \x01(\tR\tnamespace\"\x88\x01\n" +
+	"\x16ListDeliveriesResponse\x129\n" +
+	"\n" +
+	"deliveries\x18\x01 \x03(\v2\x19.inbox.v1.DeliverySummaryR\n" +
+	"deliveries\x123\n" +
+	"\x16next_after_delivery_id\x18\x02 \x01(\tR\x13nextAfterDeliveryId\"|\n" +
+	"\x12GetDeliveryRequest\x12'\n" +
+	"\x0fsubscription_id\x18\x01 \x01(\tR\x0esubscriptionId\x12\x1f\n" +
+	"\vdelivery_id\x18\x02 \x01(\tR\n" +
+	"deliveryId\x12\x1c\n" +
+	"\tnamespace\x18d \x01(\tR\tnamespace\"\x87\x02\n" +
+	"\x13GetDeliveryResponse\x125\n" +
+	"\bdelivery\x18\x01 \x01(\v2\x19.inbox.v1.DeliverySummaryR\bdelivery\x12'\n" +
+	"\x0fpayload_preview\x18\x02 \x01(\fR\x0epayloadPreview\x12+\n" +
+	"\x11payload_truncated\x18\x03 \x01(\bR\x10payloadTruncated\x12)\n" +
+	"\x10rejection_reason\x18\x04 \x01(\tR\x0frejectionReason\x128\n" +
+	"\x18rejection_reason_omitted\x18\x05 \x01(\bR\x16rejectionReasonOmitted\"U\n" +
 	"\fClaimRequest\x12'\n" +
 	"\x0fsubscription_id\x18\x01 \x01(\tR\x0esubscriptionId\x12\x1c\n" +
 	"\tnamespace\x18d \x01(\tR\tnamespace\"?\n" +
@@ -700,10 +1398,14 @@ const file_inbox_v1_inbox_proto_rawDesc = "" +
 	"\x05lease\x18\x01 \x01(\v2\x0f.inbox.v1.LeaseR\x05lease\x12\x16\n" +
 	"\x06reason\x18\x02 \x01(\tR\x06reason\x12\x1c\n" +
 	"\tnamespace\x18d \x01(\tR\tnamespace\"\x10\n" +
-	"\x0eRejectResponse2\xbf\x02\n" +
+	"\x0eRejectResponse2\xa5\x05\n" +
 	"\fInboxService\x12>\n" +
 	"\aPublish\x12\x18.inbox.v1.PublishRequest\x1a\x19.inbox.v1.PublishResponse\x12D\n" +
-	"\tSubscribe\x12\x1a.inbox.v1.SubscribeRequest\x1a\x1b.inbox.v1.SubscribeResponse\x128\n" +
+	"\tSubscribe\x12\x1a.inbox.v1.SubscribeRequest\x1a\x1b.inbox.v1.SubscribeResponse\x12e\n" +
+	"\x14RegisterSubscription\x12%.inbox.v1.RegisterSubscriptionRequest\x1a&.inbox.v1.RegisterSubscriptionResponse\x12\\\n" +
+	"\x11ListSubscriptions\x12\".inbox.v1.ListSubscriptionsRequest\x1a#.inbox.v1.ListSubscriptionsResponse\x12S\n" +
+	"\x0eListDeliveries\x12\x1f.inbox.v1.ListDeliveriesRequest\x1a .inbox.v1.ListDeliveriesResponse\x12J\n" +
+	"\vGetDelivery\x12\x1c.inbox.v1.GetDeliveryRequest\x1a\x1d.inbox.v1.GetDeliveryResponse\x128\n" +
 	"\x05Claim\x12\x16.inbox.v1.ClaimRequest\x1a\x17.inbox.v1.ClaimResponse\x122\n" +
 	"\x03Ack\x12\x14.inbox.v1.AckRequest\x1a\x15.inbox.v1.AckResponse\x12;\n" +
 	"\x06Reject\x12\x17.inbox.v1.RejectRequest\x1a\x18.inbox.v1.RejectResponseB8Z6github.com/miinhho/agent-board/gen/go/inbox/v1;inboxv1b\x06proto3"
@@ -720,43 +1422,64 @@ func file_inbox_v1_inbox_proto_rawDescGZIP() []byte {
 	return file_inbox_v1_inbox_proto_rawDescData
 }
 
-var file_inbox_v1_inbox_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
+var file_inbox_v1_inbox_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
 var file_inbox_v1_inbox_proto_goTypes = []any{
-	(*PublishRequest)(nil),        // 0: inbox.v1.PublishRequest
-	(*PublishResponse)(nil),       // 1: inbox.v1.PublishResponse
-	(*SubscribeRequest)(nil),      // 2: inbox.v1.SubscribeRequest
-	(*SubscribeResponse)(nil),     // 3: inbox.v1.SubscribeResponse
-	(*ClaimRequest)(nil),          // 4: inbox.v1.ClaimRequest
-	(*ClaimResponse)(nil),         // 5: inbox.v1.ClaimResponse
-	(*Lease)(nil),                 // 6: inbox.v1.Lease
-	(*Delivery)(nil),              // 7: inbox.v1.Delivery
-	(*AckRequest)(nil),            // 8: inbox.v1.AckRequest
-	(*AckResponse)(nil),           // 9: inbox.v1.AckResponse
-	(*RejectRequest)(nil),         // 10: inbox.v1.RejectRequest
-	(*RejectResponse)(nil),        // 11: inbox.v1.RejectResponse
-	(*timestamppb.Timestamp)(nil), // 12: google.protobuf.Timestamp
+	(*PublishRequest)(nil),               // 0: inbox.v1.PublishRequest
+	(*PublishResponse)(nil),              // 1: inbox.v1.PublishResponse
+	(*SubscribeRequest)(nil),             // 2: inbox.v1.SubscribeRequest
+	(*SubscribeResponse)(nil),            // 3: inbox.v1.SubscribeResponse
+	(*RegisterSubscriptionRequest)(nil),  // 4: inbox.v1.RegisterSubscriptionRequest
+	(*RegisterSubscriptionResponse)(nil), // 5: inbox.v1.RegisterSubscriptionResponse
+	(*SubscriptionSummary)(nil),          // 6: inbox.v1.SubscriptionSummary
+	(*ListSubscriptionsRequest)(nil),     // 7: inbox.v1.ListSubscriptionsRequest
+	(*ListSubscriptionsResponse)(nil),    // 8: inbox.v1.ListSubscriptionsResponse
+	(*DeliverySummary)(nil),              // 9: inbox.v1.DeliverySummary
+	(*ListDeliveriesRequest)(nil),        // 10: inbox.v1.ListDeliveriesRequest
+	(*ListDeliveriesResponse)(nil),       // 11: inbox.v1.ListDeliveriesResponse
+	(*GetDeliveryRequest)(nil),           // 12: inbox.v1.GetDeliveryRequest
+	(*GetDeliveryResponse)(nil),          // 13: inbox.v1.GetDeliveryResponse
+	(*ClaimRequest)(nil),                 // 14: inbox.v1.ClaimRequest
+	(*ClaimResponse)(nil),                // 15: inbox.v1.ClaimResponse
+	(*Lease)(nil),                        // 16: inbox.v1.Lease
+	(*Delivery)(nil),                     // 17: inbox.v1.Delivery
+	(*AckRequest)(nil),                   // 18: inbox.v1.AckRequest
+	(*AckResponse)(nil),                  // 19: inbox.v1.AckResponse
+	(*RejectRequest)(nil),                // 20: inbox.v1.RejectRequest
+	(*RejectResponse)(nil),               // 21: inbox.v1.RejectResponse
+	(*timestamppb.Timestamp)(nil),        // 22: google.protobuf.Timestamp
 }
 var file_inbox_v1_inbox_proto_depIdxs = []int32{
-	7,  // 0: inbox.v1.ClaimResponse.delivery:type_name -> inbox.v1.Delivery
-	12, // 1: inbox.v1.Lease.expires_at:type_name -> google.protobuf.Timestamp
-	6,  // 2: inbox.v1.Delivery.lease:type_name -> inbox.v1.Lease
-	6,  // 3: inbox.v1.AckRequest.lease:type_name -> inbox.v1.Lease
-	6,  // 4: inbox.v1.RejectRequest.lease:type_name -> inbox.v1.Lease
-	0,  // 5: inbox.v1.InboxService.Publish:input_type -> inbox.v1.PublishRequest
-	2,  // 6: inbox.v1.InboxService.Subscribe:input_type -> inbox.v1.SubscribeRequest
-	4,  // 7: inbox.v1.InboxService.Claim:input_type -> inbox.v1.ClaimRequest
-	8,  // 8: inbox.v1.InboxService.Ack:input_type -> inbox.v1.AckRequest
-	10, // 9: inbox.v1.InboxService.Reject:input_type -> inbox.v1.RejectRequest
-	1,  // 10: inbox.v1.InboxService.Publish:output_type -> inbox.v1.PublishResponse
-	3,  // 11: inbox.v1.InboxService.Subscribe:output_type -> inbox.v1.SubscribeResponse
-	5,  // 12: inbox.v1.InboxService.Claim:output_type -> inbox.v1.ClaimResponse
-	9,  // 13: inbox.v1.InboxService.Ack:output_type -> inbox.v1.AckResponse
-	11, // 14: inbox.v1.InboxService.Reject:output_type -> inbox.v1.RejectResponse
-	10, // [10:15] is the sub-list for method output_type
-	5,  // [5:10] is the sub-list for method input_type
-	5,  // [5:5] is the sub-list for extension type_name
-	5,  // [5:5] is the sub-list for extension extendee
-	0,  // [0:5] is the sub-list for field type_name
+	6,  // 0: inbox.v1.ListSubscriptionsResponse.subscriptions:type_name -> inbox.v1.SubscriptionSummary
+	9,  // 1: inbox.v1.ListDeliveriesResponse.deliveries:type_name -> inbox.v1.DeliverySummary
+	9,  // 2: inbox.v1.GetDeliveryResponse.delivery:type_name -> inbox.v1.DeliverySummary
+	17, // 3: inbox.v1.ClaimResponse.delivery:type_name -> inbox.v1.Delivery
+	22, // 4: inbox.v1.Lease.expires_at:type_name -> google.protobuf.Timestamp
+	16, // 5: inbox.v1.Delivery.lease:type_name -> inbox.v1.Lease
+	16, // 6: inbox.v1.AckRequest.lease:type_name -> inbox.v1.Lease
+	16, // 7: inbox.v1.RejectRequest.lease:type_name -> inbox.v1.Lease
+	0,  // 8: inbox.v1.InboxService.Publish:input_type -> inbox.v1.PublishRequest
+	2,  // 9: inbox.v1.InboxService.Subscribe:input_type -> inbox.v1.SubscribeRequest
+	4,  // 10: inbox.v1.InboxService.RegisterSubscription:input_type -> inbox.v1.RegisterSubscriptionRequest
+	7,  // 11: inbox.v1.InboxService.ListSubscriptions:input_type -> inbox.v1.ListSubscriptionsRequest
+	10, // 12: inbox.v1.InboxService.ListDeliveries:input_type -> inbox.v1.ListDeliveriesRequest
+	12, // 13: inbox.v1.InboxService.GetDelivery:input_type -> inbox.v1.GetDeliveryRequest
+	14, // 14: inbox.v1.InboxService.Claim:input_type -> inbox.v1.ClaimRequest
+	18, // 15: inbox.v1.InboxService.Ack:input_type -> inbox.v1.AckRequest
+	20, // 16: inbox.v1.InboxService.Reject:input_type -> inbox.v1.RejectRequest
+	1,  // 17: inbox.v1.InboxService.Publish:output_type -> inbox.v1.PublishResponse
+	3,  // 18: inbox.v1.InboxService.Subscribe:output_type -> inbox.v1.SubscribeResponse
+	5,  // 19: inbox.v1.InboxService.RegisterSubscription:output_type -> inbox.v1.RegisterSubscriptionResponse
+	8,  // 20: inbox.v1.InboxService.ListSubscriptions:output_type -> inbox.v1.ListSubscriptionsResponse
+	11, // 21: inbox.v1.InboxService.ListDeliveries:output_type -> inbox.v1.ListDeliveriesResponse
+	13, // 22: inbox.v1.InboxService.GetDelivery:output_type -> inbox.v1.GetDeliveryResponse
+	15, // 23: inbox.v1.InboxService.Claim:output_type -> inbox.v1.ClaimResponse
+	19, // 24: inbox.v1.InboxService.Ack:output_type -> inbox.v1.AckResponse
+	21, // 25: inbox.v1.InboxService.Reject:output_type -> inbox.v1.RejectResponse
+	17, // [17:26] is the sub-list for method output_type
+	8,  // [8:17] is the sub-list for method input_type
+	8,  // [8:8] is the sub-list for extension type_name
+	8,  // [8:8] is the sub-list for extension extendee
+	0,  // [0:8] is the sub-list for field type_name
 }
 
 func init() { file_inbox_v1_inbox_proto_init() }
@@ -770,7 +1493,7 @@ func file_inbox_v1_inbox_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_inbox_v1_inbox_proto_rawDesc), len(file_inbox_v1_inbox_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   12,
+			NumMessages:   22,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

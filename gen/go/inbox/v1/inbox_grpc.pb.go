@@ -19,11 +19,15 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	InboxService_Publish_FullMethodName   = "/inbox.v1.InboxService/Publish"
-	InboxService_Subscribe_FullMethodName = "/inbox.v1.InboxService/Subscribe"
-	InboxService_Claim_FullMethodName     = "/inbox.v1.InboxService/Claim"
-	InboxService_Ack_FullMethodName       = "/inbox.v1.InboxService/Ack"
-	InboxService_Reject_FullMethodName    = "/inbox.v1.InboxService/Reject"
+	InboxService_Publish_FullMethodName              = "/inbox.v1.InboxService/Publish"
+	InboxService_Subscribe_FullMethodName            = "/inbox.v1.InboxService/Subscribe"
+	InboxService_RegisterSubscription_FullMethodName = "/inbox.v1.InboxService/RegisterSubscription"
+	InboxService_ListSubscriptions_FullMethodName    = "/inbox.v1.InboxService/ListSubscriptions"
+	InboxService_ListDeliveries_FullMethodName       = "/inbox.v1.InboxService/ListDeliveries"
+	InboxService_GetDelivery_FullMethodName          = "/inbox.v1.InboxService/GetDelivery"
+	InboxService_Claim_FullMethodName                = "/inbox.v1.InboxService/Claim"
+	InboxService_Ack_FullMethodName                  = "/inbox.v1.InboxService/Ack"
+	InboxService_Reject_FullMethodName               = "/inbox.v1.InboxService/Reject"
 )
 
 // InboxServiceClient is the client API for InboxService service.
@@ -32,6 +36,10 @@ const (
 type InboxServiceClient interface {
 	Publish(ctx context.Context, in *PublishRequest, opts ...grpc.CallOption) (*PublishResponse, error)
 	Subscribe(ctx context.Context, in *SubscribeRequest, opts ...grpc.CallOption) (*SubscribeResponse, error)
+	RegisterSubscription(ctx context.Context, in *RegisterSubscriptionRequest, opts ...grpc.CallOption) (*RegisterSubscriptionResponse, error)
+	ListSubscriptions(ctx context.Context, in *ListSubscriptionsRequest, opts ...grpc.CallOption) (*ListSubscriptionsResponse, error)
+	ListDeliveries(ctx context.Context, in *ListDeliveriesRequest, opts ...grpc.CallOption) (*ListDeliveriesResponse, error)
+	GetDelivery(ctx context.Context, in *GetDeliveryRequest, opts ...grpc.CallOption) (*GetDeliveryResponse, error)
 	Claim(ctx context.Context, in *ClaimRequest, opts ...grpc.CallOption) (*ClaimResponse, error)
 	Ack(ctx context.Context, in *AckRequest, opts ...grpc.CallOption) (*AckResponse, error)
 	Reject(ctx context.Context, in *RejectRequest, opts ...grpc.CallOption) (*RejectResponse, error)
@@ -59,6 +67,46 @@ func (c *inboxServiceClient) Subscribe(ctx context.Context, in *SubscribeRequest
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(SubscribeResponse)
 	err := c.cc.Invoke(ctx, InboxService_Subscribe_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *inboxServiceClient) RegisterSubscription(ctx context.Context, in *RegisterSubscriptionRequest, opts ...grpc.CallOption) (*RegisterSubscriptionResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RegisterSubscriptionResponse)
+	err := c.cc.Invoke(ctx, InboxService_RegisterSubscription_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *inboxServiceClient) ListSubscriptions(ctx context.Context, in *ListSubscriptionsRequest, opts ...grpc.CallOption) (*ListSubscriptionsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListSubscriptionsResponse)
+	err := c.cc.Invoke(ctx, InboxService_ListSubscriptions_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *inboxServiceClient) ListDeliveries(ctx context.Context, in *ListDeliveriesRequest, opts ...grpc.CallOption) (*ListDeliveriesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListDeliveriesResponse)
+	err := c.cc.Invoke(ctx, InboxService_ListDeliveries_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *inboxServiceClient) GetDelivery(ctx context.Context, in *GetDeliveryRequest, opts ...grpc.CallOption) (*GetDeliveryResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetDeliveryResponse)
+	err := c.cc.Invoke(ctx, InboxService_GetDelivery_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -101,6 +149,10 @@ func (c *inboxServiceClient) Reject(ctx context.Context, in *RejectRequest, opts
 type InboxServiceServer interface {
 	Publish(context.Context, *PublishRequest) (*PublishResponse, error)
 	Subscribe(context.Context, *SubscribeRequest) (*SubscribeResponse, error)
+	RegisterSubscription(context.Context, *RegisterSubscriptionRequest) (*RegisterSubscriptionResponse, error)
+	ListSubscriptions(context.Context, *ListSubscriptionsRequest) (*ListSubscriptionsResponse, error)
+	ListDeliveries(context.Context, *ListDeliveriesRequest) (*ListDeliveriesResponse, error)
+	GetDelivery(context.Context, *GetDeliveryRequest) (*GetDeliveryResponse, error)
 	Claim(context.Context, *ClaimRequest) (*ClaimResponse, error)
 	Ack(context.Context, *AckRequest) (*AckResponse, error)
 	Reject(context.Context, *RejectRequest) (*RejectResponse, error)
@@ -119,6 +171,18 @@ func (UnimplementedInboxServiceServer) Publish(context.Context, *PublishRequest)
 }
 func (UnimplementedInboxServiceServer) Subscribe(context.Context, *SubscribeRequest) (*SubscribeResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Subscribe not implemented")
+}
+func (UnimplementedInboxServiceServer) RegisterSubscription(context.Context, *RegisterSubscriptionRequest) (*RegisterSubscriptionResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RegisterSubscription not implemented")
+}
+func (UnimplementedInboxServiceServer) ListSubscriptions(context.Context, *ListSubscriptionsRequest) (*ListSubscriptionsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListSubscriptions not implemented")
+}
+func (UnimplementedInboxServiceServer) ListDeliveries(context.Context, *ListDeliveriesRequest) (*ListDeliveriesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListDeliveries not implemented")
+}
+func (UnimplementedInboxServiceServer) GetDelivery(context.Context, *GetDeliveryRequest) (*GetDeliveryResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetDelivery not implemented")
 }
 func (UnimplementedInboxServiceServer) Claim(context.Context, *ClaimRequest) (*ClaimResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Claim not implemented")
@@ -182,6 +246,78 @@ func _InboxService_Subscribe_Handler(srv interface{}, ctx context.Context, dec f
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(InboxServiceServer).Subscribe(ctx, req.(*SubscribeRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _InboxService_RegisterSubscription_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RegisterSubscriptionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(InboxServiceServer).RegisterSubscription(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: InboxService_RegisterSubscription_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(InboxServiceServer).RegisterSubscription(ctx, req.(*RegisterSubscriptionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _InboxService_ListSubscriptions_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListSubscriptionsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(InboxServiceServer).ListSubscriptions(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: InboxService_ListSubscriptions_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(InboxServiceServer).ListSubscriptions(ctx, req.(*ListSubscriptionsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _InboxService_ListDeliveries_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListDeliveriesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(InboxServiceServer).ListDeliveries(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: InboxService_ListDeliveries_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(InboxServiceServer).ListDeliveries(ctx, req.(*ListDeliveriesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _InboxService_GetDelivery_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetDeliveryRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(InboxServiceServer).GetDelivery(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: InboxService_GetDelivery_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(InboxServiceServer).GetDelivery(ctx, req.(*GetDeliveryRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -254,6 +390,22 @@ var InboxService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Subscribe",
 			Handler:    _InboxService_Subscribe_Handler,
+		},
+		{
+			MethodName: "RegisterSubscription",
+			Handler:    _InboxService_RegisterSubscription_Handler,
+		},
+		{
+			MethodName: "ListSubscriptions",
+			Handler:    _InboxService_ListSubscriptions_Handler,
+		},
+		{
+			MethodName: "ListDeliveries",
+			Handler:    _InboxService_ListDeliveries_Handler,
+		},
+		{
+			MethodName: "GetDelivery",
+			Handler:    _InboxService_GetDelivery_Handler,
 		},
 		{
 			MethodName: "Claim",

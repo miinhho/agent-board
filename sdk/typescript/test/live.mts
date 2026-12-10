@@ -185,18 +185,68 @@ try {
 		roles: { inbox: { address: splitAddress } },
 	});
 	try {
-		const payload = Buffer.from([0, 255, 128, 65]);
-		await split.inbox.subscribe(id, id);
+		const limit = 16 * 1024;
+		const payload = Buffer.alloc(limit + 4, Buffer.from([0, 255, 128, 65]));
+		payload[limit] = 66;
+		await original.inbox.registerSubscription(id, id, "sdk-worker");
+		await split.inbox.subscribe(`${id}-legacy`, `${id}-legacy`);
+		const subs = await original.inbox.listSubscriptions({ pageSize: 1 });
+		assert.deepEqual(subs, {
+			subscriptions: [
+				{
+					subscriptionId: id,
+					topic: id,
+					workloadId: "sdk-worker",
+					topicOmitted: false,
+					workloadIdOmitted: false,
+				},
+			],
+			nextAfterSubscriptionId: id,
+		});
+		const tail = await original.inbox.listSubscriptions({
+			afterSubscriptionId: subs.nextAfterSubscriptionId,
+			pageSize: 1,
+		});
+		assert.deepEqual(
+			tail.subscriptions.map((sub) => sub.subscriptionId),
+			[`${id}-legacy`],
+		);
+		assert.equal(tail.nextAfterSubscriptionId, "");
+		await assert.rejects(split.inbox.listSubscriptions(), {
+			code: RpcStatus.PERMISSION_DENIED,
+		});
 		await assert.rejects(workload.inbox.claim(id), {
 			code: RpcStatus.NOT_FOUND,
 		});
 		await original.inbox.publish(id, id, payload);
+		const page = await original.inbox.listDeliveries(id, { pageSize: 1 });
+		const [pending] = page.deliveries;
+		assert.equal(page.deliveries.length, 1);
+		assert.equal(page.nextAfterDeliveryId, "");
+		assert.ok(pending?.deliveryId);
+		assert.deepEqual(pending, {
+			deliveryId: pending.deliveryId,
+			messageId: id,
+			publisherSubjectId: "sdk-consumer",
+			publisherKind: "user",
+			state: "pending",
+			messageIdOmitted: false,
+			publisherSubjectIdOmitted: false,
+		});
+		assert.deepEqual(await original.inbox.getDelivery(id, pending.deliveryId), {
+			delivery: pending,
+			payloadPreview: payload.subarray(0, limit),
+			payloadTruncated: true,
+			rejectionReason: "",
+			rejectionReasonOmitted: false,
+		});
 		await assert.rejects(original.inbox.claim(id), {
 			code: RpcStatus.PERMISSION_DENIED,
 		});
 		const delivery = await split.inbox.claim(id);
 		assert.ok(delivery);
 		assert.equal(delivery.subscriptionId, id);
+		assert.equal(delivery.deliveryId, pending.deliveryId);
 		assert.equal(delivery.messageId, id);
 		assert.equal(delivery.namespace, options.namespace);
 		assert.equal(delivery.publisherSubjectId, "sdk-consumer");
@@ -210,6 +260,24 @@ try {
 		const rejected = await split.inbox.claim(id);
 		assert.equal(rejected?.messageId, `${id}-reject`);
 		await rejected.reject("not accepted");
+		const detail = await original.inbox.getDelivery(id, rejected.deliveryId);
+		assert.equal(detail.delivery.state, "rejected");
+		assert.equal(detail.rejectionReason, "not accepted");
+		assert.equal(detail.rejectionReasonOmitted, false);
+		const first = await original.inbox.listDeliveries(id, { pageSize: 1 });
+		assert.equal(first.deliveries.length, 1);
+		assert.ok(first.nextAfterDeliveryId);
+		assert.equal(first.nextAfterDeliveryId, first.deliveries[0]?.deliveryId);
+		const next = await original.inbox.listDeliveries(id, {
+			afterDeliveryId: first.nextAfterDeliveryId,
+			pageSize: 1,
+		});
+		assert.equal(next.deliveries.length, 1);
+		assert.equal(next.nextAfterDeliveryId, "");
+		assert.deepEqual(
+			new Set([...first.deliveries, ...next.deliveries].map((d) => d.state)),
+			new Set(["acked", "rejected"]),
+		);
 		assert.equal(await split.inbox.claim(id), undefined);
 		assert.deepEqual(
 			await split.gateway.capabilities.invoke("echo", "r1", { text: "split" }),
