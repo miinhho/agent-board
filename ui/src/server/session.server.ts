@@ -134,11 +134,19 @@ export const rpcResult = createServerOnlyFn(async function rpcResult<T>(
   }
 });
 
-export const withScopedApi = createServerOnlyFn(async function withScopedApi<T>(
+export const withScopedUser = createServerOnlyFn(async function withScopedUser<
+  T,
+  Failure extends string,
+>(
   namespace: string | undefined,
-  endpoint: { role: Role; address?: string },
-  action: (api: AgentBoard) => Promise<T>,
-): Promise<{ session: Session; result: ApiResult<T> }> {
+  action: (scope: {
+    namespace: string;
+    token: string;
+  }) => Promise<{ ok: true; value: T } | { ok: false; reason: Failure }>,
+): Promise<{
+  session: Session;
+  result: { ok: true; value: T } | { ok: false; reason: ApiFailure | Failure };
+}> {
   const auth = await authenticate();
   if (auth.state !== "signed-in")
     return { session: auth, result: { ok: false, reason: auth.state } };
@@ -147,22 +155,31 @@ export const withScopedApi = createServerOnlyFn(async function withScopedApi<T>(
   if (!session.user.namespaces.includes(namespace)) {
     return { session, result: { ok: false, reason: "denied" } };
   }
-  const result = await rpcResult(async () => {
-    const { address, local } = config();
-    if (endpoint.address) checkTransport(endpoint.address, local);
-    const api = new AgentBoard({
-      namespace,
-      address,
-      token,
-      tls: !local,
-      timeoutMs: 6000,
-      roles: endpoint.address ? { [endpoint.role]: { address: endpoint.address } } : undefined,
-    });
-    try {
-      return await action(api);
-    } finally {
-      api.close();
-    }
-  });
-  return { session, result };
+  return { session, result: await action({ namespace, token }) };
+});
+
+export const withScopedApi = createServerOnlyFn(async function withScopedApi<T>(
+  namespace: string | undefined,
+  endpoint: { role: Role; address?: string },
+  action: (api: AgentBoard) => Promise<T>,
+): Promise<{ session: Session; result: ApiResult<T> }> {
+  return withScopedUser(namespace, ({ namespace, token }) =>
+    rpcResult(async () => {
+      const { address, local } = config();
+      if (endpoint.address) checkTransport(endpoint.address, local);
+      const api = new AgentBoard({
+        namespace,
+        address,
+        token,
+        tls: !local,
+        timeoutMs: 6000,
+        roles: endpoint.address ? { [endpoint.role]: { address: endpoint.address } } : undefined,
+      });
+      try {
+        return await action(api);
+      } finally {
+        api.close();
+      }
+    }),
+  );
 });

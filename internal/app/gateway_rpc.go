@@ -63,14 +63,79 @@ func (r *gatewayRPC) PutVirtualServer(ctx context.Context, request *gatewayv1.Pu
 	if err != nil {
 		return nil, err
 	}
-	server := request.GetVirtualServer()
+	err = r.svc.PutVirtualServer(ctx, actor, incomingVirtualServer(request.GetVirtualServer()))
+	return &gatewayv1.PutVirtualServerResponse{}, gatewayError(err)
+}
+
+func incomingVirtualServer(server *gatewayv1.VirtualServer) gateway.VirtualServer {
 	bindings := make([]gateway.ToolBinding, len(server.GetTools()))
 	for i, binding := range server.GetTools() {
 		bindings[i] = gateway.ToolBinding{Alias: binding.GetAlias(), CapabilityID: binding.GetCapabilityId(), Revision: binding.GetRevision()}
 	}
-	err = r.svc.PutVirtualServer(ctx, actor, gateway.VirtualServer{ID: server.GetId(), Tools: bindings})
-	return &gatewayv1.PutVirtualServerResponse{}, gatewayError(err)
+	return gateway.VirtualServer{ID: server.GetId(), Tools: bindings}
 }
+
+func (r *gatewayRPC) ListGrants(ctx context.Context, _ *gatewayv1.ListGrantsRequest) (*gatewayv1.ListGrantsResponse, error) {
+	actor, err := actorFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	grants, err := r.svc.ListGrants(ctx, actor)
+	if err != nil {
+		return nil, gatewayError(err)
+	}
+	values := make([]*gatewayv1.Grant, len(grants))
+	for i, grant := range grants {
+		values[i] = &gatewayv1.Grant{PrincipalKind: string(grant.Kind), SubjectId: grant.SubjectID, Permission: grant.Permission}
+	}
+	return &gatewayv1.ListGrantsResponse{Grants: values}, nil
+}
+
+func (r *gatewayRPC) ListManagedVirtualServers(ctx context.Context, _ *gatewayv1.ListManagedVirtualServersRequest) (*gatewayv1.ListManagedVirtualServersResponse, error) {
+	actor, err := actorFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ids, err := r.svc.ListManagedVirtualServers(ctx, actor)
+	return &gatewayv1.ListManagedVirtualServersResponse{Ids: ids}, gatewayError(err)
+}
+
+func (r *gatewayRPC) GetManagedVirtualServer(ctx context.Context, request *gatewayv1.GetManagedVirtualServerRequest) (*gatewayv1.GetManagedVirtualServerResponse, error) {
+	actor, err := actorFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	publication, err := r.svc.GetManagedVirtualServer(ctx, actor, request.GetVirtualServerId())
+	if err != nil {
+		return nil, gatewayError(err)
+	}
+	tools := make([]*gatewayv1.ToolBinding, len(publication.Server.Tools))
+	for i, binding := range publication.Server.Tools {
+		tools[i] = &gatewayv1.ToolBinding{Alias: binding.Alias, CapabilityId: binding.CapabilityID, Revision: binding.Revision}
+	}
+	return &gatewayv1.GetManagedVirtualServerResponse{
+		VirtualServer: &gatewayv1.VirtualServer{Id: publication.Server.ID, Tools: tools}, ContentTag: publication.ContentTag,
+	}, nil
+}
+
+func (r *gatewayRPC) CreateVirtualServer(ctx context.Context, request *gatewayv1.CreateVirtualServerRequest) (*gatewayv1.CreateVirtualServerResponse, error) {
+	actor, err := actorFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	err = r.svc.CreateVirtualServer(ctx, actor, incomingVirtualServer(request.GetVirtualServer()))
+	return &gatewayv1.CreateVirtualServerResponse{}, gatewayError(err)
+}
+
+func (r *gatewayRPC) ReplaceVirtualServer(ctx context.Context, request *gatewayv1.ReplaceVirtualServerRequest) (*gatewayv1.ReplaceVirtualServerResponse, error) {
+	actor, err := actorFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	err = r.svc.ReplaceVirtualServer(ctx, actor, incomingVirtualServer(request.GetVirtualServer()), request.GetExpectedContentTag())
+	return &gatewayv1.ReplaceVirtualServerResponse{}, gatewayError(err)
+}
+
 func (r *gatewayRPC) ListUpstreams(ctx context.Context, _ *gatewayv1.ListUpstreamsRequest) (*gatewayv1.ListUpstreamsResponse, error) {
 	actor, err := actorFrom(ctx)
 	if err != nil {
@@ -192,5 +257,5 @@ func gatewayError(err error) error {
 	return publicError(err,
 		errorCode{gateway.ErrInvalid, codes.InvalidArgument}, errorCode{gateway.ErrUnauthenticated, codes.Unauthenticated},
 		errorCode{gateway.ErrForbidden, codes.PermissionDenied}, errorCode{gateway.ErrNotFound, codes.NotFound},
-		errorCode{gateway.ErrConflict, codes.AlreadyExists})
+		errorCode{gateway.ErrConflict, codes.AlreadyExists}, errorCode{gateway.ErrStalePublication, codes.Aborted})
 }

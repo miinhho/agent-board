@@ -1,7 +1,7 @@
 import { Button } from "@astryxdesign/core/Button";
 import { spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
-import { createFileRoute, useRouter, useRouterState } from "@tanstack/react-router";
+import { Link, createFileRoute, useRouter, useRouterState } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { signIn, signOut } from "../features/auth/session.functions";
@@ -142,6 +142,13 @@ function Home() {
           requested={namespace}
           onSelect={(namespace) => void navigate({ search: namespace ? { namespace } : {} })}
         />
+      )}
+      {active && (
+        <p>
+          <Link to="/gateway" search={{ namespace: active }} preload={false}>
+            Gateway
+          </Link>
+        </p>
       )}
       {session.state === "signed-in" && active && (
         <ExecutionConsole

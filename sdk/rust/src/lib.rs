@@ -18,8 +18,8 @@ pub use execution_api::{
 };
 pub use gateway_api::{
     Capabilities, Capability, CapabilityRegistry, CommandTarget, Gateway, GatewayAdmin, Grant,
-    Grants, Invocation, JsonObject, Protocol, ToolBinding, ToolResult, Tools, Upstream, Upstreams,
-    VirtualServer, VirtualServers,
+    Grants, Invocation, JsonObject, ManagedVirtualServer, Protocol, ToolBinding, ToolResult, Tools,
+    Upstream, Upstreams, VirtualServer, VirtualServers,
 };
 pub use inbox_api::{Delivery, Inbox, Publisher};
 pub use transport::{

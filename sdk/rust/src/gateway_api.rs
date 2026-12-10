@@ -1,7 +1,7 @@
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
-use crate::{Result, gateway::v1 as wire, transport::Transport};
+use crate::{Error, Result, error::required, gateway::v1 as wire, transport::Transport};
 use wire::gateway_service_client::GatewayServiceClient;
 
 /// A JSON object, with lossless JSON numbers through serde_json's arbitrary precision support.
@@ -117,6 +117,12 @@ pub struct ToolBinding {
 pub struct VirtualServer {
     pub id: String,
     pub tools: Vec<ToolBinding>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ManagedVirtualServer {
+    pub virtual_server: VirtualServer,
+    pub content_tag: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -358,18 +364,7 @@ impl VirtualServers {
                 None,
                 wire::PutVirtualServerRequest {
                     namespace: self.0.namespace().to_owned(),
-                    virtual_server: Some(wire::VirtualServer {
-                        id: server.id,
-                        tools: server
-                            .tools
-                            .into_iter()
-                            .map(|binding| wire::ToolBinding {
-                                alias: binding.alias,
-                                capability_id: binding.capability_id,
-                                revision: binding.revision,
-                            })
-                            .collect(),
-                    }),
+                    virtual_server: Some(server.into()),
                 },
                 |channel, request| async move {
                     GatewayServiceClient::new(channel)
@@ -399,9 +394,126 @@ impl VirtualServers {
             .await?
             .ids)
     }
+
+    /// Returns the operator inventory in the bound namespace.
+    pub async fn list_managed(&self) -> Result<Vec<String>> {
+        Ok(self
+            .0
+            .call(
+                None,
+                wire::ListManagedVirtualServersRequest {
+                    namespace: self.0.namespace().to_owned(),
+                },
+                |channel, request| async move {
+                    GatewayServiceClient::new(channel)
+                        .list_managed_virtual_servers(request)
+                        .await
+                },
+            )
+            .await?
+            .ids)
+    }
+
+    /// Returns the complete publication, including bindings hidden from discovery.
+    pub async fn get_managed(&self, id: &str) -> Result<ManagedVirtualServer> {
+        let reply = self
+            .0
+            .call(
+                None,
+                wire::GetManagedVirtualServerRequest {
+                    namespace: self.0.namespace().to_owned(),
+                    virtual_server_id: id.to_owned(),
+                },
+                |channel, request| async move {
+                    GatewayServiceClient::new(channel)
+                        .get_managed_virtual_server(request)
+                        .await
+                },
+            )
+            .await?;
+        let server = required(reply.virtual_server, "managed virtual server")?;
+        if reply.content_tag.is_empty() {
+            return Err(Error::Protocol(
+                "missing managed virtual server content tag",
+            ));
+        }
+        Ok(ManagedVirtualServer {
+            virtual_server: VirtualServer {
+                id: server.id,
+                tools: server.tools.into_iter().map(ToolBinding::from).collect(),
+            },
+            content_tag: reply.content_tag,
+        })
+    }
+
+    /// Creates a publication without overwriting an existing ID.
+    pub async fn create(&self, server: VirtualServer) -> Result<()> {
+        self.0
+            .call(
+                None,
+                wire::CreateVirtualServerRequest {
+                    namespace: self.0.namespace().to_owned(),
+                    virtual_server: Some(server.into()),
+                },
+                |channel, request| async move {
+                    GatewayServiceClient::new(channel)
+                        .create_virtual_server(request)
+                        .await
+                },
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Replaces the complete publication only if its content tag still matches.
+    pub async fn replace(&self, server: VirtualServer, expected_content_tag: &str) -> Result<()> {
+        self.0
+            .call(
+                None,
+                wire::ReplaceVirtualServerRequest {
+                    namespace: self.0.namespace().to_owned(),
+                    virtual_server: Some(server.into()),
+                    expected_content_tag: expected_content_tag.to_owned(),
+                },
+                |channel, request| async move {
+                    GatewayServiceClient::new(channel)
+                        .replace_virtual_server(request)
+                        .await
+                },
+            )
+            .await?;
+        Ok(())
+    }
 }
 
 impl Grants {
+    /// Lists grants in the bound namespace (requires operator authorization).
+    pub async fn list(&self) -> Result<Vec<Grant>> {
+        let reply = self
+            .0
+            .call(
+                None,
+                wire::ListGrantsRequest {
+                    namespace: self.0.namespace().to_owned(),
+                },
+                |channel, request| async move {
+                    GatewayServiceClient::new(channel)
+                        .list_grants(request)
+                        .await
+                },
+            )
+            .await?;
+        Ok(reply
+            .grants
+            .into_iter()
+            .map(|grant| Grant {
+                principal_kind: grant.principal_kind,
+                subject_id: grant.subject_id,
+                permission: grant.permission,
+            })
+            .collect())
+    }
+
     pub async fn allow(&self, grant: Grant) -> Result<()> {
         self.set_grant(grant, true).await
     }
@@ -429,6 +541,23 @@ impl Grants {
             )
             .await?;
         Ok(())
+    }
+}
+
+impl From<VirtualServer> for wire::VirtualServer {
+    fn from(server: VirtualServer) -> Self {
+        Self {
+            id: server.id,
+            tools: server
+                .tools
+                .into_iter()
+                .map(|binding| wire::ToolBinding {
+                    alias: binding.alias,
+                    capability_id: binding.capability_id,
+                    revision: binding.revision,
+                })
+                .collect(),
+        }
     }
 }
 

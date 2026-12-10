@@ -110,6 +110,56 @@ export interface PutVirtualServerRequest {
 export interface PutVirtualServerResponse {
 }
 
+export interface ListGrantsRequest {
+  namespace: string;
+}
+
+export interface ListGrantsResponse {
+  grants: Grant[];
+}
+
+export interface ListManagedVirtualServersRequest {
+  namespace: string;
+}
+
+export interface ListManagedVirtualServersResponse {
+  ids: string[];
+}
+
+export interface GetManagedVirtualServerRequest {
+  namespace: string;
+  virtualServerId: string;
+}
+
+export interface GetManagedVirtualServerResponse {
+  /** Complete explicit publication, including bindings hidden from discovery. */
+  virtualServer:
+    | VirtualServer
+    | undefined;
+  /** Identifies the complete content, not its edit history. */
+  contentTag: string;
+}
+
+export interface CreateVirtualServerRequest {
+  namespace: string;
+  virtualServer: VirtualServer | undefined;
+}
+
+export interface CreateVirtualServerResponse {
+}
+
+export interface ReplaceVirtualServerRequest {
+  namespace: string;
+  virtualServer:
+    | VirtualServer
+    | undefined;
+  /** Required content tag returned by GetManagedVirtualServer. */
+  expectedContentTag: string;
+}
+
+export interface ReplaceVirtualServerResponse {
+}
+
 export interface ListUpstreamsRequest {
   namespace: string;
 }
@@ -1171,6 +1221,610 @@ export const PutVirtualServerResponse: MessageFns<PutVirtualServerResponse> = {
   },
 };
 
+function createBaseListGrantsRequest(): ListGrantsRequest {
+  return { namespace: "" };
+}
+
+export const ListGrantsRequest: MessageFns<ListGrantsRequest> = {
+  encode(message: ListGrantsRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.namespace !== "") {
+      writer.uint32(802).string(message.namespace);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ListGrantsRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseListGrantsRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 100: {
+            if (tag !== 802) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ListGrantsRequest>, I>>(base?: I): ListGrantsRequest {
+    return ListGrantsRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ListGrantsRequest>, I>>(object: I): ListGrantsRequest {
+    const message = createBaseListGrantsRequest();
+    message.namespace = object.namespace ?? "";
+    return message;
+  },
+};
+
+function createBaseListGrantsResponse(): ListGrantsResponse {
+  return { grants: [] };
+}
+
+export const ListGrantsResponse: MessageFns<ListGrantsResponse> = {
+  encode(message: ListGrantsResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.grants) {
+      Grant.encode(v!, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ListGrantsResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseListGrantsResponse();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.grants.push(Grant.decode(reader, reader.uint32()));
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ListGrantsResponse>, I>>(base?: I): ListGrantsResponse {
+    return ListGrantsResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ListGrantsResponse>, I>>(object: I): ListGrantsResponse {
+    const message = createBaseListGrantsResponse();
+    message.grants = object.grants?.map((e) => Grant.fromPartial(e)) || [];
+    return message;
+  },
+};
+
+function createBaseListManagedVirtualServersRequest(): ListManagedVirtualServersRequest {
+  return { namespace: "" };
+}
+
+export const ListManagedVirtualServersRequest: MessageFns<ListManagedVirtualServersRequest> = {
+  encode(message: ListManagedVirtualServersRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.namespace !== "") {
+      writer.uint32(802).string(message.namespace);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ListManagedVirtualServersRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseListManagedVirtualServersRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 100: {
+            if (tag !== 802) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ListManagedVirtualServersRequest>, I>>(
+    base?: I,
+  ): ListManagedVirtualServersRequest {
+    return ListManagedVirtualServersRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ListManagedVirtualServersRequest>, I>>(
+    object: I,
+  ): ListManagedVirtualServersRequest {
+    const message = createBaseListManagedVirtualServersRequest();
+    message.namespace = object.namespace ?? "";
+    return message;
+  },
+};
+
+function createBaseListManagedVirtualServersResponse(): ListManagedVirtualServersResponse {
+  return { ids: [] };
+}
+
+export const ListManagedVirtualServersResponse: MessageFns<ListManagedVirtualServersResponse> = {
+  encode(message: ListManagedVirtualServersResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.ids) {
+      writer.uint32(10).string(v!);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ListManagedVirtualServersResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseListManagedVirtualServersResponse();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.ids.push(reader.string());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ListManagedVirtualServersResponse>, I>>(
+    base?: I,
+  ): ListManagedVirtualServersResponse {
+    return ListManagedVirtualServersResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ListManagedVirtualServersResponse>, I>>(
+    object: I,
+  ): ListManagedVirtualServersResponse {
+    const message = createBaseListManagedVirtualServersResponse();
+    message.ids = object.ids?.map((e) => e) || [];
+    return message;
+  },
+};
+
+function createBaseGetManagedVirtualServerRequest(): GetManagedVirtualServerRequest {
+  return { namespace: "", virtualServerId: "" };
+}
+
+export const GetManagedVirtualServerRequest: MessageFns<GetManagedVirtualServerRequest> = {
+  encode(message: GetManagedVirtualServerRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.namespace !== "") {
+      writer.uint32(802).string(message.namespace);
+    }
+    if (message.virtualServerId !== "") {
+      writer.uint32(10).string(message.virtualServerId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GetManagedVirtualServerRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseGetManagedVirtualServerRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 100: {
+            if (tag !== 802) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.virtualServerId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<GetManagedVirtualServerRequest>, I>>(base?: I): GetManagedVirtualServerRequest {
+    return GetManagedVirtualServerRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GetManagedVirtualServerRequest>, I>>(
+    object: I,
+  ): GetManagedVirtualServerRequest {
+    const message = createBaseGetManagedVirtualServerRequest();
+    message.namespace = object.namespace ?? "";
+    message.virtualServerId = object.virtualServerId ?? "";
+    return message;
+  },
+};
+
+function createBaseGetManagedVirtualServerResponse(): GetManagedVirtualServerResponse {
+  return { virtualServer: undefined, contentTag: "" };
+}
+
+export const GetManagedVirtualServerResponse: MessageFns<GetManagedVirtualServerResponse> = {
+  encode(message: GetManagedVirtualServerResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.virtualServer !== undefined) {
+      VirtualServer.encode(message.virtualServer, writer.uint32(10).fork()).join();
+    }
+    if (message.contentTag !== "") {
+      writer.uint32(18).string(message.contentTag);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GetManagedVirtualServerResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseGetManagedVirtualServerResponse();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.virtualServer = VirtualServer.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.contentTag = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<GetManagedVirtualServerResponse>, I>>(base?: I): GetManagedVirtualServerResponse {
+    return GetManagedVirtualServerResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GetManagedVirtualServerResponse>, I>>(
+    object: I,
+  ): GetManagedVirtualServerResponse {
+    const message = createBaseGetManagedVirtualServerResponse();
+    message.virtualServer = (object.virtualServer !== undefined && object.virtualServer !== null)
+      ? VirtualServer.fromPartial(object.virtualServer)
+      : undefined;
+    message.contentTag = object.contentTag ?? "";
+    return message;
+  },
+};
+
+function createBaseCreateVirtualServerRequest(): CreateVirtualServerRequest {
+  return { namespace: "", virtualServer: undefined };
+}
+
+export const CreateVirtualServerRequest: MessageFns<CreateVirtualServerRequest> = {
+  encode(message: CreateVirtualServerRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.namespace !== "") {
+      writer.uint32(802).string(message.namespace);
+    }
+    if (message.virtualServer !== undefined) {
+      VirtualServer.encode(message.virtualServer, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): CreateVirtualServerRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseCreateVirtualServerRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 100: {
+            if (tag !== 802) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.virtualServer = VirtualServer.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<CreateVirtualServerRequest>, I>>(base?: I): CreateVirtualServerRequest {
+    return CreateVirtualServerRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<CreateVirtualServerRequest>, I>>(object: I): CreateVirtualServerRequest {
+    const message = createBaseCreateVirtualServerRequest();
+    message.namespace = object.namespace ?? "";
+    message.virtualServer = (object.virtualServer !== undefined && object.virtualServer !== null)
+      ? VirtualServer.fromPartial(object.virtualServer)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseCreateVirtualServerResponse(): CreateVirtualServerResponse {
+  return {};
+}
+
+export const CreateVirtualServerResponse: MessageFns<CreateVirtualServerResponse> = {
+  encode(_: CreateVirtualServerResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): CreateVirtualServerResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseCreateVirtualServerResponse();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<CreateVirtualServerResponse>, I>>(base?: I): CreateVirtualServerResponse {
+    return CreateVirtualServerResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<CreateVirtualServerResponse>, I>>(_: I): CreateVirtualServerResponse {
+    const message = createBaseCreateVirtualServerResponse();
+    return message;
+  },
+};
+
+function createBaseReplaceVirtualServerRequest(): ReplaceVirtualServerRequest {
+  return { namespace: "", virtualServer: undefined, expectedContentTag: "" };
+}
+
+export const ReplaceVirtualServerRequest: MessageFns<ReplaceVirtualServerRequest> = {
+  encode(message: ReplaceVirtualServerRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.namespace !== "") {
+      writer.uint32(802).string(message.namespace);
+    }
+    if (message.virtualServer !== undefined) {
+      VirtualServer.encode(message.virtualServer, writer.uint32(10).fork()).join();
+    }
+    if (message.expectedContentTag !== "") {
+      writer.uint32(18).string(message.expectedContentTag);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ReplaceVirtualServerRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseReplaceVirtualServerRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 100: {
+            if (tag !== 802) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.virtualServer = VirtualServer.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.expectedContentTag = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ReplaceVirtualServerRequest>, I>>(base?: I): ReplaceVirtualServerRequest {
+    return ReplaceVirtualServerRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ReplaceVirtualServerRequest>, I>>(object: I): ReplaceVirtualServerRequest {
+    const message = createBaseReplaceVirtualServerRequest();
+    message.namespace = object.namespace ?? "";
+    message.virtualServer = (object.virtualServer !== undefined && object.virtualServer !== null)
+      ? VirtualServer.fromPartial(object.virtualServer)
+      : undefined;
+    message.expectedContentTag = object.expectedContentTag ?? "";
+    return message;
+  },
+};
+
+function createBaseReplaceVirtualServerResponse(): ReplaceVirtualServerResponse {
+  return {};
+}
+
+export const ReplaceVirtualServerResponse: MessageFns<ReplaceVirtualServerResponse> = {
+  encode(_: ReplaceVirtualServerResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ReplaceVirtualServerResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseReplaceVirtualServerResponse();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ReplaceVirtualServerResponse>, I>>(base?: I): ReplaceVirtualServerResponse {
+    return ReplaceVirtualServerResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ReplaceVirtualServerResponse>, I>>(_: I): ReplaceVirtualServerResponse {
+    const message = createBaseReplaceVirtualServerResponse();
+    return message;
+  },
+};
+
 function createBaseListUpstreamsRequest(): ListUpstreamsRequest {
   return { namespace: "" };
 }
@@ -1968,6 +2622,62 @@ export const GatewayServiceService = {
       Buffer.from(PutVirtualServerResponse.encode(value).finish()),
     responseDeserialize: (value: Buffer): PutVirtualServerResponse => PutVirtualServerResponse.decode(value),
   },
+  listGrants: {
+    path: "/gateway.v1.GatewayService/ListGrants" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: ListGrantsRequest): Buffer => Buffer.from(ListGrantsRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): ListGrantsRequest => ListGrantsRequest.decode(value),
+    responseSerialize: (value: ListGrantsResponse): Buffer => Buffer.from(ListGrantsResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): ListGrantsResponse => ListGrantsResponse.decode(value),
+  },
+  listManagedVirtualServers: {
+    path: "/gateway.v1.GatewayService/ListManagedVirtualServers" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: ListManagedVirtualServersRequest): Buffer =>
+      Buffer.from(ListManagedVirtualServersRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): ListManagedVirtualServersRequest =>
+      ListManagedVirtualServersRequest.decode(value),
+    responseSerialize: (value: ListManagedVirtualServersResponse): Buffer =>
+      Buffer.from(ListManagedVirtualServersResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): ListManagedVirtualServersResponse =>
+      ListManagedVirtualServersResponse.decode(value),
+  },
+  getManagedVirtualServer: {
+    path: "/gateway.v1.GatewayService/GetManagedVirtualServer" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: GetManagedVirtualServerRequest): Buffer =>
+      Buffer.from(GetManagedVirtualServerRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): GetManagedVirtualServerRequest => GetManagedVirtualServerRequest.decode(value),
+    responseSerialize: (value: GetManagedVirtualServerResponse): Buffer =>
+      Buffer.from(GetManagedVirtualServerResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): GetManagedVirtualServerResponse =>
+      GetManagedVirtualServerResponse.decode(value),
+  },
+  createVirtualServer: {
+    path: "/gateway.v1.GatewayService/CreateVirtualServer" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: CreateVirtualServerRequest): Buffer =>
+      Buffer.from(CreateVirtualServerRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): CreateVirtualServerRequest => CreateVirtualServerRequest.decode(value),
+    responseSerialize: (value: CreateVirtualServerResponse): Buffer =>
+      Buffer.from(CreateVirtualServerResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): CreateVirtualServerResponse => CreateVirtualServerResponse.decode(value),
+  },
+  replaceVirtualServer: {
+    path: "/gateway.v1.GatewayService/ReplaceVirtualServer" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: ReplaceVirtualServerRequest): Buffer =>
+      Buffer.from(ReplaceVirtualServerRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): ReplaceVirtualServerRequest => ReplaceVirtualServerRequest.decode(value),
+    responseSerialize: (value: ReplaceVirtualServerResponse): Buffer =>
+      Buffer.from(ReplaceVirtualServerResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): ReplaceVirtualServerResponse => ReplaceVirtualServerResponse.decode(value),
+  },
   listUpstreams: {
     path: "/gateway.v1.GatewayService/ListUpstreams" as const,
     requestStream: false as const,
@@ -2036,6 +2746,11 @@ export interface GatewayServiceServer extends UntypedServiceImplementation {
   putCapability: handleUnaryCall<PutCapabilityRequest, PutCapabilityResponse>;
   setGrant: handleUnaryCall<SetGrantRequest, SetGrantResponse>;
   putVirtualServer: handleUnaryCall<PutVirtualServerRequest, PutVirtualServerResponse>;
+  listGrants: handleUnaryCall<ListGrantsRequest, ListGrantsResponse>;
+  listManagedVirtualServers: handleUnaryCall<ListManagedVirtualServersRequest, ListManagedVirtualServersResponse>;
+  getManagedVirtualServer: handleUnaryCall<GetManagedVirtualServerRequest, GetManagedVirtualServerResponse>;
+  createVirtualServer: handleUnaryCall<CreateVirtualServerRequest, CreateVirtualServerResponse>;
+  replaceVirtualServer: handleUnaryCall<ReplaceVirtualServerRequest, ReplaceVirtualServerResponse>;
   listUpstreams: handleUnaryCall<ListUpstreamsRequest, ListUpstreamsResponse>;
   listCapabilities: handleUnaryCall<ListCapabilitiesRequest, ListCapabilitiesResponse>;
   listVirtualServers: handleUnaryCall<ListVirtualServersRequest, ListVirtualServersResponse>;
@@ -2104,6 +2819,81 @@ export interface GatewayServiceClient extends Client {
     metadata: Metadata,
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: PutVirtualServerResponse) => void,
+  ): ClientUnaryCall;
+  listGrants(
+    request: ListGrantsRequest,
+    callback: (error: ServiceError | null, response: ListGrantsResponse) => void,
+  ): ClientUnaryCall;
+  listGrants(
+    request: ListGrantsRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: ListGrantsResponse) => void,
+  ): ClientUnaryCall;
+  listGrants(
+    request: ListGrantsRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: ListGrantsResponse) => void,
+  ): ClientUnaryCall;
+  listManagedVirtualServers(
+    request: ListManagedVirtualServersRequest,
+    callback: (error: ServiceError | null, response: ListManagedVirtualServersResponse) => void,
+  ): ClientUnaryCall;
+  listManagedVirtualServers(
+    request: ListManagedVirtualServersRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: ListManagedVirtualServersResponse) => void,
+  ): ClientUnaryCall;
+  listManagedVirtualServers(
+    request: ListManagedVirtualServersRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: ListManagedVirtualServersResponse) => void,
+  ): ClientUnaryCall;
+  getManagedVirtualServer(
+    request: GetManagedVirtualServerRequest,
+    callback: (error: ServiceError | null, response: GetManagedVirtualServerResponse) => void,
+  ): ClientUnaryCall;
+  getManagedVirtualServer(
+    request: GetManagedVirtualServerRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: GetManagedVirtualServerResponse) => void,
+  ): ClientUnaryCall;
+  getManagedVirtualServer(
+    request: GetManagedVirtualServerRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: GetManagedVirtualServerResponse) => void,
+  ): ClientUnaryCall;
+  createVirtualServer(
+    request: CreateVirtualServerRequest,
+    callback: (error: ServiceError | null, response: CreateVirtualServerResponse) => void,
+  ): ClientUnaryCall;
+  createVirtualServer(
+    request: CreateVirtualServerRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: CreateVirtualServerResponse) => void,
+  ): ClientUnaryCall;
+  createVirtualServer(
+    request: CreateVirtualServerRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: CreateVirtualServerResponse) => void,
+  ): ClientUnaryCall;
+  replaceVirtualServer(
+    request: ReplaceVirtualServerRequest,
+    callback: (error: ServiceError | null, response: ReplaceVirtualServerResponse) => void,
+  ): ClientUnaryCall;
+  replaceVirtualServer(
+    request: ReplaceVirtualServerRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: ReplaceVirtualServerResponse) => void,
+  ): ClientUnaryCall;
+  replaceVirtualServer(
+    request: ReplaceVirtualServerRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: ReplaceVirtualServerResponse) => void,
   ): ClientUnaryCall;
   listUpstreams(
     request: ListUpstreamsRequest,
