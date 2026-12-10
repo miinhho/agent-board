@@ -262,7 +262,7 @@ func TestDirectOpenSandboxTLS(t *testing.T) {
 			}
 			prior := proxyHits.Load()
 			if response, err := probe.Do(request); err == nil {
-				response.Body.Close()
+				_ = response.Body.Close()
 				t.Fatal("proxy positive control unexpectedly reached the HTTPS destination")
 			}
 			if got := proxyHits.Load(); got != prior+1 {
