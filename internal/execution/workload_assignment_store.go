@@ -30,10 +30,16 @@ func (s *WorkloadAssignmentStore) Close() error { return s.store.Close() }
 
 func (s *WorkloadAssignmentStore) write(ctx context.Context, namespace string, operation func(queries) error) error {
 	return s.store.write(ctx, func(q queries) error {
-		// SQLite reserves the writer at BEGIN IMMEDIATE. Server databases need
-		// a stable namespace row even when the owner has never had an assignment.
-		if q.driver != "" {
-			if _, err := q.insertUnique(ctx, `INSERT INTO execution_workload_assignment_namespaces (namespace) VALUES (?)`, q.value(namespace)); err != nil {
+		const ensureNamespace = `INSERT INTO execution_workload_assignment_namespaces (namespace) VALUES (?)`
+		switch q.driver {
+		case "mysql":
+			// A duplicate-key error takes a shared record lock in InnoDB.
+			// Acquire the exclusive lock directly to avoid a promotion deadlock.
+			if _, err := q.ExecContext(ctx, ensureNamespace+` ON DUPLICATE KEY UPDATE namespace = namespace`, q.value(namespace)); err != nil {
+				return err
+			}
+		case "postgres":
+			if _, err := q.insertUnique(ctx, ensureNamespace, q.value(namespace)); err != nil {
 				return err
 			}
 			var found string

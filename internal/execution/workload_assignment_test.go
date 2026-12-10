@@ -176,10 +176,16 @@ func testWorkloadAssignmentInterleavedWrites(t *testing.T, open openAssignmentSt
 	firstStore, secondStore := connect(), connect()
 	operator := func(_ context.Context, actor identity.Actor) (bool, error) { return actor == testOwner, nil }
 	allow := func(context.Context, string, string, string) error { return nil }
-	await := func(signal <-chan struct{}) {
+	type result struct {
+		receipt WorkloadAssignmentReceipt
+		err     error
+	}
+	await := func(signal <-chan struct{}, completed <-chan result) {
 		t.Helper()
 		select {
 		case <-signal:
+		case got := <-completed:
+			t.Fatalf("assignment returned before admission was reached: %+v", got)
 		case <-ctx.Done():
 			t.Fatal(ctx.Err())
 		}
@@ -197,10 +203,6 @@ func testWorkloadAssignmentInterleavedWrites(t *testing.T, open openAssignmentSt
 	check(t, err)
 	fast, err := NewWorkloadAssignmentService(secondStore, operator, allow)
 	check(t, err)
-	type result struct {
-		receipt WorkloadAssignmentReceipt
-		err     error
-	}
 	set := func(svc *WorkloadAssignmentService, req SetWorkloadAssignmentRequest, output chan<- result) {
 		r, err := svc.SetWorkloadAssignment(ctx, testOwner, req)
 		output <- result{r, err}
@@ -208,7 +210,7 @@ func testWorkloadAssignmentInterleavedWrites(t *testing.T, open openAssignmentSt
 	req := SetWorkloadAssignmentRequest{"create", "owner", "worker-a", new(AssignmentRevision(0))}
 	pending := make(chan result, 1)
 	go set(paused, req, pending)
-	await(entered)
+	await(entered, pending)
 	won, err := fast.SetWorkloadAssignment(ctx, testOwner, req)
 	check(t, err)
 	_, err = fast.SetWorkloadAssignment(ctx, testOwner, SetWorkloadAssignmentRequest{"rotate", "owner", "worker-b", new(AssignmentRevision(1))})
@@ -236,8 +238,8 @@ func testWorkloadAssignmentInterleavedWrites(t *testing.T, open openAssignmentSt
 	results := make(chan result, 2)
 	go set(a, SetWorkloadAssignmentRequest{"one", "owner", "worker-c", new(AssignmentRevision(2))}, results)
 	go set(b, SetWorkloadAssignmentRequest{"two", "owner", "worker-d", new(AssignmentRevision(2))}, results)
-	await(ready)
-	await(ready)
+	await(ready, results)
+	await(ready, results)
 	close(goWrite)
 	one, two := <-results, <-results
 	if two.err == nil {
