@@ -107,12 +107,12 @@ func TestMutationRollsBackWhenAuditCannotCommit(t *testing.T) {
 	bearer, _ := enrollAdmin(t, s, admin)
 	_, err := s.CreateNamespace(ctx, bearer, "create-red", "red")
 	mustOK(t, err)
-	first, err := s.SetAssignment(ctx, bearer, "promote", admin, "red", Operator)
+	first, err := s.SetAssignment(ctx, bearer, "promote", admin, "red", Operator, nil)
 	mustOK(t, err)
 	_, err = s.db.ExecContext(ctx, `CREATE TRIGGER interrupt_audit BEFORE INSERT ON access_audit
 WHEN NEW.request_id = 'downgrade' BEGIN SELECT RAISE(ABORT, 'interrupt audit'); END`)
 	mustOK(t, err)
-	_, err = s.SetAssignment(ctx, bearer, "downgrade", admin, "red", Member)
+	_, err = s.SetAssignment(ctx, bearer, "downgrade", admin, "red", Member, nil)
 	if err == nil {
 		t.Fatal("mutation succeeded without its audit event")
 	}
@@ -126,11 +126,11 @@ WHEN NEW.request_id = 'downgrade' BEGIN SELECT RAISE(ABORT, 'interrupt audit'); 
 	wantError(t, err, ErrNotFound)
 	_, err = s.db.ExecContext(ctx, `DROP TRIGGER interrupt_audit`)
 	mustOK(t, err)
-	downgrade, err := s.SetAssignment(ctx, bearer, key.RequestID, admin, "red", Member)
+	downgrade, err := s.SetAssignment(ctx, bearer, key.RequestID, admin, "red", Member, nil)
 	mustOK(t, err)
-	_, err = s.SetAssignment(ctx, bearer, first.Event.Key.RequestID, admin, "red", Member)
+	_, err = s.SetAssignment(ctx, bearer, first.Event.Key.RequestID, admin, "red", Member, nil)
 	wantError(t, err, ErrConflict)
-	replay, err := s.SetAssignment(ctx, bearer, first.Event.Key.RequestID, admin, "red", Operator)
+	replay, err := s.SetAssignment(ctx, bearer, first.Event.Key.RequestID, admin, "red", Operator, nil)
 	mustOK(t, err)
 	if !reflect.DeepEqual(replay, first) || replay.Event.Sequence >= downgrade.Event.Sequence {
 		t.Fatalf("replay did not preserve the earlier receipt: %+v", replay)
@@ -207,4 +207,39 @@ func TestConcurrentRevocationCannotRemoveLastNonexpiringAdmin(t *testing.T) {
 			t.Fatalf("committed revocation has the wrong audit metadata: %+v", receipt)
 		}
 	}
+}
+
+func TestLegacyAssignmentReceiptRetainsOmittedExpectation(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "access.sqlite")
+	s := openStore(t, path)
+	admin := user("admin")
+	bearer, _ := enrollAdmin(t, s, admin)
+	_, err := s.CreateNamespace(ctx, bearer, "create-red", "red")
+	mustOK(t, err)
+	old, err := s.SetAssignment(ctx, bearer, "legacy-set", admin, "red", Operator, nil)
+	mustOK(t, err)
+	// This is the exact result object retained by the pre-comparison format.
+	_, err = s.db.ExecContext(ctx, `UPDATE access_audit SET result = '{"role":"operator"}' WHERE request_id = ?`, old.Event.Key.RequestID)
+	mustOK(t, err)
+	mustOK(t, s.Close())
+	s = openStore(t, path)
+	found, err := s.GetManagementReceipt(ctx, bearer, decoded(old.Event.Key))
+	mustOK(t, err)
+	if found.Event.Result.Role != Operator || found.Event.ActorCredentialID != "" ||
+		found.Event.Result.PreviousAssignment != nil || found.Event.Result.ResultingAssignment != nil {
+		t.Fatalf("legacy audit was rewritten with unrecorded attribution or role state: %+v", found)
+	}
+	_, err = s.RemoveAssignment(ctx, bearer, "remove-after-upgrade", admin, "red")
+	mustOK(t, err)
+	replayed, err := s.SetAssignment(ctx, bearer, old.Event.Key.RequestID, admin, "red", Operator, nil)
+	mustOK(t, err)
+	if !reflect.DeepEqual(found, replayed) {
+		t.Fatal("omitted expectation no longer correlates the legacy receipt")
+	}
+	_, err = s.SetAssignment(ctx, bearer, old.Event.Key.RequestID, admin, "red", Operator, new(AssignmentUnassigned))
+	wantError(t, err, ErrConflict)
+	_, err = s.Admit(ctx, bearer, "red")
+	wantError(t, err, ErrPermissionDenied)
 }

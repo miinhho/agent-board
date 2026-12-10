@@ -120,6 +120,58 @@ func (NamespaceRole) EnumDescriptor() ([]byte, []int) {
 	return file_access_v1_access_proto_rawDescGZIP(), []int{1}
 }
 
+type AssignmentState int32
+
+const (
+	AssignmentState_ASSIGNMENT_STATE_UNSPECIFIED AssignmentState = 0
+	AssignmentState_ASSIGNMENT_STATE_UNASSIGNED  AssignmentState = 1
+	AssignmentState_ASSIGNMENT_STATE_MEMBER      AssignmentState = 2
+	AssignmentState_ASSIGNMENT_STATE_OPERATOR    AssignmentState = 3
+)
+
+// Enum value maps for AssignmentState.
+var (
+	AssignmentState_name = map[int32]string{
+		0: "ASSIGNMENT_STATE_UNSPECIFIED",
+		1: "ASSIGNMENT_STATE_UNASSIGNED",
+		2: "ASSIGNMENT_STATE_MEMBER",
+		3: "ASSIGNMENT_STATE_OPERATOR",
+	}
+	AssignmentState_value = map[string]int32{
+		"ASSIGNMENT_STATE_UNSPECIFIED": 0,
+		"ASSIGNMENT_STATE_UNASSIGNED":  1,
+		"ASSIGNMENT_STATE_MEMBER":      2,
+		"ASSIGNMENT_STATE_OPERATOR":    3,
+	}
+)
+
+func (x AssignmentState) Enum() *AssignmentState {
+	p := new(AssignmentState)
+	*p = x
+	return p
+}
+
+func (x AssignmentState) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (AssignmentState) Descriptor() protoreflect.EnumDescriptor {
+	return file_access_v1_access_proto_enumTypes[2].Descriptor()
+}
+
+func (AssignmentState) Type() protoreflect.EnumType {
+	return &file_access_v1_access_proto_enumTypes[2]
+}
+
+func (x AssignmentState) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use AssignmentState.Descriptor instead.
+func (AssignmentState) EnumDescriptor() ([]byte, []int) {
+	return file_access_v1_access_proto_rawDescGZIP(), []int{2}
+}
+
 type ManagementOperation int32
 
 const (
@@ -174,11 +226,11 @@ func (x ManagementOperation) String() string {
 }
 
 func (ManagementOperation) Descriptor() protoreflect.EnumDescriptor {
-	return file_access_v1_access_proto_enumTypes[2].Descriptor()
+	return file_access_v1_access_proto_enumTypes[3].Descriptor()
 }
 
 func (ManagementOperation) Type() protoreflect.EnumType {
-	return &file_access_v1_access_proto_enumTypes[2]
+	return &file_access_v1_access_proto_enumTypes[3]
 }
 
 func (x ManagementOperation) Number() protoreflect.EnumNumber {
@@ -187,7 +239,7 @@ func (x ManagementOperation) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ManagementOperation.Descriptor instead.
 func (ManagementOperation) EnumDescriptor() ([]byte, []int) {
-	return file_access_v1_access_proto_rawDescGZIP(), []int{2}
+	return file_access_v1_access_proto_rawDescGZIP(), []int{3}
 }
 
 type GetCallerRequest struct {
@@ -893,8 +945,11 @@ type ManagementResult struct {
 	AssignmentRole NamespaceRole          `protobuf:"varint,1,opt,name=assignment_role,json=assignmentRole,proto3,enum=access.v1.NamespaceRole" json:"assignment_role,omitempty"`
 	AccessAdmin    *bool                  `protobuf:"varint,2,opt,name=access_admin,json=accessAdmin,proto3,oneof" json:"access_admin,omitempty"`
 	Credential     *CredentialMetadata    `protobuf:"bytes,3,opt,name=credential,proto3" json:"credential,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Absent on audit events recorded before assignment transitions were retained.
+	PreviousAssignment  *AssignmentState `protobuf:"varint,4,opt,name=previous_assignment,json=previousAssignment,proto3,enum=access.v1.AssignmentState,oneof" json:"previous_assignment,omitempty"`
+	ResultingAssignment *AssignmentState `protobuf:"varint,5,opt,name=resulting_assignment,json=resultingAssignment,proto3,enum=access.v1.AssignmentState,oneof" json:"resulting_assignment,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *ManagementResult) Reset() {
@@ -948,15 +1003,31 @@ func (x *ManagementResult) GetCredential() *CredentialMetadata {
 	return nil
 }
 
+func (x *ManagementResult) GetPreviousAssignment() AssignmentState {
+	if x != nil && x.PreviousAssignment != nil {
+		return *x.PreviousAssignment
+	}
+	return AssignmentState_ASSIGNMENT_STATE_UNSPECIFIED
+}
+
+func (x *ManagementResult) GetResultingAssignment() AssignmentState {
+	if x != nil && x.ResultingAssignment != nil {
+		return *x.ResultingAssignment
+	}
+	return AssignmentState_ASSIGNMENT_STATE_UNSPECIFIED
+}
+
 type AuditEvent struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Sequence      int64                  `protobuf:"varint,1,opt,name=sequence,proto3" json:"sequence,omitempty"`
-	Key           *ManagementReceiptKey  `protobuf:"bytes,2,opt,name=key,proto3" json:"key,omitempty"`
-	Actor         *PrincipalKey          `protobuf:"bytes,3,opt,name=actor,proto3" json:"actor,omitempty"`
-	OccurredAt    *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=occurred_at,json=occurredAt,proto3" json:"occurred_at,omitempty"`
-	Result        *ManagementResult      `protobuf:"bytes,5,opt,name=result,proto3" json:"result,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	Sequence   int64                  `protobuf:"varint,1,opt,name=sequence,proto3" json:"sequence,omitempty"`
+	Key        *ManagementReceiptKey  `protobuf:"bytes,2,opt,name=key,proto3" json:"key,omitempty"`
+	Actor      *PrincipalKey          `protobuf:"bytes,3,opt,name=actor,proto3" json:"actor,omitempty"`
+	OccurredAt *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=occurred_at,json=occurredAt,proto3" json:"occurred_at,omitempty"`
+	Result     *ManagementResult      `protobuf:"bytes,5,opt,name=result,proto3" json:"result,omitempty"`
+	// Absent for offline bootstrap and events recorded before credential attribution.
+	ActorCredentialId *string `protobuf:"bytes,6,opt,name=actor_credential_id,json=actorCredentialId,proto3,oneof" json:"actor_credential_id,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *AuditEvent) Reset() {
@@ -1022,6 +1093,13 @@ func (x *AuditEvent) GetResult() *ManagementResult {
 		return x.Result
 	}
 	return nil
+}
+
+func (x *AuditEvent) GetActorCredentialId() string {
+	if x != nil && x.ActorCredentialId != nil {
+		return *x.ActorCredentialId
+	}
+	return ""
 }
 
 type ManagementReceipt struct {
@@ -1365,13 +1443,16 @@ func (x *CreateNamespaceResponse) GetReceipt() *ManagementReceipt {
 }
 
 type SetAssignmentRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	RequestId     string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
-	Principal     *PrincipalKey          `protobuf:"bytes,2,opt,name=principal,proto3" json:"principal,omitempty"`
-	Namespace     string                 `protobuf:"bytes,3,opt,name=namespace,proto3" json:"namespace,omitempty"`
-	Role          NamespaceRole          `protobuf:"varint,4,opt,name=role,proto3,enum=access.v1.NamespaceRole" json:"role,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	RequestId string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	Principal *PrincipalKey          `protobuf:"bytes,2,opt,name=principal,proto3" json:"principal,omitempty"`
+	Namespace string                 `protobuf:"bytes,3,opt,name=namespace,proto3" json:"namespace,omitempty"`
+	Role      NamespaceRole          `protobuf:"varint,4,opt,name=role,proto3,enum=access.v1.NamespaceRole" json:"role,omitempty"`
+	// Omit for an unconditional upsert. UNASSIGNED requires no current assignment.
+	// A mismatch fails without changing admission or creating a receipt.
+	ExpectedCurrentRole *AssignmentState `protobuf:"varint,5,opt,name=expected_current_role,json=expectedCurrentRole,proto3,enum=access.v1.AssignmentState,oneof" json:"expected_current_role,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *SetAssignmentRequest) Reset() {
@@ -1430,6 +1511,13 @@ func (x *SetAssignmentRequest) GetRole() NamespaceRole {
 		return x.Role
 	}
 	return NamespaceRole_NAMESPACE_ROLE_UNSPECIFIED
+}
+
+func (x *SetAssignmentRequest) GetExpectedCurrentRole() AssignmentState {
+	if x != nil && x.ExpectedCurrentRole != nil {
+		return *x.ExpectedCurrentRole
+	}
+	return AssignmentState_ASSIGNMENT_STATE_UNSPECIFIED
 }
 
 type SetAssignmentResponse struct {
@@ -2692,14 +2780,18 @@ const file_access_v1_access_proto_rawDesc = "" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12<\n" +
 	"\toperation\x18\x02 \x01(\x0e2\x1e.access.v1.ManagementOperationR\toperation\x123\n" +
-	"\x06target\x18\x03 \x01(\v2\x1b.access.v1.ManagementTargetR\x06target\"\xcd\x01\n" +
+	"\x06target\x18\x03 \x01(\v2\x1b.access.v1.ManagementTargetR\x06target\"\xa4\x03\n" +
 	"\x10ManagementResult\x12A\n" +
 	"\x0fassignment_role\x18\x01 \x01(\x0e2\x18.access.v1.NamespaceRoleR\x0eassignmentRole\x12&\n" +
 	"\faccess_admin\x18\x02 \x01(\bH\x00R\vaccessAdmin\x88\x01\x01\x12=\n" +
 	"\n" +
 	"credential\x18\x03 \x01(\v2\x1d.access.v1.CredentialMetadataR\n" +
-	"credentialB\x0f\n" +
-	"\r_access_admin\"\xfc\x01\n" +
+	"credential\x12P\n" +
+	"\x13previous_assignment\x18\x04 \x01(\x0e2\x1a.access.v1.AssignmentStateH\x01R\x12previousAssignment\x88\x01\x01\x12R\n" +
+	"\x14resulting_assignment\x18\x05 \x01(\x0e2\x1a.access.v1.AssignmentStateH\x02R\x13resultingAssignment\x88\x01\x01B\x0f\n" +
+	"\r_access_adminB\x16\n" +
+	"\x14_previous_assignmentB\x17\n" +
+	"\x15_resulting_assignment\"\xc9\x02\n" +
 	"\n" +
 	"AuditEvent\x12\x1a\n" +
 	"\bsequence\x18\x01 \x01(\x03R\bsequence\x121\n" +
@@ -2707,7 +2799,9 @@ const file_access_v1_access_proto_rawDesc = "" +
 	"\x05actor\x18\x03 \x01(\v2\x17.access.v1.PrincipalKeyR\x05actor\x12;\n" +
 	"\voccurred_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"occurredAt\x123\n" +
-	"\x06result\x18\x05 \x01(\v2\x1b.access.v1.ManagementResultR\x06result\"c\n" +
+	"\x06result\x18\x05 \x01(\v2\x1b.access.v1.ManagementResultR\x06result\x123\n" +
+	"\x13actor_credential_id\x18\x06 \x01(\tH\x00R\x11actorCredentialId\x88\x01\x01B\x16\n" +
+	"\x14_actor_credential_id\"c\n" +
 	"\x11ManagementReceipt\x12!\n" +
 	"\fauthority_id\x18\x01 \x01(\tR\vauthorityId\x12+\n" +
 	"\x05event\x18\x02 \x01(\v2\x15.access.v1.AuditEventR\x05event\"n\n" +
@@ -2728,13 +2822,15 @@ const file_access_v1_access_proto_rawDesc = "" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x1c\n" +
 	"\tnamespace\x18\x02 \x01(\tR\tnamespace\"Q\n" +
 	"\x17CreateNamespaceResponse\x126\n" +
-	"\areceipt\x18\x01 \x01(\v2\x1c.access.v1.ManagementReceiptR\areceipt\"\xb8\x01\n" +
+	"\areceipt\x18\x01 \x01(\v2\x1c.access.v1.ManagementReceiptR\areceipt\"\xa7\x02\n" +
 	"\x14SetAssignmentRequest\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x125\n" +
 	"\tprincipal\x18\x02 \x01(\v2\x17.access.v1.PrincipalKeyR\tprincipal\x12\x1c\n" +
 	"\tnamespace\x18\x03 \x01(\tR\tnamespace\x12,\n" +
-	"\x04role\x18\x04 \x01(\x0e2\x18.access.v1.NamespaceRoleR\x04role\"O\n" +
+	"\x04role\x18\x04 \x01(\x0e2\x18.access.v1.NamespaceRoleR\x04role\x12S\n" +
+	"\x15expected_current_role\x18\x05 \x01(\x0e2\x1a.access.v1.AssignmentStateH\x00R\x13expectedCurrentRole\x88\x01\x01B\x18\n" +
+	"\x16_expected_current_role\"O\n" +
 	"\x15SetAssignmentResponse\x126\n" +
 	"\areceipt\x18\x01 \x01(\v2\x1c.access.v1.ManagementReceiptR\areceipt\"\x8d\x01\n" +
 	"\x17RemoveAssignmentRequest\x12\x1d\n" +
@@ -2829,7 +2925,12 @@ const file_access_v1_access_proto_rawDesc = "" +
 	"\rNamespaceRole\x12\x1e\n" +
 	"\x1aNAMESPACE_ROLE_UNSPECIFIED\x10\x00\x12\x19\n" +
 	"\x15NAMESPACE_ROLE_MEMBER\x10\x01\x12\x1b\n" +
-	"\x17NAMESPACE_ROLE_OPERATOR\x10\x02*\xb1\x03\n" +
+	"\x17NAMESPACE_ROLE_OPERATOR\x10\x02*\x90\x01\n" +
+	"\x0fAssignmentState\x12 \n" +
+	"\x1cASSIGNMENT_STATE_UNSPECIFIED\x10\x00\x12\x1f\n" +
+	"\x1bASSIGNMENT_STATE_UNASSIGNED\x10\x01\x12\x1b\n" +
+	"\x17ASSIGNMENT_STATE_MEMBER\x10\x02\x12\x1d\n" +
+	"\x19ASSIGNMENT_STATE_OPERATOR\x10\x03*\xb1\x03\n" +
 	"\x13ManagementOperation\x12$\n" +
 	" MANAGEMENT_OPERATION_UNSPECIFIED\x10\x00\x12\"\n" +
 	"\x1eMANAGEMENT_OPERATION_BOOTSTRAP\x10\x01\x12)\n" +
@@ -2871,145 +2972,149 @@ func file_access_v1_access_proto_rawDescGZIP() []byte {
 	return file_access_v1_access_proto_rawDescData
 }
 
-var file_access_v1_access_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
+var file_access_v1_access_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
 var file_access_v1_access_proto_msgTypes = make([]protoimpl.MessageInfo, 42)
 var file_access_v1_access_proto_goTypes = []any{
 	(PrincipalKind)(0),                   // 0: access.v1.PrincipalKind
 	(NamespaceRole)(0),                   // 1: access.v1.NamespaceRole
-	(ManagementOperation)(0),             // 2: access.v1.ManagementOperation
-	(*GetCallerRequest)(nil),             // 3: access.v1.GetCallerRequest
-	(*GetCallerResponse)(nil),            // 4: access.v1.GetCallerResponse
-	(*PrincipalKey)(nil),                 // 5: access.v1.PrincipalKey
-	(*NamespaceAdmission)(nil),           // 6: access.v1.NamespaceAdmission
-	(*PrincipalMetadata)(nil),            // 7: access.v1.PrincipalMetadata
-	(*Assignment)(nil),                   // 8: access.v1.Assignment
-	(*CredentialMetadata)(nil),           // 9: access.v1.CredentialMetadata
-	(*AssignmentTarget)(nil),             // 10: access.v1.AssignmentTarget
-	(*CredentialTarget)(nil),             // 11: access.v1.CredentialTarget
-	(*ManagementTarget)(nil),             // 12: access.v1.ManagementTarget
-	(*ManagementReceiptKey)(nil),         // 13: access.v1.ManagementReceiptKey
-	(*ManagementResult)(nil),             // 14: access.v1.ManagementResult
-	(*AuditEvent)(nil),                   // 15: access.v1.AuditEvent
-	(*ManagementReceipt)(nil),            // 16: access.v1.ManagementReceipt
-	(*CreatePrincipalRequest)(nil),       // 17: access.v1.CreatePrincipalRequest
-	(*CreatePrincipalResponse)(nil),      // 18: access.v1.CreatePrincipalResponse
-	(*DisablePrincipalRequest)(nil),      // 19: access.v1.DisablePrincipalRequest
-	(*DisablePrincipalResponse)(nil),     // 20: access.v1.DisablePrincipalResponse
-	(*CreateNamespaceRequest)(nil),       // 21: access.v1.CreateNamespaceRequest
-	(*CreateNamespaceResponse)(nil),      // 22: access.v1.CreateNamespaceResponse
-	(*SetAssignmentRequest)(nil),         // 23: access.v1.SetAssignmentRequest
-	(*SetAssignmentResponse)(nil),        // 24: access.v1.SetAssignmentResponse
-	(*RemoveAssignmentRequest)(nil),      // 25: access.v1.RemoveAssignmentRequest
-	(*RemoveAssignmentResponse)(nil),     // 26: access.v1.RemoveAssignmentResponse
-	(*SetAdminRequest)(nil),              // 27: access.v1.SetAdminRequest
-	(*SetAdminResponse)(nil),             // 28: access.v1.SetAdminResponse
-	(*IssueCredentialRequest)(nil),       // 29: access.v1.IssueCredentialRequest
-	(*IssueCredentialResponse)(nil),      // 30: access.v1.IssueCredentialResponse
-	(*RevokeCredentialRequest)(nil),      // 31: access.v1.RevokeCredentialRequest
-	(*RevokeCredentialResponse)(nil),     // 32: access.v1.RevokeCredentialResponse
-	(*ListPrincipalsRequest)(nil),        // 33: access.v1.ListPrincipalsRequest
-	(*ListPrincipalsResponse)(nil),       // 34: access.v1.ListPrincipalsResponse
-	(*ListNamespacesRequest)(nil),        // 35: access.v1.ListNamespacesRequest
-	(*ListNamespacesResponse)(nil),       // 36: access.v1.ListNamespacesResponse
-	(*GetPrincipalRequest)(nil),          // 37: access.v1.GetPrincipalRequest
-	(*GetPrincipalResponse)(nil),         // 38: access.v1.GetPrincipalResponse
-	(*GetNamespaceRequest)(nil),          // 39: access.v1.GetNamespaceRequest
-	(*GetNamespaceResponse)(nil),         // 40: access.v1.GetNamespaceResponse
-	(*ListAuditRequest)(nil),             // 41: access.v1.ListAuditRequest
-	(*ListAuditResponse)(nil),            // 42: access.v1.ListAuditResponse
-	(*GetManagementReceiptRequest)(nil),  // 43: access.v1.GetManagementReceiptRequest
-	(*GetManagementReceiptResponse)(nil), // 44: access.v1.GetManagementReceiptResponse
-	(*timestamppb.Timestamp)(nil),        // 45: google.protobuf.Timestamp
+	(AssignmentState)(0),                 // 2: access.v1.AssignmentState
+	(ManagementOperation)(0),             // 3: access.v1.ManagementOperation
+	(*GetCallerRequest)(nil),             // 4: access.v1.GetCallerRequest
+	(*GetCallerResponse)(nil),            // 5: access.v1.GetCallerResponse
+	(*PrincipalKey)(nil),                 // 6: access.v1.PrincipalKey
+	(*NamespaceAdmission)(nil),           // 7: access.v1.NamespaceAdmission
+	(*PrincipalMetadata)(nil),            // 8: access.v1.PrincipalMetadata
+	(*Assignment)(nil),                   // 9: access.v1.Assignment
+	(*CredentialMetadata)(nil),           // 10: access.v1.CredentialMetadata
+	(*AssignmentTarget)(nil),             // 11: access.v1.AssignmentTarget
+	(*CredentialTarget)(nil),             // 12: access.v1.CredentialTarget
+	(*ManagementTarget)(nil),             // 13: access.v1.ManagementTarget
+	(*ManagementReceiptKey)(nil),         // 14: access.v1.ManagementReceiptKey
+	(*ManagementResult)(nil),             // 15: access.v1.ManagementResult
+	(*AuditEvent)(nil),                   // 16: access.v1.AuditEvent
+	(*ManagementReceipt)(nil),            // 17: access.v1.ManagementReceipt
+	(*CreatePrincipalRequest)(nil),       // 18: access.v1.CreatePrincipalRequest
+	(*CreatePrincipalResponse)(nil),      // 19: access.v1.CreatePrincipalResponse
+	(*DisablePrincipalRequest)(nil),      // 20: access.v1.DisablePrincipalRequest
+	(*DisablePrincipalResponse)(nil),     // 21: access.v1.DisablePrincipalResponse
+	(*CreateNamespaceRequest)(nil),       // 22: access.v1.CreateNamespaceRequest
+	(*CreateNamespaceResponse)(nil),      // 23: access.v1.CreateNamespaceResponse
+	(*SetAssignmentRequest)(nil),         // 24: access.v1.SetAssignmentRequest
+	(*SetAssignmentResponse)(nil),        // 25: access.v1.SetAssignmentResponse
+	(*RemoveAssignmentRequest)(nil),      // 26: access.v1.RemoveAssignmentRequest
+	(*RemoveAssignmentResponse)(nil),     // 27: access.v1.RemoveAssignmentResponse
+	(*SetAdminRequest)(nil),              // 28: access.v1.SetAdminRequest
+	(*SetAdminResponse)(nil),             // 29: access.v1.SetAdminResponse
+	(*IssueCredentialRequest)(nil),       // 30: access.v1.IssueCredentialRequest
+	(*IssueCredentialResponse)(nil),      // 31: access.v1.IssueCredentialResponse
+	(*RevokeCredentialRequest)(nil),      // 32: access.v1.RevokeCredentialRequest
+	(*RevokeCredentialResponse)(nil),     // 33: access.v1.RevokeCredentialResponse
+	(*ListPrincipalsRequest)(nil),        // 34: access.v1.ListPrincipalsRequest
+	(*ListPrincipalsResponse)(nil),       // 35: access.v1.ListPrincipalsResponse
+	(*ListNamespacesRequest)(nil),        // 36: access.v1.ListNamespacesRequest
+	(*ListNamespacesResponse)(nil),       // 37: access.v1.ListNamespacesResponse
+	(*GetPrincipalRequest)(nil),          // 38: access.v1.GetPrincipalRequest
+	(*GetPrincipalResponse)(nil),         // 39: access.v1.GetPrincipalResponse
+	(*GetNamespaceRequest)(nil),          // 40: access.v1.GetNamespaceRequest
+	(*GetNamespaceResponse)(nil),         // 41: access.v1.GetNamespaceResponse
+	(*ListAuditRequest)(nil),             // 42: access.v1.ListAuditRequest
+	(*ListAuditResponse)(nil),            // 43: access.v1.ListAuditResponse
+	(*GetManagementReceiptRequest)(nil),  // 44: access.v1.GetManagementReceiptRequest
+	(*GetManagementReceiptResponse)(nil), // 45: access.v1.GetManagementReceiptResponse
+	(*timestamppb.Timestamp)(nil),        // 46: google.protobuf.Timestamp
 }
 var file_access_v1_access_proto_depIdxs = []int32{
-	6,  // 0: access.v1.GetCallerResponse.admissions:type_name -> access.v1.NamespaceAdmission
+	7,  // 0: access.v1.GetCallerResponse.admissions:type_name -> access.v1.NamespaceAdmission
 	0,  // 1: access.v1.PrincipalKey.kind:type_name -> access.v1.PrincipalKind
 	1,  // 2: access.v1.NamespaceAdmission.role:type_name -> access.v1.NamespaceRole
-	5,  // 3: access.v1.PrincipalMetadata.principal:type_name -> access.v1.PrincipalKey
-	5,  // 4: access.v1.Assignment.principal:type_name -> access.v1.PrincipalKey
+	6,  // 3: access.v1.PrincipalMetadata.principal:type_name -> access.v1.PrincipalKey
+	6,  // 4: access.v1.Assignment.principal:type_name -> access.v1.PrincipalKey
 	1,  // 5: access.v1.Assignment.role:type_name -> access.v1.NamespaceRole
-	45, // 6: access.v1.CredentialMetadata.issued_at:type_name -> google.protobuf.Timestamp
-	45, // 7: access.v1.CredentialMetadata.expires_at:type_name -> google.protobuf.Timestamp
-	45, // 8: access.v1.CredentialMetadata.revoked_at:type_name -> google.protobuf.Timestamp
-	5,  // 9: access.v1.AssignmentTarget.principal:type_name -> access.v1.PrincipalKey
-	5,  // 10: access.v1.CredentialTarget.principal:type_name -> access.v1.PrincipalKey
-	5,  // 11: access.v1.ManagementTarget.principal:type_name -> access.v1.PrincipalKey
-	10, // 12: access.v1.ManagementTarget.assignment:type_name -> access.v1.AssignmentTarget
-	11, // 13: access.v1.ManagementTarget.credential:type_name -> access.v1.CredentialTarget
-	2,  // 14: access.v1.ManagementReceiptKey.operation:type_name -> access.v1.ManagementOperation
-	12, // 15: access.v1.ManagementReceiptKey.target:type_name -> access.v1.ManagementTarget
+	46, // 6: access.v1.CredentialMetadata.issued_at:type_name -> google.protobuf.Timestamp
+	46, // 7: access.v1.CredentialMetadata.expires_at:type_name -> google.protobuf.Timestamp
+	46, // 8: access.v1.CredentialMetadata.revoked_at:type_name -> google.protobuf.Timestamp
+	6,  // 9: access.v1.AssignmentTarget.principal:type_name -> access.v1.PrincipalKey
+	6,  // 10: access.v1.CredentialTarget.principal:type_name -> access.v1.PrincipalKey
+	6,  // 11: access.v1.ManagementTarget.principal:type_name -> access.v1.PrincipalKey
+	11, // 12: access.v1.ManagementTarget.assignment:type_name -> access.v1.AssignmentTarget
+	12, // 13: access.v1.ManagementTarget.credential:type_name -> access.v1.CredentialTarget
+	3,  // 14: access.v1.ManagementReceiptKey.operation:type_name -> access.v1.ManagementOperation
+	13, // 15: access.v1.ManagementReceiptKey.target:type_name -> access.v1.ManagementTarget
 	1,  // 16: access.v1.ManagementResult.assignment_role:type_name -> access.v1.NamespaceRole
-	9,  // 17: access.v1.ManagementResult.credential:type_name -> access.v1.CredentialMetadata
-	13, // 18: access.v1.AuditEvent.key:type_name -> access.v1.ManagementReceiptKey
-	5,  // 19: access.v1.AuditEvent.actor:type_name -> access.v1.PrincipalKey
-	45, // 20: access.v1.AuditEvent.occurred_at:type_name -> google.protobuf.Timestamp
-	14, // 21: access.v1.AuditEvent.result:type_name -> access.v1.ManagementResult
-	15, // 22: access.v1.ManagementReceipt.event:type_name -> access.v1.AuditEvent
-	5,  // 23: access.v1.CreatePrincipalRequest.principal:type_name -> access.v1.PrincipalKey
-	16, // 24: access.v1.CreatePrincipalResponse.receipt:type_name -> access.v1.ManagementReceipt
-	5,  // 25: access.v1.DisablePrincipalRequest.principal:type_name -> access.v1.PrincipalKey
-	16, // 26: access.v1.DisablePrincipalResponse.receipt:type_name -> access.v1.ManagementReceipt
-	16, // 27: access.v1.CreateNamespaceResponse.receipt:type_name -> access.v1.ManagementReceipt
-	5,  // 28: access.v1.SetAssignmentRequest.principal:type_name -> access.v1.PrincipalKey
-	1,  // 29: access.v1.SetAssignmentRequest.role:type_name -> access.v1.NamespaceRole
-	16, // 30: access.v1.SetAssignmentResponse.receipt:type_name -> access.v1.ManagementReceipt
-	5,  // 31: access.v1.RemoveAssignmentRequest.principal:type_name -> access.v1.PrincipalKey
-	16, // 32: access.v1.RemoveAssignmentResponse.receipt:type_name -> access.v1.ManagementReceipt
-	5,  // 33: access.v1.SetAdminRequest.principal:type_name -> access.v1.PrincipalKey
-	16, // 34: access.v1.SetAdminResponse.receipt:type_name -> access.v1.ManagementReceipt
-	5,  // 35: access.v1.IssueCredentialRequest.principal:type_name -> access.v1.PrincipalKey
-	45, // 36: access.v1.IssueCredentialRequest.expires_at:type_name -> google.protobuf.Timestamp
-	16, // 37: access.v1.IssueCredentialResponse.receipt:type_name -> access.v1.ManagementReceipt
-	5,  // 38: access.v1.RevokeCredentialRequest.principal:type_name -> access.v1.PrincipalKey
-	16, // 39: access.v1.RevokeCredentialResponse.receipt:type_name -> access.v1.ManagementReceipt
-	5,  // 40: access.v1.ListPrincipalsRequest.after_principal:type_name -> access.v1.PrincipalKey
-	7,  // 41: access.v1.ListPrincipalsResponse.principals:type_name -> access.v1.PrincipalMetadata
-	5,  // 42: access.v1.ListPrincipalsResponse.next_principal:type_name -> access.v1.PrincipalKey
-	5,  // 43: access.v1.GetPrincipalRequest.principal:type_name -> access.v1.PrincipalKey
-	7,  // 44: access.v1.GetPrincipalResponse.principal:type_name -> access.v1.PrincipalMetadata
-	8,  // 45: access.v1.GetPrincipalResponse.assignments:type_name -> access.v1.Assignment
-	9,  // 46: access.v1.GetPrincipalResponse.credentials:type_name -> access.v1.CredentialMetadata
-	5,  // 47: access.v1.GetNamespaceRequest.after_principal:type_name -> access.v1.PrincipalKey
-	8,  // 48: access.v1.GetNamespaceResponse.assignments:type_name -> access.v1.Assignment
-	5,  // 49: access.v1.GetNamespaceResponse.next_principal:type_name -> access.v1.PrincipalKey
-	15, // 50: access.v1.ListAuditResponse.events:type_name -> access.v1.AuditEvent
-	13, // 51: access.v1.GetManagementReceiptRequest.key:type_name -> access.v1.ManagementReceiptKey
-	16, // 52: access.v1.GetManagementReceiptResponse.receipt:type_name -> access.v1.ManagementReceipt
-	3,  // 53: access.v1.AccessService.GetCaller:input_type -> access.v1.GetCallerRequest
-	17, // 54: access.v1.AccessManagementService.CreatePrincipal:input_type -> access.v1.CreatePrincipalRequest
-	19, // 55: access.v1.AccessManagementService.DisablePrincipal:input_type -> access.v1.DisablePrincipalRequest
-	21, // 56: access.v1.AccessManagementService.CreateNamespace:input_type -> access.v1.CreateNamespaceRequest
-	23, // 57: access.v1.AccessManagementService.SetAssignment:input_type -> access.v1.SetAssignmentRequest
-	25, // 58: access.v1.AccessManagementService.RemoveAssignment:input_type -> access.v1.RemoveAssignmentRequest
-	27, // 59: access.v1.AccessManagementService.SetAdmin:input_type -> access.v1.SetAdminRequest
-	29, // 60: access.v1.AccessManagementService.IssueCredential:input_type -> access.v1.IssueCredentialRequest
-	31, // 61: access.v1.AccessManagementService.RevokeCredential:input_type -> access.v1.RevokeCredentialRequest
-	33, // 62: access.v1.AccessManagementService.ListPrincipals:input_type -> access.v1.ListPrincipalsRequest
-	35, // 63: access.v1.AccessManagementService.ListNamespaces:input_type -> access.v1.ListNamespacesRequest
-	37, // 64: access.v1.AccessManagementService.GetPrincipal:input_type -> access.v1.GetPrincipalRequest
-	39, // 65: access.v1.AccessManagementService.GetNamespace:input_type -> access.v1.GetNamespaceRequest
-	41, // 66: access.v1.AccessManagementService.ListAudit:input_type -> access.v1.ListAuditRequest
-	43, // 67: access.v1.AccessManagementService.GetManagementReceipt:input_type -> access.v1.GetManagementReceiptRequest
-	4,  // 68: access.v1.AccessService.GetCaller:output_type -> access.v1.GetCallerResponse
-	18, // 69: access.v1.AccessManagementService.CreatePrincipal:output_type -> access.v1.CreatePrincipalResponse
-	20, // 70: access.v1.AccessManagementService.DisablePrincipal:output_type -> access.v1.DisablePrincipalResponse
-	22, // 71: access.v1.AccessManagementService.CreateNamespace:output_type -> access.v1.CreateNamespaceResponse
-	24, // 72: access.v1.AccessManagementService.SetAssignment:output_type -> access.v1.SetAssignmentResponse
-	26, // 73: access.v1.AccessManagementService.RemoveAssignment:output_type -> access.v1.RemoveAssignmentResponse
-	28, // 74: access.v1.AccessManagementService.SetAdmin:output_type -> access.v1.SetAdminResponse
-	30, // 75: access.v1.AccessManagementService.IssueCredential:output_type -> access.v1.IssueCredentialResponse
-	32, // 76: access.v1.AccessManagementService.RevokeCredential:output_type -> access.v1.RevokeCredentialResponse
-	34, // 77: access.v1.AccessManagementService.ListPrincipals:output_type -> access.v1.ListPrincipalsResponse
-	36, // 78: access.v1.AccessManagementService.ListNamespaces:output_type -> access.v1.ListNamespacesResponse
-	38, // 79: access.v1.AccessManagementService.GetPrincipal:output_type -> access.v1.GetPrincipalResponse
-	40, // 80: access.v1.AccessManagementService.GetNamespace:output_type -> access.v1.GetNamespaceResponse
-	42, // 81: access.v1.AccessManagementService.ListAudit:output_type -> access.v1.ListAuditResponse
-	44, // 82: access.v1.AccessManagementService.GetManagementReceipt:output_type -> access.v1.GetManagementReceiptResponse
-	68, // [68:83] is the sub-list for method output_type
-	53, // [53:68] is the sub-list for method input_type
-	53, // [53:53] is the sub-list for extension type_name
-	53, // [53:53] is the sub-list for extension extendee
-	0,  // [0:53] is the sub-list for field type_name
+	10, // 17: access.v1.ManagementResult.credential:type_name -> access.v1.CredentialMetadata
+	2,  // 18: access.v1.ManagementResult.previous_assignment:type_name -> access.v1.AssignmentState
+	2,  // 19: access.v1.ManagementResult.resulting_assignment:type_name -> access.v1.AssignmentState
+	14, // 20: access.v1.AuditEvent.key:type_name -> access.v1.ManagementReceiptKey
+	6,  // 21: access.v1.AuditEvent.actor:type_name -> access.v1.PrincipalKey
+	46, // 22: access.v1.AuditEvent.occurred_at:type_name -> google.protobuf.Timestamp
+	15, // 23: access.v1.AuditEvent.result:type_name -> access.v1.ManagementResult
+	16, // 24: access.v1.ManagementReceipt.event:type_name -> access.v1.AuditEvent
+	6,  // 25: access.v1.CreatePrincipalRequest.principal:type_name -> access.v1.PrincipalKey
+	17, // 26: access.v1.CreatePrincipalResponse.receipt:type_name -> access.v1.ManagementReceipt
+	6,  // 27: access.v1.DisablePrincipalRequest.principal:type_name -> access.v1.PrincipalKey
+	17, // 28: access.v1.DisablePrincipalResponse.receipt:type_name -> access.v1.ManagementReceipt
+	17, // 29: access.v1.CreateNamespaceResponse.receipt:type_name -> access.v1.ManagementReceipt
+	6,  // 30: access.v1.SetAssignmentRequest.principal:type_name -> access.v1.PrincipalKey
+	1,  // 31: access.v1.SetAssignmentRequest.role:type_name -> access.v1.NamespaceRole
+	2,  // 32: access.v1.SetAssignmentRequest.expected_current_role:type_name -> access.v1.AssignmentState
+	17, // 33: access.v1.SetAssignmentResponse.receipt:type_name -> access.v1.ManagementReceipt
+	6,  // 34: access.v1.RemoveAssignmentRequest.principal:type_name -> access.v1.PrincipalKey
+	17, // 35: access.v1.RemoveAssignmentResponse.receipt:type_name -> access.v1.ManagementReceipt
+	6,  // 36: access.v1.SetAdminRequest.principal:type_name -> access.v1.PrincipalKey
+	17, // 37: access.v1.SetAdminResponse.receipt:type_name -> access.v1.ManagementReceipt
+	6,  // 38: access.v1.IssueCredentialRequest.principal:type_name -> access.v1.PrincipalKey
+	46, // 39: access.v1.IssueCredentialRequest.expires_at:type_name -> google.protobuf.Timestamp
+	17, // 40: access.v1.IssueCredentialResponse.receipt:type_name -> access.v1.ManagementReceipt
+	6,  // 41: access.v1.RevokeCredentialRequest.principal:type_name -> access.v1.PrincipalKey
+	17, // 42: access.v1.RevokeCredentialResponse.receipt:type_name -> access.v1.ManagementReceipt
+	6,  // 43: access.v1.ListPrincipalsRequest.after_principal:type_name -> access.v1.PrincipalKey
+	8,  // 44: access.v1.ListPrincipalsResponse.principals:type_name -> access.v1.PrincipalMetadata
+	6,  // 45: access.v1.ListPrincipalsResponse.next_principal:type_name -> access.v1.PrincipalKey
+	6,  // 46: access.v1.GetPrincipalRequest.principal:type_name -> access.v1.PrincipalKey
+	8,  // 47: access.v1.GetPrincipalResponse.principal:type_name -> access.v1.PrincipalMetadata
+	9,  // 48: access.v1.GetPrincipalResponse.assignments:type_name -> access.v1.Assignment
+	10, // 49: access.v1.GetPrincipalResponse.credentials:type_name -> access.v1.CredentialMetadata
+	6,  // 50: access.v1.GetNamespaceRequest.after_principal:type_name -> access.v1.PrincipalKey
+	9,  // 51: access.v1.GetNamespaceResponse.assignments:type_name -> access.v1.Assignment
+	6,  // 52: access.v1.GetNamespaceResponse.next_principal:type_name -> access.v1.PrincipalKey
+	16, // 53: access.v1.ListAuditResponse.events:type_name -> access.v1.AuditEvent
+	14, // 54: access.v1.GetManagementReceiptRequest.key:type_name -> access.v1.ManagementReceiptKey
+	17, // 55: access.v1.GetManagementReceiptResponse.receipt:type_name -> access.v1.ManagementReceipt
+	4,  // 56: access.v1.AccessService.GetCaller:input_type -> access.v1.GetCallerRequest
+	18, // 57: access.v1.AccessManagementService.CreatePrincipal:input_type -> access.v1.CreatePrincipalRequest
+	20, // 58: access.v1.AccessManagementService.DisablePrincipal:input_type -> access.v1.DisablePrincipalRequest
+	22, // 59: access.v1.AccessManagementService.CreateNamespace:input_type -> access.v1.CreateNamespaceRequest
+	24, // 60: access.v1.AccessManagementService.SetAssignment:input_type -> access.v1.SetAssignmentRequest
+	26, // 61: access.v1.AccessManagementService.RemoveAssignment:input_type -> access.v1.RemoveAssignmentRequest
+	28, // 62: access.v1.AccessManagementService.SetAdmin:input_type -> access.v1.SetAdminRequest
+	30, // 63: access.v1.AccessManagementService.IssueCredential:input_type -> access.v1.IssueCredentialRequest
+	32, // 64: access.v1.AccessManagementService.RevokeCredential:input_type -> access.v1.RevokeCredentialRequest
+	34, // 65: access.v1.AccessManagementService.ListPrincipals:input_type -> access.v1.ListPrincipalsRequest
+	36, // 66: access.v1.AccessManagementService.ListNamespaces:input_type -> access.v1.ListNamespacesRequest
+	38, // 67: access.v1.AccessManagementService.GetPrincipal:input_type -> access.v1.GetPrincipalRequest
+	40, // 68: access.v1.AccessManagementService.GetNamespace:input_type -> access.v1.GetNamespaceRequest
+	42, // 69: access.v1.AccessManagementService.ListAudit:input_type -> access.v1.ListAuditRequest
+	44, // 70: access.v1.AccessManagementService.GetManagementReceipt:input_type -> access.v1.GetManagementReceiptRequest
+	5,  // 71: access.v1.AccessService.GetCaller:output_type -> access.v1.GetCallerResponse
+	19, // 72: access.v1.AccessManagementService.CreatePrincipal:output_type -> access.v1.CreatePrincipalResponse
+	21, // 73: access.v1.AccessManagementService.DisablePrincipal:output_type -> access.v1.DisablePrincipalResponse
+	23, // 74: access.v1.AccessManagementService.CreateNamespace:output_type -> access.v1.CreateNamespaceResponse
+	25, // 75: access.v1.AccessManagementService.SetAssignment:output_type -> access.v1.SetAssignmentResponse
+	27, // 76: access.v1.AccessManagementService.RemoveAssignment:output_type -> access.v1.RemoveAssignmentResponse
+	29, // 77: access.v1.AccessManagementService.SetAdmin:output_type -> access.v1.SetAdminResponse
+	31, // 78: access.v1.AccessManagementService.IssueCredential:output_type -> access.v1.IssueCredentialResponse
+	33, // 79: access.v1.AccessManagementService.RevokeCredential:output_type -> access.v1.RevokeCredentialResponse
+	35, // 80: access.v1.AccessManagementService.ListPrincipals:output_type -> access.v1.ListPrincipalsResponse
+	37, // 81: access.v1.AccessManagementService.ListNamespaces:output_type -> access.v1.ListNamespacesResponse
+	39, // 82: access.v1.AccessManagementService.GetPrincipal:output_type -> access.v1.GetPrincipalResponse
+	41, // 83: access.v1.AccessManagementService.GetNamespace:output_type -> access.v1.GetNamespaceResponse
+	43, // 84: access.v1.AccessManagementService.ListAudit:output_type -> access.v1.ListAuditResponse
+	45, // 85: access.v1.AccessManagementService.GetManagementReceipt:output_type -> access.v1.GetManagementReceiptResponse
+	71, // [71:86] is the sub-list for method output_type
+	56, // [56:71] is the sub-list for method input_type
+	56, // [56:56] is the sub-list for extension type_name
+	56, // [56:56] is the sub-list for extension extendee
+	0,  // [0:56] is the sub-list for field type_name
 }
 
 func init() { file_access_v1_access_proto_init() }
@@ -3024,6 +3129,8 @@ func file_access_v1_access_proto_init() {
 		(*ManagementTarget_Credential)(nil),
 	}
 	file_access_v1_access_proto_msgTypes[11].OneofWrappers = []any{}
+	file_access_v1_access_proto_msgTypes[12].OneofWrappers = []any{}
+	file_access_v1_access_proto_msgTypes[20].OneofWrappers = []any{}
 	file_access_v1_access_proto_msgTypes[24].OneofWrappers = []any{}
 	file_access_v1_access_proto_msgTypes[27].OneofWrappers = []any{}
 	type x struct{}
@@ -3031,7 +3138,7 @@ func file_access_v1_access_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_access_v1_access_proto_rawDesc), len(file_access_v1_access_proto_rawDesc)),
-			NumEnums:      3,
+			NumEnums:      4,
 			NumMessages:   42,
 			NumExtensions: 0,
 			NumServices:   2,

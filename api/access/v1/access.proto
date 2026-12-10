@@ -58,6 +58,13 @@ enum NamespaceRole {
   NAMESPACE_ROLE_OPERATOR = 2;
 }
 
+enum AssignmentState {
+  ASSIGNMENT_STATE_UNSPECIFIED = 0;
+  ASSIGNMENT_STATE_UNASSIGNED = 1;
+  ASSIGNMENT_STATE_MEMBER = 2;
+  ASSIGNMENT_STATE_OPERATOR = 3;
+}
+
 message PrincipalKey {
   PrincipalKind kind = 1;
   string subject_id = 2;
@@ -130,6 +137,9 @@ message ManagementResult {
   NamespaceRole assignment_role = 1;
   optional bool access_admin = 2;
   CredentialMetadata credential = 3;
+  // Absent on audit events recorded before assignment transitions were retained.
+  optional AssignmentState previous_assignment = 4;
+  optional AssignmentState resulting_assignment = 5;
 }
 
 message AuditEvent {
@@ -138,6 +148,8 @@ message AuditEvent {
   PrincipalKey actor = 3;
   google.protobuf.Timestamp occurred_at = 4;
   ManagementResult result = 5;
+  // Absent for offline bootstrap and events recorded before credential attribution.
+  optional string actor_credential_id = 6;
 }
 
 message ManagementReceipt {
@@ -177,6 +189,9 @@ message SetAssignmentRequest {
   PrincipalKey principal = 2;
   string namespace = 3;
   NamespaceRole role = 4;
+  // Omit for an unconditional upsert. UNASSIGNED requires no current assignment.
+  // A mismatch fails without changing admission or creating a receipt.
+  optional AssignmentState expected_current_role = 5;
 }
 
 message SetAssignmentResponse {

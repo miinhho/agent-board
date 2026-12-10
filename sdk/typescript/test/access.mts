@@ -8,6 +8,7 @@ import {
 	RpcStatus,
 } from "@agent-board/sdk";
 import {
+	AssignmentState,
 	GetManagementReceiptRequest,
 	GetPrincipalRequest,
 	IssueCredentialRequest,
@@ -100,12 +101,22 @@ try {
 			principal,
 			namespace: "red",
 			role: NamespaceRole.NAMESPACE_ROLE_OPERATOR,
+			expectedCurrentRole: AssignmentState.ASSIGNMENT_STATE_UNASSIGNED,
 		}),
 	);
 	const exactKey = assigned.receipt?.event?.key;
 	assert.ok(exactKey);
 	const exact = await admin.getManagementReceipt({ key: exactKey });
 	assert.deepEqual(exact.receipt, assigned.receipt);
+	assert.equal(exact.receipt?.event?.actorCredentialId, "sdk-fixture-admin");
+	assert.equal(
+		exact.receipt?.event?.result?.previousAssignment,
+		AssignmentState.ASSIGNMENT_STATE_UNASSIGNED,
+	);
+	assert.equal(
+		exact.receipt?.event?.result?.resultingAssignment,
+		AssignmentState.ASSIGNMENT_STATE_OPERATOR,
+	);
 	assert.equal(
 		(
 			await admin.listPrincipals(
@@ -156,6 +167,24 @@ try {
 		),
 		statusIs(RpcStatus.PERMISSION_DENIED),
 	);
+	await admin.removeAssignment({
+		requestId: "remove-red",
+		principal,
+		namespace: "red",
+	});
+	await assert.rejects(
+		admin.setAssignment(
+			SetAssignmentRequest.fromPartial({
+				requestId: "stale-downgrade",
+				principal,
+				namespace: "red",
+				role: NamespaceRole.NAMESPACE_ROLE_MEMBER,
+				expectedCurrentRole: AssignmentState.ASSIGNMENT_STATE_OPERATOR,
+			}),
+		),
+		statusIs(RpcStatus.FAILED_PRECONDITION),
+	);
+	assert.deepEqual((await operator.getCaller()).admissions, []);
 	await admin.revokeCredential(
 		RevokeCredentialRequest.fromPartial({
 			requestId: "revoke-alice",

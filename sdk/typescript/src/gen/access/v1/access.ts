@@ -38,6 +38,14 @@ export enum NamespaceRole {
   UNRECOGNIZED = -1,
 }
 
+export enum AssignmentState {
+  ASSIGNMENT_STATE_UNSPECIFIED = 0,
+  ASSIGNMENT_STATE_UNASSIGNED = 1,
+  ASSIGNMENT_STATE_MEMBER = 2,
+  ASSIGNMENT_STATE_OPERATOR = 3,
+  UNRECOGNIZED = -1,
+}
+
 export enum ManagementOperation {
   MANAGEMENT_OPERATION_UNSPECIFIED = 0,
   MANAGEMENT_OPERATION_BOOTSTRAP = 1,
@@ -122,7 +130,12 @@ export interface ManagementReceiptKey {
 export interface ManagementResult {
   assignmentRole: NamespaceRole;
   accessAdmin?: boolean | undefined;
-  credential: CredentialMetadata | undefined;
+  credential:
+    | CredentialMetadata
+    | undefined;
+  /** Absent on audit events recorded before assignment transitions were retained. */
+  previousAssignment?: AssignmentState | undefined;
+  resultingAssignment?: AssignmentState | undefined;
 }
 
 export interface AuditEvent {
@@ -130,7 +143,11 @@ export interface AuditEvent {
   key: ManagementReceiptKey | undefined;
   actor: PrincipalKey | undefined;
   occurredAt: Timestamp | undefined;
-  result: ManagementResult | undefined;
+  result:
+    | ManagementResult
+    | undefined;
+  /** Absent for offline bootstrap and events recorded before credential attribution. */
+  actorCredentialId?: string | undefined;
 }
 
 export interface ManagementReceipt {
@@ -170,6 +187,11 @@ export interface SetAssignmentRequest {
   principal: PrincipalKey | undefined;
   namespace: string;
   role: NamespaceRole;
+  /**
+   * Omit for an unconditional upsert. UNASSIGNED requires no current assignment.
+   * A mismatch fails without changing admission or creating a receipt.
+   */
+  expectedCurrentRole?: AssignmentState | undefined;
 }
 
 export interface SetAssignmentResponse {
@@ -1192,7 +1214,13 @@ export const ManagementReceiptKey: MessageFns<ManagementReceiptKey> = {
 };
 
 function createBaseManagementResult(): ManagementResult {
-  return { assignmentRole: 0, accessAdmin: undefined, credential: undefined };
+  return {
+    assignmentRole: 0,
+    accessAdmin: undefined,
+    credential: undefined,
+    previousAssignment: undefined,
+    resultingAssignment: undefined,
+  };
 }
 
 export const ManagementResult: MessageFns<ManagementResult> = {
@@ -1205,6 +1233,12 @@ export const ManagementResult: MessageFns<ManagementResult> = {
     }
     if (message.credential !== undefined) {
       CredentialMetadata.encode(message.credential, writer.uint32(26).fork()).join();
+    }
+    if (message.previousAssignment !== undefined) {
+      writer.uint32(32).int32(message.previousAssignment);
+    }
+    if (message.resultingAssignment !== undefined) {
+      writer.uint32(40).int32(message.resultingAssignment);
     }
     return writer;
   },
@@ -1246,6 +1280,22 @@ export const ManagementResult: MessageFns<ManagementResult> = {
             message.credential = CredentialMetadata.decode(reader, reader.uint32());
             continue;
           }
+          case 4: {
+            if (tag !== 32) {
+              break;
+            }
+
+            message.previousAssignment = reader.int32() as any;
+            continue;
+          }
+          case 5: {
+            if (tag !== 40) {
+              break;
+            }
+
+            message.resultingAssignment = reader.int32() as any;
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -1268,12 +1318,21 @@ export const ManagementResult: MessageFns<ManagementResult> = {
     message.credential = (object.credential !== undefined && object.credential !== null)
       ? CredentialMetadata.fromPartial(object.credential)
       : undefined;
+    message.previousAssignment = object.previousAssignment ?? undefined;
+    message.resultingAssignment = object.resultingAssignment ?? undefined;
     return message;
   },
 };
 
 function createBaseAuditEvent(): AuditEvent {
-  return { sequence: 0n, key: undefined, actor: undefined, occurredAt: undefined, result: undefined };
+  return {
+    sequence: 0n,
+    key: undefined,
+    actor: undefined,
+    occurredAt: undefined,
+    result: undefined,
+    actorCredentialId: undefined,
+  };
 }
 
 export const AuditEvent: MessageFns<AuditEvent> = {
@@ -1295,6 +1354,9 @@ export const AuditEvent: MessageFns<AuditEvent> = {
     }
     if (message.result !== undefined) {
       ManagementResult.encode(message.result, writer.uint32(42).fork()).join();
+    }
+    if (message.actorCredentialId !== undefined) {
+      writer.uint32(50).string(message.actorCredentialId);
     }
     return writer;
   },
@@ -1352,6 +1414,14 @@ export const AuditEvent: MessageFns<AuditEvent> = {
             message.result = ManagementResult.decode(reader, reader.uint32());
             continue;
           }
+          case 6: {
+            if (tag !== 50) {
+              break;
+            }
+
+            message.actorCredentialId = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -1382,6 +1452,7 @@ export const AuditEvent: MessageFns<AuditEvent> = {
     message.result = (object.result !== undefined && object.result !== null)
       ? ManagementResult.fromPartial(object.result)
       : undefined;
+    message.actorCredentialId = object.actorCredentialId ?? undefined;
     return message;
   },
 };
@@ -1832,7 +1903,7 @@ export const CreateNamespaceResponse: MessageFns<CreateNamespaceResponse> = {
 };
 
 function createBaseSetAssignmentRequest(): SetAssignmentRequest {
-  return { requestId: "", principal: undefined, namespace: "", role: 0 };
+  return { requestId: "", principal: undefined, namespace: "", role: 0, expectedCurrentRole: undefined };
 }
 
 export const SetAssignmentRequest: MessageFns<SetAssignmentRequest> = {
@@ -1848,6 +1919,9 @@ export const SetAssignmentRequest: MessageFns<SetAssignmentRequest> = {
     }
     if (message.role !== 0) {
       writer.uint32(32).int32(message.role);
+    }
+    if (message.expectedCurrentRole !== undefined) {
+      writer.uint32(40).int32(message.expectedCurrentRole);
     }
     return writer;
   },
@@ -1897,6 +1971,14 @@ export const SetAssignmentRequest: MessageFns<SetAssignmentRequest> = {
             message.role = reader.int32() as any;
             continue;
           }
+          case 5: {
+            if (tag !== 40) {
+              break;
+            }
+
+            message.expectedCurrentRole = reader.int32() as any;
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -1920,6 +2002,7 @@ export const SetAssignmentRequest: MessageFns<SetAssignmentRequest> = {
       : undefined;
     message.namespace = object.namespace ?? "";
     message.role = object.role ?? 0;
+    message.expectedCurrentRole = object.expectedCurrentRole ?? undefined;
     return message;
   },
 };

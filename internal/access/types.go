@@ -16,6 +16,7 @@ var (
 	ErrPermissionDenied  = errors.New("access denied")
 	ErrNotFound          = errors.New("access record not found")
 	ErrConflict          = errors.New("access record conflicts with request")
+	ErrAssignmentChanged = errors.New("assignment no longer matches the expected role")
 	ErrLastAdmin         = errors.New("last enabled administrator needs a usable nonexpiring credential")
 	ErrAuthorityMismatch = errors.New("access authority does not match")
 )
@@ -26,6 +27,18 @@ const (
 	Member   Role = "member"
 	Operator Role = "operator"
 )
+
+type AssignmentState string
+
+const (
+	AssignmentUnassigned AssignmentState = "unassigned"
+	AssignmentMember     AssignmentState = AssignmentState(Member)
+	AssignmentOperator   AssignmentState = AssignmentState(Operator)
+)
+
+func (s AssignmentState) valid() bool {
+	return s == AssignmentUnassigned || s == AssignmentMember || s == AssignmentOperator
+}
 
 type Caller struct {
 	AuthorityID  string
@@ -98,17 +111,21 @@ type ReceiptKey struct {
 }
 
 type Result struct {
-	Role        Role                `json:"role,omitempty"`
-	AccessAdmin bool                `json:"access_admin,omitempty"`
-	Credential  *CredentialMetadata `json:"credential,omitempty"`
+	Role                Role                `json:"role,omitempty"`
+	AccessAdmin         bool                `json:"access_admin,omitempty"`
+	Credential          *CredentialMetadata `json:"credential,omitempty"`
+	PreviousAssignment  *AssignmentState    `json:"previous_assignment,omitempty"`
+	ResultingAssignment *AssignmentState    `json:"resulting_assignment,omitempty"`
 }
 
 type AuditEvent struct {
-	Sequence int64
-	Key      ReceiptKey
-	Actor    identity.Principal
-	At       time.Time
-	Result   Result
+	Sequence           int64
+	Key                ReceiptKey
+	Actor              identity.Principal
+	ActorCredentialID  string
+	At                 time.Time
+	Result             Result
+	expectedAssignment *AssignmentState
 }
 
 type Receipt struct {

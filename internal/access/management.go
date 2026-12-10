@@ -12,9 +12,10 @@ import (
 )
 
 type change struct {
-	role       Role
-	admin      *bool
-	credential CredentialSpec
+	role               Role
+	expectedAssignment *AssignmentState
+	admin              *bool
+	credential         CredentialSpec
 }
 
 func (s *Store) CreatePrincipal(ctx context.Context, bearer, requestID string, p identity.Principal) (Receipt, error) {
@@ -29,8 +30,10 @@ func (s *Store) CreateNamespace(ctx context.Context, bearer, requestID, namespac
 	return s.writeReceipt(ctx, bearer, ReceiptKey{requestID, OpCreateNamespace, Target{Namespace: namespace}}, change{})
 }
 
-func (s *Store) SetAssignment(ctx context.Context, bearer, requestID string, p identity.Principal, namespace string, role Role) (Receipt, error) {
-	return s.writeReceipt(ctx, bearer, ReceiptKey{requestID, OpSetAssignment, Target{Principal: p, Namespace: namespace}}, change{role: role})
+// SetAssignment updates one scope. A nil expectation keeps the original upsert
+// behavior; a nonnil expectation is compared inside the write transaction.
+func (s *Store) SetAssignment(ctx context.Context, bearer, requestID string, p identity.Principal, namespace string, role Role, expected *AssignmentState) (Receipt, error) {
+	return s.writeReceipt(ctx, bearer, ReceiptKey{requestID, OpSetAssignment, Target{Principal: p, Namespace: namespace}}, change{role: role, expectedAssignment: expected})
 }
 
 func (s *Store) RemoveAssignment(ctx context.Context, bearer, requestID string, p identity.Principal, namespace string) (Receipt, error) {
@@ -108,7 +111,10 @@ func (s *Store) mutate(ctx context.Context, bearer string, key ReceiptKey, decod
 			return Issuance{}, err
 		}
 	}
-	event := AuditEvent{Key: key, Actor: caller.Principal, At: at, Result: result}
+	event := AuditEvent{
+		Key: key, Actor: caller.Principal, ActorCredentialID: caller.CredentialID, At: at, Result: result,
+		expectedAssignment: c.expectedAssignment,
+	}
 	if err := insertAudit(ctx, tx, &event); err != nil {
 		return Issuance{}, err
 	}
@@ -121,7 +127,7 @@ func (s *Store) mutate(ctx context.Context, bearer string, key ReceiptKey, decod
 func (c change) valid(op Operation) bool {
 	switch op {
 	case OpSetAssignment:
-		return c.role == Member || c.role == Operator
+		return (c.role == Member || c.role == Operator) && (c.expectedAssignment == nil || c.expectedAssignment.valid())
 	case OpSetAdmin:
 		return c.admin != nil
 	case OpIssueCredential:
@@ -134,7 +140,8 @@ func (c change) valid(op Operation) bool {
 func (c change) matches(event AuditEvent) bool {
 	switch event.Key.Operation {
 	case OpSetAssignment:
-		return event.Result.Role == c.role
+		a, b := c.expectedAssignment, event.expectedAssignment
+		return event.Result.Role == c.role && (a == b || (a != nil && b != nil && *a == *b))
 	case OpSetAdmin:
 		return event.Result.AccessAdmin == *c.admin
 	case OpIssueCredential:
@@ -157,13 +164,28 @@ func applyChange(ctx context.Context, tx *sql.Tx, key ReceiptKey, c change, at t
 	case OpCreateNamespace:
 		err = affect(ctx, tx, ErrConflict, `INSERT INTO access_namespaces (name) VALUES (?) ON CONFLICT DO NOTHING`, namespace)
 	case OpSetAssignment:
+		previous := AssignmentUnassigned
+		err = tx.QueryRowContext(ctx, `SELECT role FROM access_assignments WHERE namespace = ? AND kind = ? AND subject_id = ?`,
+			namespace, p.Kind, p.SubjectID).Scan(&previous)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return Result{}, "", err
+		}
+		if c.expectedAssignment != nil && previous != *c.expectedAssignment {
+			return Result{}, "", ErrAssignmentChanged
+		}
 		err = affect(ctx, tx, ErrNotFound, `INSERT INTO access_assignments (namespace, kind, subject_id, role)
 SELECT n.name, p.kind, p.subject_id, ? FROM access_namespaces n, access_principals p
 WHERE n.name = ? AND p.kind = ? AND p.subject_id = ?
 ON CONFLICT (namespace, kind, subject_id) DO UPDATE SET role = excluded.role`, c.role, namespace, p.Kind, p.SubjectID)
 		result.Role = c.role
+		result.PreviousAssignment = &previous
+		result.ResultingAssignment = new(AssignmentState(c.role))
 	case OpRemoveAssignment:
-		err = affect(ctx, tx, ErrNotFound, `DELETE FROM access_assignments WHERE namespace = ? AND kind = ? AND subject_id = ?`, namespace, p.Kind, p.SubjectID)
+		var previous AssignmentState
+		err = notFound(tx.QueryRowContext(ctx, `DELETE FROM access_assignments
+WHERE namespace = ? AND kind = ? AND subject_id = ? RETURNING role`, namespace, p.Kind, p.SubjectID).Scan(&previous))
+		result.PreviousAssignment = &previous
+		result.ResultingAssignment = new(AssignmentUnassigned)
 	case OpSetAdmin:
 		err = affect(ctx, tx, ErrNotFound, `UPDATE access_principals SET access_admin = ? WHERE kind = ? AND subject_id = ?`, *c.admin, p.Kind, p.SubjectID)
 		result.AccessAdmin = *c.admin
@@ -264,6 +286,14 @@ func scanCredential(row scanner) (CredentialMetadata, error) {
 	return metadata, nil
 }
 
+// Keep new attribution and intent in the existing JSON payload. Older rows
+// have no attribution or comparison state and keep their original intent.
+type auditPayload struct {
+	Result
+	ActorCredentialID  string           `json:"actor_credential_id,omitempty"`
+	ExpectedAssignment *AssignmentState `json:"expected_assignment,omitempty"`
+}
+
 func scanAudit(row scanner) (AuditEvent, error) {
 	var event AuditEvent
 	var at int64
@@ -275,9 +305,13 @@ func scanAudit(row scanner) (AuditEvent, error) {
 		return AuditEvent{}, err
 	}
 	event.At = fromUnixNano(at)
-	if err := json.Unmarshal(result, &event.Result); err != nil {
+	var payload auditPayload
+	if err := json.Unmarshal(result, &payload); err != nil {
 		return AuditEvent{}, err
 	}
+	event.Result = payload.Result
+	event.ActorCredentialID = payload.ActorCredentialID
+	event.expectedAssignment = payload.ExpectedAssignment
 	return event, nil
 }
 
@@ -286,7 +320,7 @@ func findAudit(ctx context.Context, tx *sql.Tx, requestID string) (AuditEvent, e
 }
 
 func insertAudit(ctx context.Context, tx *sql.Tx, event *AuditEvent) error {
-	result, err := json.Marshal(event.Result)
+	result, err := json.Marshal(auditPayload{Result: event.Result, ActorCredentialID: event.ActorCredentialID, ExpectedAssignment: event.expectedAssignment})
 	if err != nil {
 		return err
 	}

@@ -106,6 +106,7 @@ var (
 	errUnavailable       = status.Error(codes.Unavailable, "access authority unavailable")
 	errAuthorityMismatch = statusReason(codes.Unavailable, "access authority pin does not match", "AUTHORITY_MISMATCH")
 	errLastAdmin         = statusReason(codes.FailedPrecondition, "last enabled administrator needs a usable nonexpiring credential", "LAST_ADMIN")
+	errAssignmentChanged = statusReason(codes.FailedPrecondition, "assignment no longer matches the expected role", "ASSIGNMENT_CHANGED")
 	errReceiptUnknown    = statusReason(codes.NotFound, "no matching committed receipt; outcome unknown", "OUTCOME_UNKNOWN")
 )
 
@@ -131,6 +132,8 @@ func wireError(err error) error {
 		return errConflict
 	case errors.Is(err, access.ErrLastAdmin):
 		return errLastAdmin
+	case errors.Is(err, access.ErrAssignmentChanged):
+		return errAssignmentChanged
 	case errors.Is(err, context.Canceled):
 		return status.Error(codes.Canceled, "access request canceled")
 	case errors.Is(err, context.DeadlineExceeded):

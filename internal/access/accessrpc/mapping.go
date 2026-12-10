@@ -59,6 +59,33 @@ func encodeRole(role access.Role) accessv1.NamespaceRole {
 	}
 }
 
+var assignmentStates = [...]access.AssignmentState{
+	accessv1.AssignmentState_ASSIGNMENT_STATE_UNASSIGNED: access.AssignmentUnassigned,
+	accessv1.AssignmentState_ASSIGNMENT_STATE_MEMBER:     access.AssignmentMember,
+	accessv1.AssignmentState_ASSIGNMENT_STATE_OPERATOR:   access.AssignmentOperator,
+}
+
+func decodeAssignmentState(state *accessv1.AssignmentState) *access.AssignmentState {
+	if state == nil {
+		return nil
+	}
+	if *state <= 0 || int(*state) >= len(assignmentStates) {
+		return new(access.AssignmentState)
+	}
+	return new(assignmentStates[*state])
+}
+
+func encodeAssignmentState(state *access.AssignmentState) *accessv1.AssignmentState {
+	if state != nil {
+		for i, value := range assignmentStates {
+			if value == *state {
+				return new(accessv1.AssignmentState(i))
+			}
+		}
+	}
+	return nil
+}
+
 var operations = [...]access.Operation{
 	accessv1.ManagementOperation_MANAGEMENT_OPERATION_BOOTSTRAP:         access.OpBootstrap,
 	accessv1.ManagementOperation_MANAGEMENT_OPERATION_CREATE_PRINCIPAL:  access.OpCreatePrincipal,
@@ -153,14 +180,21 @@ func encodeReceipt(r access.Receipt) *accessv1.ManagementReceipt {
 }
 
 func encodeEvent(e access.AuditEvent) *accessv1.AuditEvent {
-	result := &accessv1.ManagementResult{AssignmentRole: encodeRole(e.Result.Role)}
+	result := &accessv1.ManagementResult{
+		AssignmentRole: encodeRole(e.Result.Role), PreviousAssignment: encodeAssignmentState(e.Result.PreviousAssignment),
+		ResultingAssignment: encodeAssignmentState(e.Result.ResultingAssignment),
+	}
 	if e.Key.Operation == access.OpSetAdmin || e.Key.Operation == access.OpBootstrap {
 		result.AccessAdmin = new(e.Result.AccessAdmin)
 	}
 	if e.Result.Credential != nil {
 		result.Credential = encodeCredential(*e.Result.Credential)
 	}
-	return &accessv1.AuditEvent{Sequence: e.Sequence, Key: encodeReceiptKey(e.Key), Actor: encodePrincipal(e.Actor), OccurredAt: encodeTime(e.At), Result: result}
+	out := &accessv1.AuditEvent{Sequence: e.Sequence, Key: encodeReceiptKey(e.Key), Actor: encodePrincipal(e.Actor), OccurredAt: encodeTime(e.At), Result: result}
+	if e.ActorCredentialID != "" {
+		out.ActorCredentialId = new(e.ActorCredentialID)
+	}
+	return out
 }
 
 func project[T, U any](items []T, encode func(T) U) []U {

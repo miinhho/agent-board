@@ -125,6 +125,11 @@ pub struct ManagementResult {
     pub access_admin: ::core::option::Option<bool>,
     #[prost(message, optional, tag = "3")]
     pub credential: ::core::option::Option<CredentialMetadata>,
+    /// Absent on audit events recorded before assignment transitions were retained.
+    #[prost(enumeration = "AssignmentState", optional, tag = "4")]
+    pub previous_assignment: ::core::option::Option<i32>,
+    #[prost(enumeration = "AssignmentState", optional, tag = "5")]
+    pub resulting_assignment: ::core::option::Option<i32>,
 }
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -139,6 +144,9 @@ pub struct AuditEvent {
     pub occurred_at: ::core::option::Option<::prost_types::Timestamp>,
     #[prost(message, optional, tag = "5")]
     pub result: ::core::option::Option<ManagementResult>,
+    /// Absent for offline bootstrap and events recorded before credential attribution.
+    #[prost(string, optional, tag = "6")]
+    pub actor_credential_id: ::core::option::Option<::prost::alloc::string::String>,
 }
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -201,6 +209,10 @@ pub struct SetAssignmentRequest {
     pub namespace: ::prost::alloc::string::String,
     #[prost(enumeration = "NamespaceRole", tag = "4")]
     pub role: i32,
+    /// Omit for an unconditional upsert. UNASSIGNED requires no current assignment.
+    /// A mismatch fails without changing admission or creating a receipt.
+    #[prost(enumeration = "AssignmentState", optional, tag = "5")]
+    pub expected_current_role: ::core::option::Option<i32>,
 }
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -454,6 +466,39 @@ impl NamespaceRole {
             "NAMESPACE_ROLE_UNSPECIFIED" => Some(Self::Unspecified),
             "NAMESPACE_ROLE_MEMBER" => Some(Self::Member),
             "NAMESPACE_ROLE_OPERATOR" => Some(Self::Operator),
+            _ => None,
+        }
+    }
+}
+#[allow(clippy::all)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum AssignmentState {
+    Unspecified = 0,
+    Unassigned = 1,
+    Member = 2,
+    Operator = 3,
+}
+impl AssignmentState {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "ASSIGNMENT_STATE_UNSPECIFIED",
+            Self::Unassigned => "ASSIGNMENT_STATE_UNASSIGNED",
+            Self::Member => "ASSIGNMENT_STATE_MEMBER",
+            Self::Operator => "ASSIGNMENT_STATE_OPERATOR",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "ASSIGNMENT_STATE_UNSPECIFIED" => Some(Self::Unspecified),
+            "ASSIGNMENT_STATE_UNASSIGNED" => Some(Self::Unassigned),
+            "ASSIGNMENT_STATE_MEMBER" => Some(Self::Member),
+            "ASSIGNMENT_STATE_OPERATOR" => Some(Self::Operator),
             _ => None,
         }
     }

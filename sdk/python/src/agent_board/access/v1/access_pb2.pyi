@@ -54,6 +54,25 @@ NAMESPACE_ROLE_MEMBER: NamespaceRole.ValueType  # 1
 NAMESPACE_ROLE_OPERATOR: NamespaceRole.ValueType  # 2
 Global___NamespaceRole: _TypeAlias = NamespaceRole  # noqa: Y015
 
+class _AssignmentState:
+    ValueType = _typing.NewType("ValueType", _builtins.int)
+    V: _TypeAlias = ValueType  # noqa: Y015
+
+class _AssignmentStateEnumTypeWrapper(_enum_type_wrapper._EnumTypeWrapper[_AssignmentState.ValueType], _builtins.type):
+    DESCRIPTOR: _descriptor.EnumDescriptor
+    ASSIGNMENT_STATE_UNSPECIFIED: _AssignmentState.ValueType  # 0
+    ASSIGNMENT_STATE_UNASSIGNED: _AssignmentState.ValueType  # 1
+    ASSIGNMENT_STATE_MEMBER: _AssignmentState.ValueType  # 2
+    ASSIGNMENT_STATE_OPERATOR: _AssignmentState.ValueType  # 3
+
+class AssignmentState(_AssignmentState, metaclass=_AssignmentStateEnumTypeWrapper): ...
+
+ASSIGNMENT_STATE_UNSPECIFIED: AssignmentState.ValueType  # 0
+ASSIGNMENT_STATE_UNASSIGNED: AssignmentState.ValueType  # 1
+ASSIGNMENT_STATE_MEMBER: AssignmentState.ValueType  # 2
+ASSIGNMENT_STATE_OPERATOR: AssignmentState.ValueType  # 3
+Global___AssignmentState: _TypeAlias = AssignmentState  # noqa: Y015
+
 class _ManagementOperation:
     ValueType = _typing.NewType("ValueType", _builtins.int)
     V: _TypeAlias = ValueType  # noqa: Y015
@@ -378,8 +397,13 @@ class ManagementResult(_message.Message):
     ASSIGNMENT_ROLE_FIELD_NUMBER: _builtins.int
     ACCESS_ADMIN_FIELD_NUMBER: _builtins.int
     CREDENTIAL_FIELD_NUMBER: _builtins.int
+    PREVIOUS_ASSIGNMENT_FIELD_NUMBER: _builtins.int
+    RESULTING_ASSIGNMENT_FIELD_NUMBER: _builtins.int
     assignment_role: Global___NamespaceRole.ValueType
     access_admin: _builtins.bool
+    previous_assignment: Global___AssignmentState.ValueType
+    """Absent on audit events recorded before assignment transitions were retained."""
+    resulting_assignment: Global___AssignmentState.ValueType
     @_builtins.property
     def credential(self) -> Global___CredentialMetadata: ...
     def __init__(
@@ -388,14 +412,25 @@ class ManagementResult(_message.Message):
         assignment_role: Global___NamespaceRole.ValueType = ...,
         access_admin: _builtins.bool | None = ...,
         credential: Global___CredentialMetadata | None = ...,
+        previous_assignment: Global___AssignmentState.ValueType | None = ...,
+        resulting_assignment: Global___AssignmentState.ValueType | None = ...,
     ) -> None: ...
-    _HasFieldArgType: _TypeAlias = _typing.Literal["_access_admin", b"_access_admin", "access_admin", b"access_admin", "credential", b"credential"]  # noqa: Y015
+    _HasFieldArgType: _TypeAlias = _typing.Literal["_access_admin", b"_access_admin", "_previous_assignment", b"_previous_assignment", "_resulting_assignment", b"_resulting_assignment", "access_admin", b"access_admin", "credential", b"credential", "previous_assignment", b"previous_assignment", "resulting_assignment", b"resulting_assignment"]  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _typing.Literal["_access_admin", b"_access_admin", "access_admin", b"access_admin", "assignment_role", b"assignment_role", "credential", b"credential"]  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["_access_admin", b"_access_admin", "_previous_assignment", b"_previous_assignment", "_resulting_assignment", b"_resulting_assignment", "access_admin", b"access_admin", "assignment_role", b"assignment_role", "credential", b"credential", "previous_assignment", b"previous_assignment", "resulting_assignment", b"resulting_assignment"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     _WhichOneofReturnType__access_admin: _TypeAlias = _typing.Literal["access_admin"]  # noqa: Y015
     _WhichOneofArgType__access_admin: _TypeAlias = _typing.Literal["_access_admin", b"_access_admin"]  # noqa: Y015
+    _WhichOneofReturnType__previous_assignment: _TypeAlias = _typing.Literal["previous_assignment"]  # noqa: Y015
+    _WhichOneofArgType__previous_assignment: _TypeAlias = _typing.Literal["_previous_assignment", b"_previous_assignment"]  # noqa: Y015
+    _WhichOneofReturnType__resulting_assignment: _TypeAlias = _typing.Literal["resulting_assignment"]  # noqa: Y015
+    _WhichOneofArgType__resulting_assignment: _TypeAlias = _typing.Literal["_resulting_assignment", b"_resulting_assignment"]  # noqa: Y015
+    @_typing.overload
     def WhichOneof(self, oneof_group: _WhichOneofArgType__access_admin) -> _WhichOneofReturnType__access_admin | None: ...
+    @_typing.overload
+    def WhichOneof(self, oneof_group: _WhichOneofArgType__previous_assignment) -> _WhichOneofReturnType__previous_assignment | None: ...
+    @_typing.overload
+    def WhichOneof(self, oneof_group: _WhichOneofArgType__resulting_assignment) -> _WhichOneofReturnType__resulting_assignment | None: ...
 
 Global___ManagementResult: _TypeAlias = ManagementResult  # noqa: Y015
 
@@ -408,7 +443,10 @@ class AuditEvent(_message.Message):
     ACTOR_FIELD_NUMBER: _builtins.int
     OCCURRED_AT_FIELD_NUMBER: _builtins.int
     RESULT_FIELD_NUMBER: _builtins.int
+    ACTOR_CREDENTIAL_ID_FIELD_NUMBER: _builtins.int
     sequence: _builtins.int
+    actor_credential_id: _builtins.str
+    """Absent for offline bootstrap and events recorded before credential attribution."""
     @_builtins.property
     def key(self) -> Global___ManagementReceiptKey: ...
     @_builtins.property
@@ -425,12 +463,15 @@ class AuditEvent(_message.Message):
         actor: Global___PrincipalKey | None = ...,
         occurred_at: _timestamp_pb2.Timestamp | None = ...,
         result: Global___ManagementResult | None = ...,
+        actor_credential_id: _builtins.str | None = ...,
     ) -> None: ...
-    _HasFieldArgType: _TypeAlias = _typing.Literal["actor", b"actor", "key", b"key", "occurred_at", b"occurred_at", "result", b"result"]  # noqa: Y015
+    _HasFieldArgType: _TypeAlias = _typing.Literal["_actor_credential_id", b"_actor_credential_id", "actor", b"actor", "actor_credential_id", b"actor_credential_id", "key", b"key", "occurred_at", b"occurred_at", "result", b"result"]  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _typing.Literal["actor", b"actor", "key", b"key", "occurred_at", b"occurred_at", "result", b"result", "sequence", b"sequence"]  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["_actor_credential_id", b"_actor_credential_id", "actor", b"actor", "actor_credential_id", b"actor_credential_id", "key", b"key", "occurred_at", b"occurred_at", "result", b"result", "sequence", b"sequence"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
-    def WhichOneof(self, oneof_group: _Never) -> None: ...
+    _WhichOneofReturnType__actor_credential_id: _TypeAlias = _typing.Literal["actor_credential_id"]  # noqa: Y015
+    _WhichOneofArgType__actor_credential_id: _TypeAlias = _typing.Literal["_actor_credential_id", b"_actor_credential_id"]  # noqa: Y015
+    def WhichOneof(self, oneof_group: _WhichOneofArgType__actor_credential_id) -> _WhichOneofReturnType__actor_credential_id | None: ...
 
 Global___AuditEvent: _TypeAlias = AuditEvent  # noqa: Y015
 
@@ -593,9 +634,14 @@ class SetAssignmentRequest(_message.Message):
     PRINCIPAL_FIELD_NUMBER: _builtins.int
     NAMESPACE_FIELD_NUMBER: _builtins.int
     ROLE_FIELD_NUMBER: _builtins.int
+    EXPECTED_CURRENT_ROLE_FIELD_NUMBER: _builtins.int
     request_id: _builtins.str
     namespace: _builtins.str
     role: Global___NamespaceRole.ValueType
+    expected_current_role: Global___AssignmentState.ValueType
+    """Omit for an unconditional upsert. UNASSIGNED requires no current assignment.
+    A mismatch fails without changing admission or creating a receipt.
+    """
     @_builtins.property
     def principal(self) -> Global___PrincipalKey: ...
     def __init__(
@@ -605,12 +651,15 @@ class SetAssignmentRequest(_message.Message):
         principal: Global___PrincipalKey | None = ...,
         namespace: _builtins.str = ...,
         role: Global___NamespaceRole.ValueType = ...,
+        expected_current_role: Global___AssignmentState.ValueType | None = ...,
     ) -> None: ...
-    _HasFieldArgType: _TypeAlias = _typing.Literal["principal", b"principal"]  # noqa: Y015
+    _HasFieldArgType: _TypeAlias = _typing.Literal["_expected_current_role", b"_expected_current_role", "expected_current_role", b"expected_current_role", "principal", b"principal"]  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _typing.Literal["namespace", b"namespace", "principal", b"principal", "request_id", b"request_id", "role", b"role"]  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["_expected_current_role", b"_expected_current_role", "expected_current_role", b"expected_current_role", "namespace", b"namespace", "principal", b"principal", "request_id", b"request_id", "role", b"role"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
-    def WhichOneof(self, oneof_group: _Never) -> None: ...
+    _WhichOneofReturnType__expected_current_role: _TypeAlias = _typing.Literal["expected_current_role"]  # noqa: Y015
+    _WhichOneofArgType__expected_current_role: _TypeAlias = _typing.Literal["_expected_current_role", b"_expected_current_role"]  # noqa: Y015
+    def WhichOneof(self, oneof_group: _WhichOneofArgType__expected_current_role) -> _WhichOneofReturnType__expected_current_role | None: ...
 
 Global___SetAssignmentRequest: _TypeAlias = SetAssignmentRequest  # noqa: Y015
 

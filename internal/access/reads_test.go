@@ -22,10 +22,10 @@ func TestAdministratorBrowsesWithoutMembershipAndOperatorCannot(t *testing.T) {
 	for _, namespace := range []string{"red", "blue"} {
 		_, err := s.CreateNamespace(ctx, bearer, "create-"+namespace, namespace)
 		mustOK(t, err)
-		_, err = s.SetAssignment(ctx, bearer, "alice-"+namespace, alice, namespace, Operator)
+		_, err = s.SetAssignment(ctx, bearer, "alice-"+namespace, alice, namespace, Operator, nil)
 		mustOK(t, err)
 	}
-	_, err := s.SetAssignment(ctx, bearer, "worker-red", worker, "red", Member)
+	_, err := s.SetAssignment(ctx, bearer, "worker-red", worker, "red", Member, nil)
 	mustOK(t, err)
 	first := issue(t, s, bearer, "alice-first", alice, CredentialSpec{Label: "first"})
 	second := issue(t, s, bearer, "alice-second", alice, CredentialSpec{Label: "second"})
@@ -119,7 +119,7 @@ func TestAdministratorBrowsesWithoutMembershipAndOperatorCannot(t *testing.T) {
 	wantError(t, err, ErrPermissionDenied)
 	_, err = s.GetManagementReceipt(ctx, first.Bearer, decoded(first.Receipt.Event.Key))
 	wantError(t, err, ErrPermissionDenied)
-	_, err = s.SetAssignment(ctx, first.Bearer, "operator-write", alice, "red", Member)
+	_, err = s.SetAssignment(ctx, first.Bearer, "operator-write", alice, "red", Member, nil)
 	wantError(t, err, ErrPermissionDenied)
 
 	_, err = s.SetAdmin(ctx, bearer, "grant-admin", alice, new(true))
