@@ -27,6 +27,19 @@ npm run build
 npm start
 ```
 
+For service-backed browser tests, install Go, Python 3, OpenSSL, and Chromium
+as above. After building the console, run:
+
+```sh
+npm run test:e2e
+npm run test:e2e -- --grep 'Gateway:'
+```
+
+The runner creates its own loopback TLS services and fixture identities. It
+does not use a local preview or a deployment. The workspace fixture can
+observe stream interruption and model a lost reply, not run or terminate a
+real sandbox process.
+
 Set `AGENT_BOARD_ADDRESS` to the gRPC address of any enabled Agent Board
 role in the deployment. Sign in with an existing **user** token; workload
 tokens cannot sign in. Namespace membership comes from the deployment's

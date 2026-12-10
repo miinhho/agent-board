@@ -74,6 +74,11 @@ func main() {
 	execution := ex.NewExecutionServiceClient(executionConn)
 	task := must(execution.CreateTask(ctx, &ex.CreateTaskRequest{Namespace: namespace, OperationId: "fixture-task", Spec: &ex.TaskSpec{WorkspaceId: space, Argv: []string{"sdk-finish"}, Schedule: &ex.Schedule{Kind: ex.ScheduleKind_SCHEDULE_KIND_MANUAL}}})).GetTask().GetId()
 	vars := map[string]string{"AGENT_BOARD_SDK_TASK": task, "AGENT_BOARD_SDK_WORKSPACE": space}
+	if os.Getenv("AGENT_BOARD_VERIFY_CONSOLE") == "1" {
+		vars["AGENT_BOARD_VERIFY_FOREIGN_WORKSPACE"] = foreignSpace
+		must(registry.PutCapability(ctx, &gw.PutCapabilityRequest{Namespace: namespace, Capability: &gw.Capability{Id: "revocable-echo", Revision: "r1", UpstreamId: "sdk-upstream", Protocol: gw.Protocol_PROTOCOL_MCP, UpstreamTool: "echo", Permission: "fixture-revocable", InputSchemaJson: schema, OutputSchemaJson: schema}}))
+		must(registry.SetGrant(ctx, &gw.SetGrantRequest{Namespace: namespace, Grant: &gw.Grant{PrincipalKind: "user", SubjectId: "sdk-consumer", Permission: "fixture-revocable"}, Allowed: true}))
+	}
 	for _, op := range []string{"FIRST", "SECOND"} {
 		vars["AGENT_BOARD_SDK_"+op] = must(execution.StartRun(ctx, &ex.StartRunRequest{Namespace: namespace, TaskId: task, OperationId: op, Input: bytes.Repeat([]byte{0, 255, 128, 65}, 65537)})).GetRun().GetId()
 	}

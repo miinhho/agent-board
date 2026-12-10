@@ -18,7 +18,7 @@
     "lint": "oxlint",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "verify:live": "python ../sdk/verification/run.py node verify-live.mjs"
+    "test:e2e": "python ../sdk/verification/run.py --console node ./node_modules/@playwright/test/cli.js test"
   },
   "dependencies": {
     "@agent-board/sdk": "file:../sdk/typescript",
@@ -37,6 +37,7 @@
   },
   "devDependencies": {
     "@astryxdesign/cli": "^0.7.22",
+    "@playwright/test": "1.65.2",
     "@storybook/addon-a11y": "^11.0.4",
     "@storybook/addon-vitest": "^11.0.4",
     "@storybook/react-vite": "^11.0.4",
