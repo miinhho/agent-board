@@ -71,6 +71,7 @@ func TestManagedCreatePolicyUpgradeAndRestart(t *testing.T) {
 	if replayed != old {
 		t.Fatalf("legacy binding changed during upgrade: got %+v, before %+v", replayed, old)
 	}
+	assertRecordedExpiry(t, ctx, svc, old.ID, oldExpiry)
 
 	setInitial := policyMutation("init", 0, ubuntuPolicy())
 	wrongNamespace, workload := policyOperator, policyOperator
@@ -100,6 +101,7 @@ func TestManagedCreatePolicyUpgradeAndRestart(t *testing.T) {
 	requireError(t, err, workspace.ErrCreatePolicyRevision)
 	edit, err := svc.SetCreatePolicy(ctx, policyOperator, policyMutation("edit", 1, debianPolicy()))
 	requireError(t, err, nil)
+	assertRecordedExpiry(t, ctx, svc, old.ID, oldExpiry)
 	_, err = svc.Create(ctx, owner, workspace.CreateRequest{OperationID: "removed-image", Image: oldReq.Image})
 	requireError(t, err, workspace.ErrInvalidArgument)
 	created, err := svc.Create(ctx, owner, workspace.CreateRequest{OperationID: "new-defaults"})
@@ -128,6 +130,7 @@ func TestManagedCreatePolicyUpgradeAndRestart(t *testing.T) {
 	if replayed != old {
 		t.Fatalf("edit changed the old binding or expiry: %+v", replayed)
 	}
+	assertRecordedExpiry(t, ctx, replacement, old.ID, oldExpiry)
 	_, err = replacement.Create(ctx, owner, workspace.CreateRequest{OperationID: "after-restart"})
 	requireError(t, err, nil)
 	if posts.Load() != 3 {
@@ -238,6 +241,137 @@ func TestManagedCreatePolicyEditDuringProviderCreate(t *testing.T) {
 	}
 }
 
+func TestManagedCreatePolicyReplayWaitsForReservationGate(t *testing.T) {
+	ctx := testContext(t)
+	path := filepath.Join(t.TempDir(), "workspace.sqlite")
+	expiry := time.Now().UTC().Add(time.Minute)
+	var posts, finds atomic.Int32
+	var reference atomic.Pointer[string]
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST "+lifecycleURL, func(w http.ResponseWriter, r *http.Request) {
+		if posts.Add(1) != 1 {
+			t.Error("replay attempted a second provider POST")
+			http.Error(w, "unexpected POST", http.StatusInternalServerError)
+			return
+		}
+		id := readCreate(t, r, "ubuntu:test", 60)
+		reference.Store(&id)
+		http.Error(w, "response lost", http.StatusBadGateway)
+	})
+	mux.HandleFunc("GET "+lifecycleURL, func(w http.ResponseWriter, r *http.Request) {
+		finds.Add(1)
+		checkControl(t, r)
+		filter, err := url.ParseQuery(r.URL.Query().Get("metadata"))
+		id := reference.Load()
+		if err != nil || id == nil || filter.Get(metadataKey) != *id {
+			t.Errorf("reconciliation did not use the original reference: %q", filter.Get(metadataKey))
+			http.Error(w, "wrong reference", http.StatusBadRequest)
+			return
+		}
+		writeJSON(t, w, http.StatusOK, map[string]any{"items": []map[string]any{{
+			"id": providerID, "status": map[string]string{"state": "Running"}, "expiresAt": expiry,
+			"metadata": map[string]string{metadataKey: *id},
+		}}})
+	})
+	provider := newProvider(t, mux)
+	store, editor := openManagedPolicy(t, ctx, path, provider, managedPolicyLimits())
+	defer closeManagedPolicy(t, store, editor)
+	_, err := editor.SetCreatePolicy(ctx, policyOperator, policyMutation("initial", 0, ubuntuPolicy()))
+	requireError(t, err, nil)
+
+	winnerAtCommit, allowCommit := make(chan struct{}), make(chan struct{})
+	replayAtBegin, allowBegin := make(chan struct{}), make(chan struct{})
+	releaseCommit := sync.OnceFunc(func() { close(allowCommit) })
+	releaseBegin := sync.OnceFunc(func() { close(allowBegin) })
+	defer releaseCommit()
+	defer releaseBegin()
+	winnerStore := workspace.OpenSQLitePolicyAtGateForTest(t, path, nil, func() {
+		close(winnerAtCommit)
+		select {
+		case <-allowCommit:
+		case <-ctx.Done():
+		}
+	})
+	replayStore := workspace.OpenSQLitePolicyAtGateForTest(t, path, func() {
+		close(replayAtBegin)
+		select {
+		case <-allowBegin:
+		case <-ctx.Done():
+		}
+	}, nil)
+	winner := newManagedPolicy(t, winnerStore, provider, managedPolicyLimits())
+	replayer := newManagedPolicy(t, replayStore, provider, managedPolicyLimits())
+	defer winner.StopObservers()
+	defer replayer.StopObservers()
+	req := workspace.CreateRequest{OperationID: "contended", Image: "ubuntu:test", TTL: time.Minute}
+	winnerReply := make(chan error, 1)
+	go func() {
+		_, err := winner.Create(ctx, owner, req)
+		winnerReply <- err
+	}()
+	select {
+	case <-winnerAtCommit:
+	case <-ctx.Done():
+		t.Fatal("winner did not reach reservation commit")
+	}
+	type reply struct {
+		space workspace.Workspace
+		err   error
+	}
+	replayReply := make(chan reply, 1)
+	go func() {
+		space, err := replayer.Create(ctx, owner, req)
+		replayReply <- reply{space, err}
+	}()
+	select {
+	case <-replayAtBegin:
+	case result := <-replayReply:
+		t.Fatalf("replay completed before entering its transaction: %+v", result)
+	case <-ctx.Done():
+		t.Fatal("replay did not reach reservation gate")
+	}
+	// An unlocked read by the contender could only have cached a miss.
+	_, err = store.FindOperation(ctx, owner, req.OperationID)
+	requireError(t, err, workspace.ErrNotFound)
+	releaseCommit()
+	select {
+	case err := <-winnerReply:
+		requireError(t, err, workspace.ErrCreateUnknown)
+	case <-ctx.Done():
+		t.Fatal("winning create did not return after commit")
+	}
+	_, err = editor.SetCreatePolicy(ctx, policyOperator, policyMutation("remove-old-image", 1, debianPolicy()))
+	requireError(t, err, nil)
+	releaseBegin()
+	select {
+	case got := <-replayReply:
+		requireError(t, got.err, nil)
+		if id := reference.Load(); id == nil || got.space.ID != *id || got.space.Image != req.Image || !got.space.ExpiresAt.Equal(expiry) {
+			t.Fatalf("replay returned the wrong original binding: %+v", got.space)
+		}
+	case <-ctx.Done():
+		t.Fatal("replay did not complete after the edit")
+	}
+	if posts.Load() != 1 || finds.Load() != 1 {
+		t.Fatalf("provider POSTs = %d, Finds = %d; want one of each", posts.Load(), finds.Load())
+	}
+}
+
+func assertRecordedExpiry(t *testing.T, ctx context.Context, svc *workspace.PolicyService, id string, expiry time.Time) {
+	t.Helper()
+	bindings, _, err := svc.List(ctx, owner, "", 100)
+	requireError(t, err, nil)
+	for _, binding := range bindings {
+		if binding.ID == id {
+			if !binding.RecordedExpiresAt.Equal(expiry) {
+				t.Fatalf("binding %s recorded expiry = %s, want %s", id, binding.RecordedExpiresAt, expiry)
+			}
+			return
+		}
+	}
+	t.Fatalf("binding %s missing from Workspace inventory", id)
+}
+
 func TestManagedCreatePolicyConcurrentRevision(t *testing.T) {
 	ctx := testContext(t)
 	path := filepath.Join(t.TempDir(), "workspace.sqlite")
@@ -283,6 +417,11 @@ func openManagedPolicy(t *testing.T, ctx context.Context, path string, provider 
 	t.Helper()
 	store, err := workspace.OpenSQLiteWithCreatePolicy(ctx, path)
 	requireError(t, err, nil)
+	return store, newManagedPolicy(t, store, provider, limits)
+}
+
+func newManagedPolicy(t *testing.T, store *workspace.PolicySQLiteStore, provider workspace.Provider, limits workspace.CreatePolicyLimits) *workspace.PolicyService {
+	t.Helper()
 	svc, err := workspace.NewPolicyService(store, provider, limits, func(_ context.Context, actor identity.Actor) (bool, error) {
 		return actor == policyOperator, nil
 	})
@@ -290,7 +429,7 @@ func openManagedPolicy(t *testing.T, ctx context.Context, path string, provider 
 		closeWorkspace(t, store)
 		t.Fatal(err)
 	}
-	return store, svc
+	return svc
 }
 
 func closeManagedPolicy(t *testing.T, store *workspace.PolicySQLiteStore, svc *workspace.PolicyService) {
