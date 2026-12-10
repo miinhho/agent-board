@@ -1,0 +1,65 @@
+{
+  "name": "ui",
+  "private": true,
+  "type": "module",
+  "imports": {
+    "#/*": "./src/*"
+  },
+  "scripts": {
+    "dev": "vite dev --port 3000",
+    "generate-routes": "vite build",
+    "build": "vite build",
+    "preview": "vite preview",
+    "storybook": "storybook dev -p 6006",
+    "build-storybook": "storybook build",
+    "start": "node .output/server/index.mjs",
+    "format": "oxfmt",
+    "format:check": "oxfmt --check",
+    "lint": "oxlint",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@astryxdesign/core": "^0.7.22",
+    "@astryxdesign/theme-neutral": "^0.7.22",
+    "@stylexjs/stylex": "^0.19.2",
+    "@tanstack/react-devtools": "0.10.15",
+    "@tanstack/react-query": "5.108.7",
+    "@tanstack/react-query-devtools": "5.108.7",
+    "@tanstack/react-router": "1.171.0",
+    "@tanstack/react-router-devtools": "1.167.5",
+    "@tanstack/react-router-ssr-query": "1.167.3",
+    "@tanstack/react-start": "1.170.1",
+    "nitro": "3.0.260610-beta",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@astryxdesign/cli": "^0.7.22",
+    "@storybook/addon-a11y": "^11.0.4",
+    "@storybook/addon-vitest": "^11.0.4",
+    "@storybook/react-vite": "^11.0.4",
+    "@stylexjs/unplugin": "^0.19.2",
+    "@tanstack/devtools-vite": "0.8.7",
+    "@types/node": "^22.10.2",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^6.0.1",
+    "@vitest/browser-playwright": "latest",
+    "oxfmt": "^0.82.0",
+    "oxlint": "^1.97.0",
+    "playwright": "latest",
+    "storybook": "^11.0.4",
+    "typescript": "^6.0.2",
+    "unplugin": "^2.3.11",
+    "vite": "^8.0.0",
+    "vitest": "latest"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild",
+      "lightningcss"
+    ]
+  }
+}
