@@ -8,7 +8,7 @@ import { Text } from "@astryxdesign/core/Text";
 import { colorVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
 import { createLink, useNavigate, useRouter } from "@tanstack/react-router";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { signOut } from "../features/auth/session.functions";
 
@@ -48,6 +48,17 @@ export function ConsoleFrame({
   const navigate = useNavigate();
   const [signingOut, setSigningOut] = useState(false);
   const [signOutFailed, setSignOutFailed] = useState(false);
+  const mobileDrawer = useRef<HTMLDialogElement>(null);
+  const mobileToggle = useRef<HTMLButtonElement>(null);
+
+  function closeDrawer(open: boolean) {
+    const drawer = mobileDrawer.current;
+    if (open || !drawer?.open) return;
+    // The drawer has no exit animation. Release modal focus before the next key.
+    const restoreOpener = drawer.contains(document.activeElement);
+    drawer.close();
+    if (restoreOpener) mobileToggle.current?.focus();
+  }
 
   async function leave() {
     setSigningOut(true);
@@ -91,12 +102,17 @@ export function ConsoleFrame({
       }
       mobileNav={{
         hasToggle: false,
-        content: <MobileNav header="Agent Board">{destinations()}</MobileNav>,
+        onOpenChange: closeDrawer,
+        content: (
+          <MobileNav ref={mobileDrawer} header="Agent Board">
+            {destinations()}
+          </MobileNav>
+        ),
       }}
       topNav={
         <HStack align="center" justify="between" gap={3} wrap="wrap" xstyle={styles.toolbar}>
           <HStack align="center" gap={2} wrap="wrap" xstyle={styles.namespace}>
-            <MobileNavToggle label="Open console navigation" />
+            <MobileNavToggle ref={mobileToggle} label="Open console navigation" />
             {user.namespaces.length ? (
               <Selector
                 label="Namespace"

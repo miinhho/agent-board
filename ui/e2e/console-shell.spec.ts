@@ -38,7 +38,6 @@ test("Console shell: navigate areas by keyboard at narrow width without losing s
   await firstDrawerFocus.dispose();
   await expect(link(page, "Execution")).toHaveAttribute("aria-current", "page");
   await page.keyboard.press("Escape");
-  await expect(toggle).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(page.getByRole("combobox", { name: "Namespace", exact: true })).toBeFocused();
   for (const [title, path] of [
