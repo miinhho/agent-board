@@ -17,6 +17,8 @@ var mysqlSchema string
 //go:embed schema/postgres.sql
 var postgresSchema string
 
+const postgresInitLock = `SELECT pg_advisory_xact_lock(638203850542001)`
+
 // OpenServerStore opens or initializes Execution in a MySQL or PostgreSQL database.
 // The caller owns the pool through Store.Close; no consumers are started.
 func OpenServerStore(ctx context.Context, driver, dsn string) (Store, error) {
@@ -28,13 +30,33 @@ func OpenServerStore(ctx context.Context, driver, dsn string) (Store, error) {
 	if driver == "postgres" {
 		schema = postgresSchema
 	}
-	err = schemainit.InitServer(ctx, db, driver, "execution", `SELECT pg_advisory_xact_lock(638203850542001)`, func(conn schemainit.Conn) error {
-		return initServerSchema(ctx, queries{conn: conn, driver: driver}, schema)
+	err = schemainit.InitServer(ctx, db, driver, "execution", postgresInitLock, func(conn schemainit.Conn) error {
+		q := queries{conn: conn, driver: driver}
+		if err := initServerSchema(ctx, q, schema); err != nil {
+			return err
+		}
+		if driver == "mysql" {
+			return ensureTaskDiscoveryIndex(ctx, q)
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("initialize execution: %w", err), db.Close())
 	}
-	return &sqlStore{queries: queries{conn: db, driver: driver}, db: db}, nil
+	store := &sqlStore{queries: queries{conn: db, driver: driver}, db: db}
+	if driver == "postgres" {
+		// The initial schema callback is skipped when a format marker already exists.
+		err := store.write(ctx, func(q queries) error {
+			if _, err := q.ExecContext(ctx, postgresInitLock); err != nil {
+				return err
+			}
+			return ensureTaskDiscoveryIndex(ctx, q)
+		})
+		if err != nil {
+			return nil, errors.Join(fmt.Errorf("initialize execution Task discovery: %w", err), db.Close())
+		}
+	}
+	return store, nil
 }
 
 func initServerSchema(ctx context.Context, q queries, schema string) error {

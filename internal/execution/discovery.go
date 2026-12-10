@@ -13,10 +13,13 @@ import (
 	"unicode/utf8"
 
 	"github.com/miinhho/agent-board/internal/platform/identity"
+	"golang.org/x/text/cases"
 )
 
 const maxDiscoveryPage = 100
 const maxSummaryWaitKey = 1024
+
+var executableFold = cases.Fold()
 
 type TaskListItem struct {
 	ID, WorkspaceID, Executable string
@@ -114,10 +117,11 @@ func (s *Service) SearchTasks(ctx context.Context, actor identity.Actor, workspa
 	if !verifiedUser(actor) {
 		return nil, "", ErrUnauthorized
 	}
-	query := strings.ToLower(strings.TrimSpace(executableQuery))
-	if len(workspaceID) > 512 || len(query) > 512 {
+	query := strings.TrimSpace(executableQuery)
+	if len(workspaceID) > 512 || len(query) > 512 || !utf8.ValidString(query) {
 		return nil, "", ErrInvalid
 	}
+	query = executableFold.String(query)
 	scope, _ := json.Marshal([4]string{actor.Namespace, actor.SubjectID, workspaceID, query})
 	digest := sha256.Sum256(scope)
 	filter := hex.EncodeToString(digest[:])
@@ -153,22 +157,19 @@ func (s *sqlStore) ListTasks(ctx context.Context, actor identity.Actor, workspac
 }
 
 func (s *sqlStore) SearchTasks(ctx context.Context, actor identity.Actor, workspaceID, query, after string, size int) ([]TaskListItem, string, error) {
-	stmt := `SELECT ` + taskColumns + ` FROM execution_tasks WHERE namespace = ? AND owner = ?`
-	args := []any{s.value(actor.Namespace), s.value(actor.SubjectID)}
+	var at int64
 	if after != "" {
-		var at int64
 		if err := s.taskRow(ctx, actor, after, "created_at", false).Scan(&at); err != nil {
 			return nil, "", cursorError(err)
 		}
-		stmt += ` AND (created_at < ? OR (created_at = ? AND id < ?))`
-		args = append(args, at, at, s.value(after))
 	}
 	budget := size
 	if workspaceID != "" || query != "" {
 		// Decode existing specs instead of sending legacy JSON through differing SQL JSON parsers.
 		budget = maxDiscoveryPage
 	}
-	rows, err := s.QueryContext(ctx, stmt+` ORDER BY created_at DESC, id DESC LIMIT ?`, append(args, budget+1)...)
+	stmt, args := s.taskDiscoveryQuery(actor, at, after, budget+1)
+	rows, err := s.QueryContext(ctx, stmt, args...)
 	if err != nil {
 		return nil, "", err
 	}
@@ -187,12 +188,58 @@ func (s *sqlStore) SearchTasks(ctx context.Context, actor identity.Actor, worksp
 		if workspaceID != "" && task.Spec.WorkspaceID != workspaceID {
 			continue
 		}
-		if query != "" && (len(task.Spec.Argv) == 0 || !strings.Contains(strings.ToLower(task.Spec.Argv[0]), query)) {
+		if query != "" && (len(task.Spec.Argv) == 0 || !strings.Contains(executableFold.String(task.Spec.Argv[0]), query)) {
 			continue
 		}
 		tasks = append(tasks, taskListItem(task))
 	}
 	return tasks, "", rows.Err()
+}
+
+func (s *sqlStore) taskDiscoveryQuery(actor identity.Actor, at int64, after string, limit int) (string, []any) {
+	stmt := `SELECT ` + taskColumns + ` FROM execution_tasks WHERE namespace = ? AND owner = ?`
+	args := []any{s.value(actor.Namespace), s.value(actor.SubjectID)}
+	if s.driver != "" {
+		// Hashes make full-length server identities indexable; raw comparison remains authoritative.
+		stmt += ` AND namespace_hash = ? AND owner_hash = ?`
+		args = append(args, s.key(actor.Namespace), s.key(actor.SubjectID))
+	}
+	if after != "" {
+		if s.driver == "mysql" {
+			// MySQL doesn't extend this index range past the equality prefix for a row inequality.
+			stmt += ` AND (created_at < ? OR (created_at = ? AND id < ?))`
+			args = append(args, at, at, s.value(after))
+		} else {
+			stmt += ` AND (created_at, id) < (?, ?)`
+			args = append(args, at, s.value(after))
+		}
+	}
+	return stmt + ` ORDER BY created_at DESC, id DESC LIMIT ?`, append(args, limit)
+}
+
+const taskDiscoveryIndex = "execution_tasks_discovery"
+
+func ensureTaskDiscoveryIndex(ctx context.Context, q queries) error {
+	catalog := `SELECT 1 FROM sqlite_schema WHERE type = 'index' AND tbl_name = 'execution_tasks' AND name = ?`
+	keys := `namespace, owner, created_at, id`
+	create := `CREATE INDEX IF NOT EXISTS `
+	if q.driver != "" {
+		keys = `namespace_hash, owner_hash, created_at, id`
+		catalog = `SELECT 1 FROM pg_catalog.pg_indexes
+			WHERE schemaname = current_schema() AND tablename = 'execution_tasks' AND indexname = ?`
+	}
+	if q.driver == "mysql" {
+		create = `CREATE INDEX `
+		catalog = `SELECT 1 FROM information_schema.statistics
+			WHERE table_schema = DATABASE() AND table_name = 'execution_tasks' AND index_name = ? LIMIT 1`
+	}
+	var present int
+	err := q.QueryRowContext(ctx, catalog, taskDiscoveryIndex).Scan(&present)
+	if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	_, err = q.ExecContext(ctx, create+taskDiscoveryIndex+` ON execution_tasks (`+keys+`)`)
+	return err
 }
 
 const runSummaryScope = ` FROM execution_runs r JOIN execution_tasks t ON t.id = r.task_id`

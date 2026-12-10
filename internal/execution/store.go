@@ -8,6 +8,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/miinhho/agent-board/internal/platform/identity"
@@ -46,7 +47,11 @@ func OpenSQLiteStore(ctx context.Context, path string) (Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &sqlStore{queries: queries{conn: db}, db: db, now: time.Now}, nil
+	store := &sqlStore{queries: queries{conn: db}, db: db, now: time.Now}
+	if err := ensureTaskDiscoveryIndex(ctx, store.queries); err != nil {
+		return nil, errors.Join(fmt.Errorf("initialize execution Task discovery: %w", err), db.Close())
+	}
+	return store, nil
 }
 
 func (s *sqlStore) Close() error { return s.db.Close() }

@@ -17,19 +17,35 @@ func TestExecutionDiscovery(t *testing.T) {
 	for _, backend := range []string{"sqlite", "mysql", "postgres"} {
 		t.Run(backend, func(t *testing.T) {
 			ctx := t.Context()
-			var store Store
-			var err error
+			var path, dsn string
 			if backend == "sqlite" {
-				store, err = OpenSQLiteStore(ctx, filepath.Join(t.TempDir(), "discovery.sqlite"))
+				path = filepath.Join(t.TempDir(), "discovery.sqlite")
 			} else {
-				store, err = OpenServerStore(ctx, backend, dbtest.DSN(t, backend))
+				dsn = dbtest.DSN(t, backend)
 			}
-			check(t, err)
+			open := func() Store {
+				t.Helper()
+				var store Store
+				var err error
+				if backend == "sqlite" {
+					store, err = OpenSQLiteStore(ctx, path)
+				} else {
+					store, err = OpenServerStore(ctx, backend, dsn)
+				}
+				check(t, err)
+				return store
+			}
+			store := open()
 			t.Cleanup(func() { check(t, store.Close()) })
-			s, err := NewService(store, Config{Runner: programFunc(func(context.Context, AttemptInput) (Outcome, error) { return Outcome{}, nil })})
-			check(t, err)
 			now := time.Date(2030, 1, 7, 9, 0, 0, 0, time.UTC)
-			s.setTestClock(func() time.Time { return now })
+			service := func() *Service {
+				t.Helper()
+				s, err := NewService(store, Config{Runner: programFunc(func(context.Context, AttemptInput) (Outcome, error) { return Outcome{}, nil })})
+				check(t, err)
+				s.setTestClock(func() time.Time { return now })
+				return s
+			}
+			s := service()
 			other := testOwner
 			other.SubjectID = "another-owner"
 			second := testOwner
@@ -43,7 +59,7 @@ func TestExecutionDiscovery(t *testing.T) {
 				check(t, err)
 				return task
 			}
-			executable := strings.Repeat("x", 260) + "/Éxample"
+			executable := strings.Repeat("x", 260) + "/Éxample/ΟΣ/Straße"
 			first := makeTask(testOwner, "first", "Workspace", executable, "first argument")
 			secondMatch := makeTask(testOwner, "second", "Workspace", executable, "second argument")
 			_ = makeTask(other, "first", "Workspace", executable)
@@ -52,6 +68,20 @@ func TestExecutionDiscovery(t *testing.T) {
 			makeTask(testOwner, "legacy", "Workspace\x00legacy", executable)
 			for i := range maxDiscoveryPage - 1 {
 				makeTask(testOwner, fmt.Sprint(i), "workspace", executable)
+			}
+
+			// Simulate a populated namespace-v1 store created before the index shipped.
+			drop := `DROP INDEX ` + taskDiscoveryIndex
+			if backend == "mysql" {
+				drop += ` ON execution_tasks`
+			}
+			_, err := store.(*sqlStore).ExecContext(ctx, drop)
+			check(t, err)
+			check(t, store.Close())
+			store = open()
+			s = service()
+			if backend == "sqlite" {
+				assertSQLiteTaskSeek(t, store.(*sqlStore), testOwner, first)
 			}
 			items, token, err := s.ListTasks(ctx, testOwner, "Workspace", "", 1)
 			check(t, err)
@@ -75,29 +105,37 @@ func TestExecutionDiscovery(t *testing.T) {
 				}
 			}
 
-			makeTask(testOwner, "argument-only", "Workspace", "another", "Éxample")
-			items, token, err = s.SearchTasks(ctx, testOwner, "Workspace", " ÉXAMPLE ", "", 1)
+			makeTask(testOwner, "argument-only", "Workspace", "another", "ΟΣ/STRASSE")
+			items, token, err = s.SearchTasks(ctx, testOwner, "Workspace", " ΟΣ/STRASSE ", "", 1)
 			check(t, err)
 			if len(items) != 0 || token == "" {
 				t.Fatalf("bounded search should continue after nonmatches: %+v, %q", items, token)
 			}
 			for _, outsider := range []identity.Actor{other, second} {
-				_, _, err := s.SearchTasks(ctx, outsider, "Workspace", "éxample", token, 1)
+				_, _, err := s.SearchTasks(ctx, outsider, "Workspace", "ος/straße", token, 1)
 				wantError(t, err, ErrInvalid)
 			}
 			_, _, err = s.SearchTasks(ctx, testOwner, "Workspace", "another", token, 1)
 			wantError(t, err, ErrInvalid)
-			_, _, err = s.SearchTasks(ctx, testOwner, "workspace", "éxample", token, 1)
+			_, _, err = s.SearchTasks(ctx, testOwner, "workspace", "ος/straße", token, 1)
 			wantError(t, err, ErrInvalid)
 			_, _, err = s.ListTasks(ctx, testOwner, "Workspace", token, 1)
 			wantError(t, err, ErrInvalid)
 			for i, id := range want {
-				items, token, err = s.SearchTasks(ctx, testOwner, "Workspace", "éxample", token, 1)
+				items, token, err = s.SearchTasks(ctx, testOwner, "Workspace", "ος/straße", token, 1)
 				check(t, err)
 				if len(items) != 1 || items[0].ID != id || (token == "") != (i == len(want)-1) {
 					t.Fatalf("search page %d lost a match: %+v, %q", i, items, token)
 				}
 			}
+			expanded := makeTask(testOwner, "expanded-fold", "exact", strings.Repeat("ⱥ", 171))
+			items, _, err = s.SearchTasks(ctx, testOwner, "exact", "\t"+strings.Repeat("Ⱥ", 171)+" ", "", 1)
+			check(t, err)
+			if len(items) != 1 || items[0].ID != expanded.ID {
+				t.Fatalf("case folding rejected an input within the UTF-8 limit: %+v", items)
+			}
+			_, _, err = s.SearchTasks(ctx, testOwner, "exact", strings.Repeat("Ⱥ", 257), "", 1)
+			wantError(t, err, ErrInvalid)
 
 			one, err := s.StartRun(ctx, testOwner, first.ID, "one", []byte("input"))
 			check(t, err)
@@ -153,8 +191,35 @@ func TestExecutionDiscovery(t *testing.T) {
 	}
 }
 
+func assertSQLiteTaskSeek(t *testing.T, store *sqlStore, actor identity.Actor, after Task) {
+	t.Helper()
+	for _, cursor := range []string{"", after.ID} {
+		stmt, args := store.taskDiscoveryQuery(actor, micros(after.CreatedAt), cursor, maxDiscoveryPage+1)
+		rows, err := store.QueryContext(t.Context(), `EXPLAIN QUERY PLAN `+stmt, args...)
+		check(t, err)
+		var details []string
+		for rows.Next() {
+			var step, parent, unused int
+			var detail string
+			check(t, rows.Scan(&step, &parent, &unused, &detail))
+			details = append(details, detail)
+		}
+		check(t, rows.Err())
+		check(t, rows.Close())
+		plan := strings.Join(details, "; ")
+		t.Log(plan)
+		if !strings.Contains(plan, "SEARCH execution_tasks USING INDEX "+taskDiscoveryIndex) ||
+			!strings.Contains(plan, "namespace=? AND owner=?") ||
+			strings.Contains(plan, "TEMP B-TREE") ||
+			(cursor != "" && !strings.Contains(plan, "(created_at,id)<")) {
+			t.Fatalf("Task discovery did not seek in scope and order: %s", plan)
+		}
+	}
+}
+
 func TestAttemptDiscovery(t *testing.T) {
-	s := testOpen(t, "")
+	path := filepath.Join(t.TempDir(), "attempt-discovery.sqlite")
+	s := testOpen(t, path)
 	ctx := t.Context()
 	now := fixedClock(s)
 	spec := signalSpec()
@@ -199,8 +264,13 @@ func TestAttemptDiscovery(t *testing.T) {
 	third := claimRun(t, s, run.ID)
 	_, err = s.store.CompleteAttempt(ctx, third, Outcome{}, nil)
 	check(t, err)
+	check(t, s.Close())
+	s = testOpen(t, path)
+	s.setTestClock(func() time.Time { return *now })
 	attempts = read()
-	if len(attempts) != 3 || attempts[0].ResumedAsAttempt != 2 || attempts[1].RetriedAsAttempt != 3 ||
+	if len(attempts) != 3 || attempts[0].ResumedAsAttempt != 2 ||
+		attempts[1].ID != second.Attempt.ID || attempts[1].Reason != AttemptNonzeroExit ||
+		attempts[1].ExitCode == nil || *attempts[1].ExitCode != 23 || attempts[1].RetriedAsAttempt != 3 ||
 		!attempts[1].RetryEligibleAt.IsZero() || attempts[2].Status != AttemptSucceeded {
 		t.Fatalf("historical retry or resume lost: %+v", attempts)
 	}
