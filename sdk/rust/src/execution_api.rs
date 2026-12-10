@@ -121,6 +121,7 @@ pub struct RunSummary {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunSummaryPage {
     pub runs: Vec<RunSummary>,
+    pub parents: Vec<TaskListItem>,
     pub next_page_token: Option<String>,
 }
 
@@ -133,6 +134,8 @@ impl Run {
     }
 }
 
+pub use wire::AttemptReason;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Attempt {
     pub id: String,
@@ -140,6 +143,11 @@ pub struct Attempt {
     pub started_at: Option<Timestamp>,
     pub finished_at: Option<Timestamp>,
     pub exit_code: Option<i32>,
+    pub number: i32,
+    pub reason: AttemptReason,
+    pub retried_as_attempt: i32,
+    pub resumed_as_attempt: i32,
+    pub retry_eligible_at: Option<Timestamp>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -231,6 +239,7 @@ impl Tasks {
         required(reply.task, "missing Task")?.try_into()
     }
 
+    /// A page with a next token may be empty without exhausting the list.
     pub async fn list(
         &self,
         workspace_id: Option<&str>,
@@ -250,6 +259,38 @@ impl Tasks {
                 |channel, request| async move {
                     ExecutionServiceClient::new(channel)
                         .list_tasks(request)
+                        .await
+                },
+            )
+            .await?;
+        Ok(TaskPage {
+            tasks: reply.tasks.into_iter().map(Into::into).collect(),
+            next_page_token: nonempty(reply.next_page_token),
+        })
+    }
+
+    /// Continue with the same filters whenever a token is returned, even for an empty batch.
+    pub async fn search(
+        &self,
+        workspace_id: Option<&str>,
+        executable_query: Option<&str>,
+        page_token: Option<&str>,
+        page_size: i32,
+    ) -> Result<TaskPage> {
+        let reply = self
+            .0
+            .call(
+                None,
+                wire::SearchTasksRequest {
+                    namespace: self.0.namespace().to_owned(),
+                    workspace_id: workspace_id.unwrap_or_default().into(),
+                    executable_query: executable_query.unwrap_or_default().into(),
+                    page_token: page_token.unwrap_or_default().into(),
+                    page_size,
+                },
+                |channel, request| async move {
+                    ExecutionServiceClient::new(channel)
+                        .search_tasks(request)
                         .await
                 },
             )
@@ -391,6 +432,7 @@ impl Runs {
             .await?;
         Ok(RunSummaryPage {
             runs: reply.runs.into_iter().map(Into::into).collect(),
+            parents: reply.parents.into_iter().map(Into::into).collect(),
             next_page_token: nonempty(reply.next_page_token),
         })
     }
@@ -476,11 +518,16 @@ impl Runs {
             .attempts
             .into_iter()
             .map(|attempt| Attempt {
+                reason: attempt.reason(),
                 id: attempt.id,
                 state: attempt.state,
                 started_at: attempt.started_at.map(Into::into),
                 finished_at: attempt.finished_at.map(Into::into),
                 exit_code: attempt.exit_code,
+                number: attempt.number,
+                retried_as_attempt: attempt.retried_as_attempt,
+                resumed_as_attempt: attempt.resumed_as_attempt,
+                retry_eligible_at: attempt.retry_eligible_at.map(Into::into),
             })
             .collect())
     }

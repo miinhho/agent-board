@@ -12,9 +12,9 @@ mod workspaces;
 pub use client::AgentBoard;
 pub use error::{Error, Result};
 pub use execution_api::{
-    Attempt, Execution, Run, RunIdPage, RunPart, RunSummary, RunSummaryPage, Runs, Schedule,
-    ScheduleKind, SignalPublisher, Task, TaskListItem, TaskPage, TaskSpec, Tasks, WaitOptions,
-    Worker,
+    Attempt, AttemptReason, Execution, Run, RunIdPage, RunPart, RunSummary, RunSummaryPage, Runs,
+    Schedule, ScheduleKind, SignalPublisher, Task, TaskListItem, TaskPage, TaskSpec, Tasks,
+    WaitOptions, Worker,
 };
 pub use gateway_api::{
     Capabilities, Capability, CapabilityRegistry, CommandTarget, Gateway, GatewayAdmin, Grant,

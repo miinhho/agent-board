@@ -49,6 +49,11 @@ class ExecutionServiceStub:
                 request_serializer=agent__board_dot_execution_dot_v1_dot_execution__pb2.ListTasksRequest.SerializeToString,
                 response_deserializer=agent__board_dot_execution_dot_v1_dot_execution__pb2.ListTasksResponse.FromString,
                 _registered_method=True)
+        self.SearchTasks = channel.unary_unary(
+                '/execution.v1.ExecutionService/SearchTasks',
+                request_serializer=agent__board_dot_execution_dot_v1_dot_execution__pb2.SearchTasksRequest.SerializeToString,
+                response_deserializer=agent__board_dot_execution_dot_v1_dot_execution__pb2.SearchTasksResponse.FromString,
+                _registered_method=True)
         self.StartRun = channel.unary_unary(
                 '/execution.v1.ExecutionService/StartRun',
                 request_serializer=agent__board_dot_execution_dot_v1_dot_execution__pb2.StartRunRequest.SerializeToString,
@@ -127,6 +132,12 @@ class ExecutionServiceServicer:
         raise NotImplementedError('Method not implemented!')
 
     def ListTasks(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def SearchTasks(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -222,6 +233,11 @@ def add_ExecutionServiceServicer_to_server(servicer, server):
                     servicer.ListTasks,
                     request_deserializer=agent__board_dot_execution_dot_v1_dot_execution__pb2.ListTasksRequest.FromString,
                     response_serializer=agent__board_dot_execution_dot_v1_dot_execution__pb2.ListTasksResponse.SerializeToString,
+            ),
+            'SearchTasks': grpc.unary_unary_rpc_method_handler(
+                    servicer.SearchTasks,
+                    request_deserializer=agent__board_dot_execution_dot_v1_dot_execution__pb2.SearchTasksRequest.FromString,
+                    response_serializer=agent__board_dot_execution_dot_v1_dot_execution__pb2.SearchTasksResponse.SerializeToString,
             ),
             'StartRun': grpc.unary_unary_rpc_method_handler(
                     servicer.StartRun,
@@ -365,6 +381,33 @@ class ExecutionService:
             '/execution.v1.ExecutionService/ListTasks',
             agent__board_dot_execution_dot_v1_dot_execution__pb2.ListTasksRequest.SerializeToString,
             agent__board_dot_execution_dot_v1_dot_execution__pb2.ListTasksResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def SearchTasks(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/execution.v1.ExecutionService/SearchTasks',
+            agent__board_dot_execution_dot_v1_dot_execution__pb2.SearchTasksRequest.SerializeToString,
+            agent__board_dot_execution_dot_v1_dot_execution__pb2.SearchTasksResponse.FromString,
             options,
             channel_credentials,
             insecure,

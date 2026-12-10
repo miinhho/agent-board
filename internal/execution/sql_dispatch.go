@@ -202,7 +202,7 @@ func (s *sqlStore) Reconcile(ctx context.Context) error {
 			if r.Status != RunRunning || now.Before(r.attemptEnds) {
 				continue
 			}
-			const reason = "attempt lease expired"
+			const reason = string(AttemptLeaseExpired)
 			if err := finishAttempt(ctx, tx, r.ActiveAttemptID, AttemptExpired, now, nil, reason); err != nil {
 				return err
 			}

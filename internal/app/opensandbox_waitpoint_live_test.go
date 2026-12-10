@@ -222,7 +222,9 @@ func TestLiveOpenSandboxWaitpointAcrossRestart(t *testing.T) {
 			awaitSignalAck(t, ctx, settings.database("inbox"), owner.Namespace, subscription, signal.GetMessageId())
 			after, err := execution.ListAttempts(ownerCtx, attempts)
 			mustWork(t, err)
-			if len(after.GetAttempts()) != 2 || !proto.Equal(after.GetAttempts()[0], before.GetAttempts()[0]) {
+			parkedAttempt := proto.CloneOf(before.GetAttempts()[0])
+			parkedAttempt.ResumedAsAttempt = 2
+			if len(after.GetAttempts()) != 2 || !proto.Equal(after.GetAttempts()[0], parkedAttempt) {
 				t.Fatalf("restart did not preserve the parked attempt and add exactly one resume: %v", after)
 			}
 			resume := after.GetAttempts()[1]

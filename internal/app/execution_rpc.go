@@ -59,6 +59,25 @@ func (r *executionRPC) ListTasks(ctx context.Context, request *executionv1.ListT
 	if err != nil {
 		return nil, executionError(err)
 	}
+	return &executionv1.ListTasksResponse{Tasks: asProtoTaskItems(tasks), NextPageToken: next}, nil
+}
+
+func (r *executionRPC) SearchTasks(ctx context.Context, request *executionv1.SearchTasksRequest) (*executionv1.SearchTasksResponse, error) {
+	actor, err := actorFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	tasks, next, err := r.svc.SearchTasks(ctx, actor, request.GetWorkspaceId(), request.GetExecutableQuery(), request.GetPageToken(), int(request.GetPageSize()))
+	if err != nil {
+		return nil, executionError(err)
+	}
+	return &executionv1.SearchTasksResponse{Tasks: asProtoTaskItems(tasks), NextPageToken: next}, nil
+}
+
+func asProtoTaskItems(tasks []execution.TaskListItem) []*executionv1.TaskListItem {
+	if len(tasks) == 0 {
+		return nil
+	}
 	out := make([]*executionv1.TaskListItem, len(tasks))
 	for i, task := range tasks {
 		out[i] = &executionv1.TaskListItem{
@@ -66,7 +85,7 @@ func (r *executionRPC) ListTasks(ctx context.Context, request *executionv1.ListT
 			CreatedAt: optionalTime(task.CreatedAt), WorkspaceIdOmitted: task.WorkspaceIDOmitted,
 		}
 	}
-	return &executionv1.ListTasksResponse{Tasks: out, NextPageToken: next}, nil
+	return out
 }
 
 func (r *executionRPC) StartRun(ctx context.Context, request *executionv1.StartRunRequest) (*executionv1.StartRunResponse, error) {
@@ -112,7 +131,7 @@ func (r *executionRPC) ListRunSummaries(ctx context.Context, request *executionv
 	if err != nil {
 		return nil, err
 	}
-	runs, next, err := r.svc.ListRunSummaries(ctx, actor, request.GetTaskId(), request.GetPageToken(), int(request.GetPageSize()))
+	runs, parents, next, err := r.svc.ListRunSummaries(ctx, actor, request.GetTaskId(), request.GetPageToken(), int(request.GetPageSize()))
 	if err != nil {
 		return nil, executionError(err)
 	}
@@ -120,7 +139,7 @@ func (r *executionRPC) ListRunSummaries(ctx context.Context, request *executionv
 	for i, run := range runs {
 		out[i] = asProtoRunSummary(run)
 	}
-	return &executionv1.ListRunSummariesResponse{Runs: out, NextPageToken: next}, nil
+	return &executionv1.ListRunSummariesResponse{Runs: out, NextPageToken: next, Parents: asProtoTaskItems(parents)}, nil
 }
 
 func (r *executionRPC) ListRuns(ctx context.Context, request *executionv1.ListRunsRequest) (*executionv1.ListRunsResponse, error) {
@@ -208,10 +227,34 @@ func (r *executionRPC) ListAttempts(ctx context.Context, request *executionv1.Li
 	}
 	result := make([]*executionv1.Attempt, len(attempts))
 	for i, a := range attempts {
-		result[i] = &executionv1.Attempt{Id: a.ID, State: string(a.Status), StartedAt: optionalTime(a.StartedAt), FinishedAt: optionalTime(a.FinishedAt), ExitCode: optionalExitCode(a.ExitCode)}
+		result[i] = &executionv1.Attempt{
+			Id: a.ID, State: string(a.Status), StartedAt: optionalTime(a.StartedAt), FinishedAt: optionalTime(a.FinishedAt),
+			ExitCode: optionalExitCode(a.ExitCode), Number: int32(a.Number), Reason: protoAttemptReason(a.Reason),
+			RetriedAsAttempt: int32(a.RetriedAsAttempt), ResumedAsAttempt: int32(a.ResumedAsAttempt), RetryEligibleAt: optionalTime(a.RetryEligibleAt),
+		}
 	}
 	return &executionv1.ListAttemptsResponse{Attempts: result}, nil
 }
+
+func protoAttemptReason(reason execution.AttemptReason) executionv1.AttemptReason {
+	switch reason {
+	case execution.AttemptNonzeroExit:
+		return executionv1.AttemptReason_ATTEMPT_REASON_NONZERO_EXIT
+	case execution.AttemptRunnerError:
+		return executionv1.AttemptReason_ATTEMPT_REASON_RUNNER_ERROR
+	case execution.AttemptInvalidWait:
+		return executionv1.AttemptReason_ATTEMPT_REASON_INVALID_WAIT
+	case execution.AttemptLeaseExpired:
+		return executionv1.AttemptReason_ATTEMPT_REASON_LEASE_EXPIRED
+	case execution.AttemptRunDeadline:
+		return executionv1.AttemptReason_ATTEMPT_REASON_RUN_DEADLINE
+	case execution.AttemptRunCanceled:
+		return executionv1.AttemptReason_ATTEMPT_REASON_CANCELED
+	default:
+		return executionv1.AttemptReason_ATTEMPT_REASON_UNSPECIFIED
+	}
+}
+
 func (r *executionRPC) CancelRun(ctx context.Context, request *executionv1.CancelRunRequest) (*executionv1.CancelRunResponse, error) {
 	actor, err := actorFrom(ctx)
 	if err != nil {

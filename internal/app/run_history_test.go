@@ -163,9 +163,19 @@ func TestRunHistoryDefaultSDKAcrossRestart(t *testing.T) {
 		if len(tasks.Tasks) != 1 || tasks.Tasks[0].Id != taskID || tasks.Tasks[0].Executable != "program" || tasks.NextPageToken != "" {
 			t.Fatalf("unexpected Task discovery: %v", tasks)
 		}
+		matched, err := exec.SearchTasks(user, &executionv1.SearchTasksRequest{Namespace: owner.Namespace, ExecutableQuery: " RoGR "})
+		mustWork(t, err)
+		if len(matched.Tasks) != 1 || matched.Tasks[0].Id != taskID {
+			t.Fatalf("executable search lost the scoped Task: %v", matched)
+		}
+		_, err = exec.SearchTasks(user, &executionv1.SearchTasksRequest{ExecutableQuery: "program"})
+		if status.Code(err) != codes.InvalidArgument {
+			t.Fatalf("search without a namespace: %v", err)
+		}
 		summaries, err := exec.ListRunSummaries(user, &executionv1.ListRunSummariesRequest{Namespace: owner.Namespace, PageSize: 3})
 		mustWork(t, err)
-		if len(summaries.Runs) != 3 || summaries.NextPageToken != "" {
+		if len(summaries.Runs) != 3 || summaries.NextPageToken != "" ||
+			len(summaries.Parents) != 1 || summaries.Parents[0].Id != taskID || summaries.Parents[0].Executable != "program" {
 			t.Fatalf("unexpected Run discovery: %v", summaries)
 		}
 		replay, err := exec.StartRun(user, &executionv1.StartRunRequest{

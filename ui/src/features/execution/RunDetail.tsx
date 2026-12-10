@@ -1,4 +1,4 @@
-import type { Attempt, RunSummary } from "@agent-board/sdk";
+import type { RunSummary } from "@agent-board/sdk";
 import { Button } from "@astryxdesign/core/Button";
 import { Heading } from "@astryxdesign/core/Heading";
 import {
@@ -15,7 +15,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ApiFailure, ApiResult } from "../../server/session.server";
 import { getCheckpointPreview, requestRunCancel } from "./execution.functions";
 import type { ExecutionSearch } from "./execution-search";
-import type { CheckpointPreview } from "./execution.server";
+import type { AttemptView, CheckpointPreview } from "./execution.server";
 import {
   ExecutionLink,
   Fact,
@@ -111,12 +111,23 @@ function Checkpoint({
   );
 }
 
-function Attempts({ attempts, refresh }: { attempts: ApiResult<Attempt[]>; refresh: () => void }) {
+function Attempts({
+  attempts,
+  refresh,
+  showEligibility,
+}: {
+  attempts: ApiResult<AttemptView[]>;
+  refresh: () => void;
+  showEligibility: boolean;
+}) {
   return (
     <section {...stylex.props(executionStyles.stack)} aria-labelledby="attempts-heading">
       <Heading level={3} id="attempts-heading">
         Attempts
       </Heading>
+      <Text as="p" type="supporting">
+        Attempt elapsed is the time between its recorded start and finish, not command runtime.
+      </Text>
       {!attempts.ok ? (
         <Problem reason={attempts.reason} retry={refresh} />
       ) : attempts.value.length ? (
@@ -124,27 +135,57 @@ function Attempts({ attempts, refresh }: { attempts: ApiResult<Attempt[]>; refre
           <TableHeader>
             <TableRow>
               <TableHeaderCell>Attempt</TableHeaderCell>
-              <TableHeaderCell>State</TableHeaderCell>
+              <TableHeaderCell>Outcome</TableHeaderCell>
               <TableHeaderCell>Started</TableHeaderCell>
               <TableHeaderCell>Finished</TableHeaderCell>
+              <TableHeaderCell>Attempt elapsed</TableHeaderCell>
               <TableHeaderCell>Exit code</TableHeaderCell>
             </TableRow>
           </TableHeader>
           <TableBody>
-            {attempts.value.map((attempt, index) => (
+            {attempts.value.map((attempt) => (
               <TableRow key={attempt.id}>
                 <TableCell>
-                  <Text weight="semibold">{index + 1}</Text>
+                  <Text weight="semibold">
+                    {attempt.number ? `Attempt ${attempt.number}` : "Number not recorded"}
+                  </Text>
                   <Text type="supporting" display="block">
                     {attempt.id}
                   </Text>
                 </TableCell>
-                <TableCell>{runStateLabel(attempt.state)}</TableCell>
+                <TableCell>
+                  <Text weight="semibold">{runStateLabel(attempt.state)}</Text>
+                  {attempt.reason && (
+                    <Text type="supporting" display="block">
+                      {attempt.reason}
+                    </Text>
+                  )}
+                  {attempt.retriedAsAttempt > 0 && (
+                    <Text type="supporting" display="block">
+                      Retried as Attempt {attempt.retriedAsAttempt}
+                    </Text>
+                  )}
+                  {attempt.resumedAsAttempt > 0 && (
+                    <Text type="supporting" display="block">
+                      Resumed as Attempt {attempt.resumedAsAttempt}
+                    </Text>
+                  )}
+                  {showEligibility && attempt.retryEligibleAt && (
+                    <Text type="supporting" display="block">
+                      Retry eligible from <Time value={attempt.retryEligibleAt} />
+                    </Text>
+                  )}
+                </TableCell>
                 <TableCell>
                   <Time value={attempt.startedAt} />
                 </TableCell>
                 <TableCell>
                   <Time value={attempt.finishedAt} />
+                </TableCell>
+                <TableCell>
+                  {attempt.startedAt && !attempt.finishedAt && attempt.state === "running"
+                    ? "Not finished"
+                    : runElapsed(attempt.startedAt, attempt.finishedAt)}
                 </TableCell>
                 <TableCell>{attempt.exitCode ?? "Not recorded"}</TableCell>
               </TableRow>
@@ -171,7 +212,7 @@ export function RunDetail({
   refresh,
 }: {
   run: RunSummary;
-  attempts: ApiResult<Attempt[]>;
+  attempts: ApiResult<AttemptView[]>;
   taskName?: string;
   namespace: string;
   search: ExecutionSearch;
@@ -241,7 +282,9 @@ export function RunDetail({
     <>
       <RunStatus state={runStateLabel(shown.state)} commandStop={shown.commandStop} />
       <dl {...stylex.props(executionStyles.facts)}>
-        <Fact label="Elapsed since creation">{runElapsed(run.createdAt, shown.finishedAt)}</Fact>
+        <Fact label="Run elapsed since creation">
+          {runElapsed(run.createdAt, shown.finishedAt)}
+        </Fact>
         <Fact label="Attempts recorded">
           {attempts.ok ? attempts.value.length : "Not available"}
         </Fact>
@@ -328,7 +371,11 @@ export function RunDetail({
             : shown.waitKey || "No wait key recorded."}
         </Fact>
       </dl>
-      <Attempts attempts={attempts} refresh={refreshSnapshot} />
+      <Attempts
+        attempts={attempts}
+        refresh={refreshSnapshot}
+        showEligibility={shown.state === "queued"}
+      />
       <Checkpoint
         key={checkpointView}
         namespace={namespace}

@@ -188,8 +188,11 @@ func TestServerLeaseClockRechecksLockedRows(t *testing.T) {
 			}
 			queued, err := worker.StartRun(ctx, testOwner, task.ID, "queued", nil, nil)
 			check(t, err)
-			step(queued.Deadline, claim.Attempt.Deadline.Add(-time.Microsecond), run.ID, queued.ID)
+			reconciledAt := claim.Attempt.Deadline.Add(-time.Microsecond)
+			step(queued.Deadline, reconciledAt, run.ID, queued.ID)
 			check(t, worker.Reconcile(ctx))
+			// The lock probe is for Reconcile, not the subsequent eligibility read.
+			worker.now = func() time.Time { return reconciledAt }
 			attempts, err := worker.ListAttempts(ctx, testOwner, run.ID)
 			check(t, err)
 			if len(attempts) != 1 || attempts[0].ID != claim.Attempt.ID || attempts[0].Status != AttemptRunning {

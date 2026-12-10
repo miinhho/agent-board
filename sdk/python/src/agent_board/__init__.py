@@ -3,6 +3,7 @@
 from ._app import AgentBoard
 from ._execution import (
     Attempt,
+    AttemptReason,
     Execution,
     Publisher,
     Run,
@@ -72,6 +73,7 @@ __all__ = [
     "AdminCapabilities",
     "AgentBoard",
     "Attempt",
+    "AttemptReason",
     "Capabilities",
     "Capability",
     "Command",

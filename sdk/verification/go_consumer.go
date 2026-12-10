@@ -298,6 +298,9 @@ func execution(ctx context.Context, execution *agentboard.Execution, workspaceID
 		"wrong Tasks for Workspace %s: %+v", workspaceID, taskPage)
 	require(len(must(execution.Tasks.List(ctx, workspaceID+"-missing", "", 0)).Tasks) == 0,
 		"Task discovery ignored exact Workspace filter")
+	match := must(execution.Tasks.Search(ctx, workspaceID, " CANCEL ", "", 0))
+	require(len(match.Tasks) == 1 && match.Tasks[0].ID == task.ID && match.NextPageToken == "",
+		"Task search did not match its executable and Workspace: %+v", match)
 	_, err := execution.Tasks.Get(ctx, "no-such-sdk-task")
 	require(status.Code(err) == codes.NotFound, "Execution unknown task status: %v", err)
 	start := must(execution.Runs.Start(ctx, task.ID, "go-run", []byte{0, 0xff, 0x80}))
@@ -308,7 +311,8 @@ func execution(ctx context.Context, execution *agentboard.Execution, workspaceID
 	require(replay.ID == start.ID && summary.ID == start.ID && summary.TaskID == task.ID && !summary.CreatedAt.IsZero(),
 		"wrong replay or Run summary: replay=%+v summary=%+v", replay, summary)
 	runPage := must(execution.Runs.ListSummaries(ctx, task.ID, "", 0))
-	require(len(runPage.Runs) == 1 && runPage.Runs[0].ID == start.ID && runPage.Runs[0].TaskID == task.ID,
+	require(len(runPage.Runs) == 1 && runPage.Runs[0].ID == start.ID && runPage.Runs[0].TaskID == task.ID &&
+		len(runPage.Parents) == 1 && runPage.Parents[0].ID == task.ID && runPage.Parents[0].Executable == argv[0],
 		"wrong Run summaries for Task %s: %+v", task.ID, runPage)
 	runs := must(execution.Runs.List(ctx, task.ID))
 	require(len(runs) == 1 && runs[0].ID == start.ID, "wrong Run list: %+v", runs)
@@ -376,7 +380,8 @@ func worker(ctx context.Context, app *agentboard.AgentBoard, endpoint agentboard
 		"Wait lost original Run identity, exit status, or bytes after wake: state=%s", finished.State)
 	attempts := must(app.Execution.Runs.ListAttempts(ctx, start.ID))
 	require(len(attempts) == 2 && attempts[0].ID == active.ActiveAttemptID && attempts[0].State == "waiting" &&
-		attempts[1].ID != attempts[0].ID && attempts[1].State == "succeeded", "Run did not resume in a second attempt: %+v", attempts)
+		attempts[0].Number == 1 && attempts[0].ResumedAsAttempt == 2 && attempts[0].RetriedAsAttempt == 0 &&
+		attempts[1].Number == 2 && attempts[1].ID != attempts[0].ID && attempts[1].State == "succeeded", "Run did not resume in a second attempt: %+v", attempts)
 	stale := app.Execution.Worker(endpoint.Token, start.ID, active.ActiveAttemptID)
 	err = stale.PrepareWait(ctx, "stale-key")
 	require(status.Code(err) == codes.FailedPrecondition, "worker accepted a stale attempt: %v", err)

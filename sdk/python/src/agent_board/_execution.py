@@ -240,6 +240,17 @@ class RunSummary:
 class RunSummaryPage:
     runs: tuple[RunSummary, ...]
     next_page_token: str
+    parents: tuple[TaskListItem, ...] = ()
+
+
+class AttemptReason(IntEnum):
+    UNSPECIFIED = wire.ATTEMPT_REASON_UNSPECIFIED
+    NONZERO_EXIT = wire.ATTEMPT_REASON_NONZERO_EXIT
+    RUNNER_ERROR = wire.ATTEMPT_REASON_RUNNER_ERROR
+    INVALID_WAIT = wire.ATTEMPT_REASON_INVALID_WAIT
+    LEASE_EXPIRED = wire.ATTEMPT_REASON_LEASE_EXPIRED
+    RUN_DEADLINE = wire.ATTEMPT_REASON_RUN_DEADLINE
+    CANCELED = wire.ATTEMPT_REASON_CANCELED
 
 
 @dataclass(frozen=True)
@@ -249,15 +260,31 @@ class Attempt:
     started_at: Instant | None
     finished_at: Instant | None
     exit_code: int | None
+    number: int = 0
+    reason: AttemptReason = AttemptReason.UNSPECIFIED
+    retried_as_attempt: int = 0
+    resumed_as_attempt: int = 0
+    retry_eligible_at: Instant | None = None
 
     @staticmethod
     def _from_wire(value: wire.Attempt) -> Attempt:
+        try:
+            reason = AttemptReason(value.reason)
+        except ValueError:
+            reason = AttemptReason.UNSPECIFIED
         return Attempt(
             value.id,
             value.state,
             _instant(value.started_at) if value.HasField("started_at") else None,
             _instant(value.finished_at) if value.HasField("finished_at") else None,
             value.exit_code if value.HasField("exit_code") else None,
+            value.number,
+            reason,
+            value.retried_as_attempt,
+            value.resumed_as_attempt,
+            _instant(value.retry_eligible_at)
+            if value.HasField("retry_eligible_at")
+            else None,
         )
 
 
@@ -315,11 +342,38 @@ class Tasks:
     def list(
         self, *, workspace_id: str = "", page_token: str = "", page_size: int = 0
     ) -> TaskPage:
+        """A page with a next token may be empty without exhausting the list."""
         role = self._role
         reply = role.rpc.ListTasks(
             wire.ListTasksRequest(
                 namespace=role.namespace,
                 workspace_id=workspace_id,
+                page_token=page_token,
+                page_size=page_size,
+            ),
+            metadata=role.metadata,
+            timeout=role.timeout,
+        )
+        return TaskPage(
+            tuple(TaskListItem._from_wire(item) for item in reply.tasks),
+            reply.next_page_token,
+        )
+
+    def search(
+        self,
+        *,
+        workspace_id: str = "",
+        executable_query: str = "",
+        page_token: str = "",
+        page_size: int = 0,
+    ) -> TaskPage:
+        """Continue with the same filters whenever a token is returned, even for an empty batch."""
+        role = self._role
+        reply = role.rpc.SearchTasks(
+            wire.SearchTasksRequest(
+                namespace=role.namespace,
+                workspace_id=workspace_id,
+                executable_query=executable_query,
                 page_token=page_token,
                 page_size=page_size,
             ),
@@ -409,6 +463,7 @@ class Runs:
         return RunSummaryPage(
             tuple(RunSummary._from_wire(item) for item in reply.runs),
             reply.next_page_token,
+            tuple(TaskListItem._from_wire(item) for item in reply.parents),
         )
 
     def list_ids(

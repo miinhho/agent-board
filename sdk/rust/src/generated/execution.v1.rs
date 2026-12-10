@@ -94,6 +94,17 @@ pub struct Attempt {
     pub finished_at: ::core::option::Option<::prost_types::Timestamp>,
     #[prost(int32, optional, tag = "5")]
     pub exit_code: ::core::option::Option<i32>,
+    #[prost(int32, tag = "6")]
+    pub number: i32,
+    #[prost(enumeration = "AttemptReason", tag = "7")]
+    pub reason: i32,
+    #[prost(int32, tag = "8")]
+    pub retried_as_attempt: i32,
+    #[prost(int32, tag = "9")]
+    pub resumed_as_attempt: i32,
+    /// Current eligibility, not a scheduled start. Absent for historical attempts.
+    #[prost(message, optional, tag = "10")]
+    pub retry_eligible_at: ::core::option::Option<::prost_types::Timestamp>,
 }
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -161,6 +172,32 @@ pub struct ListTasksRequest {
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ListTasksResponse {
     /// Newest first. A filtered page can be empty and still have a next token.
+    #[prost(message, repeated, tag = "1")]
+    pub tasks: ::prost::alloc::vec::Vec<TaskListItem>,
+    #[prost(string, tag = "2")]
+    pub next_page_token: ::prost::alloc::string::String,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SearchTasksRequest {
+    /// Use only SearchTasks tokens with the same caller and filters. Traversal is live.
+    #[prost(string, tag = "1")]
+    pub page_token: ::prost::alloc::string::String,
+    /// Zero selects the default (50); maximum 100.
+    #[prost(int32, tag = "2")]
+    pub page_size: i32,
+    #[prost(string, tag = "3")]
+    pub workspace_id: ::prost::alloc::string::String,
+    /// Trimmed, case-insensitive substring of the full executable (argv\[0\]).
+    #[prost(string, tag = "4")]
+    pub executable_query: ::prost::alloc::string::String,
+    #[prost(string, tag = "100")]
+    pub namespace: ::prost::alloc::string::String,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct SearchTasksResponse {
+    /// Newest first. An empty batch is exhausted only if it has no next token.
     #[prost(message, repeated, tag = "1")]
     pub tasks: ::prost::alloc::vec::Vec<TaskListItem>,
     #[prost(string, tag = "2")]
@@ -267,6 +304,9 @@ pub struct ListRunSummariesResponse {
     pub runs: ::prost::alloc::vec::Vec<RunSummary>,
     #[prost(string, tag = "2")]
     pub next_page_token: ::prost::alloc::string::String,
+    /// Bounded labels for distinct parent Task IDs on this Run page.
+    #[prost(message, repeated, tag = "3")]
+    pub parents: ::prost::alloc::vec::Vec<TaskListItem>,
 }
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -437,6 +477,48 @@ impl ScheduleKind {
             "SCHEDULE_KIND_ONCE" => Some(Self::Once),
             "SCHEDULE_KIND_RECURRING" => Some(Self::Recurring),
             "SCHEDULE_KIND_EVENT" => Some(Self::Event),
+            _ => None,
+        }
+    }
+}
+#[allow(clippy::all)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum AttemptReason {
+    Unspecified = 0,
+    NonzeroExit = 1,
+    RunnerError = 2,
+    InvalidWait = 3,
+    LeaseExpired = 4,
+    RunDeadline = 5,
+    Canceled = 6,
+}
+impl AttemptReason {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "ATTEMPT_REASON_UNSPECIFIED",
+            Self::NonzeroExit => "ATTEMPT_REASON_NONZERO_EXIT",
+            Self::RunnerError => "ATTEMPT_REASON_RUNNER_ERROR",
+            Self::InvalidWait => "ATTEMPT_REASON_INVALID_WAIT",
+            Self::LeaseExpired => "ATTEMPT_REASON_LEASE_EXPIRED",
+            Self::RunDeadline => "ATTEMPT_REASON_RUN_DEADLINE",
+            Self::Canceled => "ATTEMPT_REASON_CANCELED",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "ATTEMPT_REASON_UNSPECIFIED" => Some(Self::Unspecified),
+            "ATTEMPT_REASON_NONZERO_EXIT" => Some(Self::NonzeroExit),
+            "ATTEMPT_REASON_RUNNER_ERROR" => Some(Self::RunnerError),
+            "ATTEMPT_REASON_INVALID_WAIT" => Some(Self::InvalidWait),
+            "ATTEMPT_REASON_LEASE_EXPIRED" => Some(Self::LeaseExpired),
+            "ATTEMPT_REASON_RUN_DEADLINE" => Some(Self::RunDeadline),
+            "ATTEMPT_REASON_CANCELED" => Some(Self::Canceled),
             _ => None,
         }
     }
@@ -638,6 +720,30 @@ pub mod execution_service_client {
             let mut req = request.into_request();
             req.extensions_mut()
                 .insert(GrpcMethod::new("execution.v1.ExecutionService", "ListTasks"));
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn search_tasks(
+            &mut self,
+            request: impl tonic::IntoRequest<super::SearchTasksRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::SearchTasksResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/execution.v1.ExecutionService/SearchTasks",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(GrpcMethod::new("execution.v1.ExecutionService", "SearchTasks"));
             self.inner.unary(req, path, codec).await
         }
         pub async fn start_run(

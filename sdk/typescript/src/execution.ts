@@ -80,6 +80,10 @@ export interface TaskListOptions extends PageOptions {
 	workspaceId?: string;
 }
 
+export interface TaskSearchOptions extends TaskListOptions {
+	executableQuery?: string;
+}
+
 export interface RunSummaryListOptions extends PageOptions {
 	taskId?: string;
 }
@@ -89,6 +93,13 @@ function scheduleKindFromWire(value: wire.ScheduleKind): ScheduleKind {
 	if (!kind)
 		throw new RpcError(RpcStatus.DATA_LOSS, `Unknown schedule kind: ${value}`);
 	return kind;
+}
+
+function taskListItemFromWire({
+	scheduleKind,
+	...task
+}: wire.TaskListItem): TaskListItem {
+	return { ...task, scheduleKind: scheduleKindFromWire(scheduleKind) };
 }
 
 function taskFromWire({ id, initialRunId, spec: taskSpec }: wire.Task): Task {
@@ -133,8 +144,11 @@ export interface RunSummary {
 
 export interface RunSummaryPage {
 	runs: RunSummary[];
+	parents: TaskListItem[];
 	nextPageToken: string;
 }
+
+export { AttemptReason } from "./gen/execution/v1/execution";
 
 export interface Attempt {
 	id: string;
@@ -142,6 +156,11 @@ export interface Attempt {
 	startedAt?: Timestamp;
 	finishedAt?: Timestamp;
 	exitCode?: number;
+	number: number;
+	reason: wire.AttemptReason;
+	retriedAsAttempt: number;
+	resumedAsAttempt: number;
+	retryEligibleAt?: Timestamp;
 }
 export interface RunIdPage {
 	runIds: string[];
@@ -230,6 +249,7 @@ export class Tasks {
 		return taskFromWire(required(task, "task"));
 	}
 
+	/** A page with a next token may be empty without exhausting the list. */
 	async list(options?: TaskListOptions): Promise<TaskPage> {
 		const { tasks, nextPageToken } =
 			await this.#rpc.unary<wire.ListTasksResponse>(
@@ -247,13 +267,29 @@ export class Tasks {
 					),
 				options,
 			);
-		return {
-			tasks: tasks.map(({ scheduleKind, ...task }) => ({
-				...task,
-				scheduleKind: scheduleKindFromWire(scheduleKind),
-			})),
-			nextPageToken,
-		};
+		return { tasks: tasks.map(taskListItemFromWire), nextPageToken };
+	}
+
+	/** Continue with the same filters whenever a token is returned, even for an empty batch. */
+	async search(options?: TaskSearchOptions): Promise<TaskPage> {
+		const { tasks, nextPageToken } =
+			await this.#rpc.unary<wire.SearchTasksResponse>(
+				(c, m, o, cb) =>
+					c.searchTasks(
+						{
+							namespace: this.#rpc.namespace,
+							workspaceId: options?.workspaceId ?? "",
+							executableQuery: options?.executableQuery ?? "",
+							pageToken: options?.pageToken ?? "",
+							pageSize: options?.pageSize ?? 0,
+						},
+						m,
+						o,
+						cb,
+					),
+				options,
+			);
+		return { tasks: tasks.map(taskListItemFromWire), nextPageToken };
 	}
 }
 
@@ -348,22 +384,26 @@ export class Runs {
 		return required(summary, "run summary");
 	}
 
-	listSummaries(options?: RunSummaryListOptions): Promise<RunSummaryPage> {
-		return this.#rpc.unary(
-			(c, m, o, cb) =>
-				c.listRunSummaries(
-					{
-						namespace: this.#rpc.namespace,
-						taskId: options?.taskId ?? "",
-						pageToken: options?.pageToken ?? "",
-						pageSize: options?.pageSize ?? 0,
-					},
-					m,
-					o,
-					cb,
-				),
-			options,
-		);
+	async listSummaries(
+		options?: RunSummaryListOptions,
+	): Promise<RunSummaryPage> {
+		const { parents, ...page } =
+			await this.#rpc.unary<wire.ListRunSummariesResponse>(
+				(c, m, o, cb) =>
+					c.listRunSummaries(
+						{
+							namespace: this.#rpc.namespace,
+							taskId: options?.taskId ?? "",
+							pageToken: options?.pageToken ?? "",
+							pageSize: options?.pageSize ?? 0,
+						},
+						m,
+						o,
+						cb,
+					),
+				options,
+			);
+		return { ...page, parents: parents.map(taskListItemFromWire) };
 	}
 
 	listIds(taskId: string, options?: RunIdOptions): Promise<RunIdPage> {

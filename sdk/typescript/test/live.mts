@@ -407,6 +407,15 @@ try {
 			(await tasks.list({ workspaceId: `${space.id}-missing` })).tasks,
 			[],
 		);
+		const search = await tasks.search({
+			workspaceId: space.id,
+			executableQuery: " CANCEL ",
+		});
+		assert.deepEqual(
+			search.tasks.map(({ id }) => id),
+			[cancelTask.id],
+		);
+		assert.equal(search.nextPageToken, "");
 		const toCancel = await runs.start(cancelTask.id, id, Buffer.from("cancel"));
 		await activeAttempt(toCancel.id);
 		const temporaryApp = new AgentBoard(options);
@@ -435,6 +444,10 @@ try {
 		assert.deepEqual(
 			runPage.runs.map(({ id }) => id),
 			[toCancel.id],
+		);
+		assert.deepEqual(
+			runPage.parents.map(({ id, executable }) => [id, executable]),
+			[[cancelTask.id, "sdk-cancel"]],
 		);
 		const compactCancel = await runs.cancelSummary(toCancel.id);
 		assert.equal(compactCancel.id, toCancel.id);
@@ -513,7 +526,13 @@ try {
 		});
 		const attempts = await runs.listAttempts(run.id);
 		assert.equal(attempts.length, 2);
-		assert.ok(attempts.some(({ id }) => id === attempt.attemptId));
+		assert.equal(attempts[0].id, attempt.attemptId);
+		assert.deepEqual(
+			attempts.map(({ number }) => number),
+			[1, 2],
+		);
+		assert.equal(attempts[0].resumedAsAttempt, 2);
+		assert.equal(attempts[0].retriedAsAttempt, 0);
 		await assert.rejects(worker.prepareWait(attempt, "sdk-wake"), {
 			code: RpcStatus.FAILED_PRECONDITION,
 		});
