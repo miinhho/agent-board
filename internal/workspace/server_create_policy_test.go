@@ -223,13 +223,17 @@ func TestManagedCreatePolicyMySQLRefusesWrongEngine(t *testing.T) {
 	if err := legacy.Close(); err != nil {
 		t.Fatal(err)
 	}
-	got, err := OpenServerStoreWithCreatePolicy(ctx, "mysql", dsn)
-	if got != nil {
-		_ = got.Close()
+	assertRefused := func(stage string) {
+		t.Helper()
+		got, err := OpenServerStoreWithCreatePolicy(ctx, "mysql", dsn)
+		if got != nil {
+			_ = got.Close()
+		}
+		if !errors.Is(err, errMySQLCreatePolicyEngine) {
+			t.Fatalf("%s: wrong-engine receipt table was not refused: %v", stage, err)
+		}
 	}
-	if !errors.Is(err, errMySQLCreatePolicyEngine) {
-		t.Fatalf("wrong-engine receipt table was not refused: %v", err)
-	}
+	assertRefused("incomplete upgrade")
 	inspection, err := OpenServerStore(ctx, "mysql", dsn)
 	if err != nil {
 		t.Fatal(err)
@@ -238,6 +242,46 @@ func TestManagedCreatePolicyMySQLRefusesWrongEngine(t *testing.T) {
 	var version int
 	if err := inspection.db.QueryRowContext(ctx, `SELECT version FROM workspace_create_policy_format WHERE id = 1`).Scan(&version); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("wrong-engine upgrade published a version: %d, %v", version, err)
+	}
+	if _, err := inspection.db.ExecContext(ctx, `ALTER TABLE workspace_create_policy_receipts ENGINE=InnoDB`); err != nil {
+		t.Fatal(err)
+	}
+	if err := inspection.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	published, err := OpenServerStoreWithCreatePolicy(ctx, "mysql", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = published.Close() }()
+	if err := published.db.QueryRowContext(ctx, `SELECT version FROM workspace_create_policy_format WHERE id = 1`).Scan(&version); err != nil || version != 1 {
+		t.Fatalf("the repaired upgrade did not publish version 1: %d, %v", version, err)
+	}
+	if _, err := published.db.ExecContext(ctx, `ALTER TABLE workspace_create_policy_receipts ENGINE=MyISAM`); err != nil {
+		t.Fatal(err)
+	}
+	const receiptDDL = `SHOW CREATE TABLE workspace_create_policy_receipts`
+	var name, before string
+	if err := published.db.QueryRowContext(ctx, receiptDDL).Scan(&name, &before); err != nil || !strings.Contains(before, "ENGINE=MyISAM") {
+		t.Fatalf("fixture did not install a nontransactional receipt table: %v", err)
+	}
+	if err := published.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	assertRefused("published version")
+	after, err := OpenServerStore(ctx, "mysql", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = after.Close() }()
+	if err := after.db.QueryRowContext(ctx, `SELECT version FROM workspace_create_policy_format WHERE id = 1`).Scan(&version); err != nil || version != 1 {
+		t.Fatalf("refusing reopen changed the published marker: %d, %v", version, err)
+	}
+	var definition string
+	if err := after.db.QueryRowContext(ctx, receiptDDL).Scan(&name, &definition); err != nil || definition != before {
+		t.Fatalf("refusing reopen changed the receipt table definition: %v", err)
 	}
 }
 
