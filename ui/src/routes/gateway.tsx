@@ -2,8 +2,9 @@ import { Button } from "@astryxdesign/core/Button";
 import { Heading } from "@astryxdesign/core/Heading";
 import * as stylex from "@stylexjs/stylex";
 import { Link, createFileRoute, useRouter, useRouterState } from "@tanstack/react-router";
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AgentBoardShell } from "../components/AgentBoardShell";
+import { focusBoardWork } from "../components/board-work-focus";
 import { useRouteRetry } from "../components/use-route-retry";
 import { gatewayWorkspaces } from "../features/gateway/gateway-workspaces";
 import { GatewayA2ARoutes } from "../features/gateway/GatewayA2ARoutes";
@@ -90,6 +91,38 @@ function Gateway() {
   const operatorWorkspace = gatewayWorkspaces[area].operator;
   const view = result.ok ? result.value : undefined;
   const showOperator = settled && active !== null && view?.access.ok === true;
+
+  useEffect(() => {
+    let popTarget: string | undefined;
+    const stopHistory = router.history.subscribe(({ action, location }) => {
+      popTarget =
+        action.type === "BACK" || action.type === "FORWARD" || action.type === "GO"
+          ? location.state.__TSR_key
+          : undefined;
+    });
+    const stopRendered = router.subscribe("onRendered", ({ fromLocation, toLocation }) => {
+      if (!popTarget || popTarget !== toLocation.state.__TSR_key) return;
+      popTarget = undefined;
+      if (
+        fromLocation?.pathname !== "/gateway" ||
+        toLocation.pathname !== "/gateway" ||
+        document.activeElement !== document.body
+      ) {
+        return;
+      }
+      const { search: from } = fromLocation;
+      const { search: to } = toLocation;
+      const areaSearch = gatewaySearch.shape.area;
+      const previous = areaSearch.parse("area" in from ? from.area : undefined) ?? "tools";
+      const restored = areaSearch.parse("area" in to ? to.area : undefined) ?? "tools";
+      if (previous !== restored) focusBoardWork();
+    });
+    return () => {
+      stopHistory();
+      stopRendered();
+    };
+  }, [router]);
+
   function refresh() {
     if (router.latestLocation.href === origin) void router.invalidate();
   }

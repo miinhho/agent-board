@@ -174,3 +174,41 @@ test("Gateway A2A verifies the exact disposable route without changing the selec
     await fixture("initial");
   }
 });
+
+test("Gateway: browser Back focuses the restored workspace when its previous heading disappeared", async ({
+  page,
+  consoleURL,
+}) => {
+  await fixture("initial");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(page, consoleURL);
+  const path = "/__verify/agent";
+  const detailURL = consolePath(consoleURL, "/gateway", { area: "a2a", a2aPath: path });
+  const liveURL = consolePath(consoleURL, "/gateway", { area: "mcp" });
+  await page.goto(detailURL);
+  const detailHeading = heading(page, path);
+  await expect(detailHeading).toBeVisible();
+
+  await button(page, "Open navigation").press("Enter");
+  const drawer = page.getByRole("dialog", { name: "Agent Board" });
+  await link(drawer, "Live MCP").press("Enter");
+  await expect(page).toHaveURL(liveURL);
+  await expect(heading(page, "Live MCP publications")).toBeFocused();
+
+  await page.goBack();
+  await expect(page).toHaveURL(detailURL);
+  await expect(page.getByText("fixture-message", { exact: true })).toBeVisible();
+  await expect(detailHeading).toBeFocused();
+  await expect(detailHeading).toBeInViewport({ ratio: 1 });
+  const banner = await page.getByRole("banner").boundingBox();
+  const detail = await detailHeading.boundingBox();
+  if (!banner || !detail) throw new Error("The restored detail and toolbar must be visible.");
+  expect(detail.y).toBeGreaterThanOrEqual(banner.y + banner.height);
+
+  const account = button(page, "Account");
+  await account.focus();
+  await page.goForward();
+  await expect(page).toHaveURL(liveURL);
+  await expect(heading(page, "Live MCP publications")).toBeVisible();
+  await expect(account).toBeFocused();
+});
