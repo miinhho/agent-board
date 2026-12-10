@@ -52,6 +52,13 @@ type Service<T> = new (
 type Budget = { signal?: AbortSignal; deadline: number };
 const defaultTimeoutMs = 30_000;
 
+export type Unary<T, R> = (
+	client: T,
+	metadata: Metadata,
+	budget: Budget,
+	done: requestCallback<R>,
+) => ClientUnaryCall;
+
 export function positive(value: number, name: string): number {
 	if (!Number.isSafeInteger(value) || value <= 0)
 		throw new RangeError(`${name} must be a positive safe integer`);
@@ -114,6 +121,7 @@ export class Transports {
 		namespace: string,
 		ctor: Service<T>,
 		name: string,
+		headers?: Readonly<Record<string, string>>,
 	): Rpc<T> {
 		const { address, token = "", tls = true } = options;
 		const roots = typeof tls === "boolean" ? undefined : Buffer.from(tls);
@@ -157,6 +165,7 @@ export class Transports {
 			namespace,
 			timeoutMs,
 			this.#active,
+			headers,
 		);
 	}
 
@@ -177,7 +186,12 @@ export class Rpc<T> {
 		readonly namespace: string,
 		private readonly timeoutMs: number,
 		private readonly active: Set<() => void>,
+		headers?: Readonly<Record<string, string>>,
 	) {
+		if (headers) {
+			for (const [name, value] of Object.entries(headers))
+				this.#metadata.set(name, value);
+		}
 		if (token) this.#metadata.set("authorization", `Bearer ${token}`);
 	}
 
@@ -191,15 +205,7 @@ export class Rpc<T> {
 		return { deadline, signal: options?.signal };
 	}
 
-	async unary<R>(
-		issue: (
-			client: T,
-			metadata: Metadata,
-			budget: Budget,
-			done: requestCallback<R>,
-		) => ClientUnaryCall,
-		options?: CallOptions,
-	): Promise<R> {
+	async unary<R>(issue: Unary<T, R>, options?: CallOptions): Promise<R> {
 		const budget = this.budget(options);
 		assertActive(budget);
 		const { signal } = budget;
