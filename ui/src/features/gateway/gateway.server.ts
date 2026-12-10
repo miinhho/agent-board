@@ -1,7 +1,12 @@
 import type { AgentBoard, JsonObject } from "@agent-board/sdk";
 import { createServerOnlyFn } from "@tanstack/react-start";
 import { getRequest } from "@tanstack/react-start/server";
-import { rpcResult, withScopedApi, type ApiResult } from "../../server/session.server";
+import {
+  rpcResult,
+  withScopedApi,
+  type ApiResult,
+  type SubjectGuard,
+} from "../../server/session.server";
 import { loadA2ARoutes } from "./a2a.server";
 import type { GatewaySearch, ValidatedChange } from "./gateway-input";
 import type {
@@ -14,21 +19,24 @@ import type {
 import { callMcpTool, listMcpTools } from "./mcp.server";
 import { payloadPreview } from "./payload-preview";
 
-type GatewaySelection = Pick<GatewaySearch, "namespace" | "area" | "publication" | "create">;
+type GatewaySelection = Pick<
+  GatewaySearch,
+  "namespace" | "area" | "publication" | "create" | "capability" | "revision"
+>;
 
 const operatorAccess = { ok: true, value: null } as const;
 
-function scoped<T>(
+function scoped<T, Mismatch extends string = never>(
   namespace: string | undefined,
   action: (gateway: AgentBoard["gateway"], signal: AbortSignal) => Promise<T>,
-  expectedSubject?: string,
+  subjectGuard?: SubjectGuard<Mismatch>,
 ) {
   const signal = getRequest().signal;
   return withScopedApi(
     namespace,
     { role: "gateway", address: process.env.AGENT_BOARD_GATEWAY_ADDRESS || undefined },
     (api) => action(api.gateway, signal),
-    expectedSubject,
+    subjectGuard,
   );
 }
 
@@ -46,7 +54,7 @@ async function loadPublication(
 }
 
 export const loadGateway = createServerOnlyFn(async (selection: GatewaySelection) => {
-  const { namespace, area = "tools", publication, create } = selection;
+  const { namespace, area = "tools", publication, create, capability, revision } = selection;
   if (area === "a2a") {
     const { session, result: routes } = await loadA2ARoutes(namespace);
     if (
@@ -65,6 +73,20 @@ export const loadGateway = createServerOnlyFn(async (selection: GatewaySelection
   return scoped(namespace, async (gateway, signal): Promise<GatewayView> => {
     const { admin } = gateway;
     const options = { signal };
+    if (area === "commands") {
+      if (capability && revision) {
+        const detail = await rpcResult(() =>
+          admin.capabilities.inspectCommandRevision(capability, revision, options),
+        );
+        const access =
+          detail.ok || detail.reason === "not-found" || detail.reason === "invalid"
+            ? operatorAccess
+            : detail;
+        return { area: "command", access, capability, revision, detail };
+      }
+      const targets = await rpcResult(() => admin.capabilities.listManagedMcpTargets(options));
+      return { area, access: targets.ok ? operatorAccess : targets, targets };
+    }
     const upstreams = rpcResult(() => admin.upstreams.list(options));
     if (area === "tools") {
       const [access, tools] = await Promise.all([
@@ -160,11 +182,23 @@ export const readPublication = createServerOnlyFn(
 );
 
 export const invokeCapability = createServerOnlyFn(
-  async (namespace: string, id: string, revision: string, args: JsonObject) => {
-    const { result } = await scoped(namespace, async ({ capabilities }, signal) => {
-      const { failed, output } = await capabilities.invoke(id, revision, args, { signal });
-      return { failed, output: payloadPreview(output) };
-    });
+  async (
+    namespace: string,
+    id: string,
+    revision: string,
+    args: JsonObject,
+    expectedSubject?: string,
+  ) => {
+    const { result } = await scoped(
+      namespace,
+      async ({ capabilities }, signal) => {
+        const { failed, output } = await capabilities.invoke(id, revision, args, { signal });
+        return { failed, output: payloadPreview(output) };
+      },
+      expectedSubject === undefined
+        ? undefined
+        : { subject: expectedSubject, mismatch: "stale-session" },
+    );
     return result;
   },
 );

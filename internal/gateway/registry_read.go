@@ -157,6 +157,14 @@ func (s *registryReader) ResolveRevision(ctx context.Context, p identity.Actor, 
 	return out, classifyLookup(err)
 }
 
+func (s *registryReader) GetManagedCommandTarget(ctx context.Context, namespace, id, revision string) (CommandTarget, error) {
+	var target CommandTarget
+	err := s.row(ctx, `SELECT command_id,command_revision FROM gateway_tool_revisions
+		WHERE namespace=? AND id=? AND public_revision=? AND command_id<>''`, namespace, id, revision).
+		Scan(&target.ID, &target.Revision)
+	return target, classifyLookup(err)
+}
+
 const authorizedA2ARoute = `
 FROM gateway_capabilities c
 JOIN gateway_grants g ON g.namespace = c.namespace AND g.permission = c.permission

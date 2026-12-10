@@ -223,6 +223,36 @@ pub struct ListManagedMcpTargetsResponse {
     pub targets: ::prost::alloc::vec::Vec<ManagedMcpTarget>,
 }
 #[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct InspectCommandRevisionRequest {
+    #[prost(string, tag = "100")]
+    pub namespace: ::prost::alloc::string::String,
+    #[prost(string, tag = "1")]
+    pub capability_id: ::prost::alloc::string::String,
+    /// Required public revision. Empty never selects an unversioned or latest row.
+    #[prost(string, tag = "2")]
+    pub revision: ::prost::alloc::string::String,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct InspectCommandRevisionResponse {
+    #[prost(message, optional, tag = "1")]
+    pub command: ::core::option::Option<CommandTarget>,
+    #[prost(enumeration = "CommandDeploymentMatch", tag = "2")]
+    pub deployment_match: i32,
+    /// Populated only for a matched WASM registration.
+    #[prost(string, tag = "3")]
+    pub wasm_runtime: ::prost::alloc::string::String,
+    #[prost(string, tag = "4")]
+    pub wasm_artifact_sha256: ::prost::alloc::string::String,
+    /// Populated only for a matched local Workspace registration.
+    #[prost(string, tag = "5")]
+    pub workspace_image_digest: ::prost::alloc::string::String,
+    /// Current Gateway checks only. No execution or remote peer check is performed.
+    #[prost(bool, tag = "6")]
+    pub invocation_allowed: bool,
+}
+#[allow(clippy::all)]
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct CreateVirtualServerRequest {
     #[prost(string, tag = "100")]
@@ -361,6 +391,46 @@ impl Protocol {
             "PROTOCOL_UNSPECIFIED" => Some(Self::Unspecified),
             "PROTOCOL_MCP" => Some(Self::Mcp),
             "PROTOCOL_A2A" => Some(Self::A2a),
+            _ => None,
+        }
+    }
+}
+#[allow(clippy::all)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum CommandDeploymentMatch {
+    Unspecified = 0,
+    None = 1,
+    Wasm = 2,
+    LocalWorkspace = 3,
+    RemoteWorkspaceRoute = 4,
+}
+impl CommandDeploymentMatch {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "COMMAND_DEPLOYMENT_MATCH_UNSPECIFIED",
+            Self::None => "COMMAND_DEPLOYMENT_MATCH_NONE",
+            Self::Wasm => "COMMAND_DEPLOYMENT_MATCH_WASM",
+            Self::LocalWorkspace => "COMMAND_DEPLOYMENT_MATCH_LOCAL_WORKSPACE",
+            Self::RemoteWorkspaceRoute => {
+                "COMMAND_DEPLOYMENT_MATCH_REMOTE_WORKSPACE_ROUTE"
+            }
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "COMMAND_DEPLOYMENT_MATCH_UNSPECIFIED" => Some(Self::Unspecified),
+            "COMMAND_DEPLOYMENT_MATCH_NONE" => Some(Self::None),
+            "COMMAND_DEPLOYMENT_MATCH_WASM" => Some(Self::Wasm),
+            "COMMAND_DEPLOYMENT_MATCH_LOCAL_WORKSPACE" => Some(Self::LocalWorkspace),
+            "COMMAND_DEPLOYMENT_MATCH_REMOTE_WORKSPACE_ROUTE" => {
+                Some(Self::RemoteWorkspaceRoute)
+            }
             _ => None,
         }
     }
@@ -683,6 +753,35 @@ pub mod gateway_service_client {
             req.extensions_mut()
                 .insert(
                     GrpcMethod::new("gateway.v1.GatewayService", "ListManagedMcpTargets"),
+                );
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn inspect_command_revision(
+            &mut self,
+            request: impl tonic::IntoRequest<super::InspectCommandRevisionRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::InspectCommandRevisionResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/gateway.v1.GatewayService/InspectCommandRevision",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new(
+                        "gateway.v1.GatewayService",
+                        "InspectCommandRevision",
+                    ),
                 );
             self.inner.unary(req, path, codec).await
         }

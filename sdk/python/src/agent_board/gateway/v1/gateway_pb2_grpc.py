@@ -79,6 +79,11 @@ class GatewayServiceStub:
                 request_serializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.ListManagedMcpTargetsRequest.SerializeToString,
                 response_deserializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.ListManagedMcpTargetsResponse.FromString,
                 _registered_method=True)
+        self.InspectCommandRevision = channel.unary_unary(
+                '/gateway.v1.GatewayService/InspectCommandRevision',
+                request_serializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.InspectCommandRevisionRequest.SerializeToString,
+                response_deserializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.InspectCommandRevisionResponse.FromString,
+                _registered_method=True)
         self.CreateVirtualServer = channel.unary_unary(
                 '/gateway.v1.GatewayService/CreateVirtualServer',
                 request_serializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.CreateVirtualServerRequest.SerializeToString,
@@ -173,6 +178,12 @@ class GatewayServiceServicer:
         raise NotImplementedError('Method not implemented!')
 
     def ListManagedMcpTargets(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def InspectCommandRevision(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -273,6 +284,11 @@ def add_GatewayServiceServicer_to_server(servicer, server):
                     servicer.ListManagedMcpTargets,
                     request_deserializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.ListManagedMcpTargetsRequest.FromString,
                     response_serializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.ListManagedMcpTargetsResponse.SerializeToString,
+            ),
+            'InspectCommandRevision': grpc.unary_unary_rpc_method_handler(
+                    servicer.InspectCommandRevision,
+                    request_deserializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.InspectCommandRevisionRequest.FromString,
+                    response_serializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.InspectCommandRevisionResponse.SerializeToString,
             ),
             'CreateVirtualServer': grpc.unary_unary_rpc_method_handler(
                     servicer.CreateVirtualServer,
@@ -558,6 +574,33 @@ class GatewayService:
             '/gateway.v1.GatewayService/ListManagedMcpTargets',
             agent__board_dot_gateway_dot_v1_dot_gateway__pb2.ListManagedMcpTargetsRequest.SerializeToString,
             agent__board_dot_gateway_dot_v1_dot_gateway__pb2.ListManagedMcpTargetsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def InspectCommandRevision(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/gateway.v1.GatewayService/InspectCommandRevision',
+            agent__board_dot_gateway_dot_v1_dot_gateway__pb2.InspectCommandRevisionRequest.SerializeToString,
+            agent__board_dot_gateway_dot_v1_dot_gateway__pb2.InspectCommandRevisionResponse.FromString,
             options,
             channel_credentials,
             insecure,

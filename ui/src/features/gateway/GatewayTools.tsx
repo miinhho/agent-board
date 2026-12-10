@@ -4,6 +4,7 @@ import { Text } from "@astryxdesign/core/Text";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import * as stylex from "@stylexjs/stylex";
+import { useHydrated } from "@tanstack/react-router";
 import { useEffect, useId, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { runGatewayTool, runMcpTool } from "./gateway.functions";
@@ -269,13 +270,23 @@ function McpCatalog({
   );
 }
 
-function InvokeForm({ call }: { call: (json: string) => Promise<GatewayResult<Invocation>> }) {
+export function InvokeForm({
+  call,
+}: {
+  call: (json: string) => Promise<GatewayResult<Invocation>>;
+}) {
+  const hydrated = useHydrated();
   const [args, setArgs] = useState("{}");
   const [invalid, setInvalid] = useState(false);
+  const [submitted, setSubmitted] = useState(false);
   const errorId = useId();
   const action = useGatewayAction<Invocation>();
+  const stale = action.result?.ok === false && action.result.reason === "stale-session";
+  const disabled = !hydrated || stale;
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (disabled) return;
+    setSubmitted(true);
     if (!readJsonObject(args)) {
       action.reset();
       setInvalid(true);
@@ -296,7 +307,7 @@ function InvokeForm({ call }: { call: (json: string) => Promise<GatewayResult<In
           }}
           htmlMaxLength={maxJsonLength}
           hasSpellCheck={false}
-          isDisabled={action.pending}
+          isDisabled={disabled || action.pending}
           status={invalid ? { type: "error" } : undefined}
           aria-describedby={invalid ? errorId : undefined}
         />
@@ -306,10 +317,16 @@ function InvokeForm({ call }: { call: (json: string) => Promise<GatewayResult<In
           </p>
         )}
         <section {...stylex.props(styles.row)}>
-          <Button type="submit" label="Invoke tool" variant="primary" isLoading={action.pending} />
+          <Button
+            type="submit"
+            label="Invoke tool"
+            variant="primary"
+            isLoading={action.pending}
+            isDisabled={disabled}
+          />
         </section>
       </form>
-      <InvocationResult pending={action.pending} result={action.result} />
+      <InvocationResult pending={action.pending} result={action.result} submitted={submitted} />
     </section>
   );
 }
@@ -317,9 +334,11 @@ function InvokeForm({ call }: { call: (json: string) => Promise<GatewayResult<In
 function InvocationResult({
   pending,
   result,
+  submitted,
 }: {
   pending: boolean;
   result: GatewayResult<Invocation> | undefined;
+  submitted: boolean;
 }) {
   const invocation = result?.ok ? result.value : undefined;
   const failure = result && !result.ok ? result.reason : undefined;
@@ -328,11 +347,15 @@ function InvocationResult({
     <section aria-label="Invocation result" {...stylex.props(styles.stack, styles.result)}>
       <Heading level={3}>Result</Heading>
       <output aria-live="polite">{pending ? "Calling tool…" : invocation ? outcome : ""}</output>
-      {!pending && !result && <p {...stylex.props(styles.note)}>No invocation result yet.</p>}
+      {!pending && !result && (
+        <p {...stylex.props(styles.note)}>
+          {submitted ? "No result for this submission." : "Not invoked"}
+        </p>
+      )}
       {invocation && (
         <>
           {invocation.failed && (
-            <p {...stylex.props(styles.note)}>The tool returned an error response.</p>
+            <p {...stylex.props(styles.note)}>Gateway reported a failure for this call.</p>
           )}
           <RawPreview label="Raw result" preview={invocation.output} />
         </>
@@ -341,6 +364,13 @@ function InvocationResult({
         <section {...stylex.props(styles.stack)}>
           <Heading level={4}>{invocationFailureHeading(failure)}</Heading>
           <Problem reason={failure} />
+          {failure === "stale-session" ? (
+            <Button label="Review current command" onClick={() => window.location.reload()} />
+          ) : (
+            <p {...stylex.props(styles.note)}>
+              This response does not establish whether execution started.
+            </p>
+          )}
         </section>
       )}
     </section>
@@ -349,7 +379,10 @@ function InvocationResult({
 
 function invocationFailureHeading(reason: GatewayFailure) {
   switch (reason) {
+    case "stale-session":
+      return "Account changed";
     case "unavailable":
+      return "Invocation outcome unknown";
     case "signed-out":
     case "namespace-required":
       return "Invocation unavailable";

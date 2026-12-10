@@ -110,7 +110,9 @@ export type ApiFailure =
   | "not-found"
   | "invalid"
   | "conflict";
-export type ApiResult<T> = { ok: true; value: T } | { ok: false; reason: ApiFailure };
+export type ApiResult<T, Failure extends string = ApiFailure> =
+  | { ok: true; value: T }
+  | { ok: false; reason: Failure };
 
 export const rpcResult = createServerOnlyFn(async function rpcResult<T>(
   action: () => Promise<T>,
@@ -139,6 +141,8 @@ export const rpcResult = createServerOnlyFn(async function rpcResult<T>(
   }
 });
 
+export type SubjectGuard<Failure extends string> = string | { subject: string; mismatch: Failure };
+
 export const withScopedUser = createServerOnlyFn(async function withScopedUser<
   T,
   Failure extends string,
@@ -148,33 +152,37 @@ export const withScopedUser = createServerOnlyFn(async function withScopedUser<
     namespace: string;
     token: string;
     generation: string;
-  }) => Promise<{ ok: true; value: T } | { ok: false; reason: Failure }>,
-  expectedSubject?: string,
+  }) => Promise<ApiResult<T, Failure>>,
+  subjectGuard?: SubjectGuard<Failure>,
 ): Promise<{
   session: Session;
-  result: { ok: true; value: T } | { ok: false; reason: ApiFailure | Failure };
+  result: ApiResult<T, ApiFailure | Failure>;
 }> {
   const auth = await authenticate();
   if (auth.state !== "signed-in")
     return { session: auth, result: { ok: false, reason: auth.state } };
   const { token, ...session } = auth;
   if (!namespace) return { session, result: { ok: false, reason: "namespace-required" } };
-  if (
-    !session.user.namespaces.includes(namespace) ||
-    (expectedSubject !== undefined && session.user.subject !== expectedSubject)
-  ) {
-    return { session, result: { ok: false, reason: "denied" } };
+  const expected = typeof subjectGuard === "string" ? subjectGuard : subjectGuard?.subject;
+  if (expected !== undefined && session.user.subject !== expected) {
+    const reason = typeof subjectGuard === "object" ? subjectGuard.mismatch : "denied";
+    return { session, result: { ok: false, reason } };
   }
+  if (!session.user.namespaces.includes(namespace))
+    return { session, result: { ok: false, reason: "denied" } };
   return { session, result: await action({ namespace, token, generation: auth.generation }) };
 });
 
-export const withScopedApi = createServerOnlyFn(async function withScopedApi<T>(
+export const withScopedApi = createServerOnlyFn(async function withScopedApi<
+  T,
+  Mismatch extends string = never,
+>(
   namespace: string | undefined,
   endpoint: { role: Role; address?: string },
   action: (api: AgentBoard, generation: string) => Promise<T>,
-  expectedSubject?: string,
-): Promise<{ session: Session; result: ApiResult<T> }> {
-  return withScopedUser(
+  subjectGuard?: SubjectGuard<Mismatch>,
+): Promise<{ session: Session; result: ApiResult<T, ApiFailure | Mismatch> }> {
+  return withScopedUser<T, ApiFailure | Mismatch>(
     namespace,
     ({ namespace, token, generation }) =>
       rpcResult(async () => {
@@ -194,6 +202,6 @@ export const withScopedApi = createServerOnlyFn(async function withScopedApi<T>(
           api.close();
         }
       }),
-    expectedSubject,
+    subjectGuard,
   );
 });

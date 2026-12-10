@@ -9,7 +9,7 @@ const protocol = z.enum(["mcp", "a2a"]);
 export const gatewaySearch = z.object({
   namespace: namespace.optional().catch(undefined),
   area: z
-    .enum(["tools", "mcp", "a2a", "upstreams", "revisions", "grants", "publications"])
+    .enum(["tools", "mcp", "a2a", "upstreams", "revisions", "commands", "grants", "publications"])
     .optional()
     .catch(undefined),
   capability: registryId.optional().catch(undefined),
@@ -63,6 +63,7 @@ export const directCall = gatewayScope.extend({
   capability: registryId,
   revision: registryId,
   argumentsJson: jsonObject,
+  expectedSubject: z.string().min(1).max(256).optional(),
 });
 export const liveCall = publicationScope.extend({ tool: toolName, argumentsJson: jsonObject });
 

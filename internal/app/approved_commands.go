@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	workspacev1 "github.com/miinhho/agent-board/gen/go/workspace/v1"
@@ -194,11 +195,12 @@ type commandBackend struct {
 }
 
 type commandRouter struct {
-	local      *workspaceCommands
-	backends   map[gateway.CommandTarget]commandBackend
-	delegation *auth.Delegation
-	workloads  map[string]workload
-	policy     identity.Namespaces
+	local            *workspaceCommands
+	backends         map[gateway.CommandTarget]commandBackend
+	delegation       *auth.Delegation
+	workloads        map[string]workload
+	policy           identity.Namespaces
+	beforeWASMInvoke func(toolruntime.Binding)
 }
 
 type commandRouterInputs struct {
@@ -264,6 +266,28 @@ func (r *commandRouter) permits(actor identity.Actor, binding gateway.CommandBin
 	return ok && r.allowed(command, actor, binding)
 }
 
+func (r *commandRouter) Deployment(namespace string, binding gateway.CommandBinding) gateway.CommandDeployment {
+	command, ok := r.find(binding.Target)
+	if !ok {
+		return gateway.CommandDeployment{}
+	}
+	if _, allowed := command.commandPolicy.allowed[namespace]; !allowed {
+		return gateway.CommandDeployment{}
+	}
+	if command.program != nil {
+		if !command.program.MatchesBinding(runtimeBinding(namespace, binding)) {
+			return gateway.CommandDeployment{}
+		}
+		mode, digest := command.program.RuntimePin()
+		return gateway.CommandDeployment{Kind: gateway.WASMCommandDeployment, Runtime: mode, ArtifactSHA256: digest}
+	}
+	if command.client != nil {
+		return gateway.CommandDeployment{Kind: gateway.RemoteWorkspaceCommandRoute}
+	}
+	_, digest, _ := strings.Cut(r.local.commands[binding.Target].definition.Image, "@")
+	return gateway.CommandDeployment{Kind: gateway.LocalWorkspaceCommandDeployment, WorkspaceImageDigest: digest}
+}
+
 func (r *commandRouter) Describe(_ context.Context, actor identity.Actor, binding gateway.CommandBinding) (*gateway.Definition, error) {
 	command, ok := r.find(binding.Target)
 	if !ok || !r.allowed(command, actor, binding) {
@@ -284,7 +308,11 @@ func (r *commandRouter) Invoke(ctx context.Context, actor identity.Actor, bindin
 	var result json.RawMessage
 	var err error
 	if command.program != nil {
-		result, err = command.program.Invoke(ctx, runtimeBinding(actor.Namespace, binding), actor, input)
+		exact := runtimeBinding(actor.Namespace, binding)
+		if r.beforeWASMInvoke != nil {
+			r.beforeWASMInvoke(exact)
+		}
+		result, err = command.program.Invoke(ctx, exact, actor, input)
 	} else if command.client == nil {
 		result, err = r.local.invoke(ctx, actor, target, input)
 	} else {

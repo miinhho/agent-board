@@ -30,6 +30,15 @@ export enum Protocol {
   UNRECOGNIZED = -1,
 }
 
+export enum CommandDeploymentMatch {
+  COMMAND_DEPLOYMENT_MATCH_UNSPECIFIED = 0,
+  COMMAND_DEPLOYMENT_MATCH_NONE = 1,
+  COMMAND_DEPLOYMENT_MATCH_WASM = 2,
+  COMMAND_DEPLOYMENT_MATCH_LOCAL_WORKSPACE = 3,
+  COMMAND_DEPLOYMENT_MATCH_REMOTE_WORKSPACE_ROUTE = 4,
+  UNRECOGNIZED = -1,
+}
+
 export interface Upstream {
   id: string;
   endpoint: string;
@@ -174,6 +183,25 @@ export interface ListManagedMcpTargetsResponse {
    * Their presence does not establish live eligibility.
    */
   targets: ManagedMcpTarget[];
+}
+
+export interface InspectCommandRevisionRequest {
+  namespace: string;
+  capabilityId: string;
+  /** Required public revision. Empty never selects an unversioned or latest row. */
+  revision: string;
+}
+
+export interface InspectCommandRevisionResponse {
+  command: CommandTarget | undefined;
+  deploymentMatch: CommandDeploymentMatch;
+  /** Populated only for a matched WASM registration. */
+  wasmRuntime: string;
+  wasmArtifactSha256: string;
+  /** Populated only for a matched local Workspace registration. */
+  workspaceImageDigest: string;
+  /** Current Gateway checks only. No execution or remote peer check is performed. */
+  invocationAllowed: boolean;
 }
 
 export interface CreateVirtualServerRequest {
@@ -2057,6 +2085,213 @@ export const ListManagedMcpTargetsResponse: MessageFns<ListManagedMcpTargetsResp
   },
 };
 
+function createBaseInspectCommandRevisionRequest(): InspectCommandRevisionRequest {
+  return { namespace: "", capabilityId: "", revision: "" };
+}
+
+export const InspectCommandRevisionRequest: MessageFns<InspectCommandRevisionRequest> = {
+  encode(message: InspectCommandRevisionRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.namespace !== "") {
+      writer.uint32(802).string(message.namespace);
+    }
+    if (message.capabilityId !== "") {
+      writer.uint32(10).string(message.capabilityId);
+    }
+    if (message.revision !== "") {
+      writer.uint32(18).string(message.revision);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): InspectCommandRevisionRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseInspectCommandRevisionRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 100: {
+            if (tag !== 802) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.capabilityId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.revision = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<InspectCommandRevisionRequest>, I>>(base?: I): InspectCommandRevisionRequest {
+    return InspectCommandRevisionRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<InspectCommandRevisionRequest>, I>>(
+    object: I,
+  ): InspectCommandRevisionRequest {
+    const message = createBaseInspectCommandRevisionRequest();
+    message.namespace = object.namespace ?? "";
+    message.capabilityId = object.capabilityId ?? "";
+    message.revision = object.revision ?? "";
+    return message;
+  },
+};
+
+function createBaseInspectCommandRevisionResponse(): InspectCommandRevisionResponse {
+  return {
+    command: undefined,
+    deploymentMatch: 0,
+    wasmRuntime: "",
+    wasmArtifactSha256: "",
+    workspaceImageDigest: "",
+    invocationAllowed: false,
+  };
+}
+
+export const InspectCommandRevisionResponse: MessageFns<InspectCommandRevisionResponse> = {
+  encode(message: InspectCommandRevisionResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.command !== undefined) {
+      CommandTarget.encode(message.command, writer.uint32(10).fork()).join();
+    }
+    if (message.deploymentMatch !== 0) {
+      writer.uint32(16).int32(message.deploymentMatch);
+    }
+    if (message.wasmRuntime !== "") {
+      writer.uint32(26).string(message.wasmRuntime);
+    }
+    if (message.wasmArtifactSha256 !== "") {
+      writer.uint32(34).string(message.wasmArtifactSha256);
+    }
+    if (message.workspaceImageDigest !== "") {
+      writer.uint32(42).string(message.workspaceImageDigest);
+    }
+    if (message.invocationAllowed !== false) {
+      writer.uint32(48).bool(message.invocationAllowed);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): InspectCommandRevisionResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseInspectCommandRevisionResponse();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.command = CommandTarget.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.deploymentMatch = reader.int32() as any;
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.wasmRuntime = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.wasmArtifactSha256 = reader.string();
+            continue;
+          }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.workspaceImageDigest = reader.string();
+            continue;
+          }
+          case 6: {
+            if (tag !== 48) {
+              break;
+            }
+
+            message.invocationAllowed = reader.bool();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<InspectCommandRevisionResponse>, I>>(base?: I): InspectCommandRevisionResponse {
+    return InspectCommandRevisionResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<InspectCommandRevisionResponse>, I>>(
+    object: I,
+  ): InspectCommandRevisionResponse {
+    const message = createBaseInspectCommandRevisionResponse();
+    message.command = (object.command !== undefined && object.command !== null)
+      ? CommandTarget.fromPartial(object.command)
+      : undefined;
+    message.deploymentMatch = object.deploymentMatch ?? 0;
+    message.wasmRuntime = object.wasmRuntime ?? "";
+    message.wasmArtifactSha256 = object.wasmArtifactSha256 ?? "";
+    message.workspaceImageDigest = object.workspaceImageDigest ?? "";
+    message.invocationAllowed = object.invocationAllowed ?? false;
+    return message;
+  },
+};
+
 function createBaseCreateVirtualServerRequest(): CreateVirtualServerRequest {
   return { namespace: "", virtualServer: undefined };
 }
@@ -3146,6 +3381,18 @@ export const GatewayServiceService = {
       Buffer.from(ListManagedMcpTargetsResponse.encode(value).finish()),
     responseDeserialize: (value: Buffer): ListManagedMcpTargetsResponse => ListManagedMcpTargetsResponse.decode(value),
   },
+  inspectCommandRevision: {
+    path: "/gateway.v1.GatewayService/InspectCommandRevision" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: InspectCommandRevisionRequest): Buffer =>
+      Buffer.from(InspectCommandRevisionRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): InspectCommandRevisionRequest => InspectCommandRevisionRequest.decode(value),
+    responseSerialize: (value: InspectCommandRevisionResponse): Buffer =>
+      Buffer.from(InspectCommandRevisionResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): InspectCommandRevisionResponse =>
+      InspectCommandRevisionResponse.decode(value),
+  },
   createVirtualServer: {
     path: "/gateway.v1.GatewayService/CreateVirtualServer" as const,
     requestStream: false as const,
@@ -3241,6 +3488,7 @@ export interface GatewayServiceServer extends UntypedServiceImplementation {
   listManagedVirtualServers: handleUnaryCall<ListManagedVirtualServersRequest, ListManagedVirtualServersResponse>;
   getManagedVirtualServer: handleUnaryCall<GetManagedVirtualServerRequest, GetManagedVirtualServerResponse>;
   listManagedMcpTargets: handleUnaryCall<ListManagedMcpTargetsRequest, ListManagedMcpTargetsResponse>;
+  inspectCommandRevision: handleUnaryCall<InspectCommandRevisionRequest, InspectCommandRevisionResponse>;
   createVirtualServer: handleUnaryCall<CreateVirtualServerRequest, CreateVirtualServerResponse>;
   replaceVirtualServer: handleUnaryCall<ReplaceVirtualServerRequest, ReplaceVirtualServerResponse>;
   listUpstreams: handleUnaryCall<ListUpstreamsRequest, ListUpstreamsResponse>;
@@ -3386,6 +3634,21 @@ export interface GatewayServiceClient extends Client {
     metadata: Metadata,
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: ListManagedMcpTargetsResponse) => void,
+  ): ClientUnaryCall;
+  inspectCommandRevision(
+    request: InspectCommandRevisionRequest,
+    callback: (error: ServiceError | null, response: InspectCommandRevisionResponse) => void,
+  ): ClientUnaryCall;
+  inspectCommandRevision(
+    request: InspectCommandRevisionRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: InspectCommandRevisionResponse) => void,
+  ): ClientUnaryCall;
+  inspectCommandRevision(
+    request: InspectCommandRevisionRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: InspectCommandRevisionResponse) => void,
   ): ClientUnaryCall;
   createVirtualServer(
     request: CreateVirtualServerRequest,

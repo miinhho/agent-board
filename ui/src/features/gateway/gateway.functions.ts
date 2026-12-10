@@ -34,7 +34,13 @@ export const runGatewayTool = createServerFn({ method: "POST" })
   .middleware([privateResponse])
   .validator(directCall)
   .handler(({ data }) =>
-    invokeCapability(data.namespace, data.capability, data.revision, data.argumentsJson),
+    invokeCapability(
+      data.namespace,
+      data.capability,
+      data.revision,
+      data.argumentsJson,
+      data.expectedSubject,
+    ),
   );
 
 export const runMcpTool = createServerFn({ method: "POST" })
