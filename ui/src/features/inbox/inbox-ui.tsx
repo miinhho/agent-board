@@ -27,16 +27,6 @@ export const inboxStyles = stylex.create({
   link: { color: colorVars["--color-text-accent"], textDecoration: "underline" },
   note: { margin: 0, color: colorVars["--color-text-secondary"] },
   wrap: { overflowWrap: "anywhere" },
-  table: { width: "100%", borderCollapse: "collapse" },
-  cell: {
-    padding: spacingVars["--spacing-2"],
-    textAlign: "start",
-    verticalAlign: "top",
-    borderBlockEndWidth: borderVars["--border-width"],
-    borderBlockEndStyle: "solid",
-    borderBlockEndColor: colorVars["--color-border"],
-    overflowWrap: "anywhere",
-  },
   details: {
     display: "grid",
     gridTemplateColumns: "fit-content(40%) minmax(0, 1fr)",
