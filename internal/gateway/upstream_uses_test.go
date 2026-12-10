@@ -9,31 +9,41 @@ import (
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/platform/dbtest"
 	"github.com/miinhho/agent-board/internal/platform/identity"
+	"github.com/miinhho/agent-board/internal/platform/serverdb"
 )
 
 func TestManagedMcpUpstreamUses(t *testing.T) {
 	for _, backend := range []string{"sqlite", "mysql", "postgres"} {
 		t.Run(backend, func(t *testing.T) {
 			ctx := t.Context()
-			var store interface {
+			var path, dsn string
+			if backend == "sqlite" {
+				path = filepath.Join(t.TempDir(), "gateway.sqlite")
+			} else {
+				dsn = dbtest.DSN(t, backend)
+			}
+			open := func() interface {
 				gateway.Store
 				Close() error
-			}
-			if backend == "sqlite" {
-				s, err := gateway.OpenSQLite(ctx, filepath.Join(t.TempDir(), "gateway.sqlite"))
+			} {
+				if backend == "sqlite" {
+					s, err := gateway.OpenSQLite(ctx, path)
+					must(t, err)
+					t.Cleanup(func() { must(t, s.Close()) })
+					return s
+				}
+				s, err := gateway.OpenServerStore(ctx, backend, dsn)
 				must(t, err)
-				store = s
-			} else {
-				s, err := gateway.OpenServerStore(ctx, backend, dbtest.DSN(t, backend))
-				must(t, err)
-				store = s
+				t.Cleanup(func() { must(t, s.Close()) })
+				return s
 			}
-			t.Cleanup(func() { must(t, store.Close()) })
+			store := open()
 
 			op := principal("work", "operator", identity.User)
 			otherOp := principal("other", "operator", identity.User)
 			caller := principal("work", "consumer", identity.User)
-			svc := gateway.NewService(store, func(a identity.Actor) bool { return a == op || a == otherOp })
+			isOperator := func(a identity.Actor) bool { return a == op || a == otherOp }
+			svc := gateway.NewService(store, isOperator)
 			upstream := func(actor identity.Actor, id string, protocol gateway.Protocol) {
 				must(t, svc.PutUpstream(ctx, actor, gateway.Upstream{ID: id, Protocol: protocol, Endpoint: "https://example.test/endpoint"}))
 			}
@@ -51,6 +61,7 @@ func TestManagedMcpUpstreamUses(t *testing.T) {
 				must(t, svc.PutCapability(ctx, actor, c))
 			}
 			capability(op, "echo", "", "Peer", "tool")
+			capability(op, "echo", "R1", "Peer", "Tool")
 			capability(op, "echo", "r1", "Peer", "tool")
 			capability(op, "echo", "r2", "peer", "tool")
 			capability(op, "only-config", "r1", "Peer", "other-tool")
@@ -65,12 +76,13 @@ func TestManagedMcpUpstreamUses(t *testing.T) {
 			firstTail := gateway.ToolBinding{Alias: "first", CapabilityID: "tail", Revision: "r1"}
 			publish(op, "Legacy", gateway.ToolBinding{Alias: "legacy", CapabilityID: "echo"})
 			publish(op, "Pub", upperAlias, lowerAlias)
-			publish(op, "pub", lowerAlias)
+			publish(op, "pub", lowerAlias, gateway.ToolBinding{Alias: "Same", CapabilityID: "echo", Revision: "R1"})
 			publish(op, "trail", firstTail, gateway.ToolBinding{Alias: "last", CapabilityID: "tail", Revision: "r1"})
 			publish(otherOp, "Pub", lowerAlias, gateway.ToolBinding{Alias: "leak", CapabilityID: "echo", Revision: "r1"})
 
 			want := []gateway.ManagedMcpUpstreamUse{
 				{CapabilityID: "echo", UpstreamTool: "tool", PublicationID: "Legacy", Alias: "legacy"},
+				{CapabilityID: "echo", Revision: "R1", UpstreamTool: "Tool", PublicationID: "pub", Alias: "Same"},
 				{CapabilityID: "echo", Revision: "r1", UpstreamTool: "tool", PublicationID: "Pub", Alias: "Same"},
 				{CapabilityID: "echo", Revision: "r1", UpstreamTool: "tool", PublicationID: "Pub", Alias: "same"},
 				{CapabilityID: "echo", Revision: "r1", UpstreamTool: "tool", PublicationID: "pub", Alias: "same"},
@@ -92,6 +104,12 @@ func TestManagedMcpUpstreamUses(t *testing.T) {
 				token = page.NextPageToken
 				if i == 0 {
 					firstToken = token
+					must(t, store.Close())
+					store = open()
+					svc = gateway.NewService(store, isOperator)
+					if backend != "sqlite" {
+						checkNativePublicationIndex(t, backend, dsn)
+					}
 				}
 				if i == len(want)-2 {
 					beforeLast = token
@@ -144,7 +162,9 @@ func TestManagedMcpUpstreamUses(t *testing.T) {
 			must(t, svc.ReplaceVirtualServer(ctx, op, gateway.VirtualServer{ID: "Pub", Tools: []gateway.ToolBinding{upperAlias, lowerAlias}}, oldPub.ContentTag))
 			page, err = svc.ListManagedMcpUpstreamUses(ctx, op, "Peer", 100, "")
 			must(t, err)
-			checkPage(page, slices.Delete(want[:len(want)-1], 2, 3), false, false)
+			checkPage(page, slices.DeleteFunc(want[:len(want)-1], func(use gateway.ManagedMcpUpstreamUse) bool {
+				return use.PublicationID == "Pub" && use.Alias == "same"
+			}), false, false)
 			page, err = svc.ListManagedMcpUpstreamUses(ctx, op, "peer", 100, "")
 			must(t, err)
 			checkPage(page, []gateway.ManagedMcpUpstreamUse{{CapabilityID: "echo", Revision: "r2", UpstreamTool: "tool", PublicationID: "Pub", Alias: "same"}}, false, false)
@@ -155,6 +175,34 @@ func TestManagedMcpUpstreamUses(t *testing.T) {
 				t.Fatalf("closed registry must fail the read, not report an absent upstream: %v", err)
 			}
 			checkPage(page, nil, false, false)
+			page, err = svc.ListManagedMcpUpstreamUses(ctx, caller, "Peer", 1, "")
+			wantError(t, err, gateway.ErrForbidden)
+			checkPage(page, nil, false, false)
 		})
+	}
+}
+
+func checkNativePublicationIndex(t *testing.T, backend, dsn string) {
+	t.Helper()
+	ctx := t.Context()
+	db, err := serverdb.Open(ctx, backend, dsn)
+	must(t, err)
+	defer func() { must(t, db.Close()) }()
+
+	query := `SELECT COALESCE(GROUP_CONCAT(column_name ORDER BY seq_in_index), '')
+FROM information_schema.statistics
+WHERE table_schema=DATABASE() AND table_name='gateway_publications'
+  AND index_name='gateway_published_revision' AND non_unique=1 AND sub_part IS NULL`
+	if backend == "postgres" {
+		query = `SELECT concat_ws(',', pg_get_indexdef(indexrelid, 1, false),
+    pg_get_indexdef(indexrelid, 2, false), pg_get_indexdef(indexrelid, 3, false))
+FROM pg_catalog.pg_index
+WHERE indexrelid=to_regclass('gateway_published_revision') AND indrelid=to_regclass('gateway_publications')
+  AND indisvalid AND indisready AND NOT indisunique AND indpred IS NULL AND indnkeyatts=3`
+	}
+	var columns string
+	must(t, db.QueryRowContext(ctx, query).Scan(&columns))
+	if columns != "namespace,capability_id,public_revision" {
+		t.Fatalf("publication reverse index after reopen: got key columns %q", columns)
 	}
 }
