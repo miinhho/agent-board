@@ -10,10 +10,10 @@ import (
 )
 
 var (
-	ErrAssignmentDenied      = errors.New("Execution workload assignments require a user namespace operator")
-	ErrAssignmentRevision    = errors.New("Execution workload assignment revision changed")
-	ErrAssignmentUnavailable = errors.New("Execution workload assignment target is not usable")
-	ErrAssignmentCutover     = errors.New("Execution workload assignment cutover cannot be verified")
+	ErrAssignmentDenied      = errors.New("workload assignments require a user namespace operator")
+	ErrAssignmentRevision    = errors.New("workload assignment revision changed")
+	ErrAssignmentUnavailable = errors.New("workload assignment target is not usable")
+	ErrAssignmentCutover     = errors.New("workload assignment cutover cannot be verified")
 )
 
 type AssignmentRevision int64
