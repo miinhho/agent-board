@@ -176,10 +176,16 @@ export function RunDetail({
   const [confirm, setConfirm] = useState(false);
   const [pending, setPending] = useState(false);
   const [problem, setProblem] = useState<ApiFailure>();
+  const [checkpointView, setCheckpointView] = useState(0);
   const inFlight = useRef(false);
   const shown = receipt?.prior === run ? receipt.summary : run;
   const canCancel =
     shown.state === "queued" || shown.state === "running" || shown.state === "waiting";
+
+  function refreshSnapshot() {
+    setCheckpointView((revision) => revision + 1);
+    refresh();
+  }
 
   async function cancel() {
     if (inFlight.current) return;
@@ -194,7 +200,7 @@ export function RunDetail({
       const result = await requestRunCancel({ data: { namespace, runId: run.id } });
       if (result.ok) {
         setReceipt({ prior: run, summary: result.value });
-        refresh();
+        refreshSnapshot();
       } else {
         setProblem(result.reason);
       }
@@ -216,7 +222,7 @@ export function RunDetail({
         </Text>
       )}
       <section {...stylex.props(executionStyles.row)} aria-label="Run actions" aria-busy={pending}>
-        <Button label="Refresh Run" onClick={refresh} isDisabled={pending} />
+        <Button label="Refresh Run" onClick={refreshSnapshot} isDisabled={pending} />
         {canCancel && (
           <Button
             label={
@@ -271,8 +277,13 @@ export function RunDetail({
             : shown.waitKey || "No wait key recorded."}
         </Fact>
       </dl>
-      <Attempts attempts={attempts} refresh={refresh} />
-      <Checkpoint namespace={namespace} runId={shown.id} hasCheckpoint={shown.hasCheckpoint} />
+      <Attempts attempts={attempts} refresh={refreshSnapshot} />
+      <Checkpoint
+        key={checkpointView}
+        namespace={namespace}
+        runId={shown.id}
+        hasCheckpoint={shown.hasCheckpoint}
+      />
     </>
   );
 }

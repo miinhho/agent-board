@@ -4,13 +4,18 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import * as stylex from "@stylexjs/stylex";
 import { useRef, useState, useSyncExternalStore } from "react";
 import type { FormEvent } from "react";
-import { createAttempt, createValues } from "./sandbox-input";
+import { createAttempt, createValues, workspaceId } from "./sandbox-input";
 import type { CreateAttempt } from "./sandbox-input";
 import { submitSandbox } from "./sandbox.functions";
 import { sandboxFailures, sandboxStyles as styles } from "./sandbox-ui";
 
 const changed = "agent-board:sandbox-create-changed";
 const noServerSnapshot = () => undefined;
+const savedCreate = createAttempt
+  .pick({ namespace: true, subject: true })
+  .extend({ workspace: workspaceId })
+  .strict()
+  .or(createAttempt.strict());
 
 function subscribe(listener: () => void) {
   window.addEventListener(changed, listener);
@@ -21,7 +26,7 @@ function subscribe(listener: () => void) {
   };
 }
 
-function rawAttempt(key: string) {
+function readSavedCreate(key: string) {
   try {
     return sessionStorage.getItem(key);
   } catch {
@@ -29,9 +34,9 @@ function rawAttempt(key: string) {
   }
 }
 
-function parseAttempt(raw: string, subject: string, namespace: string) {
+function parseSavedCreate(raw: string, subject: string, namespace: string) {
   try {
-    const result = createAttempt.safeParse(JSON.parse(raw));
+    const result = savedCreate.safeParse(JSON.parse(raw));
     if (result.success && result.data.subject === subject && result.data.namespace === namespace) {
       return result.data;
     }
@@ -41,10 +46,13 @@ function parseAttempt(raw: string, subject: string, namespace: string) {
   return null;
 }
 
-function settle(key: string, raw: string) {
+function updateSavedCreate(key: string, raw: string, next?: string) {
   try {
-    if (sessionStorage.getItem(key) === raw) sessionStorage.removeItem(key);
-    window.dispatchEvent(new Event(changed));
+    if (sessionStorage.getItem(key) === raw) {
+      if (next === undefined) sessionStorage.removeItem(key);
+      else sessionStorage.setItem(key, next);
+      window.dispatchEvent(new Event(changed));
+    }
     return true;
   } catch {
     return false;
@@ -61,29 +69,32 @@ export function SandboxCreate({
   onCreated: (id: string) => void;
 }) {
   const key = `agent-board:sandbox-create:${JSON.stringify([namespace, subject])}`;
-  const raw = useSyncExternalStore(subscribe, () => rawAttempt(key), noServerSnapshot);
-  const saved = typeof raw === "string" ? parseAttempt(raw, subject, namespace) : null;
+  const raw = useSyncExternalStore(subscribe, () => readSavedCreate(key), noServerSnapshot);
+  const saved = typeof raw === "string" ? parseSavedCreate(raw, subject, namespace) : null;
+  const savedAttempt = saved && "operationId" in saved ? saved : null;
+  const savedConfirmation = saved && "workspace" in saved ? saved : null;
   const blocked = raw === false || (typeof raw === "string" && saved === null);
   const [image, setImage] = useState("");
   const [ttl, setTtl] = useState("");
   const [problem, setProblem] = useState("");
   const [fieldError, setFieldError] = useState<"image" | "ttlSeconds">();
   const [pending, setPending] = useState(false);
-  const [completed, setCompleted] = useState(false);
+  const [unsavedConfirmation, setUnsavedConfirmation] = useState<string>();
   const busy = useRef(false);
-  const locked = !!saved || blocked || pending || completed || raw === undefined;
+  const locked = !!savedAttempt || blocked || pending || raw === undefined;
+  const confirmedWorkspace = savedConfirmation?.workspace ?? unsavedConfirmation;
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy.current || completed) return;
+    if (busy.current || unsavedConfirmation !== undefined) return;
     setProblem("");
     setFieldError(undefined);
-    const existing = rawAttempt(key);
+    const existing = readSavedCreate(key);
     let attempt: CreateAttempt;
     let receipt: string;
     if (typeof existing === "string") {
-      const previous = parseAttempt(existing, subject, namespace);
-      if (!previous) return;
+      const previous = parseSavedCreate(existing, subject, namespace);
+      if (!previous || !("operationId" in previous)) return;
       attempt = previous;
       receipt = existing;
     } else {
@@ -118,9 +129,12 @@ export function SandboxCreate({
     try {
       const result = await submitSandbox({ data: attempt });
       if (result.ok) {
-        settle(key, receipt);
-        setCompleted(true);
-        onCreated(result.value.id);
+        const workspace = result.value.id;
+        if (updateSavedCreate(key, receipt, JSON.stringify({ namespace, subject, workspace }))) {
+          onCreated(workspace);
+        } else {
+          setUnsavedConfirmation(workspace);
+        }
       } else if (result.reason === "unknown" || result.reason === "unavailable") {
         setProblem("Create outcome is unknown. Retry this same request to check it.");
       } else {
@@ -131,7 +145,7 @@ export function SandboxCreate({
             ? "Create ID conflict: an existing request used this operation ID with different values."
             : sandboxFailures[result.reason];
         const detail = terminal
-          ? settle(key, receipt)
+          ? updateSavedCreate(key, receipt)
             ? ""
             : " This browser tab could not clear the saved request."
           : " The earlier create outcome is still unknown.";
@@ -143,6 +157,45 @@ export function SandboxCreate({
       busy.current = false;
       setPending(false);
     }
+  }
+
+  if (confirmedWorkspace !== undefined) {
+    return (
+      <section aria-labelledby="sandbox-create" {...stylex.props(styles.stack)}>
+        <Heading level={2} id="sandbox-create">
+          Create sandbox
+        </Heading>
+        <output {...stylex.props(styles.wrap)}>
+          Create confirmed for sandbox <code>{confirmedWorkspace}</code>.
+        </output>
+        <Button
+          label="Open sandbox"
+          variant="primary"
+          onClick={() => onCreated(confirmedWorkspace)}
+        />
+        {savedConfirmation && typeof raw === "string" ? (
+          <p {...stylex.props(styles.marginless)}>
+            <Button
+              label="Start another create"
+              isDisabled={pending}
+              onClick={() => {
+                if (updateSavedCreate(key, raw)) {
+                  setImage("");
+                  setTtl("");
+                  setFieldError(undefined);
+                  setProblem("");
+                } else {
+                  setProblem("This tab could not clear the saved confirmation.");
+                }
+              }}
+            />
+          </p>
+        ) : (
+          <p role="alert">This tab could not save the confirmation. Note the sandbox ID.</p>
+        )}
+        {problem && <p role="alert">{problem}</p>}
+      </section>
+    );
   }
 
   return (
@@ -161,15 +214,15 @@ export function SandboxCreate({
             This tab cannot read the saved create request. A new request will not be sent.
           </p>
         )}
-        {saved && !completed && !pending && (
+        {savedAttempt && !pending && (
           <p {...stylex.props(styles.note, styles.wrap)}>
             This tab has a create request without a confirmed result. Retry the saved image and TTL
-            before starting another create. Operation ID: <code>{saved.operationId}</code>.
+            before starting another create. Operation ID: <code>{savedAttempt.operationId}</code>.
           </p>
         )}
         <TextInput
           label="Image"
-          value={saved?.image ?? image}
+          value={savedAttempt?.image ?? image}
           onChange={(value) => {
             setImage(value);
             setFieldError(undefined);
@@ -186,7 +239,7 @@ export function SandboxCreate({
         />
         <TextInput
           label="TTL (seconds)"
-          value={saved ? (saved.ttlSeconds?.toString() ?? "") : ttl}
+          value={savedAttempt ? (savedAttempt.ttlSeconds?.toString() ?? "") : ttl}
           onChange={(value) => {
             setTtl(value);
             setFieldError(undefined);
@@ -205,9 +258,9 @@ export function SandboxCreate({
           <Button
             type="submit"
             variant="primary"
-            label={saved && !pending ? "Retry same create" : "Create sandbox"}
+            label={savedAttempt && !pending ? "Retry same create" : "Create sandbox"}
             isLoading={pending}
-            isDisabled={blocked || completed || raw === undefined}
+            isDisabled={blocked || raw === undefined}
           />
         </p>
         <p role="alert" {...stylex.props(styles.marginless)}>

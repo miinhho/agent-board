@@ -201,6 +201,7 @@ function InvokeForm({ call }: { call: (json: string) => Promise<GatewayResult<In
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!readJsonObject(args)) {
+      action.reset();
       setInvalid(true);
       return;
     }

@@ -3,6 +3,7 @@ import { Heading } from "@astryxdesign/core/Heading";
 import { Selector } from "@astryxdesign/core/Selector";
 import * as stylex from "@stylexjs/stylex";
 import { Link, createFileRoute, useRouter, useRouterState } from "@tanstack/react-router";
+import { useRouteRetry } from "../components/use-route-retry";
 import {
   GrantConfiguration,
   RevisionConfiguration,
@@ -53,11 +54,12 @@ function GatewayPending() {
   );
 }
 
-function GatewayError({ reset }: { reset: () => void }) {
+function GatewayError() {
+  const retry = useRouteRetry();
   return (
     <main {...stylex.props(styles.page, styles.stack)}>
       <Heading level={1}>Gateway</Heading>
-      <Problem reason="unavailable" retry={reset} />
+      <Problem reason="unavailable" retry={retry} />
     </main>
   );
 }

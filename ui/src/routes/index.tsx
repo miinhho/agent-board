@@ -4,6 +4,7 @@ import * as stylex from "@stylexjs/stylex";
 import { Link, createFileRoute, useRouter, useRouterState } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import type { FormEvent } from "react";
+import { useRouteRetry } from "../components/use-route-retry";
 import { signIn, signOut } from "../features/auth/session.functions";
 import { ExecutionConsole } from "../features/execution/ExecutionConsole";
 import { getExecution } from "../features/execution/execution.functions";
@@ -45,15 +46,20 @@ export const Route = createFileRoute("/")({
       <output>Loading Agent Board…</output>
     </main>
   ),
-  errorComponent: ({ reset }) => (
+  errorComponent: HomeLoadError,
+  component: Home,
+});
+
+function HomeLoadError() {
+  const retry = useRouteRetry();
+  return (
     <main {...stylex.props(styles.entry)}>
       <h1>Agent Board</h1>
       <p role="alert">The console could not load. Try again.</p>
-      <Button label="Try again" onClick={reset} />
+      <Button label="Try again" onClick={retry} />
     </main>
-  ),
-  component: Home,
-});
+  );
+}
 
 function Home() {
   const { session, result } = Route.useLoaderData();

@@ -4,12 +4,15 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import * as stylex from "@stylexjs/stylex";
 import { useRef, useState } from "react";
 import type { FormEvent } from "react";
-import type { ApiFailure } from "../../server/session.server";
+import type { ApiFailure, ApiResult } from "../../server/session.server";
 import { inboxChange, maxPublishTextLength } from "./inbox-input";
+import type { InboxChange } from "./inbox-input";
 import { InboxProblem, inboxStyles as styles } from "./inbox-ui";
-import { writeInbox } from "./inbox.functions";
 
-type ActionProps = { namespace: string; refresh: () => void };
+type ActionProps = {
+  namespace: string;
+  commit: (change: InboxChange) => Promise<ApiResult<null> | undefined>;
+};
 
 export function RegisterSubscription(props: ActionProps) {
   return <InboxAction {...props} action="register" />;
@@ -21,7 +24,7 @@ export function PublishMessage(props: ActionProps & { subject: string }) {
 
 function InboxAction({
   namespace,
-  refresh,
+  commit,
   ...props
 }: ActionProps & ({ action: "register" } | { action: "publish"; subject: string })) {
   const publish = props.action === "publish";
@@ -53,15 +56,13 @@ function InboxAction({
     busy.current = true;
     setPending(true);
     try {
-      const result = await writeInbox({ data: change.data });
+      const result = await commit(change.data);
+      if (!result) return;
       if (!result.ok) {
         setProblem(result.reason);
         return;
       }
       setAnnouncement(publish ? `Published message ${id}.` : `Registered subscription ${id}.`);
-      refresh();
-    } catch {
-      setProblem("unavailable");
     } finally {
       busy.current = false;
       setPending(false);
