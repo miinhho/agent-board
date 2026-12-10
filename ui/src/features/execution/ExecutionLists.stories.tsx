@@ -1,7 +1,7 @@
 import type { RunSummaryPage, TaskPage } from "@agent-board/sdk";
 import { fn } from "storybook/test";
-import preview from "../../../.storybook/preview";
-import { StoryRoute, narrowViewport } from "../story-fixtures";
+import preview, { narrowViewport } from "../../../.storybook/preview";
+import { StoryRoute } from "../story-fixtures";
 import { ExecutionLists } from "./ExecutionLists";
 
 const createdAt = { seconds: 1_797_000_000n, nanos: 0 };

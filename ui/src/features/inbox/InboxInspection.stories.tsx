@@ -1,6 +1,6 @@
 import { fn } from "storybook/test";
-import preview from "../../../.storybook/preview";
-import { StoryRoute, narrowViewport } from "../story-fixtures";
+import preview, { narrowViewport } from "../../../.storybook/preview";
+import { StoryRoute } from "../story-fixtures";
 import { InboxInspection } from "./InboxInspection";
 
 const namespace = "release-ops";

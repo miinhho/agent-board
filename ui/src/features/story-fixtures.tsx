@@ -8,8 +8,6 @@ import {
 import { createContext, useContext, useState } from "react";
 import type { ReactNode } from "react";
 
-export const narrowViewport = { viewport: { value: "mobile1", isRotated: false } };
-
 const StoryContent = createContext<ReactNode>(null);
 
 function FixtureView() {

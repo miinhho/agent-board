@@ -1,5 +1,4 @@
-import preview from "../../../.storybook/preview";
-import { narrowViewport } from "../story-fixtures";
+import preview, { narrowViewport } from "../../../.storybook/preview";
 import { RawPreview } from "./gateway-ui";
 import { payloadPreview } from "./payload-preview";
 
