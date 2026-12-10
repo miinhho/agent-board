@@ -14,7 +14,15 @@ from importlib.util import find_spec
 import grpc
 from typing_extensions import assert_type
 
-from agent_board import AgentBoard, RoleOptions, Run, ToolResult
+from agent_board import (
+    AgentBoard,
+    CommandTarget,
+    ManagedMcpTarget,
+    McpUpstreamTarget,
+    RoleOptions,
+    Run,
+    ToolResult,
+)
 from agent_board.execution.v1 import execution_pb2, execution_pb2_grpc
 from agent_board.gateway.v1 import gateway_pb2, gateway_pb2_grpc
 from agent_board.inbox.v1 import inbox_pb2, inbox_pb2_grpc
@@ -121,6 +129,13 @@ def verify_native(agent: AgentBoard) -> None:
     tool = assert_type(agent.gateway.tools.call("public", "tool", {"x": 1}), ToolResult)
     assert tool.content == ({"type": "text", "text": "ok"},)
     assert not tool.is_error and tool.structured_content == {"ok": True}
+    targets = assert_type(
+        agent.gateway.admin.list_managed_mcp_targets(), tuple[ManagedMcpTarget, ...]
+    )
+    assert targets == (
+        ManagedMcpTarget("echo", "", McpUpstreamTarget("peer", "echo")),
+        ManagedMcpTarget("format", "r1", CommandTarget("fmt", "build")),
+    )
     assert (
         assert_type(
             agent.workspaces.run("space", ["echo", "x"], env={"TOKEN": "fixed"}), int
@@ -145,11 +160,14 @@ def verify_split(
     services: tuple[tuple[str, str, grpc.RpcMethodHandler[bytes, bytes]], ...],
 ) -> None:
     with ThreadPoolExecutor(max_workers=1) as workers, ExitStack() as peers:
-        targets = []
+        methods: dict[str, dict[str, grpc.RpcMethodHandler[bytes, bytes]]] = {}
         for service, method, handler in services:
+            methods.setdefault(service, {})[method] = handler
+        targets = []
+        for service, handlers in methods.items():
             server = grpc.server(workers)
             server.add_generic_rpc_handlers(
-                (grpc.method_handlers_generic_handler(service, {method: handler}),)
+                (grpc.method_handlers_generic_handler(service, handlers),)
             )
             port = server.add_insecure_port("127.0.0.1:0")
             server.start()
@@ -191,6 +209,15 @@ def main() -> None:
             wire_reply(
                 b'\x0a\x06public\x12\x04tool\x1a\x07{"x":1}' + NAMESPACE_WIRE,
                 bytes((10, len(TOOL_RESULT))) + TOOL_RESULT,
+            ),
+        ),
+        (
+            "gateway.v1.GatewayService",
+            "ListManagedMcpTargets",
+            wire_reply(
+                NAMESPACE_WIRE,
+                b"\x0a\x14\x0a\x04echo\x1a\x0c\x0a\x04peer\x12\x04echo"
+                b"\x0a\x1a\x0a\x06format\x12\x02r1\x22\x0c\x0a\x03fmt\x12\x05build",
             ),
         ),
         (

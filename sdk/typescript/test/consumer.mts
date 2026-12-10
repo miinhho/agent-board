@@ -5,6 +5,7 @@ import {
 	gateway,
 	inbox,
 	workspace,
+	type ManagedMcpTarget,
 } from "@agent-board/sdk";
 import {
 	ExecutionServiceClient,
@@ -47,6 +48,27 @@ const listRuns: handleUnaryCall<Buffer, Buffer> = ({ request }, callback) => {
 	}
 };
 
+const catalogRequest = Buffer.from("a2060474657374", "hex"); // namespace: test
+// The same capability ID has an unversioned MCP target and a versioned command target.
+const catalogResponse = Buffer.from(
+	"0a140a04647261771a0c0a036d637012057061696e74" +
+		"0a180a046472617712027632220c0a0672656e64657212027231",
+	"hex",
+);
+const listManagedMcpTargets: handleUnaryCall<Buffer, Buffer> = (
+	{ request },
+	callback,
+) => {
+	if (!request.equals(catalogRequest)) {
+		callback({
+			code: status.INVALID_ARGUMENT,
+			details: "unexpected catalog namespace",
+		});
+		return;
+	}
+	callback(null, catalogResponse);
+};
+
 const peer = new Server();
 peer.addService(
 	{
@@ -61,6 +83,20 @@ peer.addService(
 		},
 	},
 	{ listRuns },
+);
+peer.addService(
+	{
+		listManagedMcpTargets: {
+			path: "/gateway.v1.GatewayService/ListManagedMcpTargets",
+			requestStream: false,
+			responseStream: false,
+			requestSerialize: wire,
+			requestDeserialize: wire,
+			responseSerialize: wire,
+			responseDeserialize: wire,
+		},
+	},
+	{ listManagedMcpTargets },
 );
 try {
 	const port = await new Promise<number>((resolve, reject) => {
@@ -77,6 +113,7 @@ try {
 		namespace: "test",
 		roles: {
 			execution: { address: `127.0.0.1:${port}`, tls: false, timeoutMs: 3000 },
+			gateway: { address: `127.0.0.1:${port}`, tls: false, timeoutMs: 3000 },
 		},
 	});
 	try {
@@ -102,6 +139,20 @@ try {
 			code: status.NOT_FOUND,
 			details: "no matching task",
 		});
+		const targets: ManagedMcpTarget[] =
+			await client.gateway.admin.capabilities.listManagedMcpTargets();
+		assert.deepEqual(targets, [
+			{
+				capabilityId: "draw",
+				revision: "",
+				target: { kind: "mcpUpstream", upstreamId: "mcp", tool: "paint" },
+			},
+			{
+				capabilityId: "draw",
+				revision: "v2",
+				target: { kind: "command", id: "render", revision: "r1" },
+			},
+		]);
 	} finally {
 		client.close();
 	}

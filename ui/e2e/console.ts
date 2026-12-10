@@ -67,6 +67,8 @@ async function withConsole(executionRoute: "execution" | "inbox", provide: Use<s
       AGENT_BOARD_ADDRESS: roles.primary,
       AGENT_BOARD_EXECUTION_ADDRESS: roles[executionRoute],
       AGENT_BOARD_INBOX_ADDRESS: roles.inbox,
+      AGENT_BOARD_MCP_ORIGIN: fixtureValue("AGENT_BOARD_VERIFY_MCP_ORIGIN"),
+      AGENT_BOARD_MCP_PATHS: fixtureValue("AGENT_BOARD_VERIFY_MCP_PATHS"),
       NODE_EXTRA_CA_CERTS: fixtureValue("AGENT_BOARD_SDK_CA"),
       NITRO_HOST: "127.0.0.1",
       NITRO_PORT: "0",

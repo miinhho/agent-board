@@ -66,6 +66,16 @@ export const gatewayStyles = stylex.create({
     borderBlockEndColor: colorVars["--color-border"],
     overflowWrap: "anywhere",
   },
+  binding: {
+    gridTemplateColumns: {
+      default: "minmax(0, 1fr)",
+      "@media (min-width: 48rem)": "minmax(0, 1fr) minmax(0, 2fr) minmax(0, 1.7fr)",
+    },
+    gap: spacingVars["--spacing-3"],
+    alignItems: "start",
+    paddingInline: spacingVars["--spacing-2"],
+  },
+  editingBinding: { backgroundColor: colorVars["--color-background-muted"] },
   tableRegion: { overflowX: "auto" },
   table: { borderCollapse: "collapse", width: "100%" },
   cell: {

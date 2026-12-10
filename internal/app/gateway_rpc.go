@@ -118,6 +118,32 @@ func (r *gatewayRPC) GetManagedVirtualServer(ctx context.Context, request *gatew
 	}, nil
 }
 
+func (r *gatewayRPC) ListManagedMcpTargets(ctx context.Context, _ *gatewayv1.ListManagedMcpTargetsRequest) (*gatewayv1.ListManagedMcpTargetsResponse, error) {
+	actor, err := actorFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	targets, err := r.svc.ListManagedMcpTargets(ctx, actor)
+	if err != nil {
+		return nil, gatewayError(err)
+	}
+	values := make([]*gatewayv1.ManagedMcpTarget, len(targets))
+	for i, target := range targets {
+		value := &gatewayv1.ManagedMcpTarget{CapabilityId: target.CapabilityID, Revision: target.Revision}
+		if target.Command != nil {
+			value.Target = &gatewayv1.ManagedMcpTarget_Command{Command: &gatewayv1.CommandTarget{
+				Id: target.Command.ID, Revision: target.Command.Revision,
+			}}
+		} else {
+			value.Target = &gatewayv1.ManagedMcpTarget_McpUpstream{McpUpstream: &gatewayv1.McpUpstreamTarget{
+				UpstreamId: target.UpstreamID, Tool: target.UpstreamTool,
+			}}
+		}
+		values[i] = value
+	}
+	return &gatewayv1.ListManagedMcpTargetsResponse{Targets: values}, nil
+}
+
 func (r *gatewayRPC) CreateVirtualServer(ctx context.Context, request *gatewayv1.CreateVirtualServerRequest) (*gatewayv1.CreateVirtualServerResponse, error) {
 	actor, err := actorFrom(ctx)
 	if err != nil {

@@ -106,6 +106,7 @@ type Store interface {
 	ListGrants(ctx context.Context, namespace string) ([]Grant, error)
 	ListManagedVirtualServers(ctx context.Context, namespace string) ([]string, error)
 	GetManagedVirtualServer(ctx context.Context, namespace, id string) (Publication, error)
+	ListManagedMcpTargets(ctx context.Context, namespace string) ([]ManagedMcpTarget, error)
 	ListUpstreams(ctx context.Context, namespace string) ([]Upstream, error)
 	ListCapabilities(ctx context.Context, actor identity.Actor) ([]Capability, error)
 	ListVirtualServers(ctx context.Context, actor identity.Actor) ([]string, error)

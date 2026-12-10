@@ -103,6 +103,35 @@ class CommandTarget:
 
 
 @dataclass(frozen=True)
+class McpUpstreamTarget:
+    upstream_id: str
+    tool: str
+
+
+@dataclass(frozen=True)
+class ManagedMcpTarget:
+    """A configured target; an empty revision identifies the exact legacy capability."""
+
+    capability_id: str
+    revision: str
+    target: McpUpstreamTarget | CommandTarget
+
+    @classmethod
+    def _from_wire(cls, item: wire.ManagedMcpTarget) -> ManagedMcpTarget:
+        kind = item.WhichOneof("target")
+        target: McpUpstreamTarget | CommandTarget
+        if kind == "mcp_upstream":
+            target = McpUpstreamTarget(
+                item.mcp_upstream.upstream_id, item.mcp_upstream.tool
+            )
+        elif kind == "command":
+            target = CommandTarget(item.command.id, item.command.revision)
+        else:
+            raise ValueError("missing managed MCP target kind")
+        return cls(item.capability_id, item.revision, target)
+
+
+@dataclass(frozen=True)
 class Capability:
     id: str
     revision: str = ""
@@ -441,10 +470,21 @@ class Grants:
 
 class GatewayAdmin:
     def __init__(self, role: _Role[GatewayServiceStub]) -> None:
+        self._role = role
         self.upstreams = Upstreams(role)
         self.capabilities = AdminCapabilities(role)
         self.virtual_servers = VirtualServers(role)
         self.grants = Grants(role)
+
+    def list_managed_mcp_targets(self) -> tuple[ManagedMcpTarget, ...]:
+        """List configured MCP targets in the bound namespace, not live eligibility."""
+        role = self._role
+        reply = role.rpc.ListManagedMcpTargets(
+            wire.ListManagedMcpTargetsRequest(namespace=role.namespace),
+            metadata=role.metadata,
+            timeout=role.timeout,
+        )
+        return tuple(ManagedMcpTarget._from_wire(item) for item in reply.targets)
 
 
 class Gateway:

@@ -220,31 +220,38 @@ def sandbox_fixture(expiry, started, disconnected, *, console=False):
     return ThreadingHTTPServer(("127.0.0.1", 0), Sandbox)
 
 
-def read_startup(process, ready, logs):
+def read_startup(process, ready, logs, listeners):
+    endpoints = {}
     for line in process.stdout:
         logs.write(line)
         logs.flush()
-        match = re.search(r"\b(?:msg=\")?gRPC listening\"? address=(127\.0\.0\.1:\d+)\b", line)
-        if match:
-            ready.put(match[1])
-    ready.put(None)
+        if len(endpoints) == len(listeners):
+            continue
+        match = re.search(r'\b(gRPC|Gateway HTTP) listening"? address=(127\.0\.0\.1:\d+)\b', line)
+        if match and match[1] in listeners:
+            endpoints[match[1]] = match[2]
+            if len(endpoints) == len(listeners):
+                ready.put(endpoints)
+    if len(endpoints) != len(listeners):
+        ready.put(None)
 
 
 @contextmanager
-def running_server(binary, role, config, env):
+def running_server(binary, role, config, env, *, mcp=False):
     with config.with_suffix(".log").open("w+", encoding="utf-8") as logs, subprocess.Popen(
         [str(binary), "-role", role, "-listen", "127.0.0.1:0", "-config", str(config)],
         env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
         encoding="utf-8", errors="replace",
     ) as process:
         ready = queue.SimpleQueue()
-        drain = threading.Thread(target=read_startup, args=(process, ready, logs), daemon=True)
+        listeners = {"gRPC", "Gateway HTTP"} if mcp else {"gRPC"}
+        drain = threading.Thread(target=read_startup, args=(process, ready, logs, listeners), daemon=True)
         drain.start()
         try:
-            endpoint = ready.get(timeout=15)
-            if endpoint is None:
-                raise RuntimeError(f"Agent Board ({role}) exited before listening")
-            yield endpoint.replace("127.0.0.1:", "localhost:")
+            endpoints = ready.get(timeout=15)
+            if endpoints is None:
+                raise RuntimeError(f"Agent Board ({role}) exited before all configured listeners started")
+            yield endpoints["gRPC"].replace("127.0.0.1:", "localhost:"), endpoints.get("Gateway HTTP")
         finally:
             process.terminate()
             try:
@@ -316,7 +323,8 @@ def main(command, *, console=False):
     with tempfile.TemporaryDirectory(prefix="agent-board-sdk-") as tmp:
         directory = Path(tmp)
         binary = directory / ("agent-board.exe" if os.name == "nt" else "agent-board")
-        build_env = {key: value for key, value in os.environ.items() if not key.startswith("AGENT_BOARD_SDK_")}
+        build_env = {key: value for key, value in os.environ.items()
+                     if not key.startswith(("AGENT_BOARD_SDK_", "AGENT_BOARD_VERIFY_"))}
         build_env["GOWORK"] = "off"
         subprocess.run(["go", "build", "-o", str(binary), "./cmd/agent-board"],
                        cwd=ROOT, env=build_env, check=True)
@@ -337,10 +345,18 @@ def main(command, *, console=False):
                 inbox_config.write_text(json.dumps({**base, "data_dir": str(directory / "inbox-data")}), encoding="utf-8")
                 workloads = {NAMESPACE: {USER: {"subject_id": WORKER, "token": worker_token}}}
                 delegation = secrets.token_hex(32)
+                mcp_paths = {
+                    "console-mcp": "/__verify/console-mcp",
+                    "console-mcp-legacy": "/__verify/console-mcp-legacy",
+                } if console else {}
+                gateway = {"http_listen": "127.0.0.1:0", "mcp_paths": {
+                    path: {"namespace": NAMESPACE, "virtual_server_id": publication}
+                    for publication, path in mcp_paths.items()
+                }} if console else {}
                 config.write_text(json.dumps({
                     **base, "data_dir": str(directory / "data"),
                     "workspace_delegation_secret": delegation,
-                    "gateway": {},
+                    "gateway": gateway,
                     "workspace": {
                         "url": f"http://127.0.0.1:{sandbox.server_port}", "default_image": IMAGE,
                         "allowed_images": [RECONCILE_IMAGE],
@@ -354,8 +370,10 @@ def main(command, *, console=False):
                     # In CI the default endpoint does not serve Execution at all:
                     # a consumer that ignores its role override must fail.
                     roles = "gateway,inbox,workspace" if split_required else "all"
-                    endpoint = servers.enter_context(running_server(binary, roles, config, server_env))
-                    inbox_endpoint = servers.enter_context(running_server(binary, "inbox", inbox_config, server_env))
+                    endpoint, mcp_address = servers.enter_context(
+                        running_server(binary, roles, config, server_env, mcp=console)
+                    )
+                    inbox_endpoint, _ = servers.enter_context(running_server(binary, "inbox", inbox_config, server_env))
                     execution_env = {}
                     if split_required:
                         execution_config = directory / "execution.json"
@@ -371,7 +389,7 @@ def main(command, *, console=False):
                         ca_dir = directory / "ca-dir"
                         ca_dir.mkdir()
                         link_trust = {**server_env, "SSL_CERT_FILE": str(directory / "ca.pem"), "SSL_CERT_DIR": str(ca_dir)}
-                        execution_endpoint = servers.enter_context(
+                        execution_endpoint, _ = servers.enter_context(
                             running_server(binary, "execution", execution_config, link_trust)
                         )
                         execution_env["AGENT_BOARD_SDK_EXECUTION_ENDPOINT"] = execution_endpoint
@@ -387,6 +405,8 @@ def main(command, *, console=False):
                            "AGENT_BOARD_SDK_WORKER_STARTED_URL": f"http://127.0.0.1:{sandbox.server_port}/__verify/worker-started"}
                     if console:
                         env["AGENT_BOARD_VERIFY_CONSOLE"] = "1"
+                        env["AGENT_BOARD_VERIFY_MCP_ORIGIN"] = f"https://{mcp_address}"
+                        env["AGENT_BOARD_VERIFY_MCP_PATHS"] = json.dumps({NAMESPACE: mcp_paths})
                     with subprocess.Popen([str(seed)], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as fixture:
                         try:
                             env.update(json.loads(fixture.stdout.readline()))

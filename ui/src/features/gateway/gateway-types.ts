@@ -1,11 +1,17 @@
-import type { Capability, Grant, Upstream, VirtualServer } from "@agent-board/sdk";
+import type {
+  Capability,
+  Grant,
+  ManagedMcpTarget,
+  ManagedVirtualServer,
+  Upstream,
+} from "@agent-board/sdk";
 import type { ApiFailure, ApiResult } from "../../server/session.server";
 import type { PayloadPreview } from "./payload-preview";
 
 export type GatewayFailure = ApiFailure | "route-unconfigured";
 export type GatewayResult<T> = { ok: true; value: T } | { ok: false; reason: GatewayFailure };
 export type Invocation = { failed: boolean; output: PayloadPreview };
-export type ManagedPublication = { virtualServer: VirtualServer; contentTag: string };
+export type ManagedPublication = ManagedVirtualServer & { targets: ApiResult<ManagedMcpTarget[]> };
 
 export type VisibleRevision = Pick<
   Capability,
@@ -20,10 +26,12 @@ type Access = { access: ApiResult<null> };
 export type GatewayView = Access &
   (
     | { area: "tools"; tools: ApiResult<VisibleRevision[]> }
-    | { area: "mcp"; ids: ApiResult<string[]>; tools?: GatewayResult<LiveTool[]> }
+    | { area: "mcp"; ids: ApiResult<string[]> }
+    | { area: "mcp"; publication: string; tools: GatewayResult<LiveTool[]> }
     | { area: "blocked"; access: { ok: false; reason: ApiFailure } }
     | { area: "upstreams" | "revisions"; upstreams: Upstream[] }
     | { area: "grants"; grants: ApiResult<Grant[]> }
     | { area: "publications"; ids: ApiResult<string[]> }
+    | { area: "create-publication"; targets: ApiResult<ManagedMcpTarget[]> }
     | { area: "publication"; snapshot: ApiResult<ManagedPublication> }
   );

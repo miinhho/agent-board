@@ -32,6 +32,7 @@ func must[T any](value T, err error) T {
 
 func main() {
 	const namespace = "sdk-smoke"
+	console := os.Getenv("AGENT_BOARD_VERIFY_CONSOLE") == "1"
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+os.Getenv("AGENT_BOARD_SDK_TOKEN"))
@@ -48,6 +49,12 @@ func main() {
 	mcp.AddTool(tools, &mcp.Tool{Name: "fail"}, func(_ context.Context, _ *mcp.CallToolRequest, _ Echo) (*mcp.CallToolResult, Echo, error) {
 		return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: "fixture tool failure"}}}, Echo{}, nil
 	})
+	if console {
+		mcp.AddTool(tools, &mcp.Tool{Name: "echo-v2"}, func(_ context.Context, _ *mcp.CallToolRequest, input Echo) (*mcp.CallToolResult, Echo, error) {
+			output := Echo{Text: "revision two: " + input.Text}
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: output.Text}}}, output, nil
+		})
+	}
 	upstream := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return tools }, nil))
 	defer upstream.Close()
 	registry := gw.NewGatewayServiceClient(conn)
@@ -74,10 +81,35 @@ func main() {
 	execution := ex.NewExecutionServiceClient(executionConn)
 	task := must(execution.CreateTask(ctx, &ex.CreateTaskRequest{Namespace: namespace, OperationId: "fixture-task", Spec: &ex.TaskSpec{WorkspaceId: space, Argv: []string{"sdk-finish"}, Schedule: &ex.Schedule{Kind: ex.ScheduleKind_SCHEDULE_KIND_MANUAL}}})).GetTask().GetId()
 	vars := map[string]string{"AGENT_BOARD_SDK_TASK": task, "AGENT_BOARD_SDK_WORKSPACE": space}
-	if os.Getenv("AGENT_BOARD_VERIFY_CONSOLE") == "1" {
+	if console {
 		vars["AGENT_BOARD_VERIFY_FOREIGN_WORKSPACE"] = foreignSpace
 		must(registry.PutCapability(ctx, &gw.PutCapabilityRequest{Namespace: namespace, Capability: &gw.Capability{Id: "revocable-echo", Revision: "r1", UpstreamId: "sdk-upstream", Protocol: gw.Protocol_PROTOCOL_MCP, UpstreamTool: "echo", Permission: "fixture-revocable", InputSchemaJson: schema, OutputSchemaJson: schema}}))
 		must(registry.SetGrant(ctx, &gw.SetGrantRequest{Namespace: namespace, Grant: &gw.Grant{PrincipalKind: "user", SubjectId: "sdk-consumer", Permission: "fixture-revocable"}, Allowed: true}))
+		const permission = "fixture-live-mcp"
+		for _, capability := range []*gw.Capability{
+			{Id: "console-probe", Revision: "r1", UpstreamTool: "echo", InputSchemaJson: schema, OutputSchemaJson: schema},
+			{Id: "console-probe", Revision: "r2", UpstreamTool: "echo-v2", InputSchemaJson: schema, OutputSchemaJson: schema},
+			{Id: "console-legacy-echo", UpstreamTool: "echo"},
+		} {
+			capability.UpstreamId = "sdk-upstream"
+			capability.Protocol = gw.Protocol_PROTOCOL_MCP
+			capability.Permission = permission
+			must(registry.PutCapability(ctx, &gw.PutCapabilityRequest{Namespace: namespace, Capability: capability}))
+		}
+		must(registry.PutCapability(ctx, &gw.PutCapabilityRequest{Namespace: namespace, Capability: &gw.Capability{Id: "console-hidden-probe", Revision: "r1", UpstreamId: "sdk-upstream", Protocol: gw.Protocol_PROTOCOL_MCP, UpstreamTool: "echo-v2", Permission: "fixture-hidden-mcp", InputSchemaJson: schema, OutputSchemaJson: schema}}))
+		for _, publication := range []*gw.VirtualServer{
+			{Id: "console-mcp", Tools: []*gw.ToolBinding{
+				{Alias: "published-echo", CapabilityId: "console-probe", Revision: "r1"},
+			}},
+			{Id: "console-mcp-legacy", Tools: []*gw.ToolBinding{
+				{Alias: "legacy-echo", CapabilityId: "console-legacy-echo"},
+				{Alias: "replaceable-echo", CapabilityId: "console-probe", Revision: "r1"},
+				{Alias: "hidden-probe", CapabilityId: "console-hidden-probe", Revision: "r1"},
+			}},
+		} {
+			must(registry.PutVirtualServer(ctx, &gw.PutVirtualServerRequest{Namespace: namespace, VirtualServer: publication}))
+		}
+		must(registry.SetGrant(ctx, &gw.SetGrantRequest{Namespace: namespace, Grant: &gw.Grant{PrincipalKind: "user", SubjectId: "sdk-consumer", Permission: permission}, Allowed: true}))
 	}
 	for _, op := range []string{"FIRST", "SECOND"} {
 		vars["AGENT_BOARD_SDK_"+op] = must(execution.StartRun(ctx, &ex.StartRunRequest{Namespace: namespace, TaskId: task, OperationId: op, Input: bytes.Repeat([]byte{0, 255, 128, 65}, 65537)})).GetRun().GetId()

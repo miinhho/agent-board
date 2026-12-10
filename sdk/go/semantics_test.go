@@ -345,3 +345,55 @@ func TestSplitEndpointOverrideAndCloseLeaveDeliveryUnsettled(t *testing.T) {
 		t.Fatalf("unused Gateway opened after close: %v", err)
 	}
 }
+
+type managedTargetsPeer struct {
+	gateway.UnimplementedGatewayServiceServer
+}
+
+func (managedTargetsPeer) ListManagedMcpTargets(_ context.Context, req *gateway.ListManagedMcpTargetsRequest) (*gateway.ListManagedMcpTargetsResponse, error) {
+	switch req.GetNamespace() {
+	case "operator":
+		return &gateway.ListManagedMcpTargetsResponse{Targets: []*gateway.ManagedMcpTarget{
+			{CapabilityId: "draw", Target: &gateway.ManagedMcpTarget_McpUpstream{
+				McpUpstream: &gateway.McpUpstreamTarget{UpstreamId: "mcp", Tool: "paint"},
+			}},
+			{CapabilityId: "draw", Revision: "v2", Target: &gateway.ManagedMcpTarget_Command{
+				Command: &gateway.CommandTarget{Id: "render", Revision: "r1"},
+			}},
+		}}, nil
+	case "malformed":
+		return &gateway.ListManagedMcpTargetsResponse{Targets: []*gateway.ManagedMcpTarget{
+			{CapabilityId: "draw"},
+		}}, nil
+	default:
+		return nil, status.Error(codes.PermissionDenied, "operator authority required")
+	}
+}
+
+func TestListManagedMcpTargets(t *testing.T) {
+	server := grpc.NewServer()
+	gateway.RegisterGatewayServiceServer(server, managedTargetsPeer{})
+	target := servePeer(t, server)
+	for _, tc := range []struct {
+		namespace string
+		code      codes.Code
+		want      []agentboard.ManagedMcpTarget
+	}{
+		{namespace: "operator", want: []agentboard.ManagedMcpTarget{
+			{CapabilityID: "draw", McpUpstream: &agentboard.McpUpstreamTarget{UpstreamID: "mcp", Tool: "paint"}},
+			{CapabilityID: "draw", Revision: "v2", Command: &agentboard.CommandTarget{ID: "render", Revision: "r1"}},
+		}},
+		{namespace: "workload", code: codes.PermissionDenied},
+		{namespace: "malformed", code: codes.DataLoss},
+	} {
+		t.Run(tc.namespace, func(t *testing.T) {
+			app := newBoard(t, agentboard.Config{Namespace: tc.namespace, Gateway: localRole(target)})
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			got, err := app.Gateway.Admin.Capabilities.ListManagedMcpTargets(ctx)
+			if status.Code(err) != tc.code || !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("ListManagedMcpTargets = %#v, %v; want %#v, %s", got, err, tc.want, tc.code)
+			}
+		})
+	}
+}

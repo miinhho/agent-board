@@ -19,6 +19,14 @@ type Publication struct {
 	ContentTag string
 }
 
+type ManagedMcpTarget struct {
+	CapabilityID string
+	Revision     string
+	UpstreamID   string
+	UpstreamTool string
+	Command      *CommandTarget
+}
+
 func (s *Service) ListGrants(ctx context.Context, actor identity.Actor) ([]Grant, error) {
 	if err := s.authorizeOperator(actor); err != nil {
 		return nil, err
@@ -43,6 +51,13 @@ func (s *Service) GetManagedVirtualServer(ctx context.Context, actor identity.Ac
 	return s.store.GetManagedVirtualServer(ctx, actor.Namespace, id)
 }
 
+func (s *Service) ListManagedMcpTargets(ctx context.Context, actor identity.Actor) ([]ManagedMcpTarget, error) {
+	if err := s.authorizeOperator(actor); err != nil {
+		return nil, err
+	}
+	return s.store.ListManagedMcpTargets(ctx, actor.Namespace)
+}
+
 func (s *registryReader) ListGrants(ctx context.Context, namespace string) ([]Grant, error) {
 	return queryMany(ctx, s.query, func(row *sql.Rows, out *Grant) error {
 		return row.Scan(&out.Kind, &out.SubjectID, &out.Permission)
@@ -56,6 +71,22 @@ func (s *registryReader) ListManagedVirtualServers(ctx context.Context, namespac
 
 func (s *registryReader) GetManagedVirtualServer(ctx context.Context, namespace, id string) (Publication, error) {
 	return readPublication(ctx, s.query, namespace, id)
+}
+
+func (s *registryReader) ListManagedMcpTargets(ctx context.Context, namespace string) ([]ManagedMcpTarget, error) {
+	return queryMany(ctx, s.query, func(row *sql.Rows, out *ManagedMcpTarget) error {
+		var upstreamID sql.NullString
+		var command CommandTarget
+		if err := row.Scan(&out.CapabilityID, &out.Revision, &upstreamID, &out.UpstreamTool, &command.ID, &command.Revision); err != nil {
+			return err
+		}
+		out.UpstreamID = upstreamID.String
+		if command.ID != "" {
+			out.Command = &command
+		}
+		return nil
+	}, `SELECT id,public_revision,upstream_id,upstream_tool,command_id,command_revision
+		FROM gateway_tool_revisions WHERE namespace=? ORDER BY id,public_revision`, namespace)
 }
 
 func readPublication(ctx context.Context, query func(context.Context, string, ...any) (*sql.Rows, error), namespace, id string) (Publication, error) {

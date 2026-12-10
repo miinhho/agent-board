@@ -39,6 +39,18 @@ func TestManagedPublicationCompareAndReplace(t *testing.T) {
 					UpstreamID: "peer", UpstreamTool: id, Permission: id,
 				}))
 			}
+			must(t, s[0].PutCapability(ctx, op, gateway.Capability{
+				ID: "hidden", Permission: "hidden", Command: &gateway.CommandTarget{ID: "formatter", Revision: "build-5"},
+			}))
+			targets, err := s[1].ListManagedMcpTargets(ctx, op)
+			must(t, err)
+			if len(targets) != 3 ||
+				targets[0].CapabilityID != "hidden" || targets[0].Revision != "" || targets[0].Command == nil ||
+				*targets[0].Command != (gateway.CommandTarget{ID: "formatter", Revision: "build-5"}) ||
+				targets[1] != (gateway.ManagedMcpTarget{CapabilityID: "hidden", Revision: "r1", UpstreamID: "peer", UpstreamTool: "hidden"}) ||
+				targets[2] != (gateway.ManagedMcpTarget{CapabilityID: "visible", Revision: "r1", UpstreamID: "peer", UpstreamTool: "visible"}) {
+				t.Fatalf("incorrect configured targets before any publication or grants: %+v", targets)
+			}
 			const id = "publication"
 			must(t, s[0].CreateVirtualServer(ctx, op, gateway.VirtualServer{ID: id}))
 			wantError(t, s[1].CreateVirtualServer(ctx, op, gateway.VirtualServer{ID: id}), gateway.ErrConflict)

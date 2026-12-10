@@ -217,20 +217,33 @@ function GatewayContent({
       return <RevisionConfiguration namespace={namespace} upstreams={view.upstreams} />;
     case "grants":
       return <GrantConfiguration namespace={namespace} grants={view.grants} refresh={refresh} />;
-    case "publications":
-      return search.create ? (
+    case "create-publication":
+      return (
         <section {...stylex.props(styles.stack)}>
           <GatewayLink search={{ namespace, area: "publications" }}>
             All managed publications
           </GatewayLink>
-          <PublicationEditor namespace={namespace} onCreate={onCreate} />
+          {view.targets.ok ? (
+            <PublicationEditor
+              namespace={namespace}
+              targets={view.targets.value}
+              onCreate={onCreate}
+            />
+          ) : (
+            <Problem reason={view.targets.reason} retry={refresh} />
+          )}
         </section>
-      ) : (
-        <PublicationList namespace={namespace} ids={view.ids} retry={refresh} />
       );
+    case "publications":
+      return <PublicationList namespace={namespace} ids={view.ids} retry={refresh} />;
     case "publication":
       return (
-        <ManagedPublicationEditor namespace={namespace} snapshot={view.snapshot} retry={refresh} />
+        <ManagedPublicationEditor
+          namespace={namespace}
+          snapshot={view.snapshot}
+          selectedAlias={search.tool}
+          retry={refresh}
+        />
       );
   }
 }

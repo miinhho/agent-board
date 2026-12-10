@@ -160,6 +160,50 @@ pub struct GetManagedVirtualServerResponse {
     pub content_tag: ::prost::alloc::string::String,
 }
 #[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ListManagedMcpTargetsRequest {
+    #[prost(string, tag = "100")]
+    pub namespace: ::prost::alloc::string::String,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct McpUpstreamTarget {
+    #[prost(string, tag = "1")]
+    pub upstream_id: ::prost::alloc::string::String,
+    #[prost(string, tag = "2")]
+    pub tool: ::prost::alloc::string::String,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ManagedMcpTarget {
+    #[prost(string, tag = "1")]
+    pub capability_id: ::prost::alloc::string::String,
+    /// Empty means the exact unversioned capability, not the latest revision.
+    #[prost(string, tag = "2")]
+    pub revision: ::prost::alloc::string::String,
+    #[prost(oneof = "managed_mcp_target::Target", tags = "3, 4")]
+    pub target: ::core::option::Option<managed_mcp_target::Target>,
+}
+/// Nested message and enum types in `ManagedMcpTarget`.
+pub mod managed_mcp_target {
+    #[allow(clippy::all)]
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+    pub enum Target {
+        #[prost(message, tag = "3")]
+        McpUpstream(super::McpUpstreamTarget),
+        #[prost(message, tag = "4")]
+        Command(super::CommandTarget),
+    }
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct ListManagedMcpTargetsResponse {
+    /// Configured targets are visible to namespace operators without an invocation grant.
+    /// Their presence does not establish live eligibility.
+    #[prost(message, repeated, tag = "1")]
+    pub targets: ::prost::alloc::vec::Vec<ManagedMcpTarget>,
+}
+#[allow(clippy::all)]
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct CreateVirtualServerRequest {
     #[prost(string, tag = "100")]
@@ -570,6 +614,32 @@ pub mod gateway_service_client {
                         "gateway.v1.GatewayService",
                         "GetManagedVirtualServer",
                     ),
+                );
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn list_managed_mcp_targets(
+            &mut self,
+            request: impl tonic::IntoRequest<super::ListManagedMcpTargetsRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::ListManagedMcpTargetsResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/gateway.v1.GatewayService/ListManagedMcpTargets",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new("gateway.v1.GatewayService", "ListManagedMcpTargets"),
                 );
             self.inner.unary(req, path, codec).await
         }

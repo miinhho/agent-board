@@ -219,6 +219,7 @@ func newGatewayHTTP(shutdown fx.Shutdowner, settings resolvedSettings, service *
 				}
 			}
 			bound.address = listener.Addr()
+			slog.Info("Gateway HTTP listening", "address", bound.address.String())
 			go func() {
 				var err error
 				if server.TLSConfig != nil {

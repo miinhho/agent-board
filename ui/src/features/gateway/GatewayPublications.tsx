@@ -1,13 +1,15 @@
-import type { ToolBinding } from "@agent-board/sdk";
+import type { ManagedMcpTarget, ToolBinding } from "@agent-board/sdk";
 import { Button } from "@astryxdesign/core/Button";
 import { Heading } from "@astryxdesign/core/Heading";
+import { Selector } from "@astryxdesign/core/Selector";
+import { TextInput } from "@astryxdesign/core/TextInput";
 import * as stylex from "@stylexjs/stylex";
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import type { ApiResult } from "../../server/session.server";
-import { ConfigRow, ConfigTable, Field, field } from "./GatewayConfiguration";
+import { Field, field } from "./GatewayConfiguration";
 import { getManagedPublication, writeGateway } from "./gateway.functions";
-import { bindingInput, publicationInput } from "./gateway-input";
+import { bindingInput, publicationInput, replacementInput } from "./gateway-input";
 import type { ManagedPublication } from "./gateway-types";
 import { GatewayLink, Problem, gatewayStyles as styles, useGatewayAction } from "./gateway-ui";
 
@@ -41,8 +43,9 @@ export function PublicationList({ namespace, ids, retry }: Props & { ids: ApiRes
 export function ManagedPublicationEditor({
   namespace,
   snapshot,
+  selectedAlias,
   retry,
-}: Props & { snapshot: ApiResult<ManagedPublication> }) {
+}: Props & { snapshot: ApiResult<ManagedPublication>; selectedAlias?: string }) {
   return (
     <section {...stylex.props(styles.stack)}>
       <GatewayLink search={{ namespace, area: "publications" }}>
@@ -50,9 +53,10 @@ export function ManagedPublicationEditor({
       </GatewayLink>
       {snapshot.ok ? (
         <PublicationEditor
-          key={snapshot.value.virtualServer.id}
+          key={JSON.stringify([snapshot.value.virtualServer.id, selectedAlias])}
           namespace={namespace}
           initial={snapshot.value}
+          selectedAlias={selectedAlias}
         />
       ) : (
         <Problem reason={snapshot.reason} retry={retry} />
@@ -63,40 +67,101 @@ export function ManagedPublicationEditor({
 
 type DraftBinding = ToolBinding & { removed?: boolean };
 
+function targetKey({ capabilityId, revision }: Pick<ToolBinding, "capabilityId" | "revision">) {
+  return `${capabilityId}/${revision}`;
+}
+
+function targetName({ target }: ManagedMcpTarget) {
+  return target.kind === "command"
+    ? `Command ${target.id} / ${target.revision}`
+    : `MCP upstream ${target.upstreamId} / ${target.tool}`;
+}
+
+type EditorProps = { namespace: string } & (
+  | { initial: ManagedPublication; selectedAlias?: string; targets?: never; onCreate?: never }
+  | {
+      initial?: never;
+      selectedAlias?: never;
+      targets: ManagedMcpTarget[];
+      onCreate: (id: string) => void;
+    }
+);
+
 export function PublicationEditor({
   namespace,
   initial,
+  selectedAlias,
+  targets,
   onCreate,
-}: {
-  namespace: string;
-  initial?: ManagedPublication;
-  onCreate?: (id: string) => void;
-}) {
+}: EditorProps) {
   const [snapshot, setSnapshot] = useState(initial);
   const [draft, setDraft] = useState<DraftBinding[]>(initial?.virtualServer.tools ?? []);
   const [error, setError] = useState("");
   const [bindingError, setBindingError] = useState("");
-  const [bindingFormVersion, clearBindingForm] = useState(0);
+  const [alias, setAlias] = useState(selectedAlias ?? "");
+  const [chosenKey, setChosenKey] = useState(() => {
+    const selected = initial?.virtualServer.tools.find(
+      (binding) => binding.alias === selectedAlias,
+    );
+    return selected?.revision ? targetKey(selected) : null;
+  });
   const [notice, setNotice] = useState("");
   const [needsRead, setNeedsRead] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
+  const bindingHeading = useRef<HTMLHeadingElement>(null);
   const write = useGatewayAction<null>();
   const reread = useGatewayAction<ManagedPublication>();
   const busy = write.pending || reread.pending;
   const locked = busy || needsRead;
+  const targetResult = snapshot?.targets;
+  const metadata = targets ?? (targetResult?.ok ? targetResult.value : undefined);
+  const { byTarget, choices } = useMemo(() => {
+    const byTarget = new Map<string, ManagedMcpTarget>();
+    const choices: Array<{ value: string; label: string; description: string }> = [];
+    for (const entry of metadata ?? []) {
+      const key = targetKey(entry);
+      byTarget.set(key, entry);
+      if (entry.revision) {
+        choices.push({
+          value: key,
+          label: `${entry.capabilityId} / ${entry.revision}`,
+          description: targetName(entry),
+        });
+      }
+    }
+    return { byTarget, choices };
+  }, [metadata]);
+  const chosen = chosenKey ? byTarget.get(chosenKey) : undefined;
+  const savedBindings = useMemo(
+    () => new Map(snapshot?.virtualServer.tools.map((binding) => [binding.alias, binding])),
+    [snapshot],
+  );
+
+  function editBinding(binding: ToolBinding) {
+    setAlias(binding.alias);
+    setChosenKey(binding.revision ? targetKey(binding) : null);
+    setBindingError("");
+    bindingHeading.current?.focus();
+  }
+
+  function toggleRemoval({ alias, removed }: DraftBinding) {
+    setNotice(removed ? `Keeping ${alias}.` : `${alias} will be removed when you save.`);
+    setDraft((previous) =>
+      previous.map((row) => (row.alias === alias ? { ...row, removed: !removed } : row)),
+    );
+  }
 
   function stage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (locked) return;
-    const values = new FormData(event.currentTarget);
+    if (locked || !chosen) return;
     const parsed = bindingInput.safeParse({
-      alias: field(values, "alias"),
-      capabilityId: field(values, "capabilityId"),
-      revision: field(values, "revision"),
+      alias: alias.trim(),
+      capabilityId: chosen.capabilityId,
+      revision: chosen.revision,
     });
     if (!parsed.success) {
       setBindingError(
-        "Enter an alias, a tool ID, and an exact revision using letters, numbers, dots, underscores, or hyphens.",
+        "Enter a valid tool alias using letters, numbers, dots, underscores, or hyphens.",
       );
       return;
     }
@@ -118,7 +183,7 @@ export function PublicationEditor({
       removed ? [] : [{ alias, capabilityId, revision }],
     );
     const publication = { id, tools };
-    if (!publicationInput.safeParse(publication).success) {
+    if (!(snapshot ? replacementInput : publicationInput).safeParse(publication).success) {
       setError("Enter a valid publication ID and check each binding.");
       return;
     }
@@ -166,7 +231,8 @@ export function PublicationEditor({
     if (result?.ok) {
       setSnapshot(result.value);
       setDraft(result.value.virtualServer.tools);
-      clearBindingForm((version) => version + 1);
+      const selected = result.value.virtualServer.tools.find((binding) => binding.alias === alias);
+      setChosenKey(selected?.revision ? targetKey(selected) : null);
       write.reset();
       setBindingError("");
       setError("");
@@ -181,58 +247,51 @@ export function PublicationEditor({
       <h2 ref={heading} tabIndex={-1} {...stylex.props(styles.wrap)}>
         {snapshot?.virtualServer.id ?? "Create publication"}
       </h2>
+      {snapshot && !needsRead && (
+        <GatewayLink search={{ namespace, area: "mcp", publication: snapshot.virtualServer.id }}>
+          Inspect live endpoint
+        </GatewayLink>
+      )}
       <p {...stylex.props(styles.note)}>
         {snapshot
           ? "This is the complete binding list, including aliases this account cannot invoke. Saving replaces every binding at once."
           : "Create a new publication with exact tool revisions. An existing publication will not be overwritten."}
       </p>
-      {draft.length === 0 ? (
-        <p>No bindings in this draft.</p>
-      ) : (
-        <ConfigTable
-          label="Publication bindings"
-          columns={["Alias", "Tool ID", "Revision", "Change"]}
-        >
-          {draft.map(({ alias, capabilityId, revision, removed }) => (
-            <ConfigRow
-              key={alias}
-              cells={[
-                alias,
-                capabilityId,
-                revision,
-                <Button
-                  key="remove"
-                  label={removed ? `Keep ${alias}` : `Remove ${alias}`}
-                  variant="ghost"
-                  isDisabled={locked}
-                  onClick={() => {
-                    setNotice(
-                      removed ? `Keeping ${alias}.` : `${alias} will be removed when you save.`,
-                    );
-                    setDraft((previous) =>
-                      previous.map((row) =>
-                        row.alias === alias ? { ...row, removed: !removed } : row,
-                      ),
-                    );
-                  }}
-                >
-                  {removed ? "Undo removal" : "Remove"}
-                </Button>,
-              ]}
-            />
-          ))}
-        </ConfigTable>
-      )}
-      <form key={bindingFormVersion} onSubmit={stage} {...stylex.props(styles.form)}>
-        <Heading level={3}>Set a binding</Heading>
-        <p {...stylex.props(styles.note)}>Enter an existing alias to change its target.</p>
-        <Field label="Alias" name="alias" disabled={locked} />
-        <section {...stylex.props(styles.pair)}>
-          <Field label="Tool ID" name="capabilityId" disabled={locked} />
-          <Field label="Exact revision" name="revision" disabled={locked} />
-        </section>
+      <PublicationBindings
+        bindings={draft}
+        editingAlias={alias}
+        targets={byTarget}
+        savedBindings={savedBindings}
+        locked={locked}
+        liveSearch={
+          snapshot && !needsRead ? { namespace, publication: snapshot.virtualServer.id } : undefined
+        }
+        onEdit={editBinding}
+        onToggleRemoval={toggleRemoval}
+      />
+      <form aria-label="Set a binding" onSubmit={stage} {...stylex.props(styles.form)}>
+        <h3 ref={bindingHeading} tabIndex={-1}>
+          Set a binding
+        </h3>
+        <TextInput label="Alias" value={alias} onChange={setAlias} isRequired isDisabled={locked} />
+        {targetResult && !targetResult.ok ? (
+          <Problem reason={targetResult.reason} />
+        ) : choices.length ? (
+          <Selector
+            label="Binding target"
+            hasClear
+            options={choices}
+            value={chosenKey}
+            onChange={setChosenKey}
+            isDisabled={locked}
+            width="100%"
+          />
+        ) : (
+          <p>No versioned tool targets are registered.</p>
+        )}
+        {chosen && <p {...stylex.props(styles.note)}>Selected target: {targetName(chosen)}</p>}
         <section {...stylex.props(styles.row)}>
-          <Button label="Stage binding" type="submit" isDisabled={locked} />
+          <Button label="Stage binding" type="submit" isDisabled={locked || !chosen} />
         </section>
         {bindingError && (
           <p role="alert" {...stylex.props(styles.error)}>
@@ -269,7 +328,7 @@ export function PublicationEditor({
           ))}
       </form>
       <output aria-live="polite">{notice}</output>
-      {snapshot && needsRead && (
+      {snapshot && (needsRead || (targetResult && !targetResult.ok)) && (
         <section {...stylex.props(styles.stack)}>
           <p>Re-reading loads the current complete configuration and discards this draft.</p>
           <section {...stylex.props(styles.row)}>
@@ -283,5 +342,86 @@ export function PublicationEditor({
         </section>
       )}
     </section>
+  );
+}
+
+function PublicationBindings({
+  bindings,
+  editingAlias,
+  targets,
+  savedBindings,
+  locked,
+  liveSearch,
+  onEdit,
+  onToggleRemoval,
+}: {
+  bindings: DraftBinding[];
+  editingAlias: string;
+  targets: ReadonlyMap<string, ManagedMcpTarget>;
+  savedBindings: ReadonlyMap<string, ToolBinding>;
+  locked: boolean;
+  liveSearch?: { namespace: string; publication: string };
+  onEdit: (binding: ToolBinding) => void;
+  onToggleRemoval: (binding: DraftBinding) => void;
+}) {
+  if (!bindings.length) return <p>No bindings in this draft.</p>;
+  return (
+    <ul aria-label="Publication bindings" {...stylex.props(styles.list)}>
+      {bindings.map((binding) => {
+        const { alias, capabilityId, revision, removed } = binding;
+        const target = targets.get(targetKey(binding));
+        const saved = savedBindings.get(alias);
+        const editing = alias === editingAlias;
+        const canInspect =
+          liveSearch &&
+          !removed &&
+          saved?.capabilityId === capabilityId &&
+          saved.revision === revision;
+        return (
+          <li
+            key={alias}
+            {...stylex.props(styles.item, styles.binding, editing && styles.editingBinding)}
+          >
+            <div>
+              <strong>{alias}</strong>
+              {editing && <p {...stylex.props(styles.note)}>Editing</p>}
+            </div>
+            <div>
+              <span>
+                <code>{capabilityId}</code>
+                {" / "}
+                <span>{revision || "Unversioned"}</span>
+              </span>
+              <p {...stylex.props(styles.note)}>
+                {target ? targetName(target) : "Target not available"}
+              </p>
+            </div>
+            <div {...stylex.props(styles.row)}>
+              <Button
+                label={`Edit ${alias}`}
+                variant="ghost"
+                isDisabled={locked}
+                onClick={() => onEdit(binding)}
+              >
+                Edit
+              </Button>
+              <Button
+                label={removed ? `Keep ${alias}` : `Remove ${alias}`}
+                variant="ghost"
+                isDisabled={locked}
+                onClick={() => onToggleRemoval(binding)}
+              >
+                {removed ? "Undo removal" : "Remove"}
+              </Button>
+              {canInspect && (
+                <GatewayLink search={{ ...liveSearch, area: "mcp", tool: alias }}>
+                  Check live alias
+                </GatewayLink>
+              )}
+            </div>
+          </li>
+        );
+      })}
+    </ul>
   );
 }

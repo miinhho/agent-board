@@ -8,10 +8,11 @@ use std::{
 };
 
 use agent_board_sdk::{
-    AgentBoard, AgentBoardOptions, ConnectionOptions, Credential, Error as SdkError, Gateway,
-    Grant, Inbox, Protocol, RunPart, Runs, Schedule, ScheduleKind, SignalPublisher, TaskSpec,
-    TemporaryError, Timestamp, TlsOptions, ToolBinding, Upstream, VirtualServer, WaitOptions,
-    WorkspaceListOptions, WorkspaceSummary, Workspaces,
+    AgentBoard, AgentBoardOptions, Capability, CommandTarget, ConnectionOptions, Credential,
+    Error as SdkError, Gateway, Grant, Inbox, ManagedMcpTarget, ManagedMcpTargetKind, Protocol,
+    RunPart, Runs, Schedule, ScheduleKind, SignalPublisher, TaskSpec, TemporaryError, Timestamp,
+    TlsOptions, ToolBinding, Upstream, VirtualServer, WaitOptions, WorkspaceListOptions,
+    WorkspaceSummary, Workspaces,
 };
 use futures_util::TryStreamExt;
 use serde_json::{Value, json};
@@ -119,7 +120,48 @@ async fn verify_gateway(gateway: Gateway, config: &ConnectionOptions) -> Check {
         .expect("the explicitly granted capability should be discoverable");
     echo.id = "rust-echo".into();
     echo.permission = "rust-echo-permission".into();
+    let mut legacy = echo.clone();
+    legacy.revision.clear();
+    legacy.input_schema = None;
+    legacy.output_schema = None;
+    admin.capabilities().put(legacy).await?;
+    let target = ManagedMcpTargetKind::McpUpstream {
+        upstream_id: echo.upstream_id.clone(),
+        tool: echo.upstream_tool.clone(),
+    };
     admin.capabilities().put(echo).await?;
+    let command = CommandTarget {
+        id: "formatter".into(),
+        revision: "build-1".into(),
+    };
+    admin
+        .capabilities()
+        .put(Capability {
+            id: "rust-format".into(),
+            revision: String::new(),
+            upstream_id: String::new(),
+            upstream_tool: String::new(),
+            permission: "rust-format-permission".into(),
+            description: String::new(),
+            protocol: Protocol::Unspecified,
+            command: Some(command.clone()),
+            input_schema: None,
+            output_schema: None,
+        })
+        .await?;
+    let targets = admin.list_managed_mcp_targets().await?;
+    for revision in ["", "r1"] {
+        assert!(targets.contains(&ManagedMcpTarget {
+            capability_id: "rust-echo".into(),
+            revision: revision.into(),
+            target: target.clone(),
+        }));
+    }
+    assert!(targets.contains(&ManagedMcpTarget {
+        capability_id: "rust-format".into(),
+        revision: String::new(),
+        target: ManagedMcpTargetKind::Command(command),
+    }));
     let servers = admin.virtual_servers();
     let original = VirtualServer {
         id: "rust-tools".into(),
