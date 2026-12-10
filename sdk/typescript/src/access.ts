@@ -52,7 +52,8 @@ export class AccessAuthority {
 	readonly #expectedPrincipal: Readonly<wire.PrincipalKey> | undefined;
 
 	constructor(options: AccessAuthorityOptions) {
-		const { address, token, authorityId, tls, expectedPrincipal } = options;
+		const { address, token, authorityId, tls, timeoutMs, expectedPrincipal } =
+			options;
 		const port = /^(?:[a-z0-9.-]+|\[[\da-f:.]+\]):([1-9]\d{0,4})$/i.exec(
 			address,
 		)?.[1];
@@ -71,19 +72,25 @@ export class AccessAuthority {
 			this.#expectedPrincipal = { kind, subjectId };
 		}
 		this.#authorityId = authorityId;
+		const endpoint: EndpointOptions = {
+			address,
+			token,
+			tls: tls instanceof Uint8Array ? Buffer.from(tls) : tls,
+			timeoutMs,
+		};
 		const profile = {
 			headers: { [authorityHeader]: authorityId },
 			singleAttempt: true as const,
 		};
 		this.#caller = this.#transports.endpoint(
-			options,
+			endpoint,
 			"",
 			wire.AccessServiceClient,
 			"access",
 			profile,
 		);
 		this.#management = this.#transports.endpoint(
-			options,
+			endpoint,
 			"",
 			wire.AccessManagementServiceClient,
 			"access",

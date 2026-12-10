@@ -122,6 +122,28 @@ async function currentReceiver() {
 		statusIs(RpcStatus.UNAVAILABLE),
 	);
 
+	const alternateBearer = otherCredential.bearer;
+	let tokenReads = 0;
+	const rotating = connect({
+		...options,
+		get token() {
+			// A constructor read and a caller-stub read would both see the
+			// right identity; only a separate management-stub read would drift.
+			return ++tokenReads <= 2 ? options.token : alternateBearer;
+		},
+	});
+	assert.equal((await rotating.getCaller()).subjectId, caller.subjectId);
+	const attributed = await rotating.createPrincipal({
+		requestId: "snapshot-credential",
+		principal: { ...otherPrincipal, subjectId: "snapshot-target" },
+	});
+	assert.equal(attributed.receipt?.event?.actor?.subjectId, caller.subjectId);
+	assert.equal(
+		attributed.receipt?.event?.actorCredentialId,
+		"sdk-fixture-admin",
+	);
+	assert.equal(tokenReads, 1);
+
 	const legacyOptions = { ...options, address: env("AB_LEGACY_ADDRESS") };
 	const legacyCaller = await getCaller(legacyOptions);
 	assert.equal(legacyCaller.subjectId, caller.subjectId);
