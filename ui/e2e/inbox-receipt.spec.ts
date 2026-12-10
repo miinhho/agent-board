@@ -180,9 +180,18 @@ test("Inbox receipt: replays a dropped publication exactly and retries only veri
   await expect(deliveries.getByRole("link")).toHaveText(
     accepted.deliveries.map((row) => row.deliveryId),
   );
+  await expect(
+    deliveries.getByRole("columnheader", { name: "Subscription", exact: true }),
+  ).toHaveCount(0);
+  for (const { deliveryId, subscriptionId } of accepted.deliveries) {
+    const row = deliveries.getByRole("row").filter({ has: link(page, deliveryId) });
+    await expect(text(row, `Subscription: ${subscriptionId}`)).toBeVisible();
+  }
+  const outcomes = deliveries.getByRole("cell", { name: "pending", exact: true });
+  await expect(outcomes).toHaveCount(accepted.deliveries.length);
   for (const outcome of [
     deliveries.getByRole("columnheader", { name: "Outcome", exact: true }),
-    ...(await deliveries.getByRole("cell", { name: "pending", exact: true }).all()),
+    ...(await outcomes.all()),
   ]) {
     expect(
       await outcome.evaluate((cell) => {
