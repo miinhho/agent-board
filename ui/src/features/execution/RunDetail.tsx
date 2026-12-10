@@ -1,0 +1,278 @@
+import type { Attempt, RunSummary } from "@agent-board/sdk";
+import { Button } from "@astryxdesign/core/Button";
+import { Heading } from "@astryxdesign/core/Heading";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHeader,
+  TableHeaderCell,
+  TableRow,
+} from "@astryxdesign/core/Table";
+import { Text } from "@astryxdesign/core/Text";
+import * as stylex from "@stylexjs/stylex";
+import { useEffect, useRef, useState } from "react";
+import type { ApiFailure, ApiResult } from "../../server/session.server";
+import { getCheckpointPreview, requestRunCancel } from "./execution.functions";
+import type { ExecutionSearch } from "./execution-search";
+import type { CheckpointPreview } from "./execution.server";
+import {
+  ExecutionLink,
+  Fact,
+  Problem,
+  Time,
+  executionStyles,
+  failureMessages,
+  runStateLabel,
+} from "./execution-ui";
+import { RunStatus } from "./RunStatus";
+
+type Preview = ApiResult<CheckpointPreview> | "pending" | null;
+
+function Checkpoint({
+  namespace,
+  runId,
+  hasCheckpoint,
+}: {
+  namespace: string;
+  runId: string;
+  hasCheckpoint: boolean;
+}) {
+  const [preview, setPreview] = useState<Preview>(null);
+  const request = useRef<AbortController | null>(null);
+
+  useEffect(() => () => request.current?.abort(), []);
+
+  async function read() {
+    if (request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setPreview("pending");
+    try {
+      const result = await getCheckpointPreview({
+        data: { namespace, runId },
+        signal: controller.signal,
+      });
+      if (!controller.signal.aborted) setPreview(result);
+    } catch {
+      if (!controller.signal.aborted) setPreview({ ok: false, reason: "unavailable" });
+    } finally {
+      if (request.current === controller) request.current = null;
+    }
+  }
+
+  function hide() {
+    request.current?.abort();
+    request.current = null;
+    setPreview(null);
+  }
+
+  return (
+    <section {...stylex.props(executionStyles.stack)} aria-labelledby="checkpoint-heading">
+      <Heading level={3} id="checkpoint-heading">
+        Checkpoint
+      </Heading>
+      {!hasCheckpoint ? (
+        <Text as="p" type="supporting">
+          No checkpoint recorded.
+        </Text>
+      ) : (
+        <>
+          <section {...stylex.props(executionStyles.row)} aria-label="Checkpoint preview controls">
+            <Button
+              label={preview === null ? "Preview checkpoint" : "Hide checkpoint preview"}
+              onClick={preview === null ? read : hide}
+            />
+          </section>
+          {preview === "pending" && <output>Loading checkpoint preview…</output>}
+          {preview &&
+            preview !== "pending" &&
+            (preview.ok ? (
+              preview.value.bytes ? (
+                <section {...stylex.props(executionStyles.stack)} aria-label="Checkpoint preview">
+                  <Text as="p" type="supporting" hasTabularNumbers>
+                    {preview.value.truncated ? "Truncated: first " : ""}
+                    {preview.value.bytes} bytes ({preview.value.encoding}).
+                  </Text>
+                  <pre {...stylex.props(executionStyles.code)}>{preview.value.text}</pre>
+                </section>
+              ) : (
+                <Text as="p" type="supporting">
+                  No checkpoint bytes were returned.
+                </Text>
+              )
+            ) : (
+              <Problem reason={preview.reason} retry={read} />
+            ))}
+        </>
+      )}
+    </section>
+  );
+}
+
+function Attempts({ attempts, refresh }: { attempts: ApiResult<Attempt[]>; refresh: () => void }) {
+  return (
+    <section {...stylex.props(executionStyles.stack)} aria-labelledby="attempts-heading">
+      <Heading level={3} id="attempts-heading">
+        Attempts
+      </Heading>
+      {!attempts.ok ? (
+        <Problem reason={attempts.reason} retry={refresh} />
+      ) : attempts.value.length ? (
+        <Table density="compact">
+          <TableHeader>
+            <TableRow>
+              <TableHeaderCell>Attempt</TableHeaderCell>
+              <TableHeaderCell>State</TableHeaderCell>
+              <TableHeaderCell>Started</TableHeaderCell>
+              <TableHeaderCell>Finished</TableHeaderCell>
+              <TableHeaderCell>Exit code</TableHeaderCell>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {attempts.value.map((attempt, index) => (
+              <TableRow key={attempt.id}>
+                <TableCell>
+                  <Text weight="semibold">{index + 1}</Text>
+                  <Text type="supporting" display="block">
+                    {attempt.id}
+                  </Text>
+                </TableCell>
+                <TableCell>{runStateLabel(attempt.state)}</TableCell>
+                <TableCell>
+                  <Time value={attempt.startedAt} />
+                </TableCell>
+                <TableCell>
+                  <Time value={attempt.finishedAt} />
+                </TableCell>
+                <TableCell>{attempt.exitCode ?? "Not recorded"}</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      ) : (
+        <Text as="p" type="supporting">
+          No attempts recorded yet.
+        </Text>
+      )}
+    </section>
+  );
+}
+
+export function RunDetail({
+  run,
+  attempts,
+  namespace,
+  search,
+  refresh,
+}: {
+  run: RunSummary;
+  attempts: ApiResult<Attempt[]>;
+  namespace: string;
+  search: ExecutionSearch;
+  refresh: () => void;
+}) {
+  const [receipt, setReceipt] = useState<{ prior: RunSummary; summary: RunSummary } | null>(null);
+  const [confirm, setConfirm] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [problem, setProblem] = useState<ApiFailure>();
+  const inFlight = useRef(false);
+  const shown = receipt?.prior === run ? receipt.summary : run;
+  const canCancel =
+    shown.state === "queued" || shown.state === "running" || shown.state === "waiting";
+
+  async function cancel() {
+    if (inFlight.current) return;
+    if (!confirm && problem !== "unavailable") {
+      setConfirm(true);
+      return;
+    }
+    inFlight.current = true;
+    setPending(true);
+    setProblem(undefined);
+    try {
+      const result = await requestRunCancel({ data: { namespace, runId: run.id } });
+      if (result.ok) {
+        setReceipt({ prior: run, summary: result.value });
+        refresh();
+      } else {
+        setProblem(result.reason);
+      }
+    } catch {
+      setProblem("unavailable");
+    } finally {
+      setConfirm(false);
+      setPending(false);
+      inFlight.current = false;
+    }
+  }
+
+  return (
+    <>
+      <RunStatus state={runStateLabel(shown.state)} commandStop={shown.commandStop} />
+      {shown.state === "canceled" && !shown.commandStop && (
+        <Text as="p" type="supporting">
+          No remote command-stop result recorded.
+        </Text>
+      )}
+      <section {...stylex.props(executionStyles.row)} aria-label="Run actions" aria-busy={pending}>
+        <Button label="Refresh Run" onClick={refresh} isDisabled={pending} />
+        {canCancel && (
+          <Button
+            label={
+              confirm
+                ? "Confirm cancellation"
+                : problem === "unavailable"
+                  ? "Retry cancellation"
+                  : "Cancel Run"
+            }
+            variant="destructive"
+            onClick={cancel}
+            isLoading={pending}
+          />
+        )}
+        {confirm && !pending && (
+          <Button label="Keep Run" variant="ghost" onClick={() => setConfirm(false)} />
+        )}
+      </section>
+      {confirm && (
+        <Text as="p" type="supporting">
+          Cancel this Run? Cancellation does not confirm that its remote command stopped.
+        </Text>
+      )}
+      {receipt && <output>Cancel response: {runStateLabel(receipt.summary.state)}.</output>}
+      {problem && (
+        <p role="alert" {...stylex.props(executionStyles.error)}>
+          {problem === "unavailable"
+            ? "Cancellation could not be verified. Refresh the Run or retry cancellation for this same Run."
+            : failureMessages[problem]}
+        </p>
+      )}
+      <dl {...stylex.props(executionStyles.facts)}>
+        <Fact label="Run ID">{run.id}</Fact>
+        <Fact label="Task">
+          <ExecutionLink search={{ ...search, task: run.taskId, run: undefined }}>
+            {run.taskId}
+          </ExecutionLink>
+        </Fact>
+        <Fact label="Created">
+          <Time value={run.createdAt} />
+        </Fact>
+        <Fact label="Deadline">
+          <Time value={run.deadline} />
+        </Fact>
+        <Fact label="Finished">
+          <Time value={shown.finishedAt} />
+        </Fact>
+        <Fact label="Exit code">{shown.exitCode ?? "Not recorded"}</Fact>
+        <Fact label="Current wait or latest wake">
+          {shown.waitKeyOmitted
+            ? "Wait key omitted because it exceeds the summary limit."
+            : shown.waitKey || "No wait key recorded."}
+        </Fact>
+      </dl>
+      <Attempts attempts={attempts} refresh={refresh} />
+      <Checkpoint namespace={namespace} runId={shown.id} hasCheckpoint={shown.hasCheckpoint} />
+    </>
+  );
+}

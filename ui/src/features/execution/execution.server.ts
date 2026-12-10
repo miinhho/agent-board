@@ -1,0 +1,138 @@
+import type {
+  AgentBoard,
+  Attempt,
+  RunSummary,
+  RunSummaryPage,
+  Task,
+  TaskPage,
+} from "@agent-board/sdk";
+import { createServerOnlyFn } from "@tanstack/react-start";
+import { getRequest } from "@tanstack/react-start/server";
+import type { ApiResult } from "../../server/session.server";
+import { rpcResult, withScopedApi } from "../../server/session.server";
+import type { ExecutionSearch } from "./execution-search";
+import { toTaskSpec } from "./task-spec";
+import type { TaskDefinition } from "./task-spec";
+
+const pageSize = 12;
+const checkpointLimit = 16 * 1024;
+
+export type ExecutionView =
+  | { mode: "lists"; tasks: ApiResult<TaskPage>; runs: ApiResult<RunSummaryPage> }
+  | { mode: "create" }
+  | { mode: "task"; task: ApiResult<Task> }
+  | { mode: "run"; run: ApiResult<RunSummary>; attempts: ApiResult<Attempt[]> };
+
+export type CheckpointPreview = {
+  bytes: number;
+  text: string;
+  encoding: "UTF-8" | "hex";
+  truncated: boolean;
+};
+
+function scoped<T>(
+  namespace: string | undefined,
+  action: (execution: AgentBoard["execution"], signal: AbortSignal) => Promise<T>,
+) {
+  const signal = getRequest().signal;
+  return withScopedApi(
+    namespace,
+    { role: "execution", address: process.env.AGENT_BOARD_EXECUTION_ADDRESS || undefined },
+    (api) => action(api.execution, signal),
+  );
+}
+
+export const loadExecution = createServerOnlyFn((search: ExecutionSearch) =>
+  scoped(search.namespace, async ({ tasks, runs }, signal): Promise<ExecutionView> => {
+    if (search.create) return { mode: "create" };
+    if (search.run) {
+      const runId = search.run;
+      const [run, attempts] = await Promise.all([
+        rpcResult(() => runs.summary(runId, { signal })),
+        rpcResult(() => runs.listAttempts(runId, { signal })),
+      ]);
+      return { mode: "run", run, attempts };
+    }
+    if (search.task) {
+      const taskId = search.task;
+      return { mode: "task", task: await rpcResult(() => tasks.get(taskId, { signal })) };
+    }
+    const [taskPage, runPage] = await Promise.all([
+      rpcResult(() =>
+        tasks.list({ workspaceId: search.workspace, pageToken: search.taskPage, pageSize, signal }),
+      ),
+      rpcResult(() =>
+        runs.listSummaries({ taskId: search.runTask, pageToken: search.runPage, pageSize, signal }),
+      ),
+    ]);
+    return { mode: "lists", tasks: taskPage, runs: runPage };
+  }),
+);
+
+export const createTask = createServerOnlyFn(
+  async (namespace: string, operationId: string, definition: TaskDefinition) => {
+    const { result } = await scoped(namespace, async ({ tasks }, signal) => {
+      const { id } = await tasks.create(operationId, toTaskSpec(definition), { signal });
+      return { id };
+    });
+    return result;
+  },
+);
+
+export const startRun = createServerOnlyFn(
+  async (namespace: string, taskId: string, operationId: string, input?: string) => {
+    const { result } = await scoped(namespace, async ({ runs }, signal) => {
+      const summary = await runs.startSummary(
+        taskId,
+        operationId,
+        input ? Buffer.from(input) : undefined,
+        { signal },
+      );
+      return { id: summary.id };
+    });
+    return result;
+  },
+);
+
+export const cancelRun = createServerOnlyFn(async (namespace: string, runId: string) => {
+  const { result } = await scoped(namespace, ({ runs }, signal) =>
+    runs.cancelSummary(runId, { signal }),
+  );
+  return result;
+});
+
+export const readCheckpoint = createServerOnlyFn(async (namespace: string, runId: string) => {
+  const { result } = await scoped(
+    namespace,
+    async ({ runs }, signal): Promise<CheckpointPreview> => {
+      let preview: Buffer | undefined;
+      let bytes = 0;
+      let truncated = false;
+      for await (const chunk of runs.read(runId, "checkpoint", { signal })) {
+        if (chunk.length === 0) continue;
+        const length = Math.min(chunk.length, checkpointLimit - bytes);
+        if (length > 0) {
+          preview ??= Buffer.allocUnsafe(checkpointLimit);
+          chunk.copy(preview, bytes, 0, length);
+          bytes += length;
+        }
+        if (length < chunk.length) {
+          truncated = true;
+          break;
+        }
+      }
+      if (!preview) return { bytes: 0, text: "", encoding: "UTF-8", truncated: false };
+      const prefix = preview.subarray(0, bytes);
+      // With a truncated prefix, ignore a trailing partial code point instead of misclassifying UTF-8 as binary.
+      try {
+        const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(prefix, {
+          stream: truncated,
+        });
+        return { bytes, text, encoding: "UTF-8", truncated };
+      } catch {
+        return { bytes, text: prefix.toString("hex"), encoding: "hex", truncated };
+      }
+    },
+  );
+  return result;
+});
