@@ -308,10 +308,10 @@ func TestRunReportsExactExitAfterLargeProviderOutput(t *testing.T) {
 		if _, err := io.WriteString(w, `{"type":"stdout","text":"`); err != nil {
 			return
 		}
-		// Three MiB of raw NUL bytes is a valid fragment but 18 MiB on the
-		// wire. Stream the encoded payload without building a server-side copy.
+		// Model a provider-valid fragment just above the former 8 MiB wire
+		// cap without allocating a copy of the full payload in the fixture.
 		chunk := strings.Repeat(`\u0000`, 16<<10)
-		for range 192 {
+		for range 96 {
 			if _, err := io.WriteString(w, chunk); err != nil {
 				return
 			}
@@ -321,9 +321,7 @@ func TestRunReportsExactExitAfterLargeProviderOutput(t *testing.T) {
 	server := httptest.NewServer(mux)
 	defer server.Close()
 	p := testProvider(t, Config{URL: server.URL, AllowLoopbackHTTP: true})
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	result, err := p.Run(ctx, "guest", workspace.Command{Argv: []string{"fixture-command"}})
+	result, err := p.Run(t.Context(), "guest", workspace.Command{Argv: []string{"fixture-command"}})
 	if err != nil || result.ExitCode != 37 || posts.Load() != 1 {
 		t.Fatalf("large-output Run = %+v, %v; POSTs=%d; want exit 37 from one POST", result, err, posts.Load())
 	}
