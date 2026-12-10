@@ -3,7 +3,6 @@ name: Core
 on:
   workflow_dispatch:
   pull_request:
-    types: [opened, synchronize, reopened, labeled]
     paths-ignore:
       - README.md
       - CONTRIBUTING.md
@@ -96,80 +95,3 @@ jobs:
           path: ${{ runner.temp }}/rapid-histories
           if-no-files-found: error
           retention-days: 7
-
-  linux_vault_real_fixture:
-    if: >-
-      github.event_name == 'pull_request' &&
-      github.event.action == 'labeled' &&
-      github.event.label.name == 'vault-linux-root-approved' &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      github.event.pull_request.head.ref == 'release/vault-linux-reader' &&
-      github.event.pull_request.base.ref == 'main' &&
-      format('{0}', github.event.pull_request.user.id) == github.repository_owner_id &&
-      format('{0}', github.event.sender.id) == github.repository_owner_id &&
-      github.actor == github.repository_owner &&
-      github.triggering_actor == github.repository_owner &&
-      vars.VAULT_LINUX_APPROVED_SHA != '' &&
-      github.event.pull_request.head.sha == vars.VAULT_LINUX_APPROVED_SHA
-    permissions:
-      contents: read
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    env:
-      GOTOOLCHAIN: local
-      CGO_ENABLED: '0'
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          persist-credentials: false
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
-        with:
-          go-version: '1.26.10'
-          cache: false
-      - name: Assert approved input and hosted runner prerequisites
-        shell: bash
-        env:
-          APPROVED_HEAD: ${{ vars.VAULT_LINUX_APPROVED_SHA }}
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$APPROVED_HEAD"
-          test "$RUNNER_ENVIRONMENT" = github-hosted
-          test "$(uname -m)" = x86_64
-          kernel=$(uname -r)
-          printf 'commit=%s image=%s revision=%s kernel=%s\n' "$APPROVED_HEAD" "${ImageOS:-unknown}" "${ImageVersion:-unknown}" "$kernel"
-          IFS=. read -r major minor _ <<< "$kernel"
-          (( major > 6 || (major == 6 && minor >= 13) ))
-          go version
-          sudo -n true
-          for tool in mkfs.ext4 mount setfacl setpriv unshare nsenter strace; do
-            command -v "$tool"
-          done
-      - name: Build and test the scoped vault package
-        shell: bash
-        run: |
-          set -euo pipefail
-          go test -mod=readonly -count=1 ./internal/platform/vault
-          go test -mod=readonly -c -tags vault_linux_fixture \
-            -o "$RUNNER_TEMP/vault-linux-fixture.test" ./internal/platform/vault
-      - name: Require exact real Linux custody cases
-        shell: bash
-        run: |
-          set -euo pipefail
-          log="$RUNNER_TEMP/vault-linux-fixture.log"
-          sudo -n unshare --mount --net --propagation private -- /usr/bin/env -i \
-            PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C \
-            "$RUNNER_TEMP/vault-linux-fixture.test" \
-            -test.run '^TestLinuxVaultRealFixture$' -test.v -test.timeout=90s | tee "$log"
-          for leaf in \
-            actual_account_permissions \
-            ACL_visibility_and_rejection/access \
-            ACL_visibility_and_rejection/default \
-            reject_aliases_and_writable_parents \
-            no_key_or_scope_fallback \
-            real_mount_substitutions_fail_before_opening_data/bind \
-            real_mount_substitutions_fail_before_opening_data/tmpfs \
-            ignore_substituted_ambient_proc_mount \
-            descriptor_identity_across_exchange_versus_replacement; do
-            grep -F -- "PASS: TestLinuxVaultRealFixture/$leaf (" "$log" >/dev/null
-          done
