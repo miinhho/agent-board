@@ -62,7 +62,6 @@ function Home() {
   const navigate = Route.useNavigate();
   const router = useRouter();
   const origin = useRouterState({ select: (state) => state.location.href });
-  const { queryClient } = Route.useRouteContext();
   const tokenField = useRef<HTMLInputElement>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -76,7 +75,6 @@ function Home() {
     try {
       const result = await signIn({ data: token });
       if (result.ok) {
-        queryClient.clear();
         await router.invalidate();
       } else {
         setError(
@@ -97,7 +95,6 @@ function Home() {
     setError("");
     try {
       await signOut();
-      queryClient.clear();
       await navigate({ search: {} });
       router.clearCache();
       await router.invalidate();

@@ -2,9 +2,14 @@
 
 Project-specific guidance for AI coding agents.
 
-- Read [`DESIGN.md`](DESIGN.md) before editing a user-facing view. Follow the
-  [review procedure](../docs/console-ux-verification.md) for changes to a user's
-  task, navigation, hierarchy or interaction states.
+- Read [`DESIGN.md`](DESIGN.md) before changing a user-facing view. Define the
+  user task and visible outcome before changing navigation, hierarchy, or
+  interaction. Record the specific design decision supported by any reference.
+- Give an independent reviewer the task, starting URL, and fixture, not the
+  intended clicks. Review the rendered app at desktop and narrow widths, with
+  pointer and keyboard. Check where attention goes, what survives detail
+  navigation, and what happens when data is denied or unavailable. Record
+  blocking observations and before/after evidence in the issue or PR.
 - Storybook uses isolated data; never present its results as an Agent Board
   service verification. Keep service credentials and the SDK server-side.
 

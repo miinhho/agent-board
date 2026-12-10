@@ -10,7 +10,6 @@ on:
       - 'sdk/verification/**'
       - 'sdk/typescript/**'
       - 'ui/**'
-      - 'docs/console-ux-verification.md'
       - '.github/workflows/ui.yml'
   push:
     branches: [main]
@@ -21,7 +20,6 @@ on:
       - 'sdk/verification/**'
       - 'sdk/typescript/**'
       - 'ui/**'
-      - 'docs/console-ux-verification.md'
       - '.github/workflows/ui.yml'
 
 permissions:
