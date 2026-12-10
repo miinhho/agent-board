@@ -159,8 +159,11 @@ func TestDiscoveredAgentStreamSubscriptionAndPush(t *testing.T) {
 	providerMux.Handle("/rpc", a2asrv.NewJSONRPCHandler(p))
 	card := &a2a.AgentCard{Name: "Fixture", Version: "1", SupportedInterfaces: []*a2a.AgentInterface{a2a.NewAgentInterface(endpoint, a2a.TransportProtocolJSONRPC)}, Capabilities: a2a.AgentCapabilities{Streaming: true, PushNotifications: true}, Description: "Protocol fixture", DefaultInputModes: []string{"text/plain"}, DefaultOutputModes: []string{"text/plain"}, Skills: []a2a.AgentSkill{}}
 	providerMux.Handle("/.well-known/agent-card.json", a2asrv.NewStaticAgentCardHandler(card))
-	spec := gateway.CardRegistration{Operator: admin(alice.Namespace), UpstreamID: "provider", CardURL: up.URL + "/.well-known/agent-card.json", ApprovedEndpoints: []string{endpoint}, RequireStreaming: true, RequirePush: true}
-	must(t, svc.RegisterA2ACard(ctx, spec, nil))
+	targets := gateway.CardTargets{alice.Namespace: {"provider": {
+		CardURL: up.URL + "/.well-known/agent-card.json", ApprovedEndpoints: []string{endpoint}, RequireStreaming: true, RequirePush: true,
+	}}}
+	_, err := gateway.NewCardRegistrar(svc, targets, &http.Transport{}).RegisterA2ACard(ctx, admin(alice.Namespace), "provider")
+	must(t, err)
 	allowAgent(t, svc, alice)
 	other := alice
 	other.Namespace = "other"

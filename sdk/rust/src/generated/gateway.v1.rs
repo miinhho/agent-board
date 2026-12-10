@@ -84,6 +84,25 @@ pub struct PutUpstreamRequest {
 pub struct PutUpstreamResponse {}
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RegisterA2aCardRequest {
+    #[prost(string, tag = "100")]
+    pub namespace: ::prost::alloc::string::String,
+    /// Identifies a deployment-approved target in the requested namespace.
+    #[prost(string, tag = "1")]
+    pub upstream_id: ::prost::alloc::string::String,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RegisterA2aCardResponse {
+    #[prost(message, optional, tag = "1")]
+    pub upstream: ::core::option::Option<Upstream>,
+    #[prost(bool, tag = "2")]
+    pub streaming: bool,
+    #[prost(bool, tag = "3")]
+    pub push: bool,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct PutCapabilityRequest {
     #[prost(string, tag = "100")]
     pub namespace: ::prost::alloc::string::String,
@@ -459,6 +478,30 @@ pub mod gateway_service_client {
             let mut req = request.into_request();
             req.extensions_mut()
                 .insert(GrpcMethod::new("gateway.v1.GatewayService", "PutUpstream"));
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn register_a2a_card(
+            &mut self,
+            request: impl tonic::IntoRequest<super::RegisterA2aCardRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::RegisterA2aCardResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/gateway.v1.GatewayService/RegisterA2ACard",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(GrpcMethod::new("gateway.v1.GatewayService", "RegisterA2ACard"));
             self.inner.unary(req, path, codec).await
         }
         pub async fn put_capability(

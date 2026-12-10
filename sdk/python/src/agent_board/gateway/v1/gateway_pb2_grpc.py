@@ -39,6 +39,11 @@ class GatewayServiceStub:
                 request_serializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.PutUpstreamRequest.SerializeToString,
                 response_deserializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.PutUpstreamResponse.FromString,
                 _registered_method=True)
+        self.RegisterA2ACard = channel.unary_unary(
+                '/gateway.v1.GatewayService/RegisterA2ACard',
+                request_serializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.RegisterA2ACardRequest.SerializeToString,
+                response_deserializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.RegisterA2ACardResponse.FromString,
+                _registered_method=True)
         self.PutCapability = channel.unary_unary(
                 '/gateway.v1.GatewayService/PutCapability',
                 request_serializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.PutCapabilityRequest.SerializeToString,
@@ -120,6 +125,12 @@ class GatewayServiceServicer:
     """Missing associated documentation comment in .proto file."""
 
     def PutUpstream(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def RegisterA2ACard(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -222,6 +233,11 @@ def add_GatewayServiceServicer_to_server(servicer, server):
                     servicer.PutUpstream,
                     request_deserializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.PutUpstreamRequest.FromString,
                     response_serializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.PutUpstreamResponse.SerializeToString,
+            ),
+            'RegisterA2ACard': grpc.unary_unary_rpc_method_handler(
+                    servicer.RegisterA2ACard,
+                    request_deserializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.RegisterA2ACardRequest.FromString,
+                    response_serializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.RegisterA2ACardResponse.SerializeToString,
             ),
             'PutCapability': grpc.unary_unary_rpc_method_handler(
                     servicer.PutCapability,
@@ -326,6 +342,33 @@ class GatewayService:
             '/gateway.v1.GatewayService/PutUpstream',
             agent__board_dot_gateway_dot_v1_dot_gateway__pb2.PutUpstreamRequest.SerializeToString,
             agent__board_dot_gateway_dot_v1_dot_gateway__pb2.PutUpstreamResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def RegisterA2ACard(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/gateway.v1.GatewayService/RegisterA2ACard',
+            agent__board_dot_gateway_dot_v1_dot_gateway__pb2.RegisterA2ACardRequest.SerializeToString,
+            agent__board_dot_gateway_dot_v1_dot_gateway__pb2.RegisterA2ACardResponse.FromString,
             options,
             channel_credentials,
             insecure,

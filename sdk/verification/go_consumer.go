@@ -99,6 +99,10 @@ func gateway(ctx context.Context, gateway *agentboard.Gateway, endpoint agentboa
 	upstream := agentboard.Upstream{ID: "go-consumer", Endpoint: "https://example.invalid/mcp", Protocol: agentboard.ProtocolMCP}
 	check(gateway.Admin.Upstreams.Put(ctx, upstream))
 	require(slices.Contains(must(gateway.Admin.Upstreams.List(ctx)), upstream), "Gateway did not persist upstream")
+	receipt := must(gateway.Admin.Upstreams.RegisterA2ACard(ctx, "sdk-a2a-card"))
+	wantCard := agentboard.Upstream{ID: "sdk-a2a-card", Endpoint: os.Getenv("AGENT_BOARD_VERIFY_CARD_ENDPOINT"), Protocol: agentboard.ProtocolA2A}
+	require(receipt.Upstream == wantCard && receipt.Streaming && !receipt.Push, "A2A card registration receipt: %+v", receipt)
+	require(slices.Contains(must(gateway.Admin.Upstreams.List(ctx)), wantCard), "Gateway did not persist the card upstream")
 
 	const name = "go-registered"
 	toolSchema := agentboard.JSON{"type": "object"}

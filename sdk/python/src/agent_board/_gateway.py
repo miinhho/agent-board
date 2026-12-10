@@ -97,6 +97,13 @@ class Upstream:
 
 
 @dataclass(frozen=True)
+class A2ACardReceipt:
+    upstream: Upstream
+    streaming: bool
+    push: bool
+
+
+@dataclass(frozen=True)
 class CommandTarget:
     id: str
     revision: str
@@ -303,6 +310,25 @@ class Upstreams:
             ),
             metadata=role.metadata,
             timeout=role.timeout,
+        )
+
+    def register_a2a_card(self, upstream_id: str) -> A2ACardReceipt:
+        """Register the selected interface from a deployment-approved Agent Card."""
+        role = self._role
+        reply = role.rpc.RegisterA2ACard(
+            wire.RegisterA2ACardRequest(
+                namespace=role.namespace, upstream_id=upstream_id
+            ),
+            metadata=role.metadata,
+            timeout=role.timeout,
+        )
+        if not reply.HasField("upstream"):
+            raise ValueError("A2A card receipt is missing its upstream")
+        item = reply.upstream
+        return A2ACardReceipt(
+            Upstream(item.id, item.endpoint, Protocol(item.protocol)),
+            reply.streaming,
+            reply.push,
         )
 
     def list(self) -> tuple[Upstream, ...]:

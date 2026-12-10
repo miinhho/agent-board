@@ -20,6 +20,7 @@ const _ = grpc.SupportPackageIsVersion9
 
 const (
 	GatewayService_PutUpstream_FullMethodName               = "/gateway.v1.GatewayService/PutUpstream"
+	GatewayService_RegisterA2ACard_FullMethodName           = "/gateway.v1.GatewayService/RegisterA2ACard"
 	GatewayService_PutCapability_FullMethodName             = "/gateway.v1.GatewayService/PutCapability"
 	GatewayService_SetGrant_FullMethodName                  = "/gateway.v1.GatewayService/SetGrant"
 	GatewayService_PutVirtualServer_FullMethodName          = "/gateway.v1.GatewayService/PutVirtualServer"
@@ -42,6 +43,7 @@ const (
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 type GatewayServiceClient interface {
 	PutUpstream(ctx context.Context, in *PutUpstreamRequest, opts ...grpc.CallOption) (*PutUpstreamResponse, error)
+	RegisterA2ACard(ctx context.Context, in *RegisterA2ACardRequest, opts ...grpc.CallOption) (*RegisterA2ACardResponse, error)
 	PutCapability(ctx context.Context, in *PutCapabilityRequest, opts ...grpc.CallOption) (*PutCapabilityResponse, error)
 	SetGrant(ctx context.Context, in *SetGrantRequest, opts ...grpc.CallOption) (*SetGrantResponse, error)
 	PutVirtualServer(ctx context.Context, in *PutVirtualServerRequest, opts ...grpc.CallOption) (*PutVirtualServerResponse, error)
@@ -71,6 +73,16 @@ func (c *gatewayServiceClient) PutUpstream(ctx context.Context, in *PutUpstreamR
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(PutUpstreamResponse)
 	err := c.cc.Invoke(ctx, GatewayService_PutUpstream_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *gatewayServiceClient) RegisterA2ACard(ctx context.Context, in *RegisterA2ACardRequest, opts ...grpc.CallOption) (*RegisterA2ACardResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RegisterA2ACardResponse)
+	err := c.cc.Invoke(ctx, GatewayService_RegisterA2ACard_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -232,6 +244,7 @@ func (c *gatewayServiceClient) InvokeCapability(ctx context.Context, in *InvokeC
 // for forward compatibility.
 type GatewayServiceServer interface {
 	PutUpstream(context.Context, *PutUpstreamRequest) (*PutUpstreamResponse, error)
+	RegisterA2ACard(context.Context, *RegisterA2ACardRequest) (*RegisterA2ACardResponse, error)
 	PutCapability(context.Context, *PutCapabilityRequest) (*PutCapabilityResponse, error)
 	SetGrant(context.Context, *SetGrantRequest) (*SetGrantResponse, error)
 	PutVirtualServer(context.Context, *PutVirtualServerRequest) (*PutVirtualServerResponse, error)
@@ -259,6 +272,9 @@ type UnimplementedGatewayServiceServer struct{}
 
 func (UnimplementedGatewayServiceServer) PutUpstream(context.Context, *PutUpstreamRequest) (*PutUpstreamResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method PutUpstream not implemented")
+}
+func (UnimplementedGatewayServiceServer) RegisterA2ACard(context.Context, *RegisterA2ACardRequest) (*RegisterA2ACardResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RegisterA2ACard not implemented")
 }
 func (UnimplementedGatewayServiceServer) PutCapability(context.Context, *PutCapabilityRequest) (*PutCapabilityResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method PutCapability not implemented")
@@ -340,6 +356,24 @@ func _GatewayService_PutUpstream_Handler(srv interface{}, ctx context.Context, d
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(GatewayServiceServer).PutUpstream(ctx, req.(*PutUpstreamRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _GatewayService_RegisterA2ACard_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RegisterA2ACardRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GatewayServiceServer).RegisterA2ACard(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: GatewayService_RegisterA2ACard_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GatewayServiceServer).RegisterA2ACard(ctx, req.(*RegisterA2ACardRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -624,6 +658,10 @@ var GatewayService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "PutUpstream",
 			Handler:    _GatewayService_PutUpstream_Handler,
+		},
+		{
+			MethodName: "RegisterA2ACard",
+			Handler:    _GatewayService_RegisterA2ACard_Handler,
 		},
 		{
 			MethodName: "PutCapability",

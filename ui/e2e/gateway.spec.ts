@@ -4,6 +4,8 @@ import {
   consolePath,
   expect,
   heading,
+  fixtureValue,
+  guest,
   link,
   owner,
   signIn,
@@ -30,6 +32,43 @@ async function expectResult(page: Page, outcome: string, payload: string) {
   await text(result, "Raw result").click();
   await expect(result.locator('pre[aria-label="Raw result"]')).toContainText(payload);
 }
+
+test("Gateway: register only the approved A2A card and show its committed receipt", async ({
+  page,
+  guestPage,
+  consoleURL,
+}) => {
+  const id = "sdk-a2a-card";
+  const endpoint = fixtureValue("AGENT_BOARD_VERIFY_CARD_ENDPOINT");
+  const upstreams = consolePath(consoleURL, "/gateway", { area: "upstreams" });
+  await signIn(guestPage, consoleURL, guest);
+  await guestPage.goto(upstreams);
+  await expect(guestPage.getByRole("alert")).toContainText("does not have permission");
+  await expect(button(guestPage, "Register from card")).toHaveCount(0);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(page, consoleURL);
+  await page.goto(upstreams);
+  const target = page.getByRole("textbox", { name: "Approved upstream ID" });
+  const register = button(page, "Register from card");
+  const registered = page.getByRole("table", { name: "Registered upstreams" });
+  const row = registered.getByRole("row").filter({ hasText: id });
+  await expect(row).toHaveCount(0);
+  await target.fill("not-approved");
+  await target.press("Tab");
+  await expect(register).toBeFocused();
+  await register.press("Enter");
+  await expect(page.getByRole("alert")).toHaveText(
+    "Not found for this account in the selected namespace.",
+  );
+  await expect(row).toHaveCount(0);
+  await target.fill(id);
+  await register.press("Enter");
+  await expect(page.getByRole("status").filter({ hasText: `Registered ${id} at ` })).toHaveText(
+    `Registered ${id} at ${endpoint}. Streaming: supported. Push notifications: not supported.`,
+  );
+  await expect(row).toContainText(endpoint);
+});
 
 test(
   "Gateway: find echo by name, inspect its target, and invoke it on a narrow screen",

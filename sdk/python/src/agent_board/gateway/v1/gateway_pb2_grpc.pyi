@@ -32,6 +32,7 @@ class GatewayServiceStub:
     @_typing.overload
     def __new__(cls, channel: _aio.Channel) -> GatewayServiceAsyncStub: ...
     PutUpstream: _grpc.UnaryUnaryMultiCallable[_gateway_pb2.PutUpstreamRequest, _gateway_pb2.PutUpstreamResponse]
+    RegisterA2ACard: _grpc.UnaryUnaryMultiCallable[_gateway_pb2.RegisterA2ACardRequest, _gateway_pb2.RegisterA2ACardResponse]
     PutCapability: _grpc.UnaryUnaryMultiCallable[_gateway_pb2.PutCapabilityRequest, _gateway_pb2.PutCapabilityResponse]
     SetGrant: _grpc.UnaryUnaryMultiCallable[_gateway_pb2.SetGrantRequest, _gateway_pb2.SetGrantResponse]
     PutVirtualServer: _grpc.UnaryUnaryMultiCallable[_gateway_pb2.PutVirtualServerRequest, _gateway_pb2.PutVirtualServerResponse]
@@ -52,6 +53,7 @@ class GatewayServiceStub:
 class GatewayServiceAsyncStub(GatewayServiceStub):
     def __init__(self, channel: _aio.Channel) -> None: ...
     PutUpstream: _aio.UnaryUnaryMultiCallable[_gateway_pb2.PutUpstreamRequest, _gateway_pb2.PutUpstreamResponse]  # type: ignore[assignment]
+    RegisterA2ACard: _aio.UnaryUnaryMultiCallable[_gateway_pb2.RegisterA2ACardRequest, _gateway_pb2.RegisterA2ACardResponse]  # type: ignore[assignment]
     PutCapability: _aio.UnaryUnaryMultiCallable[_gateway_pb2.PutCapabilityRequest, _gateway_pb2.PutCapabilityResponse]  # type: ignore[assignment]
     SetGrant: _aio.UnaryUnaryMultiCallable[_gateway_pb2.SetGrantRequest, _gateway_pb2.SetGrantResponse]  # type: ignore[assignment]
     PutVirtualServer: _aio.UnaryUnaryMultiCallable[_gateway_pb2.PutVirtualServerRequest, _gateway_pb2.PutVirtualServerResponse]  # type: ignore[assignment]
@@ -75,6 +77,13 @@ class GatewayServiceServicer(metaclass=_abc_1.ABCMeta):
         request: _gateway_pb2.PutUpstreamRequest,
         context: _ServicerContext,
     ) -> _typing.Union[_gateway_pb2.PutUpstreamResponse, _abc.Awaitable[_gateway_pb2.PutUpstreamResponse]]: ...
+
+    @_abc_1.abstractmethod
+    def RegisterA2ACard(
+        self,
+        request: _gateway_pb2.RegisterA2ACardRequest,
+        context: _ServicerContext,
+    ) -> _typing.Union[_gateway_pb2.RegisterA2ACardResponse, _abc.Awaitable[_gateway_pb2.RegisterA2ACardResponse]]: ...
 
     @_abc_1.abstractmethod
     def PutCapability(

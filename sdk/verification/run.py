@@ -221,6 +221,16 @@ def sandbox_fixture(expiry, started, disconnected, *, console=False):
             if route.path == "/__verify/sandbox-lifecycle" and console:
                 self.lifecycle_control(route)
                 return
+            if route.path == "/__verify/agent-card":
+                self.reply_json(200, {
+                    "name": "SDK approved agent", "version": "1",
+                    "capabilities": {"streaming": True, "pushNotifications": False},
+                    "supportedInterfaces": [{
+                        "url": f"http://127.0.0.1:{self.server.server_port}/__verify/agent",
+                        "protocolBinding": "JSONRPC", "protocolVersion": "1.0",
+                    }],
+                })
+                return
             if route.path in ("/__verify/run-started", "/__verify/run-stopped"):
                 run_id = parse_qs(route.query).get("run_id", [""])[0]
                 if route.path == "/__verify/run-started" and not run_id:
@@ -503,6 +513,13 @@ def main(command, *, console=False):
                     "allowed_images": [RECONCILE_IMAGE],
                     "allow_loopback_http": True,
                 }
+                card_origin = f"http://127.0.0.1:{sandbox.server_port}"
+                card_endpoint = f"{card_origin}/__verify/agent"
+                gateway["a2a_card_targets"] = {NAMESPACE: {"sdk-a2a-card": {
+                    "card_url": f"{card_origin}/__verify/agent-card",
+                    "approved_endpoints": [card_endpoint],
+                    "require_streaming": True,
+                }}}
                 config.write_text(json.dumps({
                     **base, "data_dir": str(directory / "data"),
                     "workspace_delegation_secret": delegation,
@@ -545,6 +562,7 @@ def main(command, *, console=False):
                            "AGENT_BOARD_SDK_CA": str(directory / "ca.pem"), "AGENT_BOARD_SDK_TOKEN": token,
                            "AGENT_BOARD_SDK_WORKLOAD_TOKEN": worker_token,
                            "AGENT_BOARD_VERIFY_GUEST_TOKEN": guest_token,
+                           "AGENT_BOARD_VERIFY_CARD_ENDPOINT": card_endpoint,
                            "AGENT_BOARD_SDK_EXPIRY_SECONDS": str(int(expiry.timestamp())),
                            "AGENT_BOARD_SDK_EXPIRY_NANOS": str(expiry.microsecond * 1000),
                            "AGENT_BOARD_SDK_COMMAND_STARTED_URL": f"http://127.0.0.1:{sandbox.server_port}/__verify/run-started",

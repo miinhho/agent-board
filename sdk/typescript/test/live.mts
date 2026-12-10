@@ -87,6 +87,25 @@ try {
 		(await gateway.admin.upstreams.list()).find((entry) => entry.id === id),
 		upstream,
 	);
+	const approved = {
+		id: "sdk-a2a-card",
+		endpoint: requiredEnv("AGENT_BOARD_VERIFY_CARD_ENDPOINT"),
+		protocol: "a2a",
+	} as const;
+	await assert.rejects(
+		workload.gateway.admin.upstreams.registerA2ACard(approved.id),
+		(error: unknown) =>
+			error instanceof RpcError && error.code === RpcStatus.PERMISSION_DENIED,
+	);
+	assert.deepEqual(await gateway.admin.upstreams.registerA2ACard(approved.id), {
+		upstream: approved,
+		streaming: true,
+		push: false,
+	});
+	assert.deepEqual(
+		(await gateway.admin.upstreams.list()).find(({ id }) => id === approved.id),
+		approved,
+	);
 	const schema = { type: "object" };
 	await gateway.admin.capabilities.put({
 		id,

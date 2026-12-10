@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -115,14 +116,25 @@ func gatewayModule(settings resolvedSettings, programs runtimePrograms) fx.Optio
 		fx.Provide(func(in commandRouterInputs, programs runtimePrograms) (*commandRouter, error) {
 			return newCommandRouter(in, settings, programs)
 		}),
-		fx.Provide(newGatewayProtocols),
-		fx.Invoke(func(server *grpc.Server, service *gateway.Service, commands *commandRouter, protocols gatewayProtocols) {
-			gatewayv1.RegisterGatewayServiceServer(server, &gatewayRPC{svc: service, commands: commands, mcp: protocols.mcp})
+		fx.Provide(newGatewayProtocols, newCardDiscoveryTransport),
+		fx.Invoke(func(server *grpc.Server, service *gateway.Service, commands *commandRouter, protocols gatewayProtocols, discovery cardDiscoveryTransport) {
+			cards := gateway.NewCardRegistrar(service, settings.Gateway.A2ACardTargets, discovery.Transport)
+			gatewayv1.RegisterGatewayServiceServer(server, &gatewayRPC{svc: service, commands: commands, mcp: protocols.mcp, cards: cards})
 		}),
 		fx.Provide(func(shutdown fx.Shutdowner, service *gateway.Service, commands *commandRouter, protocols gatewayProtocols) (*gatewayHTTP, error) {
 			return newGatewayHTTP(shutdown, settings, service, commands, protocols)
 		}),
 	)
+}
+
+type cardDiscoveryTransport struct{ *http.Transport }
+
+func newCardDiscoveryTransport() cardDiscoveryTransport {
+	// Do not inherit the outbound proxy or credentials of another adapter.
+	return cardDiscoveryTransport{&http.Transport{
+		TLSClientConfig:   &tls.Config{MinVersion: tls.VersionTLS12},
+		DisableKeepAlives: true,
+	}}
 }
 
 type gatewayProtocols struct {
@@ -212,11 +224,6 @@ func newGatewayHTTP(shutdown fx.Shutdowner, settings resolvedSettings, service *
 			listener, err := listen.Listen(ctx, "tcp", cfg.HTTPListen)
 			if err != nil {
 				return err
-			}
-			for _, card := range settings.cards {
-				if err := service.RegisterA2ACard(ctx, card, a2aTransport); err != nil {
-					return errors.Join(fmt.Errorf("register A2A Agent Card %q: %w", card.UpstreamID, err), listener.Close())
-				}
 			}
 			bound.address = listener.Addr()
 			slog.Info("Gateway HTTP listening", "address", bound.address.String())

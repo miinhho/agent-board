@@ -85,6 +85,18 @@ export interface PutUpstreamRequest {
 export interface PutUpstreamResponse {
 }
 
+export interface RegisterA2ACardRequest {
+  namespace: string;
+  /** Identifies a deployment-approved target in the requested namespace. */
+  upstreamId: string;
+}
+
+export interface RegisterA2ACardResponse {
+  upstream: Upstream | undefined;
+  streaming: boolean;
+  push: boolean;
+}
+
 export interface PutCapabilityRequest {
   namespace: string;
   capability: Capability | undefined;
@@ -895,6 +907,154 @@ export const PutUpstreamResponse: MessageFns<PutUpstreamResponse> = {
   },
   fromPartial<I extends Exact<DeepPartial<PutUpstreamResponse>, I>>(_: I): PutUpstreamResponse {
     const message = createBasePutUpstreamResponse();
+    return message;
+  },
+};
+
+function createBaseRegisterA2ACardRequest(): RegisterA2ACardRequest {
+  return { namespace: "", upstreamId: "" };
+}
+
+export const RegisterA2ACardRequest: MessageFns<RegisterA2ACardRequest> = {
+  encode(message: RegisterA2ACardRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.namespace !== "") {
+      writer.uint32(802).string(message.namespace);
+    }
+    if (message.upstreamId !== "") {
+      writer.uint32(10).string(message.upstreamId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): RegisterA2ACardRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseRegisterA2ACardRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 100: {
+            if (tag !== 802) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.upstreamId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<RegisterA2ACardRequest>, I>>(base?: I): RegisterA2ACardRequest {
+    return RegisterA2ACardRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<RegisterA2ACardRequest>, I>>(object: I): RegisterA2ACardRequest {
+    const message = createBaseRegisterA2ACardRequest();
+    message.namespace = object.namespace ?? "";
+    message.upstreamId = object.upstreamId ?? "";
+    return message;
+  },
+};
+
+function createBaseRegisterA2ACardResponse(): RegisterA2ACardResponse {
+  return { upstream: undefined, streaming: false, push: false };
+}
+
+export const RegisterA2ACardResponse: MessageFns<RegisterA2ACardResponse> = {
+  encode(message: RegisterA2ACardResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.upstream !== undefined) {
+      Upstream.encode(message.upstream, writer.uint32(10).fork()).join();
+    }
+    if (message.streaming !== false) {
+      writer.uint32(16).bool(message.streaming);
+    }
+    if (message.push !== false) {
+      writer.uint32(24).bool(message.push);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): RegisterA2ACardResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseRegisterA2ACardResponse();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.upstream = Upstream.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.streaming = reader.bool();
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.push = reader.bool();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<RegisterA2ACardResponse>, I>>(base?: I): RegisterA2ACardResponse {
+    return RegisterA2ACardResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<RegisterA2ACardResponse>, I>>(object: I): RegisterA2ACardResponse {
+    const message = createBaseRegisterA2ACardResponse();
+    message.upstream = (object.upstream !== undefined && object.upstream !== null)
+      ? Upstream.fromPartial(object.upstream)
+      : undefined;
+    message.streaming = object.streaming ?? false;
+    message.push = object.push ?? false;
     return message;
   },
 };
@@ -2900,6 +3060,17 @@ export const GatewayServiceService = {
     responseSerialize: (value: PutUpstreamResponse): Buffer => Buffer.from(PutUpstreamResponse.encode(value).finish()),
     responseDeserialize: (value: Buffer): PutUpstreamResponse => PutUpstreamResponse.decode(value),
   },
+  registerA2ACard: {
+    path: "/gateway.v1.GatewayService/RegisterA2ACard" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: RegisterA2ACardRequest): Buffer =>
+      Buffer.from(RegisterA2ACardRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): RegisterA2ACardRequest => RegisterA2ACardRequest.decode(value),
+    responseSerialize: (value: RegisterA2ACardResponse): Buffer =>
+      Buffer.from(RegisterA2ACardResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): RegisterA2ACardResponse => RegisterA2ACardResponse.decode(value),
+  },
   putCapability: {
     path: "/gateway.v1.GatewayService/PutCapability" as const,
     requestStream: false as const,
@@ -3062,6 +3233,7 @@ export const GatewayServiceService = {
 
 export interface GatewayServiceServer extends UntypedServiceImplementation {
   putUpstream: handleUnaryCall<PutUpstreamRequest, PutUpstreamResponse>;
+  registerA2ACard: handleUnaryCall<RegisterA2ACardRequest, RegisterA2ACardResponse>;
   putCapability: handleUnaryCall<PutCapabilityRequest, PutCapabilityResponse>;
   setGrant: handleUnaryCall<SetGrantRequest, SetGrantResponse>;
   putVirtualServer: handleUnaryCall<PutVirtualServerRequest, PutVirtualServerResponse>;
@@ -3094,6 +3266,21 @@ export interface GatewayServiceClient extends Client {
     metadata: Metadata,
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: PutUpstreamResponse) => void,
+  ): ClientUnaryCall;
+  registerA2ACard(
+    request: RegisterA2ACardRequest,
+    callback: (error: ServiceError | null, response: RegisterA2ACardResponse) => void,
+  ): ClientUnaryCall;
+  registerA2ACard(
+    request: RegisterA2ACardRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: RegisterA2ACardResponse) => void,
+  ): ClientUnaryCall;
+  registerA2ACard(
+    request: RegisterA2ACardRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: RegisterA2ACardResponse) => void,
   ): ClientUnaryCall;
   putCapability(
     request: PutCapabilityRequest,

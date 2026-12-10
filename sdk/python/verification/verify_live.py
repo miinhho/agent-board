@@ -16,6 +16,7 @@ from uuid import uuid4
 import grpc
 
 from agent_board import (
+    A2ACardReceipt,
     AgentBoard,
     DeliveryDetail,
     DeliverySummary,
@@ -84,6 +85,18 @@ def verify_gateway(agent: AgentBoard, consumer: AgentBoard, prefix: str) -> None
     )
     gateway.admin.upstreams.put(upstream)
     assert upstream in gateway.admin.upstreams.list()
+    expect_status(
+        grpc.StatusCode.PERMISSION_DENIED,
+        consumer.gateway.admin.upstreams.register_a2a_card,
+        "sdk-a2a-card",
+    )
+    card_upstream = Upstream(
+        "sdk-a2a-card", os.environ["AGENT_BOARD_VERIFY_CARD_ENDPOINT"], Protocol.A2A
+    )
+    assert gateway.admin.upstreams.register_a2a_card("sdk-a2a-card") == A2ACardReceipt(
+        card_upstream, streaming=True, push=False
+    )
+    assert card_upstream in gateway.admin.upstreams.list()
 
     servers = gateway.admin.virtual_servers
     name = f"{prefix}-publication"

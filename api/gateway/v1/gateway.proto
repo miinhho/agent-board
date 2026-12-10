@@ -6,6 +6,7 @@ option go_package = "github.com/miinhho/agent-board/gen/go/gateway/v1;gatewayv1"
 
 service GatewayService {
   rpc PutUpstream(PutUpstreamRequest) returns (PutUpstreamResponse);
+  rpc RegisterA2ACard(RegisterA2ACardRequest) returns (RegisterA2ACardResponse);
   rpc PutCapability(PutCapabilityRequest) returns (PutCapabilityResponse);
   rpc SetGrant(SetGrantRequest) returns (SetGrantResponse);
   rpc PutVirtualServer(PutVirtualServerRequest) returns (PutVirtualServerResponse);
@@ -70,6 +71,16 @@ message PutUpstreamRequest {
   Upstream upstream = 1;
 }
 message PutUpstreamResponse {}
+message RegisterA2ACardRequest {
+  string namespace = 100;
+  // Identifies a deployment-approved target in the requested namespace.
+  string upstream_id = 1;
+}
+message RegisterA2ACardResponse {
+  Upstream upstream = 1;
+  bool streaming = 2;
+  bool push = 3;
+}
 message PutCapabilityRequest {
   string namespace = 100;
   Capability capability = 1;

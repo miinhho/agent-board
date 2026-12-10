@@ -41,7 +41,6 @@ type resolvedSettings struct {
 	workspaceCommands   map[gateway.CommandTarget]workspaceCommand
 	remoteCommands      []resolvedRemoteCommand
 	runtimes            []resolvedRuntime
-	cards               []gateway.CardRegistration
 }
 
 // Struct field names are exact. Map keys and embedded schemas retain their
@@ -344,7 +343,7 @@ func (r resolvedSettings) resolveExecution() error {
 func (r *resolvedSettings) resolveGateway(grpcListen, dir string) error {
 	cfg := r.Gateway
 	if cfg.HTTPListen == "" {
-		if len(cfg.MCP)+len(cfg.A2A)+len(cfg.A2ACards) != 0 || cfg.A2APush != nil {
+		if len(cfg.MCP)+len(cfg.A2A) != 0 || cfg.A2APush != nil {
 			return errors.New("protocol paths require gateway.http_listen")
 		}
 	} else if err := validateListen(cfg.HTTPListen, r.tlsConfig != nil); err != nil {
@@ -387,18 +386,18 @@ func (r *resolvedSettings) resolveGateway(grpcListen, dir string) error {
 			}
 		}
 	}
-	for _, card := range cfg.A2ACards {
-		actor, err := r.identity.Admit(card.Namespace, card.Operator.principal())
-		if err != nil || !r.identity.IsOperator(actor) || gateway.ValidateID(card.UpstreamID) != nil || gateway.ValidateA2AHTTPS(card.CardURL) != nil || len(card.ApprovedEndpoints) == 0 {
-			return errors.New("invalid A2A card registration or operator is not admitted")
+	for namespace, targets := range cfg.A2ACardTargets {
+		if _, known := r.Namespaces[namespace]; !known {
+			return errors.New("A2A card target references an unknown namespace")
 		}
-		for _, endpoint := range card.ApprovedEndpoints {
-			if gateway.ValidateA2AHTTPS(endpoint) != nil {
-				return errors.New("invalid approved A2A endpoint")
+		for id, target := range targets {
+			if err := gateway.ValidateID(id); err != nil {
+				return fmt.Errorf("gateway.a2a_card_targets: %w", err)
+			}
+			if err := target.Validate(); err != nil {
+				return fmt.Errorf("gateway.a2a_card_targets: %w", err)
 			}
 		}
-		r.cards = append(r.cards, gateway.CardRegistration{Operator: actor, UpstreamID: card.UpstreamID, CardURL: card.CardURL,
-			ApprovedEndpoints: card.ApprovedEndpoints, RequireStreaming: card.RequireStreaming, RequirePush: card.RequirePush})
 	}
 	for i := range cfg.RegisteredRuntimes {
 		artifact := &cfg.RegisteredRuntimes[i].Artifact

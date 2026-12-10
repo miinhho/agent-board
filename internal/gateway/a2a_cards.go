@@ -54,15 +54,42 @@ CREATE TABLE IF NOT EXISTS gateway_a2a_push_attempts (
 );
 `
 
-// CardRegistration pins both ends of discovery. A card is not authority to
-// contact a new host/path, enable an extension, or inherit an ingress identity.
-type CardRegistration struct {
-	Operator          identity.Actor `json:"operator"`
-	UpstreamID        string         `json:"upstream_id"`
-	CardURL           string         `json:"card_url"`
-	ApprovedEndpoints []string       `json:"approved_endpoints"`
-	RequireStreaming  bool           `json:"require_streaming"`
-	RequirePush       bool           `json:"require_push"`
+// CardTarget pins discovery and the interfaces it may register.
+type CardTarget struct {
+	CardURL           string   `json:"card_url"`
+	ApprovedEndpoints []string `json:"approved_endpoints"`
+	RequireStreaming  bool     `json:"require_streaming"`
+	RequirePush       bool     `json:"require_push"`
+}
+
+func (t CardTarget) Validate() error {
+	if ValidateA2AHTTPS(t.CardURL) != nil || len(t.ApprovedEndpoints) == 0 {
+		return fmt.Errorf("%w: invalid A2A card URL or no approved interfaces", ErrInvalid)
+	}
+	for _, endpoint := range t.ApprovedEndpoints {
+		if ValidateA2AHTTPS(endpoint) != nil {
+			return fmt.Errorf("%w: invalid approved A2A interface URL", ErrInvalid)
+		}
+	}
+	return nil
+}
+
+type CardTargets map[string]map[string]CardTarget
+
+type A2ACardReceipt struct {
+	Upstream  Upstream
+	Streaming bool
+	Push      bool
+}
+
+type CardRegistrar struct {
+	service *Service
+	targets CardTargets
+	client  *http.Client
+}
+
+func NewCardRegistrar(service *Service, targets CardTargets, transport *http.Transport) *CardRegistrar {
+	return &CardRegistrar{service: service, targets: targets, client: upstreamhttp.NewClient(transport)}
 }
 
 // ValidateA2AHTTPS requires TLS except for literal loopback test/development addresses.
@@ -81,53 +108,46 @@ func ValidateA2AHTTPS(raw string) error {
 	return nil
 }
 
-func (s *Service) RegisterA2ACard(ctx context.Context, spec CardRegistration, transport http.RoundTripper) error {
-	if err := s.authorizeOperator(spec.Operator); err != nil {
-		return err
+func (r *CardRegistrar) RegisterA2ACard(ctx context.Context, actor identity.Actor, id string) (A2ACardReceipt, error) {
+	if err := r.service.authorizeOperator(actor); err != nil {
+		return A2ACardReceipt{}, err
 	}
-	if err := ValidateID(spec.UpstreamID); err != nil {
-		return err
+	if err := ValidateID(id); err != nil {
+		return A2ACardReceipt{}, err
 	}
-	if err := ValidateA2AHTTPS(spec.CardURL); err != nil {
-		return err
-	}
-	if len(spec.ApprovedEndpoints) == 0 {
-		return ErrInvalid
-	}
-	for _, endpoint := range spec.ApprovedEndpoints {
-		if err := ValidateA2AHTTPS(endpoint); err != nil {
-			return err
-		}
+	target, ok := r.targets[actor.Namespace][id]
+	if !ok {
+		return A2ACardReceipt{}, ErrNotFound
 	}
 	ctx, cancel := upstreamhttp.Context(ctx)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, spec.CardURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.CardURL, nil)
 	if err != nil {
-		return err
+		return A2ACardReceipt{}, err
 	}
 	req.Header.Set("Accept", "application/json")
-	resp, err := upstreamhttp.NewClient(transport).Do(req)
+	resp, err := r.client.Do(req)
 	if err != nil {
-		return fmt.Errorf("%w: Agent Card request failed", ErrUpstream)
+		return A2ACardReceipt{}, fmt.Errorf("%w: Agent Card request failed", ErrUpstream)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("%w: Agent Card HTTP status %d", ErrUpstream, resp.StatusCode)
+		return A2ACardReceipt{}, fmt.Errorf("%w: Agent Card HTTP status %d", ErrUpstream, resp.StatusCode)
 	}
 	const limit = 1 << 20
 	b, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil || len(b) > limit {
-		return fmt.Errorf("%w: cannot read Agent Card", ErrUpstream)
+		return A2ACardReceipt{}, fmt.Errorf("%w: cannot read Agent Card", ErrUpstream)
 	}
 	var card struct {
 		a2a.AgentCard
 		Capabilities *a2a.AgentCapabilities `json:"capabilities"`
 	}
 	if err := json.Unmarshal(b, &card); err != nil || card.Name == "" || card.Version == "" || card.Capabilities == nil {
-		return fmt.Errorf("%w: invalid Agent Card", ErrUpstream)
+		return A2ACardReceipt{}, fmt.Errorf("%w: invalid Agent Card", ErrUpstream)
 	}
-	if spec.RequireStreaming && !card.Capabilities.Streaming || spec.RequirePush && !card.Capabilities.PushNotifications {
-		return fmt.Errorf("%w: Agent Card lacks a required capability", ErrInvalid)
+	if target.RequireStreaming && !card.Capabilities.Streaming || target.RequirePush && !card.Capabilities.PushNotifications {
+		return A2ACardReceipt{}, fmt.Errorf("%w: Agent Card lacks a required capability", ErrInvalid)
 	}
 	if len(card.SecurityRequirements) > 0 {
 		anonymous := false
@@ -137,25 +157,33 @@ func (s *Service) RegisterA2ACard(ctx context.Context, spec CardRegistration, tr
 			}
 		}
 		if !anonymous {
-			return fmt.Errorf("%w: Agent Card requires unsupported authentication", ErrInvalid)
+			return A2ACardReceipt{}, fmt.Errorf("%w: Agent Card requires unsupported authentication", ErrInvalid)
 		}
 	}
 	for _, extension := range card.Capabilities.Extensions {
 		if extension.Required {
-			return fmt.Errorf("%w: Agent Card requires unsupported extension", ErrInvalid)
+			return A2ACardReceipt{}, fmt.Errorf("%w: Agent Card requires unsupported extension", ErrInvalid)
 		}
 	}
 	for _, iface := range card.SupportedInterfaces {
 		if iface == nil || iface.Tenant != "" || !compatibleVersion(iface.ProtocolVersion) || iface.ProtocolBinding != a2a.TransportProtocolJSONRPC {
 			continue
 		}
-		for _, approved := range spec.ApprovedEndpoints {
+		for _, approved := range target.ApprovedEndpoints {
 			if approved == iface.URL {
-				return s.store.RegisterA2AInterface(ctx, spec.Operator.Namespace, spec.UpstreamID, approved, card.Capabilities.Streaming, card.Capabilities.PushNotifications)
+				receipt := A2ACardReceipt{
+					Upstream:  Upstream{ID: id, Protocol: A2A, Endpoint: approved},
+					Streaming: card.Capabilities.Streaming,
+					Push:      card.Capabilities.PushNotifications,
+				}
+				if err := r.service.store.RegisterA2AInterface(ctx, actor.Namespace, id, approved, receipt.Streaming, receipt.Push); err != nil {
+					return A2ACardReceipt{}, err
+				}
+				return receipt, nil
 			}
 		}
 	}
-	return fmt.Errorf("%w: no approved A2A 1.0 JSON-RPC interface", ErrInvalid)
+	return A2ACardReceipt{}, fmt.Errorf("%w: no approved A2A 1.0 JSON-RPC interface", ErrInvalid)
 }
 
 func compatibleVersion(v a2a.ProtocolVersion) bool {
