@@ -14,18 +14,21 @@ import { InboxLink, InboxProblem, inboxStyles as styles } from "./inbox-ui";
 
 export function InboxInspection({
   search: location,
+  generation,
   result,
   onSearch,
   refresh,
   assignment,
 }: {
   search: InboxLocation;
+  generation?: string;
   onSearch: (search: InboxLocation) => void;
   result: InboxResult;
   refresh: () => void;
   assignment?: ReactNode;
 }) {
-  const search = restoreInboxSearch(location) ?? location;
+  const expired = !result.ok && result.reason === "query-expired";
+  const search = (!expired && restoreInboxSearch(location, generation)) || location;
   const { namespace, subscriptionId, deliveryId, afterSubscriptionId, afterDeliveryId } = search;
   const { filterSubscriptionId, topic, messageId, state } = search;
   const subscriptionsPage = {
@@ -46,7 +49,6 @@ export function InboxInspection({
   const firstSubscriptionsPage = { ...subscriptionsPage, afterSubscriptionId: undefined };
   const firstDeliveriesPage = { ...deliveriesPage, afterDeliveryId: undefined };
   const invalidCursor = !result.ok && result.reason === "invalid-cursor";
-  const expired = !result.ok && result.reason === "query-expired";
   const view = result.ok ? result.value : undefined;
   const pane = useRef<HTMLElement>(null);
   const previous = useRef(search);
@@ -125,7 +127,7 @@ export function InboxInspection({
       {(!subscriptionId || !deliveryId) &&
         (result.ok || invalidCursor || expired || result.reason === "unavailable") && (
           <InboxFilters
-            key={JSON.stringify(subscriptionId ? deliveriesPage : subscriptionsPage)}
+            key={JSON.stringify([expired, subscriptionId ? deliveriesPage : subscriptionsPage])}
             page={subscriptionId ? deliveriesPage : subscriptionsPage}
             filters={search}
             expired={expired}
@@ -144,7 +146,7 @@ export function InboxInspection({
           </section>
         ) : result.reason === "query-expired" ? (
           <p role="alert">
-            This Inbox search cannot be recovered after reloading or opening a new tab.{" "}
+            This Inbox search has expired.{" "}
             {deliveryId
               ? "Go back to deliveries and enter the filters again."
               : "Enter the filters again."}

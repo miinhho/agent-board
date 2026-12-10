@@ -1,7 +1,7 @@
 import { Button } from "@astryxdesign/core/Button";
 import { Heading } from "@astryxdesign/core/Heading";
 import * as stylex from "@stylexjs/stylex";
-import { Link, createFileRoute, redirect, useRouter } from "@tanstack/react-router";
+import { Link, createFileRoute, useRouter } from "@tanstack/react-router";
 import type { ParsedLocation } from "@tanstack/react-router";
 import { ConsoleFrame } from "../components/ConsoleFrame";
 import { useRouteRetry } from "../components/use-route-retry";
@@ -9,9 +9,14 @@ import { PublishMessage, RegisterSubscription } from "../features/inbox/InboxAct
 import { InboxInspection } from "../features/inbox/InboxInspection";
 import { inboxLocation } from "../features/inbox/inbox-input";
 import type { InboxChange } from "../features/inbox/inbox-input";
-import { compactInboxLocation, inboxReadRequest } from "../features/inbox/inbox-location";
+import {
+  compactInboxLocation,
+  hasOpaqueInboxQuery,
+  inboxReadRequest,
+} from "../features/inbox/inbox-location";
 import { InboxProblem, inboxStyles as styles } from "../features/inbox/inbox-ui";
-import { getInbox, writeInbox } from "../features/inbox/inbox.functions";
+import { getInbox, verifyOpaqueInboxRead, writeInbox } from "../features/inbox/inbox.functions";
+import type { InboxResult } from "../features/inbox/inbox.server";
 import { privateHeaders } from "../server/private-response";
 import type { ApiResult } from "../server/session.server";
 
@@ -19,14 +24,26 @@ export const Route = createFileRoute("/inbox")({
   validateSearch: inboxLocation,
   loaderDeps: ({ search }) => search,
   loader: {
-    handler: ({ deps, abortController }) => {
-      const compact = compactInboxLocation(deps);
-      if (compact !== deps) throw redirect({ to: "/inbox", search: compact, replace: true });
-      return getInbox({
-        data: inboxReadRequest(deps),
-        signal: abortController.signal,
-        fetch: (input, options) => fetch(input, { ...options, referrerPolicy: "origin" }),
-      });
+    handler: async ({ deps, abortController }) => {
+      const signal = abortController.signal;
+      const privateFetch: typeof fetch = (input, options) =>
+        fetch(input, { ...options, referrerPolicy: "origin" });
+      if (typeof document !== "undefined" && hasOpaqueInboxQuery(deps)) {
+        const { session, result } = await verifyOpaqueInboxRead({
+          data: deps.namespace,
+          signal,
+          fetch: privateFetch,
+        });
+        if (!result.ok) return { session, result };
+        if (session.state === "signed-in") {
+          const data = inboxReadRequest(deps, session.generation);
+          if (data.issue === "query-expired") {
+            return { session, result: { ok: false, reason: data.issue } satisfies InboxResult };
+          }
+          return getInbox({ data, signal, fetch: privateFetch });
+        }
+      }
+      return getInbox({ data: inboxReadRequest(deps), signal, fetch: privateFetch });
     },
     staleReloadMode: "blocking",
   },
@@ -81,6 +98,7 @@ function Inbox() {
       current?.state === session.state &&
       (session.state !== "signed-in" ||
         (current.state === "signed-in" &&
+          current.generation === session.generation &&
           current.user.subject === session.user.subject &&
           (!active || current.user.namespaces.includes(active))))
     );
@@ -159,20 +177,18 @@ function Inbox() {
       {active ? (
         <>
           <InboxInspection
+            key={session.generation}
+            generation={session.generation}
             search={search}
             result={result}
-            onSearch={(next) => void navigate({ search: compactInboxLocation(next) })}
-            refresh={refresh}
-            assignment={
-              <RegisterSubscription
-                key={JSON.stringify([session.user.subject, active])}
-                namespace={active}
-                commit={commit}
-              />
+            onSearch={(next) =>
+              void navigate({ search: compactInboxLocation(next, session.generation) })
             }
+            refresh={refresh}
+            assignment={<RegisterSubscription key={active} namespace={active} commit={commit} />}
           />
           <PublishMessage
-            key={JSON.stringify([session.user.subject, active])}
+            key={JSON.stringify([session.generation, active])}
             namespace={active}
             subject={session.user.subject}
             commit={commit}

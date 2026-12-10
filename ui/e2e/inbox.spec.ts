@@ -408,7 +408,7 @@ test("Inbox: oversized exact filters stay in the document and use POST", async (
   await expect(link(table, decoy)).toBeVisible();
   await messageInput.fill(messageId);
   const [request] = await Promise.all([
-    page.waitForRequest((candidate) => candidate.url().includes("/_serverFn/")),
+    page.waitForRequest((candidate) => candidate.postData()?.includes(messageId) === true),
     messageInput.press("Enter"),
   ]);
   expect(request.method()).toBe("POST");
@@ -440,7 +440,7 @@ test("Inbox: oversized exact filters stay in the document and use POST", async (
   await expect(match).toBeVisible();
   await page.reload();
   await expect(page.getByRole("alert")).toHaveText(
-    "This Inbox search cannot be recovered after reloading or opening a new tab. Enter the filters again.",
+    "This Inbox search has expired. Enter the filters again.",
   );
   await expect(table).toHaveCount(0);
   await expect(messageInput).toHaveValue("");
@@ -448,6 +448,130 @@ test("Inbox: oversized exact filters stay in the document and use POST", async (
   await messageInput.press("Enter");
   await expect(match).toBeVisible();
   await expect(link(table, decoy)).toHaveCount(0);
+});
+
+test("Inbox: reset an unknown unfiltered cursor for both lists", async ({
+  page,
+  consoleURL,
+  operator,
+}) => {
+  const subscriptionId = unique("unfiltered-cursor");
+  const messageId = unique("unfiltered-message");
+  await operator.inbox.registerSubscription(subscriptionId, subscriptionId, "sdk-worker");
+  await operator.inbox.publish(subscriptionId, messageId, Buffer.from("Unfiltered first page"));
+  await signIn(page, consoleURL);
+
+  await page.goto(
+    consolePath(consoleURL, "/inbox", { afterSubscriptionId: unique("unknown-subscription") }),
+  );
+  await expect(page.getByRole("alert")).toHaveText("This Inbox page cursor is invalid.");
+  await link(page, "Reset to first page").press("Enter");
+  await expect(page).toHaveURL((url) => !url.searchParams.has("afterSubscriptionId"));
+  await expect(page.getByRole("table", { name: "Inbox subscriptions" })).toBeVisible();
+
+  await page.goto(
+    consolePath(consoleURL, "/inbox", { subscriptionId, afterDeliveryId: "0".repeat(32) }),
+  );
+  await expect(page.getByRole("alert")).toHaveText("This Inbox page cursor is invalid.");
+  await link(page, "Reset to first page").press("Enter");
+  await expect(page).toHaveURL(
+    (url) =>
+      url.searchParams.get("subscriptionId") === subscriptionId &&
+      !url.searchParams.has("afterDeliveryId"),
+  );
+  await expect(link(page, messageId)).toBeVisible();
+});
+
+for (const subject of [guest, owner]) {
+  test(`Inbox: opaque history expires in the same document after signing in as ${subject}`, async ({
+    page,
+    context,
+    consoleURL,
+    operator,
+  }) => {
+    const topic = `${unique("previous-session")}${"x".repeat(1_024)}`;
+    const subscription = unique("previous-session-subscription");
+    await operator.inbox.registerSubscription(topic, subscription, "sdk-worker");
+    await signIn(page, consoleURL);
+    await link(page, "Inbox").click();
+
+    const documentStart = await page.evaluate(() => performance.timeOrigin);
+    const topicInput = page.getByRole("textbox", { name: "Topic", exact: true });
+    await topicInput.fill(topic);
+    await topicInput.press("Enter");
+    await expect(link(page, subscription)).toBeVisible();
+    await expect(page).toHaveURL(
+      (url) => url.searchParams.has("subscriptionQuery") && !url.searchParams.has("topic"),
+    );
+    const opaqueURL = page.url();
+    await link(page, "Execution").click();
+    await expect(page).toHaveURL((url) => url.pathname === "/");
+
+    // Replace the shared cookie without clearing the original tab's document storage.
+    const replacement = await context.newPage();
+    await replacement.goto(consolePath(consoleURL, "/"));
+    await expect(text(replacement.getByRole("banner"), owner)).toBeVisible();
+    await button(replacement, "Sign out").click();
+    await expect(heading(replacement, "Sign in to Agent Board")).toBeVisible();
+    await signIn(replacement, consoleURL, subject);
+
+    const leakedRequests: string[] = [];
+    page.on("request", (request) => {
+      if (request.postData()?.includes(topic) || request.url().includes(topic)) {
+        leakedRequests.push(request.url());
+      }
+    });
+    await page.goBack();
+    await expect(page).toHaveURL(opaqueURL);
+    await expect(text(page.getByRole("banner"), subject)).toBeVisible();
+    await expect(page.getByRole("alert")).toHaveText(
+      "This Inbox search has expired. Enter the filters again.",
+    );
+    await expect(topicInput).toHaveValue("");
+    await expect(link(page, subscription)).toHaveCount(0);
+    expect(await page.evaluate(() => performance.timeOrigin)).toBe(documentStart);
+    expect(leakedRequests).toEqual([]);
+  });
+}
+
+test("Inbox: rejects an opaque POST if the session changes after verification", async ({
+  page,
+  context,
+  consoleURL,
+  operator,
+}) => {
+  const topic = `${unique("opaque-in-flight")}${"x".repeat(1_024)}`;
+  const subscription = unique("opaque-in-flight-subscription");
+  await operator.inbox.registerSubscription(topic, subscription, "sdk-worker");
+  await signIn(page, consoleURL);
+  await link(page, "Inbox").click();
+  const topicInput = page.getByRole("textbox", { name: "Topic", exact: true });
+  const replacement = await context.newPage();
+  await replacement.goto(consolePath(consoleURL, "/"));
+  await expect(text(replacement.getByRole("banner"), owner)).toBeVisible();
+
+  await page.route("**/_serverFn/**", async (route) => {
+    const request = route.request();
+    const data = request.postData();
+    if (!data?.includes(topic)) return route.fallback();
+    await button(replacement, "Sign out").click();
+    await expect(heading(replacement, "Sign in to Agent Board")).toBeVisible();
+    await signIn(replacement, consoleURL);
+
+    // Send the already-built request to the live server with the replacement cookie.
+    const headers = request.headers();
+    delete headers.cookie;
+    const response = await context.request.post(request.url(), { data, headers });
+    await route.fulfill({ response });
+  });
+  await topicInput.fill(topic);
+  await topicInput.press("Enter");
+  await expect(page.getByRole("alert")).toHaveText(
+    "This Inbox search has expired. Enter the filters again.",
+  );
+  await expect(text(page.getByRole("banner"), owner)).toBeVisible();
+  await expect(topicInput).toHaveValue("");
+  await expect(link(page, subscription)).toHaveCount(0);
 });
 
 test("Inbox: a read outage is not an empty search or denial", async ({

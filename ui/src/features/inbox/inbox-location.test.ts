@@ -1,6 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { inboxLocation } from "./inbox-input";
 import {
+  clearInboxQueries,
+  compactInboxLocation,
   inboxReadRequest,
   parseConsoleSearch,
   readInboxFilter,
@@ -34,6 +36,16 @@ describe("Inbox exact filter locations", () => {
     });
   });
 
+  it.each(["123", "true", "false", "null", "1e6"])(
+    "accepts classic quoted namespace %s without unquoting exact filters or reordering keys",
+    (namespace) => {
+      const query = `?namespace=%22${namespace}%22&topic=%22true%22&subscriptionId=%22123%22`;
+      expect(stringifyConsoleSearch(parseConsoleSearch(query))).toBe(
+        `?namespace=${namespace}&topic=%22true%22&subscriptionId=%22123%22`,
+      );
+    },
+  );
+
   it("preserves shared deep-link parameter order around literal filters", () => {
     const sandbox = "?namespace=ops&workspace=WORKSPACE";
     expect(stringifyConsoleSearch(parseConsoleSearch(sandbox))).toBe(sandbox);
@@ -65,6 +77,45 @@ describe("Inbox exact filter locations", () => {
       namespace: "ops",
       issue: "query-expired",
     });
+  });
+});
+
+describe("Document-only Inbox queries", () => {
+  const scope = { namespace: "ops" };
+  const generation = "owner-session";
+  const expired = { ...scope, issue: "query-expired" };
+
+  afterEach(clearInboxQueries);
+
+  it("requires the verified generation and expires a cleared handle even for its original owner", () => {
+    const topic = "x".repeat(1_024);
+    const location = compactInboxLocation({ ...scope, topic }, generation);
+    expect(inboxReadRequest(location, generation)).toMatchObject({ ...scope, topic, generation });
+    expect(inboxReadRequest(location)).toEqual(expired);
+    expect(inboxReadRequest(location, "replacement-session")).toEqual(expired);
+    clearInboxQueries();
+    expect(inboxReadRequest(location, generation)).toEqual(expired);
+  });
+
+  it("shares the retained entry limit between subscriptions and deliveries", () => {
+    const topic = "x".repeat(1_024);
+    const oldest = compactInboxLocation({ ...scope, topic }, generation);
+    const delivery = { ...scope, subscriptionId: "sub", messageId: topic };
+    for (let i = 0; i < 31; i++) compactInboxLocation(delivery, generation);
+    expect(inboxReadRequest(oldest, generation)).toMatchObject({ topic });
+    const newest = compactInboxLocation(delivery, generation);
+    expect(inboxReadRequest(oldest, generation)).toEqual(expired);
+    expect(inboxReadRequest(newest, generation)).toMatchObject(delivery);
+  });
+
+  it("evicts retained text before the combined byte budget is exceeded", () => {
+    const topic = "한".repeat(2 * 1024 * 1024 + 1);
+    const oldest = compactInboxLocation({ ...scope, topic }, generation);
+    expect(inboxReadRequest(oldest, generation).topic).toBe(topic);
+    const delivery = { ...scope, subscriptionId: "sub", messageId: topic };
+    const newest = compactInboxLocation(delivery, generation);
+    expect(inboxReadRequest(oldest, generation)).toEqual(expired);
+    expect(inboxReadRequest(newest, generation).messageId).toBe(topic);
   });
 });
 

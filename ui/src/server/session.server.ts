@@ -6,7 +6,7 @@ import { randomBytes } from "node:crypto";
 
 const ttl = 8 * 60 * 60;
 const maxSessions = 1024;
-const sessions = new Map<string, { token: string; expiresAt: number }>();
+const sessions = new Map<string, { token: string; expiresAt: number; generation: string }>();
 
 function checkTransport(address: string, local: boolean) {
   if (local && !/^(127\.0\.0\.1|\[::1\]):[0-9]+$/.test(address)) {
@@ -64,7 +64,11 @@ export const beginSession = createServerOnlyFn(async (token: string) => {
   if (previous) sessions.delete(previous);
   if (sessions.size >= maxSessions) return { ok: false, reason: "capacity" } as const;
   const id = randomBytes(32).toString("base64url");
-  sessions.set(id, { token, expiresAt: now + ttl * 1000 });
+  sessions.set(id, {
+    token,
+    expiresAt: now + ttl * 1000,
+    generation: randomBytes(16).toString("base64url"),
+  });
   setCookie(name, id, { ...options, maxAge: ttl });
   return { ok: true } as const;
 });
@@ -73,25 +77,26 @@ export const endSession = createServerOnlyFn(() => {
   revoke();
 });
 
-type Authenticated = { state: "signed-in"; user: SessionUser; token: string };
+type Authenticated = { state: "signed-in"; user: SessionUser; token: string; generation: string };
 type Authentication = Authenticated | { state: "signed-out" | "unavailable" };
 type Session = Omit<Authenticated, "token"> | Exclude<Authentication, Authenticated>;
 
 async function authenticate(): Promise<Authentication> {
   const id = getCookie(cookie().name);
   const entry = id ? sessions.get(id) : undefined;
-  if (!entry) return { state: "signed-out" };
+  if (!id || !entry) return { state: "signed-out" };
   if (entry.expiresAt <= Date.now()) {
     revoke();
     return { state: "signed-out" };
   }
   try {
     const user = await verifiedUser(entry.token);
+    if (sessions.get(id) !== entry) return { state: "signed-out" };
     if (!user) {
       revoke();
       return { state: "signed-out" };
     }
-    return { state: "signed-in", user, token: entry.token };
+    return { state: "signed-in", user, token: entry.token, generation: entry.generation };
   } catch {
     return { state: "unavailable" };
   }
@@ -142,6 +147,7 @@ export const withScopedUser = createServerOnlyFn(async function withScopedUser<
   action: (scope: {
     namespace: string;
     token: string;
+    generation: string;
   }) => Promise<{ ok: true; value: T } | { ok: false; reason: Failure }>,
   expectedSubject?: string,
 ): Promise<{
@@ -159,18 +165,18 @@ export const withScopedUser = createServerOnlyFn(async function withScopedUser<
   ) {
     return { session, result: { ok: false, reason: "denied" } };
   }
-  return { session, result: await action({ namespace, token }) };
+  return { session, result: await action({ namespace, token, generation: auth.generation }) };
 });
 
 export const withScopedApi = createServerOnlyFn(async function withScopedApi<T>(
   namespace: string | undefined,
   endpoint: { role: Role; address?: string },
-  action: (api: AgentBoard) => Promise<T>,
+  action: (api: AgentBoard, generation: string) => Promise<T>,
   expectedSubject?: string,
 ): Promise<{ session: Session; result: ApiResult<T> }> {
   return withScopedUser(
     namespace,
-    ({ namespace, token }) =>
+    ({ namespace, token, generation }) =>
       rpcResult(async () => {
         const { address, local } = config();
         if (endpoint.address) checkTransport(endpoint.address, local);
@@ -183,7 +189,7 @@ export const withScopedApi = createServerOnlyFn(async function withScopedApi<T>(
           roles: endpoint.address ? { [endpoint.role]: { address: endpoint.address } } : undefined,
         });
         try {
-          return await action(api);
+          return await action(api, generation);
         } finally {
           api.close();
         }

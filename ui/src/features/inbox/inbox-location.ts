@@ -23,7 +23,13 @@ export function parseConsoleSearch(search: string): Record<string, unknown> {
   for (const key in literalKeys) {
     if (!Object.hasOwn(parsed, key)) continue;
     const values = params.getAll(key);
-    parsed[key] = values.length === 1 ? values[0] : values;
+    const value = values[0];
+    parsed[key] =
+      values.length !== 1
+        ? values
+        : key === "namespace" && value.startsWith('"') && value.endsWith('"')
+          ? value.slice(1, -1)
+          : value;
   }
   return parsed;
 }
@@ -62,53 +68,93 @@ function fitsInline(filters: Record<string, string | undefined>) {
   return params.toString().length <= inlineFilterBytes;
 }
 
-type SubscriptionFilters = Pick<InboxSearch, "filterSubscriptionId" | "topic">;
-type SubscriptionQuery = SubscriptionFilters & { namespace?: string };
-type DeliveryQuery = { namespace?: string; subscriptionId?: string; messageId?: string };
-// Only the browser document writes these maps. History contains the handles, not the filters.
-const subscriptionQueries = new Map<string, SubscriptionQuery>();
-const deliveryQueries = new Map<string, DeliveryQuery>();
+type QueryScope = { namespace?: string; generation: string };
+type InboxQuery = QueryScope &
+  (
+    | { kind: "subscriptions"; filterSubscriptionId?: string; topic?: string }
+    | { kind: "deliveries"; subscriptionId?: string; messageId: string }
+  );
 
-export function compactInboxLocation(search: InboxLocation): InboxLocation {
-  if (typeof document === "undefined") return search;
+const maxRetainedEntries = 32;
+const maxRetainedBytes = 8 * 1024 * 1024;
+const queries = new Map<string, { query: InboxQuery; bytes: number }>();
+let retainedBytes = 0;
+
+export function clearInboxQueries() {
+  queries.clear();
+  retainedBytes = 0;
+}
+
+function rememberQuery(query: InboxQuery) {
+  const handle = crypto.randomUUID();
+  const filterUnits =
+    query.kind === "subscriptions"
+      ? (query.filterSubscriptionId?.length ?? 0) + (query.topic?.length ?? 0)
+      : (query.subscriptionId?.length ?? 0) + query.messageId.length;
+  // Budget for two bytes per JavaScript code unit, including scope and handle.
+  const bytes =
+    2 * (filterUnits + query.generation.length + (query.namespace?.length ?? 0) + handle.length);
+  if (bytes > maxRetainedBytes) return handle;
+  while (queries.size >= maxRetainedEntries || retainedBytes + bytes > maxRetainedBytes) {
+    const [oldest, entry] = queries.entries().next().value!;
+    queries.delete(oldest);
+    retainedBytes -= entry.bytes;
+  }
+  queries.set(handle, { query, bytes });
+  retainedBytes += bytes;
+  return handle;
+}
+
+export function hasOpaqueInboxQuery({ subscriptionQuery, deliveryQuery }: InboxLocation) {
+  return subscriptionQuery !== undefined || deliveryQuery !== undefined;
+}
+
+export function compactInboxLocation(search: InboxLocation, generation: string): InboxLocation {
   const { namespace, filterSubscriptionId, topic, subscriptionId, messageId } = search;
   let compact = search;
   if (
     (filterSubscriptionId || topic) &&
     (search.subscriptionQuery !== undefined || !fitsInline({ filterSubscriptionId, topic }))
   ) {
-    const subscriptionQuery = search.subscriptionQuery ?? crypto.randomUUID();
-    if (search.subscriptionQuery === undefined) {
-      subscriptionQueries.set(subscriptionQuery, { namespace, filterSubscriptionId, topic });
-    }
+    const subscriptionQuery =
+      search.subscriptionQuery ??
+      rememberQuery({ kind: "subscriptions", namespace, generation, filterSubscriptionId, topic });
     compact = { ...compact, filterSubscriptionId: undefined, topic: undefined, subscriptionQuery };
   }
   if (messageId && (search.deliveryQuery !== undefined || !fitsInline({ messageId }))) {
-    const deliveryQuery = search.deliveryQuery ?? crypto.randomUUID();
-    if (search.deliveryQuery === undefined) {
-      deliveryQueries.set(deliveryQuery, { namespace, subscriptionId, messageId });
-    }
+    const deliveryQuery =
+      search.deliveryQuery ??
+      rememberQuery({ kind: "deliveries", namespace, generation, subscriptionId, messageId });
     compact = { ...compact, messageId: undefined, deliveryQuery };
   }
   return compact;
 }
 
-export function restoreInboxSearch(location: InboxLocation): InboxSearch | undefined {
-  if (location.subscriptionQuery === undefined && location.deliveryQuery === undefined) {
-    return location;
-  }
+export function restoreInboxSearch(
+  location: InboxLocation,
+  generation?: string,
+): InboxSearch | undefined {
+  if (!hasOpaqueInboxQuery(location)) return location;
+  if (!generation) return;
   const { subscriptionQuery, deliveryQuery, ...search } = location;
   if (subscriptionQuery !== undefined) {
-    const saved = subscriptionQueries.get(subscriptionQuery);
-    if (!saved || saved.namespace !== search.namespace) return;
+    const saved = queries.get(subscriptionQuery)?.query;
+    if (
+      saved?.kind !== "subscriptions" ||
+      saved.namespace !== search.namespace ||
+      saved.generation !== generation
+    ) {
+      return;
+    }
     search.filterSubscriptionId = saved.filterSubscriptionId;
     search.topic = saved.topic;
   }
   if (deliveryQuery !== undefined) {
-    const saved = deliveryQueries.get(deliveryQuery);
+    const saved = queries.get(deliveryQuery)?.query;
     if (
-      !saved ||
+      saved?.kind !== "deliveries" ||
       saved.namespace !== search.namespace ||
+      saved.generation !== generation ||
       saved.subscriptionId !== search.subscriptionId
     ) {
       return;
@@ -118,23 +164,24 @@ export function restoreInboxSearch(location: InboxLocation): InboxSearch | undef
   return search;
 }
 
-export function inboxReadRequest(location: InboxLocation): InboxRead {
-  const search = restoreInboxSearch(location);
+export function inboxReadRequest(location: InboxLocation, generation?: string): InboxRead {
+  const search = restoreInboxSearch(location, generation);
   const { namespace } = location;
   if (!search) return { namespace, issue: "query-expired" };
   if (hasInvalidInboxCursor(search)) return { namespace, issue: "invalid-cursor" };
+  const scope = { namespace, generation: hasOpaqueInboxQuery(location) ? generation : undefined };
   const { subscriptionId, deliveryId, afterSubscriptionId, afterDeliveryId } = search;
   if (!subscriptionId) {
     return {
-      namespace,
+      ...scope,
       afterSubscriptionId,
       filterSubscriptionId: search.filterSubscriptionId,
       topic: search.topic,
     };
   }
-  if (deliveryId) return { namespace, subscriptionId, deliveryId };
+  if (deliveryId) return { ...scope, subscriptionId, deliveryId };
   return {
-    namespace,
+    ...scope,
     subscriptionId,
     afterDeliveryId,
     messageId: search.messageId,

@@ -24,13 +24,13 @@ export type InboxResult = ApiResult<InboxPage> | { ok: false; reason: InboxQuery
 
 function scoped<T>(
   namespace: string | undefined,
-  action: (client: AgentBoard["inbox"], signal: AbortSignal) => Promise<T>,
+  action: (client: AgentBoard["inbox"], signal: AbortSignal, generation: string) => Promise<T>,
 ) {
   const signal = getRequest().signal;
   return withScopedApi(
     namespace,
     { role: "inbox", address: process.env.AGENT_BOARD_INBOX_ADDRESS || undefined },
-    (api) => action(api.inbox, signal),
+    (api, generation) => action(api.inbox, signal, generation),
   );
 }
 
@@ -48,6 +48,10 @@ function formatPreview(payload: Buffer): DeliveryDetail["preview"] {
   return { encoding: "Hex", text: payload.toString("hex"), bytes: payload.byteLength };
 }
 
+export const verifyInboxScope = createServerOnlyFn((namespace: string | undefined) =>
+  withScopedUser<null, never>(namespace, async () => ({ ok: true, value: null })),
+);
+
 export const loadInbox = createServerOnlyFn(async (search: InboxRead) => {
   const issue = search.issue ?? (hasInvalidInboxCursor(search) ? "invalid-cursor" : undefined);
   if (issue) {
@@ -56,7 +60,10 @@ export const loadInbox = createServerOnlyFn(async (search: InboxRead) => {
       reason: issue,
     }));
   }
-  const { session, result } = await scoped(search.namespace, async (client, signal) => {
+  const { session, result } = await scoped(search.namespace, async (client, signal, generation) => {
+    if (search.generation !== undefined && search.generation !== generation) {
+      return "query-expired" as const;
+    }
     try {
       return await inspectInbox(search, client, signal);
     } catch (error) {
@@ -72,7 +79,7 @@ export const loadInbox = createServerOnlyFn(async (search: InboxRead) => {
   });
   const inspection: InboxResult = !result.ok
     ? result
-    : result.value === "invalid-cursor"
+    : typeof result.value === "string"
       ? { ok: false, reason: result.value }
       : { ok: true, value: result.value };
   return { session, result: inspection };
@@ -96,7 +103,7 @@ async function inspectInbox(
   if (!subscriptionId) {
     const options = { afterSubscriptionId, signal };
     const page =
-      filterSubscriptionId || topic
+      filterSubscriptionId || topic || afterSubscriptionId
         ? await client.searchSubscriptions({
             ...options,
             subscriptionId: filterSubscriptionId,
@@ -108,7 +115,7 @@ async function inspectInbox(
   if (!deliveryId) {
     const options = { afterDeliveryId, signal };
     const page =
-      messageId || state
+      messageId || state || afterDeliveryId
         ? await client.searchDeliveries(subscriptionId, { ...options, messageId, state })
         : await client.listDeliveries(subscriptionId, options);
     return { view: "deliveries", ...page };

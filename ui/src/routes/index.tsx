@@ -13,6 +13,7 @@ import { signIn } from "../features/auth/session.functions";
 import { ExecutionConsole } from "../features/execution/ExecutionConsole";
 import { getExecution } from "../features/execution/execution.functions";
 import { executionSearch } from "../features/execution/execution-search";
+import { clearInboxQueries } from "../features/inbox/inbox-location";
 import { privateHeaders } from "../server/private-response";
 
 const styles = stylex.create({
@@ -121,6 +122,7 @@ function Home() {
   return (
     <SignIn
       onSignedIn={() => {
+        clearInboxQueries();
         router.startIntents.clear();
         return router.invalidate();
       }}

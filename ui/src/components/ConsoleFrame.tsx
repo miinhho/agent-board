@@ -11,6 +11,7 @@ import { createLink, useNavigate, useRouter } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { signOut } from "../features/auth/session.functions";
+import { clearInboxQueries } from "../features/inbox/inbox-location";
 
 const areas = [
   { to: "/", label: "Execution" },
@@ -65,6 +66,7 @@ export function ConsoleFrame({
     setSignOutFailed(false);
     try {
       await signOut();
+      clearInboxQueries();
       router.startIntents.clear();
       router.clearCache();
       await navigate({ to: "/", search: {}, replace: true });

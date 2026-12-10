@@ -34,7 +34,10 @@ export type InboxLocation = z.infer<typeof inboxLocation>;
 
 const inboxQueryIssue = z.enum(["invalid-cursor", "query-expired"]);
 export type InboxQueryIssue = z.infer<typeof inboxQueryIssue>;
-export const inboxRead = inboxSearch.extend({ issue: inboxQueryIssue.optional() });
+export const inboxRead = inboxSearch.extend({
+  issue: inboxQueryIssue.optional(),
+  generation: z.string().length(22).optional(),
+});
 export type InboxRead = z.infer<typeof inboxRead>;
 
 export function hasInvalidInboxCursor(search: InboxSearch) {
