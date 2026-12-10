@@ -98,8 +98,15 @@ export function InboxInspection({
     >
       {subscriptionId && (
         <nav aria-label="Inbox inspection path" {...stylex.props(styles.row)}>
-          <InboxLink search={subscriptionsPage}>Back to subscriptions</InboxLink>
-          {deliveryId && <InboxLink search={deliveriesPage}>Back to deliveries</InboxLink>}
+          {/* These return links let focus restoration scroll the exact row into view. */}
+          <InboxLink search={subscriptionsPage} resetScroll={false}>
+            Back to subscriptions
+          </InboxLink>
+          {deliveryId && (
+            <InboxLink search={deliveriesPage} resetScroll={false}>
+              Back to deliveries
+            </InboxLink>
+          )}
         </nav>
       )}
       <header {...stylex.props(styles.toolbar)}>

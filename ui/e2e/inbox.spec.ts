@@ -265,6 +265,81 @@ test("Inbox: search beyond the first page and return to the exact source", async
   await expect(text(properties, rejectionReason)).toBeVisible();
 });
 
+test("Inbox: a deep second-page return keeps the focused delivery in view", async ({
+  page,
+  consoleURL,
+  operator,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const topic = `${unique("delivery-return")}${"x".repeat(900)}`;
+  const subscription = unique("delivery-return-subscription");
+  const prefix = unique("warehouse-notification");
+  const message = (index: number) => `${prefix}-event-${String(index).padStart(2, "0")}`;
+  await operator.inbox.registerSubscription(topic, subscription, "sdk-worker");
+  for (let i = 0; i <= 60; i++) {
+    await operator.inbox.publish(topic, message(i), Buffer.from(`Warehouse event ${i}`));
+  }
+
+  await signIn(page, consoleURL);
+  await button(page, "Open console navigation").click();
+  await link(page, "Inbox").click();
+  const topicFilter = page.getByRole("textbox", { name: "Topic", exact: true });
+  await topicFilter.fill(topic);
+  await topicFilter.press("Enter");
+  await expect(page).toHaveURL((url) => url.searchParams.has("subscriptionQuery"));
+  const sourceHandle = new URL(page.url()).searchParams.get("subscriptionQuery");
+  const subscriptionLink = link(page, subscription);
+  await expect(subscriptionLink).toHaveAttribute(
+    "href",
+    new RegExp(`[?&]subscriptionQuery=${sourceHandle}(?:&|$)`),
+  );
+  await subscriptionLink.press("Enter");
+
+  const filters = page.getByRole("form", { name: "Filter deliveries" });
+  await filters.getByRole("combobox", { name: "Stored outcome" }).click();
+  await page.getByRole("option", { name: "pending", exact: true }).click();
+  await button(filters, "Search deliveries").click();
+  const next = link(page, "Next deliveries page");
+  await expect(next).toHaveAttribute("href", /[?&]state=pending(?:&|$)/);
+  await next.click();
+  const firstOnPage = link(page, message(50));
+  await expect(firstOnPage).toBeVisible();
+  const secondPage = page.url();
+  expect(new URL(secondPage).searchParams.get("afterDeliveryId")).toMatch(/^[0-9a-f]{32}$/);
+  expect(new URL(secondPage).searchParams.get("subscriptionQuery")).toBe(sourceHandle);
+  expect(new URL(secondPage).searchParams.get("state")).toBe("pending");
+  const rows = page.getByRole("table", { name: "Inbox deliveries" }).getByRole("link");
+  const order = Array.from({ length: 11 }, (_, i) => message(i + 50));
+  await expect(rows).toHaveText(order);
+  const selected = link(page, message(58));
+  await expect(selected).not.toBeInViewport();
+
+  for (const method of ["keyboard", "pointer"] as const) {
+    if (method === "keyboard") await selected.press("Enter");
+    else await selected.click();
+    await expect(heading(page, message(58))).toBeVisible();
+    const back = link(page, "Back to deliveries");
+    if (method === "keyboard") await back.press("Enter");
+    else await back.click();
+    await expect(page).toHaveURL(secondPage);
+    await expect(rows).toHaveText(order);
+    await expect(selected).toBeFocused();
+    await expect(selected).toBeInViewport({ ratio: 0.5 });
+  }
+  await page.keyboard.press("Tab");
+  await expect(link(page, message(59))).toBeFocused();
+
+  await selected.scrollIntoViewIfNeeded();
+  const scrollBeforeDetail = await page.evaluate(() => scrollY);
+  expect(scrollBeforeDetail).toBeGreaterThan(0);
+  await selected.press("Enter");
+  await expect(heading(page, message(58))).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(secondPage);
+  await expect(rows).toHaveText(order);
+  await expect.poll(() => page.evaluate(() => scrollY)).toBe(scrollBeforeDetail);
+});
+
 test("Inbox: literal URLs and escaped filters return distinct deliveries", async ({
   page,
   consoleURL,

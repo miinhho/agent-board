@@ -80,10 +80,12 @@ export function InboxProblem({ reason, retry }: { reason: ApiFailure; retry?: ()
 export function InboxLink({
   search,
   itemId,
+  resetScroll,
   children,
 }: {
   search: InboxLocation;
   itemId?: string;
+  resetScroll?: boolean;
   children: ReactNode;
 }) {
   return (
@@ -91,6 +93,7 @@ export function InboxLink({
       to="/inbox"
       search={search}
       preload={false}
+      resetScroll={resetScroll}
       data-inbox-item={itemId}
       {...stylex.props(inboxStyles.link)}
     >
