@@ -93,8 +93,8 @@ export function ConsoleFrame({
       if (!revoked) onSignOutUnconfirmed?.();
       if (!revoked && onSignOutFailure) {
         await router.invalidate({ sync: true });
-        const checked = router.state.matches.find((match) => match.routeId === area)?.loaderData
-          ?.session;
+        const data = router.state.matches.find((match) => match.routeId === area)?.loaderData;
+        const checked = data && typeof data === "object" && "session" in data ? data.session : undefined;
         if (checked?.state === "signed-out") {
           await finishSignOut();
           return;
