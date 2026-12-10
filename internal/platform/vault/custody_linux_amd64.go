@@ -38,6 +38,9 @@ type LinuxVaultAnchors struct {
 	MountRootFD int
 	ProcRootFD  int
 	Mount       LinuxVaultMount
+
+	// A per-call fixture barrier after checking both pinned leaves.
+	beforeReopen func()
 }
 
 // LinuxCustody identifies two owners and the distinct, unprivileged daemon
@@ -69,7 +72,7 @@ func ReadLinuxLocalX25519(anchors LinuxVaultAnchors, bundle, identity string, cu
 		return nil, err
 	}
 	defer closeLinuxFD(proc)
-	if !linuxDaemonCredentials(proc, custody) || !linuxVaultMountValid(anchors, proc) {
+	if !linuxDaemonCredentials(proc, custody) {
 		return nil, ErrLinuxCustody
 	}
 	procFDs, err := openLinuxConfined(proc, "fd", unix.O_PATH|unix.O_DIRECTORY)
@@ -77,13 +80,16 @@ func ReadLinuxLocalX25519(anchors LinuxVaultAnchors, bundle, identity string, cu
 		return nil, ErrLinuxCustody
 	}
 	defer closeLinuxFD(procFDs)
+	if !linuxVaultMountValid(anchors, proc, procFDs) {
+		return nil, ErrLinuxCustody
+	}
 
-	cipher, err := pinLinuxVaultLeaf(anchors, bundleParts, custody.ProvisionerUID, custody.DaemonGID)
+	cipher, err := pinLinuxVaultLeaf(anchors, procFDs, bundleParts, custody.ProvisionerUID, custody.DaemonGID)
 	if err != nil {
 		return nil, err
 	}
 	defer closeLinuxFD(cipher.fd)
-	key, err := pinLinuxVaultLeaf(anchors, identityParts, custody.CustodianUID, custody.DaemonGID)
+	key, err := pinLinuxVaultLeaf(anchors, procFDs, identityParts, custody.CustodianUID, custody.DaemonGID)
 	if err != nil {
 		return nil, err
 	}
@@ -92,6 +98,9 @@ func ReadLinuxLocalX25519(anchors LinuxVaultAnchors, bundle, identity string, cu
 	// cannot share descendants. This also catches case-folded aliases.
 	if cipher.custodyRoot == key.custodyRoot {
 		return nil, ErrLinuxCustody
+	}
+	if anchors.beforeReopen != nil {
+		anchors.beforeReopen()
 	}
 	cipherFile, err := reopenLinuxLeaf(procFDs, cipher)
 	if err != nil {
@@ -219,7 +228,11 @@ func matchesLinuxIDs(value, id string) bool {
 	return len(ids) == 4 && ids[0] == id && ids[1] == id && ids[2] == id && ids[3] == id
 }
 
-func linuxVaultMountValid(anchors LinuxVaultAnchors, proc int) bool {
+func linuxVaultMountValid(anchors LinuxVaultAnchors, proc, procFDs int) bool {
+	flags, err := unix.FcntlInt(uintptr(anchors.MountRootFD), unix.F_GETFL, 0)
+	if err != nil || flags&unix.O_PATH == 0 {
+		return false
+	}
 	// ext4 inode 2 is the filesystem root. A subdirectory has the same mount
 	// ID and device, so those alone are not enough to verify this anchor.
 	const ext4RootInode = 2
@@ -229,7 +242,7 @@ func linuxVaultMountValid(anchors LinuxVaultAnchors, proc int) bool {
 		return false
 	}
 	info, err := readLinuxProcFile(proc, "mountinfo", maxMountInfo)
-	return err == nil && matchesLinuxMountInfo(info, anchors.Mount) && linuxACLAbsent(anchors.MountRootFD, true)
+	return err == nil && matchesLinuxMountInfo(info, anchors.Mount) && linuxACLAbsent(procFDs, anchors.MountRootFD, true)
 }
 
 func (m LinuxVaultMount) matches(stat unix.Statx_t) bool {
@@ -265,14 +278,17 @@ func statLinuxFD(fd int) (unix.Statx_t, error) {
 	return st, nil
 }
 
-func linuxACLAbsent(fd int, directory bool) bool {
-	return linuxACLErrno(fd, "system.posix_acl_access") == unix.ENODATA &&
-		(!directory || linuxACLErrno(fd, "system.posix_acl_default") == unix.ENODATA)
+func linuxACLAbsent(procFDs, fd int, directory bool) bool {
+	return linuxACLErrno(procFDs, fd, "system.posix_acl_access") == unix.ENODATA &&
+		(!directory || linuxACLErrno(procFDs, fd, "system.posix_acl_default") == unix.ENODATA)
 }
 
-func linuxACLErrno(fd int, name string) unix.Errno {
+func linuxACLErrno(procFDs, fd int, name string) unix.Errno {
 	// Linux 6.13+: struct xattr_args with value/size zero requests the size.
-	// O_PATH cannot be used with fgetxattr; AT_EMPTY_PATH queries this inode.
+	// AT_EMPTY_PATH selects an fdget path that rejects O_PATH. Resolve only
+	// the live FD's kernel magic link under the trusted procfs fd directory.
+	var numeric [24]byte
+	path := append(strconv.AppendInt(numeric[:0], int64(fd), 10), 0)
 	attr, err := unix.BytePtrFromString(name)
 	if err != nil {
 		return unix.EINVAL
@@ -282,7 +298,7 @@ func linuxACLErrno(fd int, name string) unix.Errno {
 		size  uint32
 		flags uint32
 	}
-	_, _, errno := unix.Syscall6(unix.SYS_GETXATTRAT, uintptr(fd), 0, unix.AT_EMPTY_PATH, uintptr(unsafe.Pointer(attr)), uintptr(unsafe.Pointer(&args)), unsafe.Sizeof(args))
+	_, _, errno := unix.Syscall6(unix.SYS_GETXATTRAT, uintptr(procFDs), uintptr(unsafe.Pointer(&path[0])), 0, uintptr(unsafe.Pointer(attr)), uintptr(unsafe.Pointer(&args)), unsafe.Sizeof(args))
 	return errno
 }
 
@@ -292,7 +308,7 @@ type linuxPinnedLeaf struct {
 	custodyRoot uint64
 }
 
-func pinLinuxVaultLeaf(anchors LinuxVaultAnchors, parts []string, uid, gid uint32) (linuxPinnedLeaf, error) {
+func pinLinuxVaultLeaf(anchors LinuxVaultAnchors, procFDs int, parts []string, uid, gid uint32) (linuxPinnedLeaf, error) {
 	var leaf linuxPinnedLeaf
 	parent := anchors.MountRootFD
 	for i, part := range parts {
@@ -306,7 +322,7 @@ func pinLinuxVaultLeaf(anchors LinuxVaultAnchors, parts []string, uid, gid uint3
 			return linuxPinnedLeaf{}, ErrLinuxCustody
 		}
 		st, err := statLinuxFD(child)
-		if err != nil || !anchors.Mount.matches(st) || !ownedLinuxInput(st, uid, gid, directory) || !linuxACLAbsent(child, directory) {
+		if err != nil || !anchors.Mount.matches(st) || !ownedLinuxInput(st, uid, gid, directory) || !linuxACLAbsent(procFDs, child, directory) {
 			closeLinuxFD(child)
 			return linuxPinnedLeaf{}, ErrLinuxCustody
 		}

@@ -86,7 +86,7 @@ func TestLinuxVaultRealFixture(t *testing.T) {
 			name, attribute, path, grant, clear string
 		}{
 			{"access", "access-acl", fixtureBundle, "u:27104:r--", "-b"},
-			{"default", "default-acl", "bundle/rotation", "d:u:27104:--x", "-k"},
+			{"default", "default-acl", "bundle/rotation", "d:g::r-x,d:u:27104:--x", "-k"},
 		} {
 			t.Run(variant.name, func(t *testing.T) {
 				path := f.path(variant.path)
@@ -101,6 +101,7 @@ func TestLinuxVaultRealFixture(t *testing.T) {
 					f.create(t, fixtureOwner, inherited, encryptFixture(t, []byte(validJSON), identity.Recipient()))
 					f.expect(t, fixtureDaemonUID, fixtureReaderGID, linuxFixtureRequest{Action: "access-acl", Path: f.path(inherited)}, linuxFixtureReply{Result: "present"})
 					fixtureCommand(t, "setfacl", "-k", path)
+					f.expect(t, fixtureDaemonUID, fixtureReaderGID, linuxFixtureRequest{Action: "open", Path: f.path(inherited)}, linuxFixtureReply{Result: "ok"})
 					request := f.read()
 					request.Bundle = inherited
 					f.expect(t, fixtureDaemonUID, fixtureReaderGID, request, linuxFixtureReply{Result: "custody"})
@@ -398,19 +399,20 @@ func TestLinuxVaultFixtureActor(t *testing.T) {
 
 	var reply linuxFixtureReply
 	switch request.Action {
-	case "read", "missing-proc":
+	case "read", "missing-proc", "pin":
 		if request.Action == "missing-proc" {
 			anchors.ProcRootFD = -1
 		}
 		if request.Pause {
 			fixtureBarrier(t, dec, enc)
 		}
+		if request.Action == "pin" {
+			anchors.beforeReopen = func() { fixtureBarrier(t, dec, enc) }
+		}
 		_, _ = fmt.Fprintln(os.Stderr, "vault-reader-start")
 		snapshot, err := ReadLinuxLocalX25519(anchors, request.Bundle, request.Identity, fixtureCustody, request.Binding)
 		_, _ = fmt.Fprintln(os.Stderr, "vault-reader-end")
 		reply = linuxFixtureResult(snapshot, err)
-	case "pin":
-		reply = linuxFixtureReadAcrossRename(t, anchors, proc, request, dec, enc)
 	case "access-acl", "default-acl":
 		fd, err := unix.Open(request.Path, unix.O_PATH|unix.O_CLOEXEC, 0)
 		fixtureOK(t, err)
@@ -419,7 +421,10 @@ func TestLinuxVaultFixtureActor(t *testing.T) {
 		if request.Action == "default-acl" {
 			attribute = "system.posix_acl_default"
 		}
-		switch linuxACLErrno(fd, attribute) {
+		procFDs, err := openLinuxConfined(proc, "fd", unix.O_PATH|unix.O_DIRECTORY)
+		fixtureOK(t, err)
+		defer closeLinuxFD(procFDs)
+		switch linuxACLErrno(procFDs, fd, attribute) {
 		case unix.ENODATA:
 			reply.Result = "absent"
 		case 0:
@@ -441,33 +446,6 @@ func fixtureBarrier(t *testing.T, dec *json.Decoder, enc *json.Encoder) {
 	if !proceed {
 		t.Fatal("fixture supervisor did not release the actor")
 	}
-}
-
-func linuxFixtureReadAcrossRename(t *testing.T, anchors LinuxVaultAnchors, proc int, request linuxFixtureRequest, dec *json.Decoder, enc *json.Encoder) linuxFixtureReply {
-	t.Helper()
-	if !linuxVaultMountValid(anchors, proc) {
-		t.Fatal("invalid fixture volume")
-	}
-	fds, err := openLinuxConfined(proc, "fd", unix.O_PATH|unix.O_DIRECTORY)
-	fixtureOK(t, err)
-	defer closeLinuxFD(fds)
-	cipher, err := pinLinuxVaultLeaf(anchors, linuxSelector(request.Bundle), fixtureOwner, fixtureReaderGID)
-	fixtureOK(t, err)
-	defer closeLinuxFD(cipher.fd)
-	key, err := pinLinuxVaultLeaf(anchors, linuxSelector(request.Identity), fixtureCustodian, fixtureReaderGID)
-	fixtureOK(t, err)
-	defer closeLinuxFD(key.fd)
-	fixtureBarrier(t, dec, enc)
-	cipherFile, err := reopenLinuxLeaf(fds, cipher)
-	if err != nil {
-		return linuxFixtureResult(nil, err)
-	}
-	defer func() { fixtureOK(t, cipherFile.Close()) }()
-	keyFile, err := reopenLinuxLeaf(fds, key)
-	fixtureOK(t, err)
-	defer func() { fixtureOK(t, keyFile.Close()) }()
-	snapshot, err := ReadX25519(cipherFile, keyFile, request.Binding)
-	return linuxFixtureResult(snapshot, err)
 }
 
 func linuxFixtureFilesystemAction(t *testing.T, request linuxFixtureRequest) linuxFixtureReply {
