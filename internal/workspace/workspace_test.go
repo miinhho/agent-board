@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -366,7 +367,11 @@ func TestRunDistinguishesProgramExitFromProviderFailures(t *testing.T) {
 	}{
 		{"completed", `{"type":"execution_complete","exit_code":0}`, false, 0},
 		{"nonzero exit", `{"type":"execution_complete","exit_code":17}`, false, 17},
+		{"error exit", `{"type":"error","error":{"ename":"CommandExecError","exit_code":19}}`, false, 19},
+		{"flat error exit", `{"type":"error","ename":"CommandExecError","exit_code":17}`, false, 17},
 		{"missing exit code", `{"type":"execution_complete"}`, true, 0},
+		{"malformed terminal then success", "{\"type\":\"execution_complete\",\"exit_code\":\"0\"}\n{\"type\":\"execution_complete\",\"exit_code\":0}", true, 0},
+		{"missing exit then success", "{\"type\":\"execution_complete\"}\n{\"type\":\"execution_complete\",\"exit_code\":0}", true, 0},
 		{"missing terminal event", `{"type":"stdout","text":"incomplete output"}`, true, 0},
 		{"failed to start", `{"type":"error","error":{"ename":"CommandStartError","evalue":"17"}}`, true, 0},
 	} {
@@ -376,7 +381,9 @@ func TestRunDistinguishesProgramExitFromProviderFailures(t *testing.T) {
 				writeJSON(t, w, http.StatusOK, map[string]string{"endpoint": "http://" + r.Host + "/execd"})
 			})
 			mux.HandleFunc("POST /execd/command", func(w http.ResponseWriter, r *http.Request) {
-				writeEvent(t, w, trial.event)
+				for _, event := range strings.Split(trial.event, "\n") {
+					writeEvent(t, w, event)
+				}
 			})
 			result, err := newProvider(t, mux).Run(testContext(t), providerID, workspace.Command{Argv: []string{"app"}})
 			if (err != nil) != trial.fail || result.ExitCode != trial.exit {
