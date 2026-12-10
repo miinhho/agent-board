@@ -2,16 +2,34 @@
 
 Project-specific guidance for AI coding agents.
 
-- Read [`DESIGN.md`](DESIGN.md) before changing a user-facing view. Define the
-  user task and visible outcome before changing navigation, hierarchy, or
-  interaction. Record the specific design decision supported by any reference.
-- Give an independent reviewer the task, starting URL, and fixture, not the
-  intended clicks. Review the rendered app at desktop and narrow widths, with
-  pointer and keyboard. Check where attention goes, what survives detail
-  navigation, and what happens when data is denied or unavailable. Record
-  blocking observations and before/after evidence in the issue or PR.
-- Storybook uses isolated data; never present its results as an Agent Board
-  service verification. Keep service credentials and the SDK server-side.
+## Design and verification
+
+- Read [`DESIGN.md`](DESIGN.md) before changing a user-facing view. For changes
+  to shared navigation, visual tokens, or page structure, record the operator
+  task, affected journeys, visible hierarchy, and state transitions in the
+  issue before implementation. Show the real reference screen or interaction
+  behind each consequential pattern you adopt or reject. Documentation and
+  static images do not establish interaction behavior.
+- Keep product-level color and type roles consistent with the Astryx theme.
+  For navigation, show how destinations belong to their area and how users
+  reach siblings, ancestors, and exact details without losing work context.
+  Use Agent Board as the product name and Web UI for the surface.
+- Verify reflow as the window changes, not just at fixed screenshot widths.
+  Check maximized, intermediate, and narrow layouts, zoom, and realistic long
+  content. Exercise breakpoint transitions with pointer and keyboard. Verify
+  what moves or collapses, what space the work gains, and whether scope,
+  selection, scrolling, and focus survive. Check denied and unavailable states
+  separately from empty results.
+- Before propagating shared navigation, theme, or layout changes, start the
+  production build, open the authenticated Web UI in a headed browser, and
+  make the preview available to the user. Give a separate reviewer the task,
+  URL, role, and authorized fixture without prescribing clicks. Record the
+  revision, observations, blockers, and unverified cases.
+- Cover affected layout, focus, scope, and routes in the existing test harness.
+- Use Storybook for isolated visual states, automated tests for specific
+  regressions, and the authenticated app for service and usability claims.
+  An automated pass or a screenshot cannot replace a use-case verdict. Keep
+  service credentials and the SDK server-side.
 
 <!-- ASTRYX:START -->
 
