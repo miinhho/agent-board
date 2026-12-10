@@ -16,7 +16,7 @@ import {
 const localSandbox = "Uses the loopback OpenSandbox-compatible fixture, not a real container.";
 
 test(
-  "Execution: open a Task's completed Runs and inspect an Attempt",
+  "Execution: compare named Task runs and inspect one without losing the comparison",
   {
     annotation: { type: "fixture limit", description: localSandbox },
   },
@@ -25,37 +25,58 @@ test(
     const first = fixtureValue("AGENT_BOARD_SDK_FIRST");
     const second = fixtureValue("AGENT_BOARD_SDK_SECOND");
     const deadline = Date.now() + 8_000;
-    await Promise.all([first, second].map((id) => operator.execution.runs.wait(id, { deadline })));
+    const summaries = await Promise.all(
+      [first, second].map(async (id) => {
+        await operator.execution.runs.wait(id, { deadline });
+        return operator.execution.runs.summary(id);
+      }),
+    );
     await signIn(page, consoleURL);
-    const tasks = page.getByRole("region", { name: "Tasks", exact: true });
-    await link(tasks, "sdk-finish").click();
-    await expect(page).toHaveURL((url) => url.searchParams.get("task") === taskId);
-    await link(page, "Runs for this Task").click();
+    await link(page, "View runs for sdk-finish").press("Enter");
+    const comparison = page.getByRole("region", { name: "Runs", exact: true });
+    await expect(heading(comparison, "Runs for sdk-finish")).toBeVisible();
     await expect(page).toHaveURL((url) => url.searchParams.get("runTask") === taskId);
-    const runs = page.getByRole("region", { name: "Runs", exact: true });
-    await expect(link(runs, first)).toBeVisible();
-    await expect(link(runs, second)).toBeVisible();
-    await link(runs, first).click();
+    const comparisonURL = page.url();
+    for (const run of summaries) {
+      const row = comparison.getByRole("row").filter({ has: page.locator(`[id="run-${run.id}"]`) });
+      expect(run.state).toBe("succeeded");
+      await expect(row.getByRole("cell", { name: "Succeeded" })).toBeVisible();
+      const { createdAt, finishedAt } = run;
+      if (!createdAt || !finishedAt) throw new Error("The fixture run did not finish");
+      const elapsed =
+        Number(finishedAt.seconds - createdAt.seconds) * 1000 +
+        (finishedAt.nanos - createdAt.nanos) / 1e6;
+      const duration = await row.getByRole("cell").last().innerText();
+      expect(parseFloat(duration) * (duration.endsWith(" ms") ? 1 : 1000)).toBeCloseTo(elapsed, 6);
+    }
+    const selected = comparison.locator(`[id="run-${first}"]`);
+    await selected.press("Enter");
     await expect(page).toHaveURL((url) => url.searchParams.get("run") === first);
-    await page.reload();
     const detail = page.getByRole("region", { name: "Run", exact: true });
-    await expect(text(detail, first)).toBeVisible();
+    await expect(heading(detail, "Run: sdk-finish")).toBeVisible();
     await expect(text(detail, "Succeeded").and(detail.getByRole("definition"))).toBeVisible();
-    const attempts = detail.getByRole("region", { name: "Attempts" });
+    const attempts = await operator.execution.runs.listAttempts(first);
     await expect(
-      attempts
-        .getByRole("row")
-        .filter({ hasText: "Succeeded" })
-        .getByRole("cell", { name: "0", exact: true }),
+      detail
+        .getByRole("definition")
+        .filter({ hasText: new RegExp(`^${attempts.length}$`) })
+        .first(),
     ).toBeVisible();
-    await link(detail, taskId).click();
+    await link(detail, "Back to runs").press("Enter");
+    await expect(page).toHaveURL(comparisonURL);
+    await expect(selected).toBeFocused();
+    await page.goForward();
+    await expect(heading(detail, "Run: sdk-finish")).toBeVisible();
+    await page.reload();
+    await expect(text(detail, first)).toBeVisible();
+    await link(detail, "sdk-finish").click();
     await expect(page).toHaveURL(
       (url) =>
         url.searchParams.get("namespace") === namespace &&
         url.searchParams.get("task") === taskId &&
         !url.searchParams.has("run"),
     );
-    await expect(heading(page, "Task")).toBeVisible();
+    await expect(heading(page, "Task: sdk-finish")).toBeVisible();
   },
 );
 
@@ -104,3 +125,81 @@ test(
     );
   },
 );
+
+test("Execution: restore a scrolled comparison on browser Back and explicit return", async ({
+  page,
+  consoleURL,
+  operator,
+}) => {
+  const { tasks, runs } = operator.execution;
+  const task = await tasks.create(unique("scroll"), {
+    workspaceId: fixtureValue("AGENT_BOARD_SDK_WORKSPACE"),
+    argv: ["sdk-finish"],
+    schedule: { kind: "manual" },
+  });
+  for (let i = 0; i < 12; i++) await runs.start(task.id, unique("scroll"), Buffer.alloc(0));
+  await page.setViewportSize({ width: 1440, height: 410 });
+  await signIn(page, consoleURL);
+  await page.goto(consolePath(consoleURL, "/", { runTask: task.id }));
+  const target = page
+    .getByRole("region", { name: "Runs", exact: true })
+    .locator('a[id^="run-"]')
+    .last();
+  const id = await target.getAttribute("id");
+  if (!id) throw new Error("The comparison has no run link");
+  const selected = page.locator(`[id="${id}"]`);
+  const scroll = await selected.evaluate(
+    (row) =>
+      new Promise<number>((resolve, reject) => {
+        const timeout = window.setTimeout(() => {
+          document.removeEventListener("scroll", onScroll);
+          reject(new Error("The desktop comparison did not scroll"));
+        }, 3000);
+        function onScroll() {
+          window.clearTimeout(timeout);
+          resolve(window.scrollY);
+        }
+        document.addEventListener("scroll", onScroll, { once: true });
+        row.scrollIntoView({ block: "center" });
+      }),
+  );
+  expect(scroll).toBeGreaterThan(0);
+  await selected.press("Enter");
+  await expect(heading(page, "Run: sdk-finish")).toBeVisible();
+  await page.goBack();
+  await expect(selected).toBeFocused();
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(scroll);
+  await page.goForward();
+  await expect(heading(page, "Run: sdk-finish")).toBeVisible();
+  await link(page, "Back to runs").click();
+  await expect(selected).toBeFocused();
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(scroll);
+});
+
+test("Execution: a direct Run URL keeps its actual parent distinct from the comparison filter", async ({
+  page,
+  consoleURL,
+  operator,
+}) => {
+  const compare = await operator.execution.tasks.create(unique("different"), {
+    workspaceId: fixtureValue("AGENT_BOARD_SDK_WORKSPACE"),
+    argv: ["other-command"],
+    schedule: { kind: "manual" },
+  });
+  await signIn(page, consoleURL);
+  await page.goto(
+    consolePath(consoleURL, "/", {
+      runTask: compare.id,
+      run: fixtureValue("AGENT_BOARD_SDK_FIRST"),
+    }),
+  );
+  const detail = page.getByRole("region", { name: "Run", exact: true });
+  await expect(heading(detail, "Run: sdk-finish")).toBeVisible();
+  const actualParent = link(detail, "sdk-finish");
+  await expect(actualParent).toHaveAttribute(
+    "href",
+    new RegExp(`task=${fixtureValue("AGENT_BOARD_SDK_TASK")}`),
+  );
+  await link(detail, "Back to runs").click();
+  await expect(heading(page, "Runs for other-command")).toBeVisible();
+});

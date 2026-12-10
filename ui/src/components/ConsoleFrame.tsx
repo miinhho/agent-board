@@ -1,0 +1,129 @@
+import { AppShell } from "@astryxdesign/core/AppShell";
+import { Button } from "@astryxdesign/core/Button";
+import { MobileNav, MobileNavToggle } from "@astryxdesign/core/MobileNav";
+import { Selector } from "@astryxdesign/core/Selector";
+import { SideNav, SideNavHeading, SideNavItem, SideNavSection } from "@astryxdesign/core/SideNav";
+import { HStack, VStack } from "@astryxdesign/core/Stack";
+import { Text } from "@astryxdesign/core/Text";
+import { colorVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
+import * as stylex from "@stylexjs/stylex";
+import { createLink, useNavigate, useRouter } from "@tanstack/react-router";
+import { useState } from "react";
+import type { ReactNode } from "react";
+import { signOut } from "../features/auth/session.functions";
+
+const areas = [
+  { to: "/", label: "Execution" },
+  { to: "/gateway", label: "Gateway" },
+  { to: "/inbox", label: "Inbox" },
+  { to: "/sandbox", label: "Sandbox" },
+] as const;
+
+type Area = (typeof areas)[number]["to"];
+const Destination = createLink(SideNavItem);
+const styles = stylex.create({
+  toolbar: {
+    paddingBlock: spacingVars["--spacing-2"],
+    paddingInline: spacingVars["--spacing-4"],
+    borderBlockEnd: `1px solid ${colorVars["--color-border"]}`,
+  },
+  namespace: { minWidth: 0, maxInlineSize: "100%" },
+  content: { maxInlineSize: "68rem", minWidth: 0, marginInline: "auto" },
+});
+
+export function ConsoleFrame({
+  area,
+  user,
+  namespace,
+  onNamespaceChange,
+  children,
+}: {
+  area: Area;
+  user: { subject: string; namespaces: string[] };
+  namespace: string | null;
+  onNamespaceChange: (namespace: string | null) => void;
+  children: ReactNode;
+}) {
+  const router = useRouter();
+  const navigate = useNavigate();
+  const [signingOut, setSigningOut] = useState(false);
+  const [signOutFailed, setSignOutFailed] = useState(false);
+
+  async function leave() {
+    setSigningOut(true);
+    setSignOutFailed(false);
+    try {
+      await signOut();
+      router.clearCache();
+      await navigate({ to: "/", search: {}, replace: true });
+      await router.invalidate();
+    } catch {
+      setSignOutFailed(true);
+    } finally {
+      setSigningOut(false);
+    }
+  }
+
+  function destinations() {
+    return (
+      <SideNavSection title="Console" isHeaderHidden>
+        {areas.map(({ to, label }) => (
+          <Destination
+            key={to}
+            to={to}
+            search={namespace ? { namespace } : {}}
+            label={label}
+            isSelected={area === to}
+            preload={false}
+          />
+        ))}
+      </SideNavSection>
+    );
+  }
+
+  return (
+    <AppShell
+      height="auto"
+      variant="section"
+      contentPadding={4}
+      sideNav={
+        <SideNav header={<SideNavHeading heading="Agent Board" />}>{destinations()}</SideNav>
+      }
+      mobileNav={{
+        hasToggle: false,
+        content: <MobileNav header="Agent Board">{destinations()}</MobileNav>,
+      }}
+      topNav={
+        <HStack align="center" justify="between" gap={3} wrap="wrap" xstyle={styles.toolbar}>
+          <HStack align="center" gap={2} wrap="wrap" xstyle={styles.namespace}>
+            <MobileNavToggle label="Open console navigation" />
+            {user.namespaces.length ? (
+              <Selector
+                label="Namespace"
+                hasClear
+                options={user.namespaces}
+                value={namespace}
+                onChange={onNamespaceChange}
+                placeholder="Choose a namespace"
+                width="min(12rem, 100%)"
+              />
+            ) : (
+              <Text color="secondary">No namespaces are available to this account.</Text>
+            )}
+          </HStack>
+          <HStack align="center" gap={2} wrap="wrap">
+            <Text type="supporting" color="secondary" wordBreak="break-word">
+              {user.subject}
+            </Text>
+            <Button label="Sign out" variant="ghost" isLoading={signingOut} onClick={leave} />
+          </HStack>
+        </HStack>
+      }
+    >
+      <VStack gap={4} xstyle={styles.content}>
+        {signOutFailed && <p role="alert">Sign-out failed. Try again.</p>}
+        {children}
+      </VStack>
+    </AppShell>
+  );
+}

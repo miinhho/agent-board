@@ -1,8 +1,8 @@
 import { Heading } from "@astryxdesign/core/Heading";
-import { Selector } from "@astryxdesign/core/Selector";
 import * as stylex from "@stylexjs/stylex";
 import { Link, createFileRoute, useRouter } from "@tanstack/react-router";
 import type { ParsedLocation } from "@tanstack/react-router";
+import { ConsoleFrame } from "../components/ConsoleFrame";
 import { useRouteRetry } from "../components/use-route-retry";
 import { PublishMessage, RegisterSubscription } from "../features/inbox/InboxActions";
 import { InboxInspection } from "../features/inbox/InboxInspection";
@@ -121,37 +121,28 @@ function Inbox() {
     }
   }
 
-  return (
-    <main {...stylex.props(styles.page, styles.stack)}>
-      <header {...stylex.props(styles.toolbar)}>
+  if (session.state !== "signed-in") {
+    return (
+      <main {...stylex.props(styles.page, styles.stack)}>
         <Heading level={1}>Inbox</Heading>
-        <Link
-          to="/"
-          search={namespace ? { namespace } : {}}
-          preload={false}
-          {...stylex.props(styles.link)}
-        >
-          {session.state === "signed-out" ? "Sign in to Agent Board" : "Back to Execution"}
-        </Link>
-      </header>
-      {session.state === "signed-in" && (
-        <section aria-label="Inbox namespace">
-          {session.user.namespaces.length > 0 ? (
-            <Selector
-              label="Namespace"
-              hasClear
-              value={active}
-              options={session.user.namespaces}
-              placeholder="Choose a namespace"
-              onChange={(next) => void navigate({ search: next ? { namespace: next } : {} })}
-              width="min(100%, 20rem)"
-            />
-          ) : (
-            <p>No namespaces are available to this account.</p>
-          )}
-        </section>
-      )}
-      {session.state === "signed-in" && active ? (
+        {session.state === "signed-out" && (
+          <Link to="/" search={namespace ? { namespace } : {}} preload={false}>
+            Sign in to Agent Board
+          </Link>
+        )}
+        {!result.ok && <InboxProblem reason={result.reason} retry={refresh} />}
+      </main>
+    );
+  }
+  return (
+    <ConsoleFrame
+      area="/inbox"
+      user={session.user}
+      namespace={active}
+      onNamespaceChange={(next) => void navigate({ search: next ? { namespace: next } : {} })}
+    >
+      <Heading level={1}>Inbox</Heading>
+      {active ? (
         <>
           <section aria-label="Inbox actions" {...stylex.props(styles.group)}>
             {result.ok && result.value.view === "subscriptions" && (
@@ -173,6 +164,6 @@ function Inbox() {
       ) : (
         !result.ok && <InboxProblem reason={result.reason} retry={refresh} />
       )}
-    </main>
+    </ConsoleFrame>
   );
 }
