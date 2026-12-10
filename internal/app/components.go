@@ -21,6 +21,7 @@ import (
 	"github.com/miinhho/agent-board/internal/gateway/mcphttp"
 	"github.com/miinhho/agent-board/internal/inbox"
 	"github.com/miinhho/agent-board/internal/platform/auth"
+	"github.com/miinhho/agent-board/internal/platform/directhttp"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/miinhho/agent-board/internal/workspace"
 	"github.com/miinhho/agent-board/internal/workspace/opensandbox"
@@ -116,7 +117,7 @@ func gatewayModule(settings resolvedSettings, programs runtimePrograms) fx.Optio
 		fx.Provide(func(in commandRouterInputs, programs runtimePrograms) (*commandRouter, error) {
 			return newCommandRouter(in, settings, programs)
 		}),
-		fx.Provide(newGatewayProtocols, newCardDiscoveryTransport),
+		fx.Provide(newGatewayProtocols, newGatewayDirectTransport, newCardDiscoveryTransport),
 		fx.Invoke(func(server *grpc.Server, service *gateway.Service, commands *commandRouter, protocols gatewayProtocols, discovery cardDiscoveryTransport) {
 			cards := gateway.NewCardRegistrar(service, settings.Gateway.A2ACardTargets, discovery.Transport)
 			gatewayv1.RegisterGatewayServiceServer(server, &gatewayRPC{svc: service, commands: commands, mcp: protocols.mcp, cards: cards})
@@ -137,17 +138,30 @@ func newCardDiscoveryTransport() cardDiscoveryTransport {
 	}}
 }
 
+type gatewayDirectTransport struct{ *http.Transport }
+
+func newGatewayDirectTransport(lifecycle fx.Lifecycle) gatewayDirectTransport {
+	tr := directhttp.NewTransport()
+	lifecycle.Append(fx.StopHook(tr.CloseIdleConnections))
+	return gatewayDirectTransport{tr}
+}
+
 type gatewayProtocols struct {
 	mcp mcphttp.Adapter
+	a2a http.RoundTripper
 	tel *gatewayTelemetry
 }
 
-func newGatewayProtocols(t *telemetry) (gatewayProtocols, error) {
+func newGatewayProtocols(t *telemetry, direct gatewayDirectTransport) (gatewayProtocols, error) {
 	observations, err := newGatewayTelemetry(t)
 	if err != nil {
 		return gatewayProtocols{}, err
 	}
-	return gatewayProtocols{mcp: mcphttp.NewAdapter(observations.upstreamTransport("mcp")), tel: observations}, nil
+	return gatewayProtocols{
+		mcp: mcphttp.NewAdapter(observations.upstreamTransport("mcp", direct.Transport)),
+		a2a: observations.upstreamTransport("a2a", direct.Transport),
+		tel: observations,
+	}, nil
 }
 
 type gatewayHTTP struct {
@@ -184,11 +198,10 @@ func newGatewayHTTP(shutdown fx.Shutdowner, settings resolvedSettings, service *
 		}
 		routes[path] = protocols.tel.handler("mcp", scopeRoute(route.Namespace, handler))
 	}
-	a2aTransport := protocols.tel.upstreamTransport("a2a")
 	var relay *a2ahttp.PushRelay
 	if cfg.A2APush != nil {
 		var err error
-		relay, err = a2ahttp.NewPushRelay(service, *cfg.A2APush, a2aTransport, func(actor identity.Actor) bool {
+		relay, err = a2ahttp.NewPushRelay(service, *cfg.A2APush, protocols.a2a, func(actor identity.Actor) bool {
 			_, err := settings.identity.Admit(actor.Namespace, actor.Principal)
 			return err == nil
 		})
@@ -203,7 +216,7 @@ func newGatewayHTTP(shutdown fx.Shutdowner, settings resolvedSettings, service *
 		if relay != nil {
 			handler, err = relay.Handler(route.CapabilityID, scopedActor)
 		} else {
-			handler, err = a2ahttp.NewHandlerWithTransport(service, route.CapabilityID, scopedActor, a2aTransport)
+			handler, err = a2ahttp.NewHandlerWithTransport(service, route.CapabilityID, scopedActor, protocols.a2a)
 		}
 		if err != nil {
 			return nil, err

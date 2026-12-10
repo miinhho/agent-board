@@ -68,15 +68,16 @@ func (g *gatewayTelemetry) handler(protocol string, next http.Handler) http.Hand
 	})
 }
 
-func (g *gatewayTelemetry) upstreamTransport(protocol string) http.RoundTripper {
+func (g *gatewayTelemetry) upstreamTransport(protocol string, base http.RoundTripper) http.RoundTripper {
 	if g == nil {
-		return nil
+		return base
 	}
-	return gatewayUpstreamTransport{gateway: g, name: "gateway." + protocol + ".upstream",
+	return gatewayUpstreamTransport{base: base, gateway: g, name: "gateway." + protocol + ".upstream",
 		attrs: attribute.NewSet(attribute.String("agent_board.gateway.protocol", protocol))}
 }
 
 type gatewayUpstreamTransport struct {
+	base    http.RoundTripper
 	gateway *gatewayTelemetry
 	name    string
 	attrs   attribute.Set
@@ -102,7 +103,7 @@ func (u gatewayUpstreamTransport) RoundTrip(r *http.Request) (*http.Response, er
 			u.gateway.upstream.Record(ctx, time.Since(started).Seconds(), metric.WithAttributeSet(u.attrs))
 		}()
 	}
-	response, err := http.DefaultTransport.RoundTrip(r)
+	response, err := u.base.RoundTrip(r)
 	if span != nil && (err != nil || response.StatusCode >= 400) {
 		span.SetStatus(codes.Error, "upstream request failed")
 	}
