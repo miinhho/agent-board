@@ -1,7 +1,7 @@
 import { Button } from "@astryxdesign/core/Button";
 import { Heading } from "@astryxdesign/core/Heading";
-import { spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
+import { Link, useRouter, useRouterState } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
 import type { ApiResult } from "../../server/session.server";
 import { ExecutionLists } from "./ExecutionLists";
@@ -12,10 +12,11 @@ import type { ExecutionSearch } from "./execution-search";
 import type { ExecutionView } from "./execution.server";
 import { ExecutionLink, Problem, executionStyles } from "./execution-ui";
 
-const styles = stylex.create({
-  workbench: { marginBlockStart: spacingVars["--spacing-6"] },
-  detail: { maxWidth: "64rem" },
-});
+declare module "@tanstack/history" {
+  interface HistoryState {
+    executionRunReturn?: boolean;
+  }
+}
 
 export function ExecutionConsole({
   namespace,
@@ -33,6 +34,10 @@ export function ExecutionConsole({
   refresh: () => void;
 }) {
   const pane = useRef<HTMLElement>(null);
+  const router = useRouter();
+  const fromRunList = useRouterState({
+    select: (state) => state.location.state.executionRunReturn,
+  });
   const selected = search.create
     ? "create"
     : search.run
@@ -51,45 +56,75 @@ export function ExecutionConsole({
   }, [selected]);
 
   const lists = { ...search, create: undefined, task: undefined, run: undefined };
-  const title = search.create
+  const detail = result.ok ? result.value : undefined;
+  const page = search.create
     ? "Create Task"
     : search.run
       ? "Run"
       : search.task
         ? "Task"
         : "Execution";
+  const taskName =
+    detail?.mode === "run"
+      ? detail.taskName
+      : detail?.mode === "task" && detail.task.ok
+        ? detail.task.value.spec.argv[0]
+        : undefined;
+  const returnToRuns = {
+    ...lists,
+    runTask: fromRunList
+      ? lists.runTask
+      : (lists.runTask ??
+        (detail?.mode === "run" && detail.run.ok ? detail.run.value.taskId : undefined)),
+  };
 
   return (
-    <section
-      ref={pane}
-      tabIndex={-1}
-      aria-labelledby="execution-heading"
-      {...stylex.props(
-        executionStyles.stack,
-        styles.workbench,
-        selected ? styles.detail : undefined,
-      )}
-    >
+    <section ref={pane} tabIndex={-1} aria-label={page} {...stylex.props(executionStyles.stack)}>
       {selected && (
         <nav {...stylex.props(executionStyles.row)} aria-label="Execution navigation">
-          <ExecutionLink search={lists}>Back to Execution</ExecutionLink>
+          {search.run ? (
+            <Link
+              to="/"
+              search={returnToRuns}
+              preload={false}
+              onClick={(event) => {
+                if (
+                  fromRunList &&
+                  router.history.canGoBack() &&
+                  !event.ctrlKey &&
+                  !event.metaKey &&
+                  !event.shiftKey &&
+                  !event.altKey
+                ) {
+                  event.preventDefault();
+                  router.history.back();
+                }
+              }}
+              {...stylex.props(executionStyles.link)}
+            >
+              Back to runs
+            </Link>
+          ) : (
+            <ExecutionLink search={lists}>Back to Execution</ExecutionLink>
+          )}
           {search.run && search.task && (
             <ExecutionLink search={{ ...search, run: undefined }}>Back to Task</ExecutionLink>
           )}
         </nav>
       )}
-      <header {...stylex.props(executionStyles.header)}>
-        <Heading level={2} id="execution-heading">
-          {title}
-        </Heading>
-        {!selected && <Button label="Refresh lists" size="sm" onClick={refresh} />}
-      </header>
+      {(selected || !search.runTask || detail?.mode !== "lists") && (
+        <header {...stylex.props(executionStyles.header)}>
+          <Heading level={1}>{taskName ? `${page}: ${taskName}` : page}</Heading>
+          {!selected && <Button label="Refresh lists" size="sm" onClick={refresh} />}
+        </header>
+      )}
       {!result.ok ? (
         <Problem reason={result.reason} retry={refresh} />
       ) : result.value.mode === "lists" ? (
         <ExecutionLists
           tasks={result.value.tasks}
           runs={result.value.runs}
+          taskName={result.value.taskName}
           search={search}
           onSearch={onSearch}
           refresh={refresh}
@@ -116,6 +151,7 @@ export function ExecutionConsole({
           key={result.value.run.value.id}
           run={result.value.run.value}
           attempts={result.value.attempts}
+          taskName={result.value.taskName}
           namespace={namespace}
           search={search}
           refresh={refresh}

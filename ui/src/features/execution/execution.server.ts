@@ -18,10 +18,15 @@ const pageSize = 12;
 const checkpointLimit = 16 * 1024;
 
 export type ExecutionView =
-  | { mode: "lists"; tasks: ApiResult<TaskPage>; runs: ApiResult<RunSummaryPage> }
+  | {
+      mode: "lists";
+      tasks: ApiResult<TaskPage> | null;
+      runs: ApiResult<RunSummaryPage>;
+      taskName?: string;
+    }
   | { mode: "create" }
   | { mode: "task"; task: ApiResult<Task> }
-  | { mode: "run"; run: ApiResult<RunSummary>; attempts: ApiResult<Attempt[]> };
+  | { mode: "run"; run: ApiResult<RunSummary>; attempts: ApiResult<Attempt[]>; taskName?: string };
 
 export type CheckpointPreview = {
   bytes: number;
@@ -51,21 +56,41 @@ export const loadExecution = createServerOnlyFn((search: ExecutionSearch) =>
         rpcResult(() => runs.summary(runId, { signal })),
         rpcResult(() => runs.listAttempts(runId, { signal })),
       ]);
-      return { mode: "run", run, attempts };
+      const task = run.ok ? await rpcResult(() => tasks.get(run.value.taskId, { signal })) : null;
+      return {
+        mode: "run",
+        run,
+        attempts,
+        taskName: task?.ok ? task.value.spec.argv[0] : undefined,
+      };
     }
     if (search.task) {
       const taskId = search.task;
       return { mode: "task", task: await rpcResult(() => tasks.get(taskId, { signal })) };
     }
-    const [taskPage, runPage] = await Promise.all([
+    const runPage = rpcResult(() =>
+      runs.listSummaries({ taskId: search.runTask, pageToken: search.runPage, pageSize, signal }),
+    );
+    if (search.runTask) {
+      const taskId = search.runTask;
+      const [task, runResults] = await Promise.all([
+        rpcResult(() => tasks.get(taskId, { signal })),
+        runPage,
+      ]);
+      return {
+        mode: "lists",
+        tasks: null,
+        runs: runResults,
+        taskName: task.ok ? task.value.spec.argv[0] : undefined,
+      };
+    }
+    const [taskPage, runResults] = await Promise.all([
       rpcResult(() =>
         tasks.list({ workspaceId: search.workspace, pageToken: search.taskPage, pageSize, signal }),
       ),
-      rpcResult(() =>
-        runs.listSummaries({ taskId: search.runTask, pageToken: search.runPage, pageSize, signal }),
-      ),
+      runPage,
     ]);
-    return { mode: "lists", tasks: taskPage, runs: runPage };
+    return { mode: "lists", tasks: taskPage, runs: runResults };
   }),
 );
 

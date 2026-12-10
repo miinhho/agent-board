@@ -1,8 +1,8 @@
 import { Button } from "@astryxdesign/core/Button";
 import { Heading } from "@astryxdesign/core/Heading";
-import { Selector } from "@astryxdesign/core/Selector";
 import * as stylex from "@stylexjs/stylex";
 import { Link, createFileRoute, useRouter, useRouterState } from "@tanstack/react-router";
+import { ConsoleFrame } from "../components/ConsoleFrame";
 import { useRouteRetry } from "../components/use-route-retry";
 import {
   GrantConfiguration,
@@ -82,36 +82,32 @@ function Gateway() {
   function refresh() {
     if (router.latestLocation.href === origin) void router.invalidate();
   }
-  return (
-    <main {...stylex.props(styles.page, styles.stack)}>
-      <header {...stylex.props(styles.toolbar)}>
+  if (session.state !== "signed-in") {
+    return (
+      <main {...stylex.props(styles.page, styles.stack)}>
         <Heading level={1}>Gateway</Heading>
-        <Link
-          to="/"
-          search={namespace ? { namespace } : {}}
-          preload={false}
-          {...stylex.props(styles.link)}
-        >
-          {session.state === "signed-out" ? "Sign in to Agent Board" : "Back to Execution"}
-        </Link>
-      </header>
-      {session.state === "signed-in" && (
-        <section aria-label="Gateway namespace" {...stylex.props(styles.row)}>
-          {session.user.namespaces.length > 0 ? (
-            <Selector
-              label="Namespace"
-              hasClear
-              value={active}
-              options={session.user.namespaces}
-              placeholder="Choose a namespace"
-              onChange={(next) => void navigate({ search: next ? { namespace: next, area } : {} })}
-              width="min(100%, 20rem)"
-            />
-          ) : (
-            <p>No namespaces are available to this account.</p>
-          )}
-        </section>
-      )}
+        {session.state === "signed-out" && (
+          <Link to="/" search={namespace ? { namespace } : {}} preload={false}>
+            Sign in to Agent Board
+          </Link>
+        )}
+        {!result.ok && (
+          <Problem
+            reason={result.reason}
+            retry={session.state === "unavailable" ? refresh : undefined}
+          />
+        )}
+      </main>
+    );
+  }
+  return (
+    <ConsoleFrame
+      area="/gateway"
+      user={session.user}
+      namespace={active}
+      onNamespaceChange={(next) => void navigate({ search: next ? { namespace: next, area } : {} })}
+    >
+      <Heading level={1}>Gateway</Heading>
       {!result.ok ? (
         <Problem
           reason={result.reason}
@@ -119,8 +115,7 @@ function Gateway() {
         />
       ) : (
         active &&
-        view &&
-        session.state === "signed-in" && (
+        view && (
           <>
             <nav aria-label="Gateway views" {...stylex.props(styles.row, styles.nav)}>
               <GatewayLink search={{ namespace: active }} selected={area === "tools"}>
@@ -179,7 +174,7 @@ function Gateway() {
           </>
         )
       )}
-    </main>
+    </ConsoleFrame>
   );
 }
 

@@ -43,7 +43,6 @@ test("Access: signing out removes access to a previously opened protected deep l
   const detail = consolePath(consoleURL, "/sandbox", { workspace });
   await page.goto(detail);
   await expect(text(page, workspace)).toBeVisible();
-  await link(page, "Back to Execution").click();
   await button(page, "Sign out").click();
   await expect(page.getByLabel("User token")).toBeVisible();
 

@@ -1,9 +1,9 @@
 import { Button } from "@astryxdesign/core/Button";
 import { Heading } from "@astryxdesign/core/Heading";
-import { Selector } from "@astryxdesign/core/Selector";
 import * as stylex from "@stylexjs/stylex";
 import { Link, createFileRoute, useRouter, useRouterState } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
+import { ConsoleFrame } from "../components/ConsoleFrame";
 import { useRouteRetry } from "../components/use-route-retry";
 import { SandboxCreate } from "../features/sandbox/SandboxCreate";
 import { SandboxDetails } from "../features/sandbox/SandboxDetails";
@@ -76,42 +76,34 @@ function Sandbox() {
     if (router.latestLocation.href === origin) void router.invalidate();
   }
 
-  return (
-    <main {...stylex.props(styles.page, styles.stack)}>
-      <header {...stylex.props(styles.row, styles.toolbar)}>
+  if (session.state !== "signed-in") {
+    return (
+      <main {...stylex.props(styles.page, styles.stack)}>
         <Heading level={1}>Sandbox</Heading>
-        <Link
-          to="/"
-          search={namespace ? { namespace } : {}}
-          preload={false}
-          {...stylex.props(styles.link)}
-        >
-          {session.state === "signed-out" ? "Sign in to Agent Board" : "Back to Execution"}
-        </Link>
-      </header>
-      {session.state === "unavailable" && (
-        <section aria-label="Session unavailable" {...stylex.props(styles.row)}>
-          <p role="alert">Agent Board could not verify your session.</p>
-          <Button label="Try again" onClick={refresh} />
-        </section>
-      )}
-      {session.state === "signed-in" && (
-        <section aria-label="Sandbox namespace" {...stylex.props(styles.group)}>
-          {session.user.namespaces.length > 0 ? (
-            <Selector
-              label="Namespace"
-              value={active}
-              options={session.user.namespaces}
-              hasClear
-              placeholder="Choose a namespace"
-              width="min(100%, 20rem)"
-              onChange={(next) => void navigate({ search: next ? { namespace: next } : {} })}
-            />
-          ) : (
-            <p>No namespaces are available to this account.</p>
-          )}
-          {namespace && !active && <p role="alert">You do not have access to this namespace.</p>}
-        </section>
+        {session.state === "signed-out" ? (
+          <Link to="/" search={namespace ? { namespace } : {}} preload={false}>
+            Sign in to Agent Board
+          </Link>
+        ) : (
+          <section aria-label="Session unavailable" {...stylex.props(styles.row)}>
+            <p role="alert">Agent Board could not verify your session.</p>
+            <Button label="Try again" onClick={refresh} />
+          </section>
+        )}
+      </main>
+    );
+  }
+  return (
+    <ConsoleFrame
+      area="/sandbox"
+      user={session.user}
+      namespace={active}
+      onNamespaceChange={(next) => void navigate({ search: next ? { namespace: next } : {} })}
+    >
+      <Heading level={1}>Sandbox</Heading>
+      {namespace && !active && <p role="alert">You do not have access to this namespace.</p>}
+      {!namespace && session.user.namespaces.length > 0 && (
+        <p>Choose a namespace to view its sandboxes.</p>
       )}
       {active && (
         <section
@@ -163,6 +155,6 @@ function Sandbox() {
           )}
         </section>
       )}
-    </main>
+    </ConsoleFrame>
   );
 }

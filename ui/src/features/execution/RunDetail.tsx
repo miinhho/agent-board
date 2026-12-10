@@ -26,6 +26,7 @@ import {
   runStateLabel,
 } from "./execution-ui";
 import { RunStatus } from "./RunStatus";
+import { runElapsed } from "./run-elapsed";
 
 type Preview = ApiResult<CheckpointPreview> | "pending" | null;
 
@@ -162,12 +163,14 @@ function Attempts({ attempts, refresh }: { attempts: ApiResult<Attempt[]>; refre
 export function RunDetail({
   run,
   attempts,
+  taskName,
   namespace,
   search,
   refresh,
 }: {
   run: RunSummary;
   attempts: ApiResult<Attempt[]>;
+  taskName?: string;
   namespace: string;
   search: ExecutionSearch;
   refresh: () => void;
@@ -216,6 +219,15 @@ export function RunDetail({
   return (
     <>
       <RunStatus state={runStateLabel(shown.state)} commandStop={shown.commandStop} />
+      <dl {...stylex.props(executionStyles.facts)}>
+        <Fact label="Elapsed since creation">{runElapsed(run.createdAt, shown.finishedAt)}</Fact>
+        <Fact label="Attempts recorded">
+          {attempts.ok ? attempts.value.length : "Not available"}
+        </Fact>
+        <Fact label="Created">
+          <Time value={run.createdAt} />
+        </Fact>
+      </dl>
       {shown.state === "canceled" && !shown.commandStop && (
         <Text as="p" type="supporting">
           No remote command-stop result recorded.
@@ -258,11 +270,8 @@ export function RunDetail({
         <Fact label="Run ID">{run.id}</Fact>
         <Fact label="Task">
           <ExecutionLink search={{ ...search, task: run.taskId, run: undefined }}>
-            {run.taskId}
+            {taskName || run.taskId}
           </ExecutionLink>
-        </Fact>
-        <Fact label="Created">
-          <Time value={run.createdAt} />
         </Fact>
         <Fact label="Deadline">
           <Time value={run.deadline} />

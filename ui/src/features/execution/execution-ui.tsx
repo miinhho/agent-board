@@ -90,13 +90,22 @@ export function ExecutionLink({
   search,
   children,
   id,
+  label,
 }: {
   search: ExecutionSearch;
   children: ReactNode;
   id?: string;
+  label?: string;
 }) {
   return (
-    <Link to="/" search={search} preload={false} id={id} {...stylex.props(executionStyles.link)}>
+    <Link
+      to="/"
+      search={search}
+      preload={false}
+      id={id}
+      aria-label={label}
+      {...stylex.props(executionStyles.link)}
+    >
       {children}
     </Link>
   );
@@ -111,7 +120,7 @@ export function Fact({ label, children }: { label: string; children: ReactNode }
   );
 }
 
-export function Time({ value }: { value?: Timestamp }) {
+export function Time({ value, compact = false }: { value?: Timestamp; compact?: boolean }) {
   if (!value) return <Text type="supporting">Not recorded</Text>;
   const milliseconds = Number(value.seconds) * 1000 + Math.floor(value.nanos / 1e6);
   const iso = new Date(milliseconds).toISOString();
@@ -119,7 +128,7 @@ export function Time({ value }: { value?: Timestamp }) {
   const precise = `${iso.slice(0, 19)}${fraction}`;
   return (
     <time dateTime={`${precise}Z`} {...stylex.props(executionStyles.timestamp)}>
-      {precise.replace("T", " ")} UTC
+      {compact ? iso.slice(0, 23).replace("T", " ") : `${precise.replace("T", " ")} UTC`}
     </time>
   );
 }
