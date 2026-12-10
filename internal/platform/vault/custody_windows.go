@@ -94,21 +94,27 @@ func openWinVaultInput(path string, owner, daemon *windows.SID) (*os.File, strin
 	if !ok {
 		return nil, "", ErrWindowsCustody
 	}
-	parent, volumeName, err := openWinVolumeRoot(path[:3], queryWinDOSDevice, openWinRelative)
+	root, volumeName, err := openWinVolumeRoot(path[:3], queryWinDOSDevice, openWinRelative)
 	if err != nil {
 		return nil, "", ErrWindowsCustody
 	}
-	defer func() { _ = windows.CloseHandle(parent) }()
+	return walkWinVaultInput(root, volumeName, parts, owner, daemon, openWinRelative)
+}
+
+// walkWinVaultInput consumes the root handle and returns only an opened leaf.
+func walkWinVaultInput(root windows.Handle, volumeName string, parts []string, owner, daemon *windows.SID, open func(windows.Handle, string, bool) (windows.Handle, error)) (*os.File, string, error) {
+	defer func() { _ = windows.CloseHandle(root) }()
 
 	var buf [maxWinCustodyPath + 64]uint16
-	canonical := winCanonicalName(parent, buf[:])
-	if !strings.EqualFold(canonical, volumeName) || !isWinFixedNTFSRoot(parent) || !isWinVaultObject(parent, true, true, owner, daemon) {
+	canonical := winCanonicalName(root, buf[:])
+	if !strings.EqualFold(canonical, volumeName) || !isWinFixedNTFSRoot(root) || !isWinVaultObject(root, true, true, owner, daemon) {
 		return nil, "", ErrWindowsCustody
 	}
 	canonical = strings.TrimSuffix(canonical, `\`)
+	parent := root
 	for i, part := range parts {
 		directory := i < len(parts)-1
-		child, err := openWinRelative(parent, part, directory)
+		child, err := open(parent, part, directory)
 		if err != nil {
 			return nil, "", ErrWindowsCustody
 		}

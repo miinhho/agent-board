@@ -67,6 +67,71 @@ func TestWindowsVolumeUsesLocalMountIdentity(t *testing.T) {
 	t.Log("no unused drive letter available for the read-only namespace probe")
 }
 
+func TestWindowsVaultTraversalClosesDirectoryHandles(t *testing.T) {
+	// Deliberately not parallel: check the native handles before another test
+	// can open a file and reuse a closed handle number.
+	fixture := newWinVaultFixture(t)
+	owner, daemon, _, err := fixture.custody.accounts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name        string
+		wrongVolume bool
+		missingLeaf bool
+	}{
+		{name: "deep traversal"},
+		{name: "wrong volume", wrongVolume: true},
+		{name: "missing leaf", missingLeaf: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parts, ok := winCustodyPath(fixture.bundle)
+			if !ok {
+				t.Fatal("invalid test fixture path")
+			}
+			if tc.missingLeaf {
+				parts[len(parts)-1] = "missing.age"
+			}
+			root, volume, err := openWinVolumeRoot(fixture.bundle[:3], queryWinDOSDevice, openWinRelative)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.wrongVolume {
+				volume += "mismatch"
+			}
+			dirs := []windows.Handle{root}
+			open := func(parent windows.Handle, name string, directory bool) (windows.Handle, error) {
+				child, err := openWinRelative(parent, name, directory)
+				if err == nil && directory {
+					dirs = append(dirs, child)
+				}
+				return child, err
+			}
+			leaf, _, err := walkWinVaultInput(root, volume, parts, owner, daemon, open)
+			for i, h := range dirs {
+				if _, err := windows.GetFileType(h); err != windows.ERROR_INVALID_HANDLE {
+					t.Errorf("directory handle %d was not closed", i)
+				}
+			}
+			if tc.wrongVolume || tc.missingLeaf {
+				if leaf != nil || err != ErrWindowsCustody {
+					t.Error("invalid traversal did not fail closed")
+				}
+			} else if leaf == nil || err != nil {
+				t.Error("valid traversal did not return an open leaf")
+			}
+			if leaf != nil {
+				if kind, err := windows.GetFileType(windows.Handle(leaf.Fd())); kind != windows.FILE_TYPE_DISK || err != nil {
+					t.Error("traversal cleanup closed the returned leaf")
+				}
+				if err := leaf.Close(); err != nil {
+					t.Error(err)
+				}
+			}
+		})
+	}
+}
+
 func requireNoWinRootOpen(t *testing.T, drive string, query func(string) string) {
 	t.Helper()
 	open := func(windows.Handle, string, bool) (windows.Handle, error) {
