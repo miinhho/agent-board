@@ -38,7 +38,13 @@ COMMON = {
     ],
     "gateway": ["TestServerRegistry/{}", "TestServerTaskAndPushRecovery/{}"],
     "gateway/a2ahttp": ["TestOpaqueLookupKeys/{}"],
-    "inbox": ["TestInboxServer/{}/routing", "TestInboxServer/{}/competing", "TestInboxServer/{}/reopen", "TestInboxServer/{}/rollback"],
+    "inbox": [
+        "TestInboxServer/{}/routing",
+        "TestInboxServer/{}/competing",
+        "TestInboxServer/{}/reopen",
+        "TestInboxServer/{}/rollback",
+        "TestInboxExactPublicationDeliveries/{}",
+    ],
     "platform/dbtest": ["TestIsolatedDatabase/{}"],
     "platform/schemainit": ["TestServerRefusalPreservesLegacySchema/{}"],
     "workspace": [
@@ -82,6 +88,7 @@ def required(engine):
         cases.update({
             ("app", "TestLockedPostgresDatabaseFailsRoleStartupAndAllowsRetry/gateway"),
             ("app", "TestLockedPostgresDatabaseFailsRoleStartupAndAllowsRetry/workspace"),
+            ("inbox", "TestInboxPublicationIndexUpgradesExistingPostgres"),
             ("platform/dbtest", "TestPostgresRejectsUnsupportedDatabaseEncodingBeforeMigration"),
             ("platform/dbtest", "TestPostgresUsesUTF8OnEveryConnection"),
             ("platform/schemainit", "TestPostgresInitialDDLIsAtomic"),
