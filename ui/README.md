@@ -42,3 +42,33 @@ Use authenticated TLS to Agent Board. For loopback development only, set
 `AGENT_BOARD_LOCAL_HTTP=1`, use a literal loopback gRPC address, and bind the
 console to loopback (`npm run dev -- --host 127.0.0.1`, or set
 `NITRO_HOST=127.0.0.1` for `npm start`).
+
+## Published Gateway MCP tools
+
+The console uses a server-side route map to reach MCP publications. Set
+`AGENT_BOARD_MCP_ORIGIN` to the trusted HTTPS Gateway ingress origin, with no
+path, and set `AGENT_BOARD_MCP_PATHS` to a JSON object keyed first by namespace
+and then by publication ID. Use the paths exposed by the ingress for the
+corresponding [`gateway.mcp_paths`](../internal/app/settings.go) entries.
+For example:
+
+```sh
+export AGENT_BOARD_MCP_ORIGIN=https://gateway.example.com
+export AGENT_BOARD_MCP_PATHS='{"blue":{"catalog":"/blue/tools"}}'
+```
+
+For local development, `AGENT_BOARD_LOCAL_HTTP=1` also permits an MCP origin
+such as `http://127.0.0.1:8081` or `http://[::1]:8081`. Bind the Gateway HTTP
+listener to loopback in that setup. The mapped route must respond directly;
+the console does not follow redirects or perform OAuth discovery. The console
+forwards the signed-in user's bearer token to that route; Gateway still checks
+the user's publication and tool permissions. Unmapped publications cannot be
+called over MCP from the console.
+
+To check a live deployment, configure a mapped test publication with a
+known-good tool and a tool that returns an MCP error result. Start the console
+with the environment above, sign in as an admitted user with both tool grants,
+open the publication in Gateway, and use its MCP tool list and call actions.
+Check the returned aliases and run each tool: the failed tool must show its
+returned content as a tool failure. Repeat with a user lacking access and
+check that the request is rejected without a tool result.

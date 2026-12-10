@@ -23,6 +23,7 @@
     "@agent-board/sdk": "file:../sdk/typescript",
     "@astryxdesign/core": "^0.7.22",
     "@astryxdesign/theme-neutral": "^0.7.22",
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@stylexjs/stylex": "^0.19.2",
     "@tanstack/react-devtools": "0.10.15",
     "@tanstack/react-query": "5.108.7",
