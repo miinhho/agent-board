@@ -181,5 +181,5 @@ func dialService(address string, options ...grpc.DialOption) (*grpc.ClientConn, 
 	if secure {
 		transport = credentials.NewTLS(nil)
 	}
-	return grpc.NewClient(target, append(options, grpc.WithTransportCredentials(transport))...)
+	return grpc.NewClient(target, append(options, grpc.WithNoProxy(), grpc.WithTransportCredentials(transport))...)
 }
