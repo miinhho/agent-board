@@ -37,6 +37,7 @@ export function ConsoleFrame({
   namespace,
   onNamespaceChange,
   confirmSignOut,
+  onSignOutUnconfirmed,
   onSignOutFailure,
   children,
 }: {
@@ -45,6 +46,7 @@ export function ConsoleFrame({
   namespace: string | null;
   onNamespaceChange: (namespace: string | null) => void;
   confirmSignOut?: () => boolean;
+  onSignOutUnconfirmed?: () => void;
   onSignOutFailure?: () => void;
   children: ReactNode;
 }) {
@@ -86,6 +88,7 @@ export function ConsoleFrame({
       await finishSignOut();
       await router.invalidate();
     } catch {
+      if (!revoked) onSignOutUnconfirmed?.();
       if (!revoked && onSignOutFailure) {
         await router.invalidate({ sync: true });
         const checked = router.state.matches.find((match) => match.routeId === area)?.loaderData

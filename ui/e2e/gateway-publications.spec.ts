@@ -48,7 +48,7 @@ async function holdRequest(page: Page, method: "GET" | "POST", fail = false) {
   });
   let started = false;
   await page.route("**/_serverFn/**", async (route) => {
-    if (started || route.request().method() !== method) return route.continue();
+    if (started || route.request().method() !== method) return route.fallback();
     started = true;
     arrived();
     await gate;
@@ -238,6 +238,73 @@ test("Gateway: confirm sign-out before losing the session and its draft", async 
   await expect(alias).toBeEditable();
   await answerDiscard(page, true, () => button(page, "Sign out").click());
   await expect(page.getByLabel("User token")).toBeVisible();
+});
+
+test("Gateway: verify admission before unlocking a failed sign-out after an outage", async ({
+  page,
+  consoleURL,
+  operator,
+}) => {
+  const publication = "console-mcp-legacy";
+  const servers = operator.gateway.admin.virtualServers;
+  const before = await servers.getManaged(publication);
+  await signIn(page, consoleURL);
+  await openManaged(page, consoleURL, publication);
+  const alias = page.getByRole("textbox", { name: /^Alias\b/ });
+  await alias.fill("unsaved-during-sign-out");
+  await button(page, "Remove hidden-probe").click();
+
+  const signOut = await holdRequest(page, "POST", true);
+  const check = await holdRequest(page, "GET", true);
+  try {
+    await answerDiscard(page, true, () => button(page, "Sign out").click());
+    await signOut.waiting;
+    signOut.release();
+    await check.waiting;
+    await expect(alias).toHaveCount(0);
+  } finally {
+    signOut.release();
+    check.release();
+  }
+
+  await expect(page.getByRole("alert")).toHaveText("Gateway did not return a response.");
+  await expect(alias).toHaveCount(0);
+  const recertification = await holdRequest(page, "GET");
+  try {
+    await button(page, "Try again").click();
+    await recertification.waiting;
+    await expect(alias).toHaveCount(0);
+  } finally {
+    recertification.release();
+  }
+
+  await expect(alias).toHaveValue("unsaved-during-sign-out");
+  await expect(alias).toBeEditable();
+  await expect(button(page, "Keep hidden-probe")).toBeVisible();
+  expect(await servers.getManaged(publication)).toEqual(before);
+  try {
+    await alias.fill("");
+    await button(page, "Remove replaceable-echo").click();
+    await button(page, "Replace publication").click();
+    await expect(button(page, "Re-read configuration")).toBeVisible();
+    const saved = await servers.getManaged(publication);
+    expect(saved.virtualServer.tools).toEqual(
+      before.virtualServer.tools.filter(
+        (binding) => binding.alias !== "hidden-probe" && binding.alias !== "replaceable-echo",
+      ),
+    );
+    const sameSession = await page.context().newPage();
+    try {
+      await openManaged(sameSession, consoleURL, publication);
+    } finally {
+      await sameSession.close();
+    }
+  } finally {
+    const current = await servers.getManaged(publication);
+    if (current.contentTag !== before.contentTag) {
+      await servers.replace(before.virtualServer, current.contentTag);
+    }
+  }
 });
 
 test("Gateway: an expired session drops the protected draft rather than offering to keep it", async ({

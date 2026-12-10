@@ -187,10 +187,16 @@ export function usePublicationEditor({
     (bindingDirty ||
       (!snapshot && !writeResult?.ok && !!id) ||
       bindingChanges(state.draft, savedBindings));
-  const departure = usePublicationDeparture(key, dirty);
+  const admitted = !!source?.ok && !!state;
+  const departure = usePublicationDeparture(key, dirty, {
+    identity: state ? current?.identity : undefined,
+    result,
+    admitted,
+    unavailable: source?.ok === false && source.reason === "unavailable",
+  });
   const persistence = usePublicationPersistence({
     current,
-    admitted: !!source?.ok && !!state,
+    admitted: admitted && !departure.quarantined,
     setSession,
     search,
     isLeaving: departure.isLeaving,
@@ -201,6 +207,8 @@ export function usePublicationEditor({
   const problem = lost ?? (source && !source.ok ? source.reason : undefined);
   const editor = problem ? (
     <Problem reason={problem} retry={problem === "unavailable" ? retry : undefined} />
+  ) : departure.quarantined ? (
+    <output>Checking publication access…</output>
   ) : source?.ok && state && search.namespace ? (
     <PublicationDraftEditor
       key={key}
@@ -221,6 +229,7 @@ export function usePublicationEditor({
   return {
     editor,
     confirmSignOut: departure.confirmSignOut,
+    onSignOutUnconfirmed: departure.onSignOutUnconfirmed,
     onSignOutFailure: departure.onSignOutFailure,
   };
 }
@@ -349,13 +358,52 @@ function usePublicationPersistence({
   return { update, canEdit, needsRead, save, read };
 }
 
-function usePublicationDeparture(key: string | undefined, dirty: boolean) {
+type SignOutAttempt = {
+  phase: "request" | "checking" | "unavailable" | "verified";
+  identity: EditorIdentity;
+  before: ApiResult<GatewayView>;
+};
+
+function usePublicationDeparture(
+  key: string | undefined,
+  dirty: boolean,
+  admission: {
+    identity?: EditorIdentity;
+    result: ApiResult<GatewayView>;
+    admitted: boolean;
+    unavailable: boolean;
+  },
+) {
   const router = useRouter();
   const dirtyRef = useRef(false);
   const navigatingRef = useRef(false);
-  const signingOutRef = useRef(false);
+  const signingOutRef = useRef<SignOutAttempt | null>(null);
   const [navigating, setNavigating] = useState(false);
-  const [signingOut, setSigningOut] = useState(false);
+  const [signingOut, setSigningOut] = useState<SignOutAttempt | null>(null);
+  let attempt = signingOut;
+  if (attempt && attempt.phase !== "request") {
+    if (!admission.unavailable && attempt.identity !== admission.identity) {
+      attempt = null;
+    } else if (attempt.phase === "checking" && admission.unavailable) {
+      attempt = { ...attempt, phase: "unavailable" };
+    } else if (
+      (attempt.phase === "unavailable" || attempt.phase === "verified") &&
+      admission.admitted &&
+      admission.result !== attempt.before
+    ) {
+      // A failed request alone cannot release the editor. Its scope must be admitted again.
+      attempt = null;
+    }
+  }
+  if (attempt !== signingOut) setSigningOut(attempt);
+  useLayoutEffect(() => {
+    signingOutRef.current = attempt;
+  }, [attempt]);
+  function recordSignOut(next: SignOutAttempt) {
+    signingOutRef.current = next;
+    setSigningOut(next);
+  }
+
   useLayoutEffect(() => {
     dirtyRef.current = dirty;
     return () => {
@@ -404,18 +452,33 @@ function usePublicationDeparture(key: string | undefined, dirty: boolean) {
   });
 
   return {
-    pending: signingOut || navigating,
-    isLeaving: () => signingOutRef.current || navigatingRef.current,
+    pending: !!attempt || navigating,
+    quarantined: !!attempt && attempt.phase !== "request",
+    isLeaving: () => signingOutRef.current !== null || navigatingRef.current,
     confirmSignOut() {
-      if (signingOutRef.current) return true;
-      if (dirtyRef.current && !confirmDiscard()) return false;
-      signingOutRef.current = true;
-      setSigningOut(true);
+      if (!admission.identity) return true;
+      if (!signingOutRef.current && dirtyRef.current && !confirmDiscard()) return false;
+      recordSignOut({
+        phase: "request",
+        identity: admission.identity,
+        before: admission.result,
+      });
       return true;
     },
+    onSignOutUnconfirmed() {
+      const current = signingOutRef.current;
+      if (current?.phase === "request" && current.identity === admission.identity) {
+        recordSignOut({ ...current, phase: "checking" });
+      }
+    },
     onSignOutFailure() {
-      signingOutRef.current = false;
-      setSigningOut(false);
+      const current = signingOutRef.current;
+      if (
+        (current?.phase === "checking" || current?.phase === "unavailable") &&
+        current.identity === admission.identity
+      ) {
+        recordSignOut({ ...current, phase: "verified" });
+      }
     },
   };
 }

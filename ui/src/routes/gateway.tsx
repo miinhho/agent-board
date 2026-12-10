@@ -89,7 +89,7 @@ function Gateway() {
   function refresh() {
     if (router.latestLocation.href === origin) void router.invalidate();
   }
-  const { editor, confirmSignOut, onSignOutFailure } = usePublicationEditor({
+  const { editor, confirmSignOut, onSignOutUnconfirmed, onSignOutFailure } = usePublicationEditor({
     search,
     subject: session.state === "signed-in" ? session.user.subject : undefined,
     result,
@@ -129,6 +129,7 @@ function Gateway() {
       namespace={active}
       onNamespaceChange={(next) => void navigate({ search: next ? { namespace: next, area } : {} })}
       confirmSignOut={confirmSignOut}
+      onSignOutUnconfirmed={onSignOutUnconfirmed}
       onSignOutFailure={onSignOutFailure}
     >
       <Heading level={1}>Gateway</Heading>
