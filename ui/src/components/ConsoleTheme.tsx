@@ -9,8 +9,9 @@ const consoleTheme = defineTheme({
   name: "agent-board",
   extends: themes[defaultThemeSlug],
   components: {
-    // The modal accepts keyboard focus as soon as it opens.
-    "mobile-nav-drawer": { base: { transition: "none" } },
+    // Keep the focused drawer onscreen until the modal restores its opener.
+    "mobile-nav": { base: { transition: "none" } },
+    "mobile-nav-drawer": { base: { transform: "none", transition: "none" } },
   },
 });
 
