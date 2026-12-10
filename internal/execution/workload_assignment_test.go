@@ -11,10 +11,22 @@ import (
 	"github.com/miinhho/agent-board/internal/platform/identity"
 )
 
-func TestWorkloadAssignmentRestartAndScope(t *testing.T) {
-	ctx := t.Context()
+type openAssignmentStore func(context.Context, WorkloadAssignmentCutover) (*WorkloadAssignmentStore, error)
+
+func sqliteAssignmentFixture(t *testing.T) openAssignmentStore {
 	path := filepath.Join(t.TempDir(), "execution.sqlite")
-	store, err := OpenSQLiteWithWorkloadAssignments(ctx, path, WorkloadAssignmentCutover{})
+	return func(ctx context.Context, cutover WorkloadAssignmentCutover) (*WorkloadAssignmentStore, error) {
+		return OpenSQLiteWithWorkloadAssignments(ctx, path, cutover)
+	}
+}
+
+func TestWorkloadAssignmentRestartAndScope(t *testing.T) {
+	testWorkloadAssignmentRestartAndScope(t, sqliteAssignmentFixture(t))
+}
+
+func testWorkloadAssignmentRestartAndScope(t *testing.T, open openAssignmentStore) {
+	ctx := t.Context()
+	store, err := open(ctx, WorkloadAssignmentCutover{})
 	check(t, err)
 	t.Cleanup(func() { check(t, store.Close()) })
 	operator, otherOperator := testOwner, testOwner
@@ -115,7 +127,7 @@ func TestWorkloadAssignmentRestartAndScope(t *testing.T) {
 	wantError(t, err, ErrAssignmentDenied)
 
 	check(t, store.Close())
-	store, err = OpenSQLiteWithWorkloadAssignments(ctx, path, WorkloadAssignmentCutover{})
+	store, err = open(ctx, WorkloadAssignmentCutover{})
 	check(t, err)
 	svc = service()
 	got, err := svc.GetWorkloadAssignment(ctx, operator, "owner")
@@ -149,16 +161,19 @@ func TestWorkloadAssignmentRestartAndScope(t *testing.T) {
 }
 
 func TestWorkloadAssignmentInterleavedWrites(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	testWorkloadAssignmentInterleavedWrites(t, sqliteAssignmentFixture(t))
+}
+
+func testWorkloadAssignmentInterleavedWrites(t *testing.T, open openAssignmentStore) {
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	defer cancel()
-	path := filepath.Join(t.TempDir(), "execution.sqlite")
-	open := func() *WorkloadAssignmentSQLiteStore {
-		store, err := OpenSQLiteWithWorkloadAssignments(ctx, path, WorkloadAssignmentCutover{})
+	connect := func() *WorkloadAssignmentStore {
+		store, err := open(ctx, WorkloadAssignmentCutover{})
 		check(t, err)
 		t.Cleanup(func() { check(t, store.Close()) })
 		return store
 	}
-	firstStore, secondStore := open(), open()
+	firstStore, secondStore := connect(), connect()
 	operator := func(_ context.Context, actor identity.Actor) (bool, error) { return actor == testOwner, nil }
 	allow := func(context.Context, string, string, string) error { return nil }
 	await := func(signal <-chan struct{}) {

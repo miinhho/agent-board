@@ -22,6 +22,26 @@ const postgresInitLock = `SELECT pg_advisory_xact_lock(638203850542001)`
 // OpenServerStore opens or initializes Execution in a MySQL or PostgreSQL database.
 // The caller owns the pool through Store.Close; no consumers are started.
 func OpenServerStore(ctx context.Context, driver, dsn string) (Store, error) {
+	store, err := openServerStore(ctx, driver, dsn, ensureTaskDiscoveryIndex)
+	if err != nil {
+		return nil, err
+	}
+	if driver == "postgres" {
+		// The initial schema callback is skipped when a format marker already exists.
+		err := store.write(ctx, func(q queries) error {
+			if _, err := q.ExecContext(ctx, postgresInitLock); err != nil {
+				return err
+			}
+			return ensureTaskDiscoveryIndex(ctx, q)
+		})
+		if err != nil {
+			return nil, errors.Join(fmt.Errorf("initialize execution Task discovery: %w", err), store.Close())
+		}
+	}
+	return store, nil
+}
+
+func openServerStore(ctx context.Context, driver, dsn string, afterMySQLInit func(context.Context, queries) error) (*sqlStore, error) {
 	db, err := serverdb.Open(ctx, driver, dsn)
 	if err != nil {
 		return nil, err
@@ -35,31 +55,26 @@ func OpenServerStore(ctx context.Context, driver, dsn string) (Store, error) {
 		if err := initServerSchema(ctx, q, schema); err != nil {
 			return err
 		}
-		if driver == "mysql" {
-			return ensureTaskDiscoveryIndex(ctx, q)
+		if driver == "mysql" && afterMySQLInit != nil {
+			return afterMySQLInit(ctx, q)
 		}
 		return nil
 	})
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("initialize execution: %w", err), db.Close())
 	}
-	store := &sqlStore{queries: queries{conn: db, driver: driver}, db: db}
-	if driver == "postgres" {
-		// The initial schema callback is skipped when a format marker already exists.
-		err := store.write(ctx, func(q queries) error {
-			if _, err := q.ExecContext(ctx, postgresInitLock); err != nil {
-				return err
-			}
-			return ensureTaskDiscoveryIndex(ctx, q)
-		})
-		if err != nil {
-			return nil, errors.Join(fmt.Errorf("initialize execution Task discovery: %w", err), db.Close())
-		}
-	}
-	return store, nil
+	return &sqlStore{queries: queries{conn: db, driver: driver}, db: db}, nil
 }
 
 func initServerSchema(ctx context.Context, q queries, schema string) error {
+	if err := execServerSchema(ctx, q, schema); err != nil {
+		return err
+	}
+	_, err := q.insertUnique(ctx, `INSERT INTO execution_capacity (id) VALUES (1)`)
+	return err
+}
+
+func execServerSchema(ctx context.Context, q queries, schema string) error {
 	for stmt := range strings.SplitSeq(schema, ";") {
 		stmt = strings.TrimSpace(stmt)
 		if stmt != "" {
@@ -68,6 +83,5 @@ func initServerSchema(ctx context.Context, q queries, schema string) error {
 			}
 		}
 	}
-	_, err := q.insertUnique(ctx, `INSERT INTO execution_capacity (id) VALUES (1)`)
-	return err
+	return nil
 }
