@@ -24,6 +24,9 @@ requests name a namespace; public MCP and A2A routes use the namespace assigned
 in configuration. See [Operations](docs/operation.md) for access and deployment
 setup, and [Database setup](docs/db-storage.md) for storage options.
 
+Use the [operator console](ui/README.md) to inspect and manage resources in
+those roles from a browser.
+
 ## SDKs
 
 Use the [Go, Python, TypeScript, or Rust SDK](docs/sdk.md) to call the roles

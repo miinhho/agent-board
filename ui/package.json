@@ -17,7 +17,8 @@
     "format:check": "oxfmt --check",
     "lint": "oxlint",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "verify:live": "python ../sdk/verification/run.py node verify-live.mjs"
   },
   "dependencies": {
     "@agent-board/sdk": "file:../sdk/typescript",

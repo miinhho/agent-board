@@ -24,6 +24,7 @@ ROOT = HERE.parents[1]
 NAMESPACE, USER, WORKER = "sdk-smoke", "sdk-consumer", "sdk-worker"
 SECOND_NAMESPACE = "sdk-other"
 IMAGE = "sdk:fixture"
+RECONCILE_IMAGE = "sdk:lost-create-reply"
 
 
 def sandbox_fixture(expiry, started, disconnected):
@@ -46,6 +47,7 @@ def sandbox_fixture(expiry, started, disconnected):
             request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             argv = request.get("argv")
             watched = argv == ["sdk-cancel"]
+            run_id = request.get("envs", {}).get("AGENT_BOARD_RUN_ID") if watched else None
             exit_code = 0 if argv == ["sdk-finish"] else None
             if argv == ["sdk-wait-once"]:
                 env = request.get("envs", {})
@@ -78,8 +80,15 @@ def sandbox_fixture(expiry, started, disconnected):
             self.send_header("Content-Type", "text/event-stream")
             self.end_headers()
             if watched:
+                if run_id:
+                    handle = secrets.token_hex(12)
+                    with command_ready:
+                        command_runs[handle] = run_id
+                        command_ready.notify_all()
+                    event = {"type": "init", "text": handle}
+                    self.wfile.write(f"data: {json.dumps(event)}\n\n".encode())
                 started.set()
-            deadline = time.monotonic() + (6 if watched else 25)
+            deadline = time.monotonic() + (15 if run_id else 6 if watched else 25)
             try:
                 while time.monotonic() < deadline:
                     self.wfile.write(b": running\n\n")
@@ -87,6 +96,10 @@ def sandbox_fixture(expiry, started, disconnected):
             except ConnectionError:
                 if watched:
                     disconnected.set()
+                    if run_id:
+                        with command_ready:
+                            disconnected_runs.add(run_id)
+                            command_ready.notify_all()
 
         def do_POST(self):
             if self.path == "/execd/command":
@@ -96,20 +109,47 @@ def sandbox_fixture(expiry, started, disconnected):
                 self.send_error(404)
                 return
             request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            if request.get("image", {}).get("uri") != IMAGE:
+            image = request.get("image", {}).get("uri")
+            if image not in (IMAGE, RECONCILE_IMAGE):
                 self.send_error(400, "unexpected image")
                 return
             sandbox_id = secrets.token_hex(12)
             with lock:
                 sandbox_ids.add(sandbox_id)
+                if image == RECONCILE_IMAGE:
+                    sandbox_metadata[sandbox_id] = request["metadata"]
+            if image == RECONCILE_IMAGE:
+                self.send_error(502, "sandbox created but response lost")
+                return
             self.reply(201, sandbox_id)
 
         def do_GET(self):
-            if self.path == "/__verify/run-started":
-                self.send_response(204 if started.wait(4) else 504)
+            route = urlsplit(self.path)
+            if route.path in ("/__verify/run-started", "/__verify/run-stopped"):
+                run_id = parse_qs(route.query).get("run_id", [""])[0]
+                if route.path == "/__verify/run-started" and not run_id:
+                    ready = started.wait(4)
+                else:
+                    with command_ready:
+                        ready = command_ready.wait_for(
+                            lambda: run_id in command_runs.values() if route.path.endswith("started")
+                            else run_id in interrupted_runs and run_id in disconnected_runs,
+                            timeout=4,
+                        )
+                self.send_response(204 if ready else 504)
                 self.end_headers()
                 return
-            route = urlsplit(self.path)
+            if route.path == "/v1/sandboxes":
+                choices = parse_qs(route.query).get("metadata", [])
+                wanted = parse_qs(choices[0]) if len(choices) == 1 else {}
+                with lock:
+                    items = [
+                        {"id": sandbox_id, "status": {"state": "Running"}, "expiresAt": expiry, "metadata": metadata}
+                        for sandbox_id, metadata in sandbox_metadata.items()
+                        if wanted == {key: [value] for key, value in metadata.items()}
+                    ]
+                self.reply_json(200, {"items": items})
+                return
             if route.path == "/__verify/worker-started":
                 query = parse_qs(route.query)
                 run_id = query.get("run_id", [""])[0]
@@ -143,19 +183,34 @@ def sandbox_fixture(expiry, started, disconnected):
             self.reply(200, sandbox_id)
 
         def do_DELETE(self):
+            route = urlsplit(self.path)
+            if route.path == "/execd/command":
+                handle = parse_qs(route.query).get("id", [""])[0]
+                with command_ready:
+                    run_id = command_runs.get(handle)
+                    if run_id is not None:
+                        interrupted_runs.add(run_id)
+                        command_ready.notify_all()
+                self.send_response(204 if run_id is not None else 404)
+                self.end_headers()
+                return
             sandbox_id = self.path.removeprefix("/v1/sandboxes/")
             with lock:
                 if sandbox_id not in sandbox_ids:
                     self.send_error(404)
                     return
                 sandbox_ids.remove(sandbox_id)
+                sandbox_metadata.pop(sandbox_id, None)
             self.send_response(204)
             self.end_headers()
 
     lock = threading.Lock()
     sandbox_ids = set()
+    sandbox_metadata = {}
     worker_attempts = {}
     worker_ready = threading.Condition(lock)
+    command_ready = threading.Condition(lock)
+    command_runs, interrupted_runs, disconnected_runs = {}, set(), set()
     return ThreadingHTTPServer(("127.0.0.1", 0), Sandbox)
 
 
@@ -247,6 +302,8 @@ def main(command):
     token, worker_token = secrets.token_hex(32), secrets.token_hex(32)
     user = {"subject_id": USER, "kind": "user"}
     worker = {"subject_id": WORKER, "kind": "workload"}
+    guest = {"subject_id": "console-guest", "kind": "user"}
+    guest_token = secrets.token_hex(32)
     split_required = os.environ.get("AGENT_BOARD_SDK_REQUIRE_SPLIT", "")
     if split_required not in ("", "1"):
         raise ValueError("AGENT_BOARD_SDK_REQUIRE_SPLIT must be 1 when set")
@@ -265,8 +322,9 @@ def main(command):
             try:
                 base = {"tls": tls_files(directory), "credentials": [
                     {"token": token, "principal": user}, {"token": worker_token, "principal": worker},
+                    {"token": guest_token, "principal": guest},
                 ], "namespaces": {
-                    NAMESPACE: {"members": [user, worker], "operators": [user]},
+                    NAMESPACE: {"members": [user, worker, guest], "operators": [user]},
                     SECOND_NAMESPACE: {"members": [user, worker]},
                 }, "inbox": {}}
                 config, inbox_config = directory / "config.json", directory / "inbox.json"
@@ -279,6 +337,7 @@ def main(command):
                     "gateway": {},
                     "workspace": {
                         "url": f"http://127.0.0.1:{sandbox.server_port}", "default_image": IMAGE,
+                        "allowed_images": [RECONCILE_IMAGE],
                         "allow_loopback_http": True,
                     },
                     "execution": {"workloads": workloads},
@@ -315,6 +374,7 @@ def main(command):
                            "AGENT_BOARD_SDK_INBOX_ENDPOINT": inbox_endpoint,
                            "AGENT_BOARD_SDK_CA": str(directory / "ca.pem"), "AGENT_BOARD_SDK_TOKEN": token,
                            "AGENT_BOARD_SDK_WORKLOAD_TOKEN": worker_token,
+                           "AGENT_BOARD_VERIFY_GUEST_TOKEN": guest_token,
                            "AGENT_BOARD_SDK_EXPIRY_SECONDS": str(int(expiry.timestamp())),
                            "AGENT_BOARD_SDK_EXPIRY_NANOS": str(expiry.microsecond * 1000),
                            "AGENT_BOARD_SDK_COMMAND_STARTED_URL": f"http://127.0.0.1:{sandbox.server_port}/__verify/run-started",
