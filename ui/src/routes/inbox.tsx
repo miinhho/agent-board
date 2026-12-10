@@ -144,22 +144,24 @@ function Inbox() {
       <Heading level={1}>Inbox</Heading>
       {active ? (
         <>
-          <section aria-label="Inbox actions" {...stylex.props(styles.group)}>
-            {result.ok && result.value.view === "subscriptions" && (
+          <InboxInspection
+            search={search}
+            result={result}
+            refresh={refresh}
+            assignment={
               <RegisterSubscription
                 key={JSON.stringify([session.user.subject, active])}
                 namespace={active}
                 commit={commit}
               />
-            )}
-            <PublishMessage
-              key={JSON.stringify([session.user.subject, active])}
-              namespace={active}
-              subject={session.user.subject}
-              commit={commit}
-            />
-          </section>
-          <InboxInspection search={search} result={result} refresh={refresh} />
+            }
+          />
+          <PublishMessage
+            key={JSON.stringify([session.user.subject, active])}
+            namespace={active}
+            subject={session.user.subject}
+            commit={commit}
+          />
         </>
       ) : (
         !result.ok && <InboxProblem reason={result.reason} retry={refresh} />

@@ -72,10 +72,10 @@ export function SandboxDetails({
   }
 
   return (
-    <section aria-labelledby="sandbox-detail" {...stylex.props(styles.stack)}>
-      <header {...stylex.props(styles.row, styles.toolbar)}>
+    <section aria-label="Sandbox details" {...stylex.props(styles.stack)}>
+      <header {...stylex.props(styles.row, styles.toolbar, styles.wrap)}>
         <Heading level={2} id="sandbox-detail">
-          Sandbox details
+          {workspace}
         </Heading>
         <Button
           label="Refresh details"
@@ -87,48 +87,68 @@ export function SandboxDetails({
           }}
         />
       </header>
-      <dl {...stylex.props(executionStyles.facts)}>
-        <Fact label="Workspace ID">
-          <code>{workspace}</code>
-        </Fact>
-        <Fact label="Image">
-          {(binding.ok && binding.value?.image) ||
-            (observation.ok && observation.value.image) ||
-            "Not observed"}
-        </Fact>
-        <Fact label="Recorded expiry">
-          {binding.ok ? <Time value={binding.value?.recordedExpiresAt} /> : "Unavailable"}
-        </Fact>
-        <Fact label="Provider state">
-          {observation.ok ? observation.value.state || "Not reported" : "Not observed"}
-        </Fact>
-        {observation.ok && observation.value.expiresAt && (
-          <Fact label="Expiry at provider observation">
-            <Time value={observation.value.expiresAt} />
-          </Fact>
+      <section aria-labelledby="sandbox-record" {...stylex.props(styles.group)}>
+        <Heading level={3} id="sandbox-record">
+          Recorded binding
+        </Heading>
+        {binding.ok ? (
+          binding.value ? (
+            <dl {...stylex.props(executionStyles.facts)}>
+              <Fact label="Image">{binding.value.image || "Not recorded"}</Fact>
+              <Fact label="Recorded expiry">
+                <Time value={binding.value.recordedExpiresAt} />
+              </Fact>
+            </dl>
+          ) : (
+            <p {...stylex.props(styles.marginless)}>
+              No binding is recorded for this Workspace ID.
+            </p>
+          )
+        ) : (
+          <p role="alert" {...stylex.props(styles.marginless)}>
+            Recorded binding could not be read. {sandboxFailures[binding.reason]}
+          </p>
         )}
-      </dl>
-      {!binding.ok && (
-        <p role="alert">Recorded binding could not be read. {sandboxFailures[binding.reason]}</p>
-      )}
-      {!observation.ok && (
-        <p {...stylex.props(styles.note)}>
-          {observation.reason === "not-found"
-            ? "The service did not find an observable sandbox. This does not confirm that it stopped."
-            : `Provider state could not be observed. ${sandboxFailures[observation.reason]}`}
-        </p>
-      )}
+      </section>
+      <section aria-labelledby="sandbox-observation" {...stylex.props(styles.group)}>
+        <Heading level={3} id="sandbox-observation">
+          Live provider observation
+        </Heading>
+        {observation.ok ? (
+          <>
+            <dl {...stylex.props(executionStyles.facts)}>
+              <Fact label="Provider state">{observation.value.state || "Not reported"}</Fact>
+              {observation.value.expiresAt && (
+                <Fact label="Effective expiry">
+                  <Time value={observation.value.expiresAt} />
+                </Fact>
+              )}
+            </dl>
+            <p {...stylex.props(styles.note)}>
+              Observed when these details were loaded. Effective expiry is the earlier of the
+              recorded and provider expiry.
+            </p>
+          </>
+        ) : (
+          <p {...stylex.props(styles.note)}>
+            {observation.reason === "not-found"
+              ? "No live observation was returned. This does not confirm that the sandbox stopped."
+              : `Provider state could not be observed. ${sandboxFailures[observation.reason]}`}
+          </p>
+        )}
+      </section>
       <section aria-labelledby="sandbox-task-references" {...stylex.props(styles.group)}>
         <Heading level={3} id="sandbox-task-references">
-          Configured Task references
+          Task reference scan
         </Heading>
         <p {...stylex.props(styles.note)}>
-          Tasks visible to this account that specify this Workspace ID. These references do not show
+          Tasks visible to this account that specify this Workspace ID. A reference does not show
           whether a Run is active.
         </p>
         {!references.complete && (
-          <p role="alert">
-            Task reference scan incomplete. Delete is blocked. {sandboxFailures[references.reason]}
+          <p role="alert" {...stylex.props(styles.marginless)}>
+            Task reference scan incomplete. Results may be partial.{" "}
+            {sandboxFailures[references.reason]}
           </p>
         )}
         {references.tasks.length > 0 ? (
@@ -153,22 +173,34 @@ export function SandboxDetails({
             ))}
           </ul>
         ) : references.complete ? (
-          <p>No configured Task references found for this sandbox.</p>
+          <p {...stylex.props(styles.marginless)}>
+            No configured Task references found for this sandbox.
+          </p>
         ) : null}
       </section>
-      <section aria-labelledby="sandbox-delete" {...stylex.props(styles.group)}>
+      <section
+        aria-labelledby="sandbox-delete"
+        aria-describedby="sandbox-detail"
+        {...stylex.props(styles.group, styles.review, styles.wrap)}
+      >
         <Heading level={3} id="sandbox-delete">
           Delete sandbox
         </Heading>
         <p {...stylex.props(styles.note)}>
-          Delete does not update Task configuration. References are checked again before delete, but
-          can change afterward.
+          Deleting {workspace} does not update Task configuration or send a Run cancellation.
+          References are checked again before the request is sent, but can change afterward.
         </p>
-        {!known && !uncertain && references.complete && !deleted && (
-          <p>
-            Delete is unavailable without a recorded binding or provider observation for this ID.
-          </p>
-        )}
+        {!deleted &&
+          (!references.complete ? (
+            <p {...stylex.props(styles.marginless)}>
+              Delete is blocked until the Task reference scan completes. Refresh details to try
+              again.
+            </p>
+          ) : !known && !uncertain ? (
+            <p {...stylex.props(styles.marginless)}>
+              Delete is unavailable without a recorded binding or provider observation for this ID.
+            </p>
+          ) : null)}
         <label {...stylex.props(styles.check)}>
           <input
             type="checkbox"
@@ -196,7 +228,8 @@ export function SandboxDetails({
           {message}
         </p>
         <output>
-          {deleted && "Delete acknowledged. This does not confirm process exit or cleanup."}
+          {deleted &&
+            `Delete acknowledged for ${workspace}. This does not confirm provider termination or cleanup.`}
         </output>
       </section>
     </section>

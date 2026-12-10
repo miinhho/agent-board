@@ -46,6 +46,16 @@ export const gatewayStyles = stylex.create({
     gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 14rem), 1fr))",
     gap: spacingVars["--spacing-3"],
   },
+  invocation: {
+    display: "grid",
+    gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 22rem), 1fr))",
+    gap: spacingVars["--spacing-5"],
+    alignItems: "start",
+  },
+  result: {
+    backgroundColor: colorVars["--color-background-muted"],
+    padding: spacingVars["--spacing-4"],
+  },
   list: { listStyle: "none", margin: 0, padding: 0 },
   item: {
     display: "grid",

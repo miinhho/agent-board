@@ -10,6 +10,12 @@ export const inboxStyles = stylex.create({
   page: { maxWidth: "78rem", marginInline: "auto", padding: spacingVars["--spacing-6"] },
   stack: { display: "grid", gap: spacingVars["--spacing-4"], minWidth: 0, alignContent: "start" },
   group: { display: "grid", gap: spacingVars["--spacing-2"], minWidth: 0 },
+  separated: {
+    paddingBlockStart: spacingVars["--spacing-4"],
+    borderBlockStartWidth: borderVars["--border-width"],
+    borderBlockStartStyle: "solid",
+    borderBlockStartColor: colorVars["--color-border"],
+  },
   toolbar: {
     display: "flex",
     flexWrap: "wrap",
@@ -21,7 +27,7 @@ export const inboxStyles = stylex.create({
   link: { color: colorVars["--color-text-accent"], textDecoration: "underline" },
   note: { margin: 0, color: colorVars["--color-text-secondary"] },
   wrap: { overflowWrap: "anywhere" },
-  table: { width: "100%", tableLayout: "fixed", borderCollapse: "collapse" },
+  table: { width: "100%", borderCollapse: "collapse" },
   cell: {
     padding: spacingVars["--spacing-2"],
     textAlign: "start",
@@ -31,7 +37,13 @@ export const inboxStyles = stylex.create({
     borderBlockEndColor: colorVars["--color-border"],
     overflowWrap: "anywhere",
   },
-  details: { display: "grid", gap: spacingVars["--spacing-3"], margin: 0 },
+  details: {
+    display: "grid",
+    gridTemplateColumns: "fit-content(40%) minmax(0, 1fr)",
+    rowGap: spacingVars["--spacing-2"],
+    columnGap: spacingVars["--spacing-4"],
+    margin: 0,
+  },
   value: { margin: 0, overflowWrap: "anywhere" },
   code: {
     margin: 0,
@@ -65,9 +77,23 @@ export function InboxProblem({ reason, retry }: { reason: ApiFailure; retry?: ()
   );
 }
 
-export function InboxLink({ search, children }: { search: InboxSearch; children: ReactNode }) {
+export function InboxLink({
+  search,
+  itemId,
+  children,
+}: {
+  search: InboxSearch;
+  itemId?: string;
+  children: ReactNode;
+}) {
   return (
-    <Link to="/inbox" search={search} preload={false} {...stylex.props(inboxStyles.link)}>
+    <Link
+      to="/inbox"
+      search={search}
+      preload={false}
+      data-inbox-item={itemId}
+      {...stylex.props(inboxStyles.link)}
+    >
       {children}
     </Link>
   );

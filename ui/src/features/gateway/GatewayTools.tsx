@@ -4,12 +4,18 @@ import { Text } from "@astryxdesign/core/Text";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import * as stylex from "@stylexjs/stylex";
-import { useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { runGatewayTool, runMcpTool } from "./gateway.functions";
 import { maxJsonLength, readJsonObject } from "./gateway-input";
 import type { GatewaySearch } from "./gateway-input";
-import type { GatewayResult, GatewayView, Invocation } from "./gateway-types";
+import type {
+  GatewayFailure,
+  GatewayResult,
+  GatewayView,
+  Invocation,
+  VisibleRevision,
+} from "./gateway-types";
 import {
   GatewayLink,
   Problem,
@@ -23,38 +29,38 @@ type ViewProps = { namespace: string; search: GatewaySearch; retry: () => void }
 
 export function GatewayTools({ view, namespace, search, retry }: ViewProps & { view: CallerView }) {
   const [filter, setFilter] = useState("");
+  const pane = useRef<HTMLElement>(null);
+  const { capability, revision } = search;
+  const selection =
+    view.area === "tools" && capability && revision ? `${capability}/${revision}` : "";
+  const previousSelection = useRef(selection);
+  const title = useId();
+
+  useEffect(() => {
+    const previous = previousSelection.current;
+    previousSelection.current = selection;
+    if (selection !== previous) pane.current?.focus();
+  }, [selection]);
+
   if (view.area === "mcp")
     return <McpCatalog view={view} namespace={namespace} search={search} retry={retry} />;
   if (!view.tools.ok) return <Problem reason={view.tools.reason} retry={retry} />;
   const tools = view.tools.value;
-  if (search.capability && search.revision) {
-    const { capability, revision } = search;
+  if (capability && revision) {
     const tool = tools.find((entry) => entry.id === capability && entry.revision === revision);
-    const back = <GatewayLink search={{ namespace }}>All tool revisions</GatewayLink>;
     return (
-      <section {...stylex.props(styles.stack)}>
-        {back}
-        {!tool ? (
-          <Problem reason="not-found" retry={retry} />
+      <section aria-labelledby={title} ref={pane} tabIndex={-1} {...stylex.props(styles.stack)}>
+        <nav aria-label="Tool revision navigation">
+          <GatewayLink search={{ namespace }}>Back to tool catalog</GatewayLink>
+        </nav>
+        {tool ? (
+          <ToolRevision key={selection} tool={tool} title={title} namespace={namespace} />
         ) : (
           <>
-            <header {...stylex.props(styles.stack)}>
-              <Heading level={2} wordBreak="break-word">
-                {tool.id}
-              </Heading>
-              <Text as="p" color="secondary">
-                Revision {tool.revision}
-              </Text>
-              {tool.description && <p>{tool.description}</p>}
-            </header>
-            {tool.inputSchema && <RawPreview label="Input schema" preview={tool.inputSchema} />}
-            {tool.outputSchema && <RawPreview label="Output schema" preview={tool.outputSchema} />}
-            <InvokeForm
-              key={JSON.stringify([capability, revision])}
-              call={(argumentsJson) =>
-                runGatewayTool({ data: { namespace, capability, revision, argumentsJson } })
-              }
-            />
+            <Heading level={2} id={title}>
+              Tool revision not found
+            </Heading>
+            <Problem reason="not-found" retry={retry} />
           </>
         )}
       </section>
@@ -70,40 +76,103 @@ export function GatewayTools({ view, namespace, search, retry }: ViewProps & { v
       )
     : tools;
   return (
-    <section {...stylex.props(styles.stack)}>
-      <Heading level={2}>Tool revisions</Heading>
-      {tools.length === 0 ? (
-        <p>No tool revisions are visible to this account.</p>
-      ) : (
-        <>
+    <section aria-labelledby={title} ref={pane} tabIndex={-1} {...stylex.props(styles.stack)}>
+      <header {...stylex.props(styles.toolbar)}>
+        <Heading level={2} id={title}>
+          Tool catalog
+        </Heading>
+        {tools.length > 0 && (
           <TextInput
-            label="Filter tool revisions"
+            label="Find a tool"
             type="search"
+            placeholder="Name or revision"
             value={filter}
             onChange={setFilter}
-            width="min(100%, 26rem)"
+            width="min(100%, 18rem)"
           />
-          {filtered.length === 0 ? (
-            <output>No revisions match this filter.</output>
-          ) : (
-            <ul {...stylex.props(styles.list)}>
-              {filtered.map((tool) => (
-                <li key={JSON.stringify([tool.id, tool.revision])} {...stylex.props(styles.item)}>
-                  <GatewayLink search={{ namespace, capability: tool.id, revision: tool.revision }}>
-                    <strong>{tool.id}</strong> <small>Revision {tool.revision}</small>
-                  </GatewayLink>
-                  {tool.description && (
-                    <Text as="p" color="secondary" maxLines={2} wordBreak="break-word">
-                      {tool.description}
-                    </Text>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
-        </>
+        )}
+      </header>
+      {tools.length === 0 ? (
+        <p>No tool revisions are visible to this account.</p>
+      ) : filtered.length === 0 ? (
+        <output>No revisions match this search.</output>
+      ) : (
+        <ul aria-label="Tool revisions" {...stylex.props(styles.list)}>
+          {filtered.map((tool) => (
+            <li key={JSON.stringify([tool.id, tool.revision])} {...stylex.props(styles.item)}>
+              <section {...stylex.props(styles.pair)}>
+                <GatewayLink search={{ namespace, capability: tool.id, revision: tool.revision }}>
+                  <strong>{tool.id}</strong> <small>Revision {tool.revision}</small>
+                </GatewayLink>
+                <Target tool={tool} />
+              </section>
+              {tool.description && (
+                <Text as="p" color="secondary" maxLines={2} wordBreak="break-word">
+                  {tool.description}
+                </Text>
+              )}
+            </li>
+          ))}
+        </ul>
       )}
     </section>
+  );
+}
+
+function ToolRevision({
+  tool,
+  title,
+  namespace,
+}: {
+  tool: VisibleRevision;
+  title: string;
+  namespace: string;
+}) {
+  const { id: capability, revision, description, inputSchema, outputSchema } = tool;
+  return (
+    <>
+      <header {...stylex.props(styles.stack)}>
+        <Heading level={2} id={title} wordBreak="break-word">
+          {capability}
+        </Heading>
+        <section {...stylex.props(styles.row)}>
+          <Text as="p" wordBreak="break-word">
+            Revision {revision}
+          </Text>
+          <Target tool={tool} />
+        </section>
+        {description && <p {...stylex.props(styles.note)}>{description}</p>}
+      </header>
+      <InvokeForm
+        call={(argumentsJson) =>
+          runGatewayTool({ data: { namespace, capability, revision, argumentsJson } })
+        }
+      />
+      {(inputSchema || outputSchema) && (
+        <section aria-label="Tool schemas">
+          {inputSchema && <RawPreview label="Input schema" preview={inputSchema} />}
+          {outputSchema && <RawPreview label="Output schema" preview={outputSchema} />}
+        </section>
+      )}
+    </>
+  );
+}
+
+function Target({ tool }: { tool: VisibleRevision }) {
+  return (
+    <p {...stylex.props(styles.note)}>
+      Execution target:{" "}
+      {tool.command ? (
+        <>
+          Registered command <code>{tool.command.id}</code>, revision{" "}
+          <code>{tool.command.revision}</code>
+        </>
+      ) : (
+        <>
+          MCP upstream <code>{tool.upstreamId}</code>, tool <code>{tool.upstreamTool}</code>
+        </>
+      )}
+    </p>
   );
 }
 
@@ -160,14 +229,17 @@ function McpCatalog({
       ) : selected ? (
         tool ? (
           <>
+            <p {...stylex.props(styles.note)}>
+              Live MCP publication: <code>{publication}</code>
+            </p>
             {tool.description && <p>{tool.description}</p>}
-            <RawPreview label="Input schema" preview={tool.inputSchema} />
             <InvokeForm
               key={JSON.stringify([publication, selected])}
               call={(argumentsJson) =>
                 runMcpTool({ data: { namespace, publication, tool: selected, argumentsJson } })
               }
             />
+            <RawPreview label="Input schema" preview={tool.inputSchema} />
           </>
         ) : (
           <Problem reason="not-found" retry={retry} />
@@ -197,6 +269,7 @@ function McpCatalog({
 function InvokeForm({ call }: { call: (json: string) => Promise<GatewayResult<Invocation>> }) {
   const [args, setArgs] = useState("{}");
   const [invalid, setInvalid] = useState(false);
+  const errorId = useId();
   const action = useGatewayAction<Invocation>();
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -208,9 +281,8 @@ function InvokeForm({ call }: { call: (json: string) => Promise<GatewayResult<In
     setInvalid(false);
     void action.send(() => call(args));
   }
-  const result = action.result;
   return (
-    <section aria-label="Invocation" {...stylex.props(styles.stack)}>
+    <section aria-label="Invocation" {...stylex.props(styles.invocation)}>
       <form onSubmit={submit} {...stylex.props(styles.form)}>
         <TextArea
           label="Arguments (JSON object)"
@@ -222,45 +294,65 @@ function InvokeForm({ call }: { call: (json: string) => Promise<GatewayResult<In
           htmlMaxLength={maxJsonLength}
           hasSpellCheck={false}
           isDisabled={action.pending}
-          status={
-            invalid
-              ? { type: "error", message: "Enter a JSON object with supported numbers." }
-              : undefined
-          }
+          status={invalid ? { type: "error" } : undefined}
+          aria-describedby={invalid ? errorId : undefined}
         />
         {invalid && (
-          <p role="alert" {...stylex.props(styles.error)}>
-            Arguments must be a JSON object.
+          <p id={errorId} role="alert" {...stylex.props(styles.error)}>
+            Arguments must be a JSON object with supported numbers.
           </p>
         )}
         <section {...stylex.props(styles.row)}>
           <Button type="submit" label="Invoke tool" variant="primary" isLoading={action.pending} />
         </section>
       </form>
-      <output aria-live="polite">
-        {action.pending
-          ? "Calling tool…"
-          : result?.ok
-            ? result.value.failed
-              ? "Tool failed"
-              : "Tool completed"
-            : ""}
-      </output>
-      {result?.ok && <RawPreview label="Raw result" preview={result.value.output} />}
-      {result && !result.ok && (
+      <InvocationResult pending={action.pending} result={action.result} />
+    </section>
+  );
+}
+
+function InvocationResult({
+  pending,
+  result,
+}: {
+  pending: boolean;
+  result: GatewayResult<Invocation> | undefined;
+}) {
+  const invocation = result?.ok ? result.value : undefined;
+  const failure = result && !result.ok ? result.reason : undefined;
+  const outcome = invocation?.failed ? "Tool failed" : "Tool completed";
+  return (
+    <section aria-label="Invocation result" {...stylex.props(styles.stack, styles.result)}>
+      <Heading level={3}>Result</Heading>
+      <output aria-live="polite">{pending ? "Calling tool…" : invocation ? outcome : ""}</output>
+      {!pending && !result && <p {...stylex.props(styles.note)}>No invocation result yet.</p>}
+      {invocation && (
+        <>
+          {invocation.failed && (
+            <p {...stylex.props(styles.note)}>The tool returned an error response.</p>
+          )}
+          <RawPreview label="Raw result" preview={invocation.output} />
+        </>
+      )}
+      {failure && (
         <section {...stylex.props(styles.stack)}>
-          <Heading level={3}>
-            {result.reason === "unavailable" ||
-            result.reason === "signed-out" ||
-            result.reason === "namespace-required"
-              ? "Invocation unavailable"
-              : result.reason === "route-unconfigured"
-                ? "Live MCP route unavailable"
-                : "Gateway rejected the invocation"}
-          </Heading>
-          <Problem reason={result.reason} />
+          <Heading level={4}>{invocationFailureHeading(failure)}</Heading>
+          <Problem reason={failure} />
         </section>
       )}
     </section>
   );
+}
+
+function invocationFailureHeading(reason: GatewayFailure) {
+  switch (reason) {
+    case "unavailable":
+    case "signed-out":
+    case "namespace-required":
+      return "Invocation unavailable";
+    case "route-unconfigured":
+      return "Live MCP route unavailable";
+    default:
+      return "Gateway rejected the invocation";
+  }
 }

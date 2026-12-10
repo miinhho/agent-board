@@ -1,4 +1,5 @@
 import { Button } from "@astryxdesign/core/Button";
+import { Heading } from "@astryxdesign/core/Heading";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import * as stylex from "@stylexjs/stylex";
@@ -19,7 +20,14 @@ export function RegisterSubscription(props: ActionProps) {
 }
 
 export function PublishMessage(props: ActionProps & { subject: string }) {
-  return <InboxAction {...props} action="publish" />;
+  return (
+    <section aria-labelledby="inbox-publishing" {...stylex.props(styles.group, styles.separated)}>
+      <Heading level={2} id="inbox-publishing">
+        Publishing
+      </Heading>
+      <InboxAction {...props} action="publish" />
+    </section>
+  );
 }
 
 function InboxAction({
