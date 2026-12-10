@@ -46,12 +46,13 @@ func ReadWindowsLocalX25519(bundlePath, identityPath string, custody WindowsCust
 	if err != nil {
 		return nil, err
 	}
-	defer bundle.Close()
+	// These read-only handles have no pending writes to flush on close.
+	defer func() { _ = bundle.Close() }()
 	identity, identityDir, err := openWinVaultInput(identityPath, custodian, daemon)
 	if err != nil {
 		return nil, err
 	}
-	defer identity.Close()
+	defer func() { _ = identity.Close() }()
 	if rootsOverlap(bundleDir, identityDir) {
 		return nil, ErrWindowsCustody
 	}
@@ -97,7 +98,7 @@ func openWinVaultInput(path string, owner, daemon *windows.SID) (*os.File, strin
 	if err != nil {
 		return nil, "", ErrWindowsCustody
 	}
-	defer windows.CloseHandle(parent)
+	defer func() { _ = windows.CloseHandle(parent) }()
 
 	var buf [maxWinCustodyPath + 64]uint16
 	canonical := winCanonicalName(parent, buf[:])
@@ -120,7 +121,7 @@ func openWinVaultInput(path string, owner, daemon *windows.SID) (*os.File, strin
 			return os.NewFile(uintptr(child), "vault input"), canonical, nil
 		}
 		// Keep each opened parent pinned until name resolution finishes.
-		defer windows.CloseHandle(child)
+		defer func() { _ = windows.CloseHandle(child) }()
 		parent, canonical = child, name
 	}
 	return nil, "", ErrWindowsCustody
@@ -144,8 +145,7 @@ func openWinRelative(parent windows.Handle, part string, directory bool) (window
 }
 
 func winCustodyPath(path string) ([]string, bool) {
-	if len(path) < 4 || len(path) > maxWinCustodyPath || path[1:3] != `:\` ||
-		!((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z')) {
+	if len(path) < 4 || len(path) > maxWinCustodyPath || path[1:3] != `:\` || !asciiLetter(path[0]) {
 		return nil, false
 	}
 	parts := strings.Split(path[3:], `\`)
@@ -220,7 +220,7 @@ func winMountedVolumeName(drive, device string) (string, error) {
 	if err != nil {
 		return "", ErrWindowsCustody
 	}
-	defer windows.FindVolumeClose(find)
+	defer func() { _ = windows.FindVolumeClose(find) }()
 	var result string
 	for {
 		name := windows.UTF16ToString(buf[:])
@@ -313,7 +313,7 @@ func isWinVaultObject(h windows.Handle, directory, ancestor bool, owner, daemon 
 		return false
 	}
 	actualOwner, _, err := sd.Owner()
-	if err != nil || actualOwner == nil || !(owner.Equals(actualOwner) || (ancestor && hostTrustedSID(actualOwner))) {
+	if err != nil || actualOwner == nil || !owner.Equals(actualOwner) && (!ancestor || !hostTrustedSID(actualOwner)) {
 		return false
 	}
 	acl, _, err := sd.DACL()

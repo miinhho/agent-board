@@ -47,7 +47,7 @@ func TestWindowsVolumeUsesLocalMountIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer windows.CloseHandle(root)
+	defer func() { _ = windows.CloseHandle(root) }()
 
 	// Probe an actual unassigned DOS drive without modifying mappings or opening
 	// anything. A direct device target alone cannot create a genuine mount point.
@@ -259,7 +259,11 @@ func makeWinTestJunction(t *testing.T, path, target string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer windows.CloseHandle(h)
+	defer func() {
+		if err := windows.CloseHandle(h); err != nil {
+			t.Error(err)
+		}
+	}()
 	substitute, err := windows.UTF16FromString(`\??\` + target)
 	if err != nil {
 		t.Fatal(err)
