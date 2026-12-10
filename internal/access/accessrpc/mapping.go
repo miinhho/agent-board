@@ -65,14 +65,11 @@ var assignmentStates = [...]access.AssignmentState{
 	accessv1.AssignmentState_ASSIGNMENT_STATE_OPERATOR:   access.AssignmentOperator,
 }
 
-func decodeAssignmentState(state *accessv1.AssignmentState) *access.AssignmentState {
-	if state == nil {
-		return nil
+func decodeAssignmentState(state accessv1.AssignmentState) access.AssignmentState {
+	if state <= 0 || int(state) >= len(assignmentStates) {
+		return ""
 	}
-	if *state <= 0 || int(*state) >= len(assignmentStates) {
-		return new(access.AssignmentState)
-	}
-	return new(assignmentStates[*state])
+	return assignmentStates[state]
 }
 
 func encodeAssignmentState(state *access.AssignmentState) *accessv1.AssignmentState {

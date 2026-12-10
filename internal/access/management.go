@@ -30,9 +30,16 @@ func (s *Store) CreateNamespace(ctx context.Context, bearer, requestID, namespac
 	return s.writeReceipt(ctx, bearer, ReceiptKey{requestID, OpCreateNamespace, Target{Namespace: namespace}}, change{})
 }
 
-// SetAssignment updates one scope. A nil expectation keeps the original upsert
-// behavior; a nonnil expectation is compared inside the write transaction.
-func (s *Store) SetAssignment(ctx context.Context, bearer, requestID string, p identity.Principal, namespace string, role Role, expected *AssignmentState) (Receipt, error) {
+// SetAssignment unconditionally inserts or replaces one assignment.
+func (s *Store) SetAssignment(ctx context.Context, bearer, requestID string, p identity.Principal, namespace string, role Role) (Receipt, error) {
+	return s.setAssignment(ctx, bearer, requestID, p, namespace, role, nil)
+}
+
+func (s *Store) SetAssignmentIfCurrent(ctx context.Context, bearer, requestID string, p identity.Principal, namespace string, role Role, expected AssignmentState) (Receipt, error) {
+	return s.setAssignment(ctx, bearer, requestID, p, namespace, role, &expected)
+}
+
+func (s *Store) setAssignment(ctx context.Context, bearer, requestID string, p identity.Principal, namespace string, role Role, expected *AssignmentState) (Receipt, error) {
 	return s.writeReceipt(ctx, bearer, ReceiptKey{requestID, OpSetAssignment, Target{Principal: p, Namespace: namespace}}, change{role: role, expectedAssignment: expected})
 }
 

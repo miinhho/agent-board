@@ -48,15 +48,15 @@ func TestAssignmentCompareAndReplayAcrossAuthorityRestart(t *testing.T) {
 	for _, namespace := range []string{"red", "blue"} {
 		_, err := manage.CreateNamespace(admin, &accessv1.CreateNamespaceRequest{RequestId: "create-" + namespace, Namespace: namespace})
 		check(t, err)
-		grant, err := manage.SetAssignment(admin, &accessv1.SetAssignmentRequest{
-			RequestId: "assign-" + namespace, Principal: alice, Namespace: namespace, Role: operator, ExpectedCurrentRole: &unassigned,
+		grant, err := manage.SetAssignmentIfCurrent(admin, &accessv1.SetAssignmentIfCurrentRequest{
+			RequestId: "assign-" + namespace, Principal: alice, Namespace: namespace, Role: operator, ExpectedCurrentRole: unassigned,
 		})
 		check(t, err)
 		wantTransition(t, grant.GetReceipt().GetEvent(), "bootstrap-credential", unassigned, wasOperator)
 	}
 	for _, invalid := range []accessv1.AssignmentState{accessv1.AssignmentState_ASSIGNMENT_STATE_UNSPECIFIED, 99} {
-		_, err := manage.SetAssignment(admin, &accessv1.SetAssignmentRequest{
-			RequestId: "invalid", Principal: alice, Namespace: "red", Role: member, ExpectedCurrentRole: &invalid,
+		_, err := manage.SetAssignmentIfCurrent(admin, &accessv1.SetAssignmentIfCurrentRequest{
+			RequestId: "invalid", Principal: alice, Namespace: "red", Role: member, ExpectedCurrentRole: invalid,
 		})
 		wantStatus(t, err, codes.InvalidArgument, "")
 	}
@@ -71,8 +71,8 @@ func TestAssignmentCompareAndReplayAcrossAuthorityRestart(t *testing.T) {
 	removed, err := other.RemoveAssignment(managerCtx, &accessv1.RemoveAssignmentRequest{RequestId: "remove-first", Principal: alice, Namespace: "red"})
 	check(t, err)
 	wantTransition(t, removed.GetReceipt().GetEvent(), managerID, wasOperator, unassigned)
-	edit := &accessv1.SetAssignmentRequest{RequestId: "stale-downgrade", Principal: alice, Namespace: "red", Role: member, ExpectedCurrentRole: &wasOperator}
-	_, err = manage.SetAssignment(admin, edit)
+	edit := &accessv1.SetAssignmentIfCurrentRequest{RequestId: "stale-downgrade", Principal: alice, Namespace: "red", Role: member, ExpectedCurrentRole: wasOperator}
+	_, err = manage.SetAssignmentIfCurrent(admin, edit)
 	wantStatus(t, err, codes.FailedPrecondition, "ASSIGNMENT_CHANGED")
 	key := &accessv1.ManagementReceiptKey{
 		RequestId: edit.GetRequestId(), Operation: accessv1.ManagementOperation_MANAGEMENT_OPERATION_SET_ASSIGNMENT,
@@ -86,14 +86,14 @@ func TestAssignmentCompareAndReplayAcrossAuthorityRestart(t *testing.T) {
 		t.Fatal("stale role edit silently re-admitted Alice or changed blue")
 	}
 
-	_, err = manage.SetAssignment(admin, &accessv1.SetAssignmentRequest{
-		RequestId: "explicit-readmit", Principal: alice, Namespace: "red", Role: operator, ExpectedCurrentRole: &unassigned,
+	_, err = manage.SetAssignmentIfCurrent(admin, &accessv1.SetAssignmentIfCurrentRequest{
+		RequestId: "explicit-readmit", Principal: alice, Namespace: "red", Role: operator, ExpectedCurrentRole: unassigned,
 	})
 	check(t, err)
 	edit.RequestId = "committed-downgrade"
 	key.RequestId = edit.GetRequestId()
 	// Discard the successful response. Only the exact receipt may later prove it.
-	_, err = manage.SetAssignment(admin, edit)
+	_, err = manage.SetAssignmentIfCurrent(admin, edit)
 	check(t, err)
 	current, err = caller.GetCaller(aliceCtx, &accessv1.GetCallerRequest{})
 	check(t, err)
@@ -127,17 +127,21 @@ func TestAssignmentCompareAndReplayAcrossAuthorityRestart(t *testing.T) {
 	found, err := manage.GetManagementReceipt(admin, &accessv1.GetManagementReceiptRequest{Key: key})
 	check(t, err)
 	wantTransition(t, found.GetReceipt().GetEvent(), "bootstrap-credential", wasOperator, wasMember)
-	replay, err := manage.SetAssignment(admin, edit)
+	replay, err := manage.SetAssignmentIfCurrent(admin, edit)
 	check(t, err)
 	if !proto.Equal(found.GetReceipt(), replay.GetReceipt()) {
 		t.Fatal("exact replay returned a different committed transition")
 	}
-	for _, expectation := range []*accessv1.AssignmentState{nil, &wasMember, &unassigned} {
+	for _, expectation := range []accessv1.AssignmentState{wasMember, unassigned} {
 		amended := proto.CloneOf(edit)
 		amended.ExpectedCurrentRole = expectation
-		_, err := manage.SetAssignment(admin, amended)
+		_, err := manage.SetAssignmentIfCurrent(admin, amended)
 		wantStatus(t, err, codes.AlreadyExists, "")
 	}
+	_, err = manage.SetAssignment(admin, &accessv1.SetAssignmentRequest{
+		RequestId: edit.GetRequestId(), Principal: alice, Namespace: "red", Role: member,
+	})
+	wantStatus(t, err, codes.AlreadyExists, "")
 	ns, err := manage.GetNamespace(admin, &accessv1.GetNamespaceRequest{Namespace: "red"})
 	check(t, err)
 	if len(ns.GetAssignments()) != 0 {

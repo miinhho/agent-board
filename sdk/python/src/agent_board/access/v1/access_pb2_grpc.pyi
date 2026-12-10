@@ -75,6 +75,11 @@ class AccessManagementServiceStub:
     DisablePrincipal: _grpc.UnaryUnaryMultiCallable[_access_pb2.DisablePrincipalRequest, _access_pb2.DisablePrincipalResponse]
     CreateNamespace: _grpc.UnaryUnaryMultiCallable[_access_pb2.CreateNamespaceRequest, _access_pb2.CreateNamespaceResponse]
     SetAssignment: _grpc.UnaryUnaryMultiCallable[_access_pb2.SetAssignmentRequest, _access_pb2.SetAssignmentResponse]
+    """Unconditionally inserts or replaces the assignment."""
+    SetAssignmentIfCurrent: _grpc.UnaryUnaryMultiCallable[_access_pb2.SetAssignmentIfCurrentRequest, _access_pb2.SetAssignmentIfCurrentResponse]
+    """Compares the current role before writing. Never substitute SetAssignment
+    if the addressed authority does not implement this method.
+    """
     RemoveAssignment: _grpc.UnaryUnaryMultiCallable[_access_pb2.RemoveAssignmentRequest, _access_pb2.RemoveAssignmentResponse]
     SetAdmin: _grpc.UnaryUnaryMultiCallable[_access_pb2.SetAdminRequest, _access_pb2.SetAdminResponse]
     IssueCredential: _grpc.UnaryUnaryMultiCallable[_access_pb2.IssueCredentialRequest, _access_pb2.IssueCredentialResponse]
@@ -100,6 +105,11 @@ class AccessManagementServiceAsyncStub(AccessManagementServiceStub):
     DisablePrincipal: _aio.UnaryUnaryMultiCallable[_access_pb2.DisablePrincipalRequest, _access_pb2.DisablePrincipalResponse]  # type: ignore[assignment]
     CreateNamespace: _aio.UnaryUnaryMultiCallable[_access_pb2.CreateNamespaceRequest, _access_pb2.CreateNamespaceResponse]  # type: ignore[assignment]
     SetAssignment: _aio.UnaryUnaryMultiCallable[_access_pb2.SetAssignmentRequest, _access_pb2.SetAssignmentResponse]  # type: ignore[assignment]
+    """Unconditionally inserts or replaces the assignment."""
+    SetAssignmentIfCurrent: _aio.UnaryUnaryMultiCallable[_access_pb2.SetAssignmentIfCurrentRequest, _access_pb2.SetAssignmentIfCurrentResponse]  # type: ignore[assignment]
+    """Compares the current role before writing. Never substitute SetAssignment
+    if the addressed authority does not implement this method.
+    """
     RemoveAssignment: _aio.UnaryUnaryMultiCallable[_access_pb2.RemoveAssignmentRequest, _access_pb2.RemoveAssignmentResponse]  # type: ignore[assignment]
     SetAdmin: _aio.UnaryUnaryMultiCallable[_access_pb2.SetAdminRequest, _access_pb2.SetAdminResponse]  # type: ignore[assignment]
     IssueCredential: _aio.UnaryUnaryMultiCallable[_access_pb2.IssueCredentialRequest, _access_pb2.IssueCredentialResponse]  # type: ignore[assignment]
@@ -145,7 +155,18 @@ class AccessManagementServiceServicer(metaclass=_abc_1.ABCMeta):
         self,
         request: _access_pb2.SetAssignmentRequest,
         context: _ServicerContext,
-    ) -> _typing.Union[_access_pb2.SetAssignmentResponse, _abc.Awaitable[_access_pb2.SetAssignmentResponse]]: ...
+    ) -> _typing.Union[_access_pb2.SetAssignmentResponse, _abc.Awaitable[_access_pb2.SetAssignmentResponse]]:
+        """Unconditionally inserts or replaces the assignment."""
+
+    @_abc_1.abstractmethod
+    def SetAssignmentIfCurrent(
+        self,
+        request: _access_pb2.SetAssignmentIfCurrentRequest,
+        context: _ServicerContext,
+    ) -> _typing.Union[_access_pb2.SetAssignmentIfCurrentResponse, _abc.Awaitable[_access_pb2.SetAssignmentIfCurrentResponse]]:
+        """Compares the current role before writing. Never substitute SetAssignment
+        if the addressed authority does not implement this method.
+        """
 
     @_abc_1.abstractmethod
     def RemoveAssignment(

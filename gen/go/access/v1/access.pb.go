@@ -1443,16 +1443,13 @@ func (x *CreateNamespaceResponse) GetReceipt() *ManagementReceipt {
 }
 
 type SetAssignmentRequest struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	RequestId string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
-	Principal *PrincipalKey          `protobuf:"bytes,2,opt,name=principal,proto3" json:"principal,omitempty"`
-	Namespace string                 `protobuf:"bytes,3,opt,name=namespace,proto3" json:"namespace,omitempty"`
-	Role      NamespaceRole          `protobuf:"varint,4,opt,name=role,proto3,enum=access.v1.NamespaceRole" json:"role,omitempty"`
-	// Omit for an unconditional upsert. UNASSIGNED requires no current assignment.
-	// A mismatch fails without changing admission or creating a receipt.
-	ExpectedCurrentRole *AssignmentState `protobuf:"varint,5,opt,name=expected_current_role,json=expectedCurrentRole,proto3,enum=access.v1.AssignmentState,oneof" json:"expected_current_role,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RequestId     string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	Principal     *PrincipalKey          `protobuf:"bytes,2,opt,name=principal,proto3" json:"principal,omitempty"`
+	Namespace     string                 `protobuf:"bytes,3,opt,name=namespace,proto3" json:"namespace,omitempty"`
+	Role          NamespaceRole          `protobuf:"varint,4,opt,name=role,proto3,enum=access.v1.NamespaceRole" json:"role,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SetAssignmentRequest) Reset() {
@@ -1513,13 +1510,6 @@ func (x *SetAssignmentRequest) GetRole() NamespaceRole {
 	return NamespaceRole_NAMESPACE_ROLE_UNSPECIFIED
 }
 
-func (x *SetAssignmentRequest) GetExpectedCurrentRole() AssignmentState {
-	if x != nil && x.ExpectedCurrentRole != nil {
-		return *x.ExpectedCurrentRole
-	}
-	return AssignmentState_ASSIGNMENT_STATE_UNSPECIFIED
-}
-
 type SetAssignmentResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Receipt       *ManagementReceipt     `protobuf:"bytes,1,opt,name=receipt,proto3" json:"receipt,omitempty"`
@@ -1564,6 +1554,127 @@ func (x *SetAssignmentResponse) GetReceipt() *ManagementReceipt {
 	return nil
 }
 
+type SetAssignmentIfCurrentRequest struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	RequestId string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	Principal *PrincipalKey          `protobuf:"bytes,2,opt,name=principal,proto3" json:"principal,omitempty"`
+	Namespace string                 `protobuf:"bytes,3,opt,name=namespace,proto3" json:"namespace,omitempty"`
+	Role      NamespaceRole          `protobuf:"varint,4,opt,name=role,proto3,enum=access.v1.NamespaceRole" json:"role,omitempty"`
+	// UNASSIGNED requires no current assignment. UNSPECIFIED is invalid.
+	ExpectedCurrentRole AssignmentState `protobuf:"varint,5,opt,name=expected_current_role,json=expectedCurrentRole,proto3,enum=access.v1.AssignmentState" json:"expected_current_role,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
+}
+
+func (x *SetAssignmentIfCurrentRequest) Reset() {
+	*x = SetAssignmentIfCurrentRequest{}
+	mi := &file_access_v1_access_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetAssignmentIfCurrentRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetAssignmentIfCurrentRequest) ProtoMessage() {}
+
+func (x *SetAssignmentIfCurrentRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_access_v1_access_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetAssignmentIfCurrentRequest.ProtoReflect.Descriptor instead.
+func (*SetAssignmentIfCurrentRequest) Descriptor() ([]byte, []int) {
+	return file_access_v1_access_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *SetAssignmentIfCurrentRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+func (x *SetAssignmentIfCurrentRequest) GetPrincipal() *PrincipalKey {
+	if x != nil {
+		return x.Principal
+	}
+	return nil
+}
+
+func (x *SetAssignmentIfCurrentRequest) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
+	}
+	return ""
+}
+
+func (x *SetAssignmentIfCurrentRequest) GetRole() NamespaceRole {
+	if x != nil {
+		return x.Role
+	}
+	return NamespaceRole_NAMESPACE_ROLE_UNSPECIFIED
+}
+
+func (x *SetAssignmentIfCurrentRequest) GetExpectedCurrentRole() AssignmentState {
+	if x != nil {
+		return x.ExpectedCurrentRole
+	}
+	return AssignmentState_ASSIGNMENT_STATE_UNSPECIFIED
+}
+
+type SetAssignmentIfCurrentResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Receipt       *ManagementReceipt     `protobuf:"bytes,1,opt,name=receipt,proto3" json:"receipt,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetAssignmentIfCurrentResponse) Reset() {
+	*x = SetAssignmentIfCurrentResponse{}
+	mi := &file_access_v1_access_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetAssignmentIfCurrentResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetAssignmentIfCurrentResponse) ProtoMessage() {}
+
+func (x *SetAssignmentIfCurrentResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_access_v1_access_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetAssignmentIfCurrentResponse.ProtoReflect.Descriptor instead.
+func (*SetAssignmentIfCurrentResponse) Descriptor() ([]byte, []int) {
+	return file_access_v1_access_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *SetAssignmentIfCurrentResponse) GetReceipt() *ManagementReceipt {
+	if x != nil {
+		return x.Receipt
+	}
+	return nil
+}
+
 type RemoveAssignmentRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	RequestId     string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
@@ -1575,7 +1686,7 @@ type RemoveAssignmentRequest struct {
 
 func (x *RemoveAssignmentRequest) Reset() {
 	*x = RemoveAssignmentRequest{}
-	mi := &file_access_v1_access_proto_msgTypes[22]
+	mi := &file_access_v1_access_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1587,7 +1698,7 @@ func (x *RemoveAssignmentRequest) String() string {
 func (*RemoveAssignmentRequest) ProtoMessage() {}
 
 func (x *RemoveAssignmentRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_access_v1_access_proto_msgTypes[22]
+	mi := &file_access_v1_access_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1600,7 +1711,7 @@ func (x *RemoveAssignmentRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveAssignmentRequest.ProtoReflect.Descriptor instead.
 func (*RemoveAssignmentRequest) Descriptor() ([]byte, []int) {
-	return file_access_v1_access_proto_rawDescGZIP(), []int{22}
+	return file_access_v1_access_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *RemoveAssignmentRequest) GetRequestId() string {
@@ -1633,7 +1744,7 @@ type RemoveAssignmentResponse struct {
 
 func (x *RemoveAssignmentResponse) Reset() {
 	*x = RemoveAssignmentResponse{}
-	mi := &file_access_v1_access_proto_msgTypes[23]
+	mi := &file_access_v1_access_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1645,7 +1756,7 @@ func (x *RemoveAssignmentResponse) String() string {
 func (*RemoveAssignmentResponse) ProtoMessage() {}
 
 func (x *RemoveAssignmentResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_access_v1_access_proto_msgTypes[23]
+	mi := &file_access_v1_access_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1658,7 +1769,7 @@ func (x *RemoveAssignmentResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveAssignmentResponse.ProtoReflect.Descriptor instead.
 func (*RemoveAssignmentResponse) Descriptor() ([]byte, []int) {
-	return file_access_v1_access_proto_rawDescGZIP(), []int{23}
+	return file_access_v1_access_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *RemoveAssignmentResponse) GetReceipt() *ManagementReceipt {
@@ -1679,7 +1790,7 @@ type SetAdminRequest struct {
 
 func (x *SetAdminRequest) Reset() {
 	*x = SetAdminRequest{}
-	mi := &file_access_v1_access_proto_msgTypes[24]
+	mi := &file_access_v1_access_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1691,7 +1802,7 @@ func (x *SetAdminRequest) String() string {
 func (*SetAdminRequest) ProtoMessage() {}
 
 func (x *SetAdminRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_access_v1_access_proto_msgTypes[24]
+	mi := &file_access_v1_access_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1704,7 +1815,7 @@ func (x *SetAdminRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetAdminRequest.ProtoReflect.Descriptor instead.
 func (*SetAdminRequest) Descriptor() ([]byte, []int) {
-	return file_access_v1_access_proto_rawDescGZIP(), []int{24}
+	return file_access_v1_access_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *SetAdminRequest) GetRequestId() string {
@@ -1737,7 +1848,7 @@ type SetAdminResponse struct {
 
 func (x *SetAdminResponse) Reset() {
 	*x = SetAdminResponse{}
-	mi := &file_access_v1_access_proto_msgTypes[25]
+	mi := &file_access_v1_access_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1749,7 +1860,7 @@ func (x *SetAdminResponse) String() string {
 func (*SetAdminResponse) ProtoMessage() {}
 
 func (x *SetAdminResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_access_v1_access_proto_msgTypes[25]
+	mi := &file_access_v1_access_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1762,7 +1873,7 @@ func (x *SetAdminResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetAdminResponse.ProtoReflect.Descriptor instead.
 func (*SetAdminResponse) Descriptor() ([]byte, []int) {
-	return file_access_v1_access_proto_rawDescGZIP(), []int{25}
+	return file_access_v1_access_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *SetAdminResponse) GetReceipt() *ManagementReceipt {
@@ -1784,7 +1895,7 @@ type IssueCredentialRequest struct {
 
 func (x *IssueCredentialRequest) Reset() {
 	*x = IssueCredentialRequest{}
-	mi := &file_access_v1_access_proto_msgTypes[26]
+	mi := &file_access_v1_access_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1796,7 +1907,7 @@ func (x *IssueCredentialRequest) String() string {
 func (*IssueCredentialRequest) ProtoMessage() {}
 
 func (x *IssueCredentialRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_access_v1_access_proto_msgTypes[26]
+	mi := &file_access_v1_access_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1809,7 +1920,7 @@ func (x *IssueCredentialRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IssueCredentialRequest.ProtoReflect.Descriptor instead.
 func (*IssueCredentialRequest) Descriptor() ([]byte, []int) {
-	return file_access_v1_access_proto_rawDescGZIP(), []int{26}
+	return file_access_v1_access_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *IssueCredentialRequest) GetRequestId() string {
@@ -1851,7 +1962,7 @@ type IssueCredentialResponse struct {
 
 func (x *IssueCredentialResponse) Reset() {
 	*x = IssueCredentialResponse{}
-	mi := &file_access_v1_access_proto_msgTypes[27]
+	mi := &file_access_v1_access_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1863,7 +1974,7 @@ func (x *IssueCredentialResponse) String() string {
 func (*IssueCredentialResponse) ProtoMessage() {}
 
 func (x *IssueCredentialResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_access_v1_access_proto_msgTypes[27]
+	mi := &file_access_v1_access_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1876,7 +1987,7 @@ func (x *IssueCredentialResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IssueCredentialResponse.ProtoReflect.Descriptor instead.
 func (*IssueCredentialResponse) Descriptor() ([]byte, []int) {
-	return file_access_v1_access_proto_rawDescGZIP(), []int{27}
+	return file_access_v1_access_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *IssueCredentialResponse) GetReceipt() *ManagementReceipt {
@@ -1904,7 +2015,7 @@ type RevokeCredentialRequest struct {
 
 func (x *RevokeCredentialRequest) Reset() {
 	*x = RevokeCredentialRequest{}
-	mi := &file_access_v1_access_proto_msgTypes[28]
+	mi := &file_access_v1_access_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1916,7 +2027,7 @@ func (x *RevokeCredentialRequest) String() string {
 func (*RevokeCredentialRequest) ProtoMessage() {}
 
 func (x *RevokeCredentialRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_access_v1_access_proto_msgTypes[28]
+	mi := &file_access_v1_access_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1929,7 +2040,7 @@ func (x *RevokeCredentialRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevokeCredentialRequest.ProtoReflect.Descriptor instead.
 func (*RevokeCredentialRequest) Descriptor() ([]byte, []int) {
-	return file_access_v1_access_proto_rawDescGZIP(), []int{28}
+	return file_access_v1_access_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *RevokeCredentialRequest) GetRequestId() string {
@@ -1962,7 +2073,7 @@ type RevokeCredentialResponse struct {
 
 func (x *RevokeCredentialResponse) Reset() {
 	*x = RevokeCredentialResponse{}
-	mi := &file_access_v1_access_proto_msgTypes[29]
+	mi := &file_access_v1_access_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1974,7 +2085,7 @@ func (x *RevokeCredentialResponse) String() string {
 func (*RevokeCredentialResponse) ProtoMessage() {}
 
 func (x *RevokeCredentialResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_access_v1_access_proto_msgTypes[29]
+	mi := &file_access_v1_access_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1987,7 +2098,7 @@ func (x *RevokeCredentialResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevokeCredentialResponse.ProtoReflect.Descriptor instead.
 func (*RevokeCredentialResponse) Descriptor() ([]byte, []int) {
-	return file_access_v1_access_proto_rawDescGZIP(), []int{29}
+	return file_access_v1_access_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *RevokeCredentialResponse) GetReceipt() *ManagementReceipt {
@@ -2009,7 +2120,7 @@ type ListPrincipalsRequest struct {
 
 func (x *ListPrincipalsRequest) Reset() {
 	*x = ListPrincipalsRequest{}
-	mi := &file_access_v1_access_proto_msgTypes[30]
+	mi := &file_access_v1_access_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2021,7 +2132,7 @@ func (x *ListPrincipalsRequest) String() string {
 func (*ListPrincipalsRequest) ProtoMessage() {}
 
 func (x *ListPrincipalsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_access_v1_access_proto_msgTypes[30]
+	mi := &file_access_v1_access_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2034,7 +2145,7 @@ func (x *ListPrincipalsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListPrincipalsRequest.ProtoReflect.Descriptor instead.
 func (*ListPrincipalsRequest) Descriptor() ([]byte, []int) {
-	return file_access_v1_access_proto_rawDescGZIP(), []int{30}
+	return file_access_v1_access_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *ListPrincipalsRequest) GetNamespace() string {
@@ -2069,7 +2180,7 @@ type ListPrincipalsResponse struct {
 
 func (x *ListPrincipalsResponse) Reset() {
 	*x = ListPrincipalsResponse{}
-	mi := &file_access_v1_access_proto_msgTypes[31]
+	mi := &file_access_v1_access_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2081,7 +2192,7 @@ func (x *ListPrincipalsResponse) String() string {
 func (*ListPrincipalsResponse) ProtoMessage() {}
 
 func (x *ListPrincipalsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_access_v1_access_proto_msgTypes[31]
+	mi := &file_access_v1_access_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2094,7 +2205,7 @@ func (x *ListPrincipalsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListPrincipalsResponse.ProtoReflect.Descriptor instead.
 func (*ListPrincipalsResponse) Descriptor() ([]byte, []int) {
-	return file_access_v1_access_proto_rawDescGZIP(), []int{31}
+	return file_access_v1_access_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *ListPrincipalsResponse) GetAuthorityId() string {
@@ -2128,7 +2239,7 @@ type ListNamespacesRequest struct {
 
 func (x *ListNamespacesRequest) Reset() {
 	*x = ListNamespacesRequest{}
-	mi := &file_access_v1_access_proto_msgTypes[32]
+	mi := &file_access_v1_access_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2140,7 +2251,7 @@ func (x *ListNamespacesRequest) String() string {
 func (*ListNamespacesRequest) ProtoMessage() {}
 
 func (x *ListNamespacesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_access_v1_access_proto_msgTypes[32]
+	mi := &file_access_v1_access_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2153,7 +2264,7 @@ func (x *ListNamespacesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListNamespacesRequest.ProtoReflect.Descriptor instead.
 func (*ListNamespacesRequest) Descriptor() ([]byte, []int) {
-	return file_access_v1_access_proto_rawDescGZIP(), []int{32}
+	return file_access_v1_access_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *ListNamespacesRequest) GetAfterNamespace() string {
@@ -2181,7 +2292,7 @@ type ListNamespacesResponse struct {
 
 func (x *ListNamespacesResponse) Reset() {
 	*x = ListNamespacesResponse{}
-	mi := &file_access_v1_access_proto_msgTypes[33]
+	mi := &file_access_v1_access_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2193,7 +2304,7 @@ func (x *ListNamespacesResponse) String() string {
 func (*ListNamespacesResponse) ProtoMessage() {}
 
 func (x *ListNamespacesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_access_v1_access_proto_msgTypes[33]
+	mi := &file_access_v1_access_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2206,7 +2317,7 @@ func (x *ListNamespacesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListNamespacesResponse.ProtoReflect.Descriptor instead.
 func (*ListNamespacesResponse) Descriptor() ([]byte, []int) {
-	return file_access_v1_access_proto_rawDescGZIP(), []int{33}
+	return file_access_v1_access_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *ListNamespacesResponse) GetAuthorityId() string {
@@ -2243,7 +2354,7 @@ type GetPrincipalRequest struct {
 
 func (x *GetPrincipalRequest) Reset() {
 	*x = GetPrincipalRequest{}
-	mi := &file_access_v1_access_proto_msgTypes[34]
+	mi := &file_access_v1_access_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2255,7 +2366,7 @@ func (x *GetPrincipalRequest) String() string {
 func (*GetPrincipalRequest) ProtoMessage() {}
 
 func (x *GetPrincipalRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_access_v1_access_proto_msgTypes[34]
+	mi := &file_access_v1_access_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2268,7 +2379,7 @@ func (x *GetPrincipalRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetPrincipalRequest.ProtoReflect.Descriptor instead.
 func (*GetPrincipalRequest) Descriptor() ([]byte, []int) {
-	return file_access_v1_access_proto_rawDescGZIP(), []int{34}
+	return file_access_v1_access_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *GetPrincipalRequest) GetPrincipal() *PrincipalKey {
@@ -2320,7 +2431,7 @@ type GetPrincipalResponse struct {
 
 func (x *GetPrincipalResponse) Reset() {
 	*x = GetPrincipalResponse{}
-	mi := &file_access_v1_access_proto_msgTypes[35]
+	mi := &file_access_v1_access_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2332,7 +2443,7 @@ func (x *GetPrincipalResponse) String() string {
 func (*GetPrincipalResponse) ProtoMessage() {}
 
 func (x *GetPrincipalResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_access_v1_access_proto_msgTypes[35]
+	mi := &file_access_v1_access_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2345,7 +2456,7 @@ func (x *GetPrincipalResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetPrincipalResponse.ProtoReflect.Descriptor instead.
 func (*GetPrincipalResponse) Descriptor() ([]byte, []int) {
-	return file_access_v1_access_proto_rawDescGZIP(), []int{35}
+	return file_access_v1_access_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *GetPrincipalResponse) GetAuthorityId() string {
@@ -2401,7 +2512,7 @@ type GetNamespaceRequest struct {
 
 func (x *GetNamespaceRequest) Reset() {
 	*x = GetNamespaceRequest{}
-	mi := &file_access_v1_access_proto_msgTypes[36]
+	mi := &file_access_v1_access_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2413,7 +2524,7 @@ func (x *GetNamespaceRequest) String() string {
 func (*GetNamespaceRequest) ProtoMessage() {}
 
 func (x *GetNamespaceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_access_v1_access_proto_msgTypes[36]
+	mi := &file_access_v1_access_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2426,7 +2537,7 @@ func (x *GetNamespaceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetNamespaceRequest.ProtoReflect.Descriptor instead.
 func (*GetNamespaceRequest) Descriptor() ([]byte, []int) {
-	return file_access_v1_access_proto_rawDescGZIP(), []int{36}
+	return file_access_v1_access_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *GetNamespaceRequest) GetNamespace() string {
@@ -2462,7 +2573,7 @@ type GetNamespaceResponse struct {
 
 func (x *GetNamespaceResponse) Reset() {
 	*x = GetNamespaceResponse{}
-	mi := &file_access_v1_access_proto_msgTypes[37]
+	mi := &file_access_v1_access_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2474,7 +2585,7 @@ func (x *GetNamespaceResponse) String() string {
 func (*GetNamespaceResponse) ProtoMessage() {}
 
 func (x *GetNamespaceResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_access_v1_access_proto_msgTypes[37]
+	mi := &file_access_v1_access_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2487,7 +2598,7 @@ func (x *GetNamespaceResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetNamespaceResponse.ProtoReflect.Descriptor instead.
 func (*GetNamespaceResponse) Descriptor() ([]byte, []int) {
-	return file_access_v1_access_proto_rawDescGZIP(), []int{37}
+	return file_access_v1_access_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *GetNamespaceResponse) GetAuthorityId() string {
@@ -2528,7 +2639,7 @@ type ListAuditRequest struct {
 
 func (x *ListAuditRequest) Reset() {
 	*x = ListAuditRequest{}
-	mi := &file_access_v1_access_proto_msgTypes[38]
+	mi := &file_access_v1_access_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2540,7 +2651,7 @@ func (x *ListAuditRequest) String() string {
 func (*ListAuditRequest) ProtoMessage() {}
 
 func (x *ListAuditRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_access_v1_access_proto_msgTypes[38]
+	mi := &file_access_v1_access_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2553,7 +2664,7 @@ func (x *ListAuditRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListAuditRequest.ProtoReflect.Descriptor instead.
 func (*ListAuditRequest) Descriptor() ([]byte, []int) {
-	return file_access_v1_access_proto_rawDescGZIP(), []int{38}
+	return file_access_v1_access_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *ListAuditRequest) GetAfterSequence() int64 {
@@ -2581,7 +2692,7 @@ type ListAuditResponse struct {
 
 func (x *ListAuditResponse) Reset() {
 	*x = ListAuditResponse{}
-	mi := &file_access_v1_access_proto_msgTypes[39]
+	mi := &file_access_v1_access_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2593,7 +2704,7 @@ func (x *ListAuditResponse) String() string {
 func (*ListAuditResponse) ProtoMessage() {}
 
 func (x *ListAuditResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_access_v1_access_proto_msgTypes[39]
+	mi := &file_access_v1_access_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2606,7 +2717,7 @@ func (x *ListAuditResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListAuditResponse.ProtoReflect.Descriptor instead.
 func (*ListAuditResponse) Descriptor() ([]byte, []int) {
-	return file_access_v1_access_proto_rawDescGZIP(), []int{39}
+	return file_access_v1_access_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *ListAuditResponse) GetAuthorityId() string {
@@ -2639,7 +2750,7 @@ type GetManagementReceiptRequest struct {
 
 func (x *GetManagementReceiptRequest) Reset() {
 	*x = GetManagementReceiptRequest{}
-	mi := &file_access_v1_access_proto_msgTypes[40]
+	mi := &file_access_v1_access_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2651,7 +2762,7 @@ func (x *GetManagementReceiptRequest) String() string {
 func (*GetManagementReceiptRequest) ProtoMessage() {}
 
 func (x *GetManagementReceiptRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_access_v1_access_proto_msgTypes[40]
+	mi := &file_access_v1_access_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2664,7 +2775,7 @@ func (x *GetManagementReceiptRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetManagementReceiptRequest.ProtoReflect.Descriptor instead.
 func (*GetManagementReceiptRequest) Descriptor() ([]byte, []int) {
-	return file_access_v1_access_proto_rawDescGZIP(), []int{40}
+	return file_access_v1_access_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *GetManagementReceiptRequest) GetKey() *ManagementReceiptKey {
@@ -2683,7 +2794,7 @@ type GetManagementReceiptResponse struct {
 
 func (x *GetManagementReceiptResponse) Reset() {
 	*x = GetManagementReceiptResponse{}
-	mi := &file_access_v1_access_proto_msgTypes[41]
+	mi := &file_access_v1_access_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2695,7 +2806,7 @@ func (x *GetManagementReceiptResponse) String() string {
 func (*GetManagementReceiptResponse) ProtoMessage() {}
 
 func (x *GetManagementReceiptResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_access_v1_access_proto_msgTypes[41]
+	mi := &file_access_v1_access_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2708,7 +2819,7 @@ func (x *GetManagementReceiptResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetManagementReceiptResponse.ProtoReflect.Descriptor instead.
 func (*GetManagementReceiptResponse) Descriptor() ([]byte, []int) {
-	return file_access_v1_access_proto_rawDescGZIP(), []int{41}
+	return file_access_v1_access_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *GetManagementReceiptResponse) GetReceipt() *ManagementReceipt {
@@ -2822,16 +2933,23 @@ const file_access_v1_access_proto_rawDesc = "" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x1c\n" +
 	"\tnamespace\x18\x02 \x01(\tR\tnamespace\"Q\n" +
 	"\x17CreateNamespaceResponse\x126\n" +
-	"\areceipt\x18\x01 \x01(\v2\x1c.access.v1.ManagementReceiptR\areceipt\"\xa7\x02\n" +
+	"\areceipt\x18\x01 \x01(\v2\x1c.access.v1.ManagementReceiptR\areceipt\"\xd5\x01\n" +
 	"\x14SetAssignmentRequest\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x125\n" +
 	"\tprincipal\x18\x02 \x01(\v2\x17.access.v1.PrincipalKeyR\tprincipal\x12\x1c\n" +
 	"\tnamespace\x18\x03 \x01(\tR\tnamespace\x12,\n" +
-	"\x04role\x18\x04 \x01(\x0e2\x18.access.v1.NamespaceRoleR\x04role\x12S\n" +
-	"\x15expected_current_role\x18\x05 \x01(\x0e2\x1a.access.v1.AssignmentStateH\x00R\x13expectedCurrentRole\x88\x01\x01B\x18\n" +
-	"\x16_expected_current_role\"O\n" +
+	"\x04role\x18\x04 \x01(\x0e2\x18.access.v1.NamespaceRoleR\x04roleJ\x04\b\x05\x10\x06R\x15expected_current_role\"O\n" +
 	"\x15SetAssignmentResponse\x126\n" +
+	"\areceipt\x18\x01 \x01(\v2\x1c.access.v1.ManagementReceiptR\areceipt\"\x91\x02\n" +
+	"\x1dSetAssignmentIfCurrentRequest\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x01 \x01(\tR\trequestId\x125\n" +
+	"\tprincipal\x18\x02 \x01(\v2\x17.access.v1.PrincipalKeyR\tprincipal\x12\x1c\n" +
+	"\tnamespace\x18\x03 \x01(\tR\tnamespace\x12,\n" +
+	"\x04role\x18\x04 \x01(\x0e2\x18.access.v1.NamespaceRoleR\x04role\x12N\n" +
+	"\x15expected_current_role\x18\x05 \x01(\x0e2\x1a.access.v1.AssignmentStateR\x13expectedCurrentRole\"X\n" +
+	"\x1eSetAssignmentIfCurrentResponse\x126\n" +
 	"\areceipt\x18\x01 \x01(\v2\x1c.access.v1.ManagementReceiptR\areceipt\"\x8d\x01\n" +
 	"\x17RemoveAssignmentRequest\x12\x1d\n" +
 	"\n" +
@@ -2943,12 +3061,14 @@ const file_access_v1_access_proto_rawDesc = "" +
 	"%MANAGEMENT_OPERATION_ISSUE_CREDENTIAL\x10\b\x12*\n" +
 	"&MANAGEMENT_OPERATION_REVOKE_CREDENTIAL\x10\t2W\n" +
 	"\rAccessService\x12F\n" +
-	"\tGetCaller\x12\x1b.access.v1.GetCallerRequest\x1a\x1c.access.v1.GetCallerResponse2\xd8\t\n" +
+	"\tGetCaller\x12\x1b.access.v1.GetCallerRequest\x1a\x1c.access.v1.GetCallerResponse2\xc7\n" +
+	"\n" +
 	"\x17AccessManagementService\x12X\n" +
 	"\x0fCreatePrincipal\x12!.access.v1.CreatePrincipalRequest\x1a\".access.v1.CreatePrincipalResponse\x12[\n" +
 	"\x10DisablePrincipal\x12\".access.v1.DisablePrincipalRequest\x1a#.access.v1.DisablePrincipalResponse\x12X\n" +
 	"\x0fCreateNamespace\x12!.access.v1.CreateNamespaceRequest\x1a\".access.v1.CreateNamespaceResponse\x12R\n" +
-	"\rSetAssignment\x12\x1f.access.v1.SetAssignmentRequest\x1a .access.v1.SetAssignmentResponse\x12[\n" +
+	"\rSetAssignment\x12\x1f.access.v1.SetAssignmentRequest\x1a .access.v1.SetAssignmentResponse\x12m\n" +
+	"\x16SetAssignmentIfCurrent\x12(.access.v1.SetAssignmentIfCurrentRequest\x1a).access.v1.SetAssignmentIfCurrentResponse\x12[\n" +
 	"\x10RemoveAssignment\x12\".access.v1.RemoveAssignmentRequest\x1a#.access.v1.RemoveAssignmentResponse\x12C\n" +
 	"\bSetAdmin\x12\x1a.access.v1.SetAdminRequest\x1a\x1b.access.v1.SetAdminResponse\x12X\n" +
 	"\x0fIssueCredential\x12!.access.v1.IssueCredentialRequest\x1a\".access.v1.IssueCredentialResponse\x12[\n" +
@@ -2973,55 +3093,57 @@ func file_access_v1_access_proto_rawDescGZIP() []byte {
 }
 
 var file_access_v1_access_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
-var file_access_v1_access_proto_msgTypes = make([]protoimpl.MessageInfo, 42)
+var file_access_v1_access_proto_msgTypes = make([]protoimpl.MessageInfo, 44)
 var file_access_v1_access_proto_goTypes = []any{
-	(PrincipalKind)(0),                   // 0: access.v1.PrincipalKind
-	(NamespaceRole)(0),                   // 1: access.v1.NamespaceRole
-	(AssignmentState)(0),                 // 2: access.v1.AssignmentState
-	(ManagementOperation)(0),             // 3: access.v1.ManagementOperation
-	(*GetCallerRequest)(nil),             // 4: access.v1.GetCallerRequest
-	(*GetCallerResponse)(nil),            // 5: access.v1.GetCallerResponse
-	(*PrincipalKey)(nil),                 // 6: access.v1.PrincipalKey
-	(*NamespaceAdmission)(nil),           // 7: access.v1.NamespaceAdmission
-	(*PrincipalMetadata)(nil),            // 8: access.v1.PrincipalMetadata
-	(*Assignment)(nil),                   // 9: access.v1.Assignment
-	(*CredentialMetadata)(nil),           // 10: access.v1.CredentialMetadata
-	(*AssignmentTarget)(nil),             // 11: access.v1.AssignmentTarget
-	(*CredentialTarget)(nil),             // 12: access.v1.CredentialTarget
-	(*ManagementTarget)(nil),             // 13: access.v1.ManagementTarget
-	(*ManagementReceiptKey)(nil),         // 14: access.v1.ManagementReceiptKey
-	(*ManagementResult)(nil),             // 15: access.v1.ManagementResult
-	(*AuditEvent)(nil),                   // 16: access.v1.AuditEvent
-	(*ManagementReceipt)(nil),            // 17: access.v1.ManagementReceipt
-	(*CreatePrincipalRequest)(nil),       // 18: access.v1.CreatePrincipalRequest
-	(*CreatePrincipalResponse)(nil),      // 19: access.v1.CreatePrincipalResponse
-	(*DisablePrincipalRequest)(nil),      // 20: access.v1.DisablePrincipalRequest
-	(*DisablePrincipalResponse)(nil),     // 21: access.v1.DisablePrincipalResponse
-	(*CreateNamespaceRequest)(nil),       // 22: access.v1.CreateNamespaceRequest
-	(*CreateNamespaceResponse)(nil),      // 23: access.v1.CreateNamespaceResponse
-	(*SetAssignmentRequest)(nil),         // 24: access.v1.SetAssignmentRequest
-	(*SetAssignmentResponse)(nil),        // 25: access.v1.SetAssignmentResponse
-	(*RemoveAssignmentRequest)(nil),      // 26: access.v1.RemoveAssignmentRequest
-	(*RemoveAssignmentResponse)(nil),     // 27: access.v1.RemoveAssignmentResponse
-	(*SetAdminRequest)(nil),              // 28: access.v1.SetAdminRequest
-	(*SetAdminResponse)(nil),             // 29: access.v1.SetAdminResponse
-	(*IssueCredentialRequest)(nil),       // 30: access.v1.IssueCredentialRequest
-	(*IssueCredentialResponse)(nil),      // 31: access.v1.IssueCredentialResponse
-	(*RevokeCredentialRequest)(nil),      // 32: access.v1.RevokeCredentialRequest
-	(*RevokeCredentialResponse)(nil),     // 33: access.v1.RevokeCredentialResponse
-	(*ListPrincipalsRequest)(nil),        // 34: access.v1.ListPrincipalsRequest
-	(*ListPrincipalsResponse)(nil),       // 35: access.v1.ListPrincipalsResponse
-	(*ListNamespacesRequest)(nil),        // 36: access.v1.ListNamespacesRequest
-	(*ListNamespacesResponse)(nil),       // 37: access.v1.ListNamespacesResponse
-	(*GetPrincipalRequest)(nil),          // 38: access.v1.GetPrincipalRequest
-	(*GetPrincipalResponse)(nil),         // 39: access.v1.GetPrincipalResponse
-	(*GetNamespaceRequest)(nil),          // 40: access.v1.GetNamespaceRequest
-	(*GetNamespaceResponse)(nil),         // 41: access.v1.GetNamespaceResponse
-	(*ListAuditRequest)(nil),             // 42: access.v1.ListAuditRequest
-	(*ListAuditResponse)(nil),            // 43: access.v1.ListAuditResponse
-	(*GetManagementReceiptRequest)(nil),  // 44: access.v1.GetManagementReceiptRequest
-	(*GetManagementReceiptResponse)(nil), // 45: access.v1.GetManagementReceiptResponse
-	(*timestamppb.Timestamp)(nil),        // 46: google.protobuf.Timestamp
+	(PrincipalKind)(0),                     // 0: access.v1.PrincipalKind
+	(NamespaceRole)(0),                     // 1: access.v1.NamespaceRole
+	(AssignmentState)(0),                   // 2: access.v1.AssignmentState
+	(ManagementOperation)(0),               // 3: access.v1.ManagementOperation
+	(*GetCallerRequest)(nil),               // 4: access.v1.GetCallerRequest
+	(*GetCallerResponse)(nil),              // 5: access.v1.GetCallerResponse
+	(*PrincipalKey)(nil),                   // 6: access.v1.PrincipalKey
+	(*NamespaceAdmission)(nil),             // 7: access.v1.NamespaceAdmission
+	(*PrincipalMetadata)(nil),              // 8: access.v1.PrincipalMetadata
+	(*Assignment)(nil),                     // 9: access.v1.Assignment
+	(*CredentialMetadata)(nil),             // 10: access.v1.CredentialMetadata
+	(*AssignmentTarget)(nil),               // 11: access.v1.AssignmentTarget
+	(*CredentialTarget)(nil),               // 12: access.v1.CredentialTarget
+	(*ManagementTarget)(nil),               // 13: access.v1.ManagementTarget
+	(*ManagementReceiptKey)(nil),           // 14: access.v1.ManagementReceiptKey
+	(*ManagementResult)(nil),               // 15: access.v1.ManagementResult
+	(*AuditEvent)(nil),                     // 16: access.v1.AuditEvent
+	(*ManagementReceipt)(nil),              // 17: access.v1.ManagementReceipt
+	(*CreatePrincipalRequest)(nil),         // 18: access.v1.CreatePrincipalRequest
+	(*CreatePrincipalResponse)(nil),        // 19: access.v1.CreatePrincipalResponse
+	(*DisablePrincipalRequest)(nil),        // 20: access.v1.DisablePrincipalRequest
+	(*DisablePrincipalResponse)(nil),       // 21: access.v1.DisablePrincipalResponse
+	(*CreateNamespaceRequest)(nil),         // 22: access.v1.CreateNamespaceRequest
+	(*CreateNamespaceResponse)(nil),        // 23: access.v1.CreateNamespaceResponse
+	(*SetAssignmentRequest)(nil),           // 24: access.v1.SetAssignmentRequest
+	(*SetAssignmentResponse)(nil),          // 25: access.v1.SetAssignmentResponse
+	(*SetAssignmentIfCurrentRequest)(nil),  // 26: access.v1.SetAssignmentIfCurrentRequest
+	(*SetAssignmentIfCurrentResponse)(nil), // 27: access.v1.SetAssignmentIfCurrentResponse
+	(*RemoveAssignmentRequest)(nil),        // 28: access.v1.RemoveAssignmentRequest
+	(*RemoveAssignmentResponse)(nil),       // 29: access.v1.RemoveAssignmentResponse
+	(*SetAdminRequest)(nil),                // 30: access.v1.SetAdminRequest
+	(*SetAdminResponse)(nil),               // 31: access.v1.SetAdminResponse
+	(*IssueCredentialRequest)(nil),         // 32: access.v1.IssueCredentialRequest
+	(*IssueCredentialResponse)(nil),        // 33: access.v1.IssueCredentialResponse
+	(*RevokeCredentialRequest)(nil),        // 34: access.v1.RevokeCredentialRequest
+	(*RevokeCredentialResponse)(nil),       // 35: access.v1.RevokeCredentialResponse
+	(*ListPrincipalsRequest)(nil),          // 36: access.v1.ListPrincipalsRequest
+	(*ListPrincipalsResponse)(nil),         // 37: access.v1.ListPrincipalsResponse
+	(*ListNamespacesRequest)(nil),          // 38: access.v1.ListNamespacesRequest
+	(*ListNamespacesResponse)(nil),         // 39: access.v1.ListNamespacesResponse
+	(*GetPrincipalRequest)(nil),            // 40: access.v1.GetPrincipalRequest
+	(*GetPrincipalResponse)(nil),           // 41: access.v1.GetPrincipalResponse
+	(*GetNamespaceRequest)(nil),            // 42: access.v1.GetNamespaceRequest
+	(*GetNamespaceResponse)(nil),           // 43: access.v1.GetNamespaceResponse
+	(*ListAuditRequest)(nil),               // 44: access.v1.ListAuditRequest
+	(*ListAuditResponse)(nil),              // 45: access.v1.ListAuditResponse
+	(*GetManagementReceiptRequest)(nil),    // 46: access.v1.GetManagementReceiptRequest
+	(*GetManagementReceiptResponse)(nil),   // 47: access.v1.GetManagementReceiptResponse
+	(*timestamppb.Timestamp)(nil),          // 48: google.protobuf.Timestamp
 }
 var file_access_v1_access_proto_depIdxs = []int32{
 	7,  // 0: access.v1.GetCallerResponse.admissions:type_name -> access.v1.NamespaceAdmission
@@ -3030,9 +3152,9 @@ var file_access_v1_access_proto_depIdxs = []int32{
 	6,  // 3: access.v1.PrincipalMetadata.principal:type_name -> access.v1.PrincipalKey
 	6,  // 4: access.v1.Assignment.principal:type_name -> access.v1.PrincipalKey
 	1,  // 5: access.v1.Assignment.role:type_name -> access.v1.NamespaceRole
-	46, // 6: access.v1.CredentialMetadata.issued_at:type_name -> google.protobuf.Timestamp
-	46, // 7: access.v1.CredentialMetadata.expires_at:type_name -> google.protobuf.Timestamp
-	46, // 8: access.v1.CredentialMetadata.revoked_at:type_name -> google.protobuf.Timestamp
+	48, // 6: access.v1.CredentialMetadata.issued_at:type_name -> google.protobuf.Timestamp
+	48, // 7: access.v1.CredentialMetadata.expires_at:type_name -> google.protobuf.Timestamp
+	48, // 8: access.v1.CredentialMetadata.revoked_at:type_name -> google.protobuf.Timestamp
 	6,  // 9: access.v1.AssignmentTarget.principal:type_name -> access.v1.PrincipalKey
 	6,  // 10: access.v1.CredentialTarget.principal:type_name -> access.v1.PrincipalKey
 	6,  // 11: access.v1.ManagementTarget.principal:type_name -> access.v1.PrincipalKey
@@ -3046,7 +3168,7 @@ var file_access_v1_access_proto_depIdxs = []int32{
 	2,  // 19: access.v1.ManagementResult.resulting_assignment:type_name -> access.v1.AssignmentState
 	14, // 20: access.v1.AuditEvent.key:type_name -> access.v1.ManagementReceiptKey
 	6,  // 21: access.v1.AuditEvent.actor:type_name -> access.v1.PrincipalKey
-	46, // 22: access.v1.AuditEvent.occurred_at:type_name -> google.protobuf.Timestamp
+	48, // 22: access.v1.AuditEvent.occurred_at:type_name -> google.protobuf.Timestamp
 	15, // 23: access.v1.AuditEvent.result:type_name -> access.v1.ManagementResult
 	16, // 24: access.v1.ManagementReceipt.event:type_name -> access.v1.AuditEvent
 	6,  // 25: access.v1.CreatePrincipalRequest.principal:type_name -> access.v1.PrincipalKey
@@ -3056,65 +3178,70 @@ var file_access_v1_access_proto_depIdxs = []int32{
 	17, // 29: access.v1.CreateNamespaceResponse.receipt:type_name -> access.v1.ManagementReceipt
 	6,  // 30: access.v1.SetAssignmentRequest.principal:type_name -> access.v1.PrincipalKey
 	1,  // 31: access.v1.SetAssignmentRequest.role:type_name -> access.v1.NamespaceRole
-	2,  // 32: access.v1.SetAssignmentRequest.expected_current_role:type_name -> access.v1.AssignmentState
-	17, // 33: access.v1.SetAssignmentResponse.receipt:type_name -> access.v1.ManagementReceipt
-	6,  // 34: access.v1.RemoveAssignmentRequest.principal:type_name -> access.v1.PrincipalKey
-	17, // 35: access.v1.RemoveAssignmentResponse.receipt:type_name -> access.v1.ManagementReceipt
-	6,  // 36: access.v1.SetAdminRequest.principal:type_name -> access.v1.PrincipalKey
-	17, // 37: access.v1.SetAdminResponse.receipt:type_name -> access.v1.ManagementReceipt
-	6,  // 38: access.v1.IssueCredentialRequest.principal:type_name -> access.v1.PrincipalKey
-	46, // 39: access.v1.IssueCredentialRequest.expires_at:type_name -> google.protobuf.Timestamp
-	17, // 40: access.v1.IssueCredentialResponse.receipt:type_name -> access.v1.ManagementReceipt
-	6,  // 41: access.v1.RevokeCredentialRequest.principal:type_name -> access.v1.PrincipalKey
-	17, // 42: access.v1.RevokeCredentialResponse.receipt:type_name -> access.v1.ManagementReceipt
-	6,  // 43: access.v1.ListPrincipalsRequest.after_principal:type_name -> access.v1.PrincipalKey
-	8,  // 44: access.v1.ListPrincipalsResponse.principals:type_name -> access.v1.PrincipalMetadata
-	6,  // 45: access.v1.ListPrincipalsResponse.next_principal:type_name -> access.v1.PrincipalKey
-	6,  // 46: access.v1.GetPrincipalRequest.principal:type_name -> access.v1.PrincipalKey
-	8,  // 47: access.v1.GetPrincipalResponse.principal:type_name -> access.v1.PrincipalMetadata
-	9,  // 48: access.v1.GetPrincipalResponse.assignments:type_name -> access.v1.Assignment
-	10, // 49: access.v1.GetPrincipalResponse.credentials:type_name -> access.v1.CredentialMetadata
-	6,  // 50: access.v1.GetNamespaceRequest.after_principal:type_name -> access.v1.PrincipalKey
-	9,  // 51: access.v1.GetNamespaceResponse.assignments:type_name -> access.v1.Assignment
-	6,  // 52: access.v1.GetNamespaceResponse.next_principal:type_name -> access.v1.PrincipalKey
-	16, // 53: access.v1.ListAuditResponse.events:type_name -> access.v1.AuditEvent
-	14, // 54: access.v1.GetManagementReceiptRequest.key:type_name -> access.v1.ManagementReceiptKey
-	17, // 55: access.v1.GetManagementReceiptResponse.receipt:type_name -> access.v1.ManagementReceipt
-	4,  // 56: access.v1.AccessService.GetCaller:input_type -> access.v1.GetCallerRequest
-	18, // 57: access.v1.AccessManagementService.CreatePrincipal:input_type -> access.v1.CreatePrincipalRequest
-	20, // 58: access.v1.AccessManagementService.DisablePrincipal:input_type -> access.v1.DisablePrincipalRequest
-	22, // 59: access.v1.AccessManagementService.CreateNamespace:input_type -> access.v1.CreateNamespaceRequest
-	24, // 60: access.v1.AccessManagementService.SetAssignment:input_type -> access.v1.SetAssignmentRequest
-	26, // 61: access.v1.AccessManagementService.RemoveAssignment:input_type -> access.v1.RemoveAssignmentRequest
-	28, // 62: access.v1.AccessManagementService.SetAdmin:input_type -> access.v1.SetAdminRequest
-	30, // 63: access.v1.AccessManagementService.IssueCredential:input_type -> access.v1.IssueCredentialRequest
-	32, // 64: access.v1.AccessManagementService.RevokeCredential:input_type -> access.v1.RevokeCredentialRequest
-	34, // 65: access.v1.AccessManagementService.ListPrincipals:input_type -> access.v1.ListPrincipalsRequest
-	36, // 66: access.v1.AccessManagementService.ListNamespaces:input_type -> access.v1.ListNamespacesRequest
-	38, // 67: access.v1.AccessManagementService.GetPrincipal:input_type -> access.v1.GetPrincipalRequest
-	40, // 68: access.v1.AccessManagementService.GetNamespace:input_type -> access.v1.GetNamespaceRequest
-	42, // 69: access.v1.AccessManagementService.ListAudit:input_type -> access.v1.ListAuditRequest
-	44, // 70: access.v1.AccessManagementService.GetManagementReceipt:input_type -> access.v1.GetManagementReceiptRequest
-	5,  // 71: access.v1.AccessService.GetCaller:output_type -> access.v1.GetCallerResponse
-	19, // 72: access.v1.AccessManagementService.CreatePrincipal:output_type -> access.v1.CreatePrincipalResponse
-	21, // 73: access.v1.AccessManagementService.DisablePrincipal:output_type -> access.v1.DisablePrincipalResponse
-	23, // 74: access.v1.AccessManagementService.CreateNamespace:output_type -> access.v1.CreateNamespaceResponse
-	25, // 75: access.v1.AccessManagementService.SetAssignment:output_type -> access.v1.SetAssignmentResponse
-	27, // 76: access.v1.AccessManagementService.RemoveAssignment:output_type -> access.v1.RemoveAssignmentResponse
-	29, // 77: access.v1.AccessManagementService.SetAdmin:output_type -> access.v1.SetAdminResponse
-	31, // 78: access.v1.AccessManagementService.IssueCredential:output_type -> access.v1.IssueCredentialResponse
-	33, // 79: access.v1.AccessManagementService.RevokeCredential:output_type -> access.v1.RevokeCredentialResponse
-	35, // 80: access.v1.AccessManagementService.ListPrincipals:output_type -> access.v1.ListPrincipalsResponse
-	37, // 81: access.v1.AccessManagementService.ListNamespaces:output_type -> access.v1.ListNamespacesResponse
-	39, // 82: access.v1.AccessManagementService.GetPrincipal:output_type -> access.v1.GetPrincipalResponse
-	41, // 83: access.v1.AccessManagementService.GetNamespace:output_type -> access.v1.GetNamespaceResponse
-	43, // 84: access.v1.AccessManagementService.ListAudit:output_type -> access.v1.ListAuditResponse
-	45, // 85: access.v1.AccessManagementService.GetManagementReceipt:output_type -> access.v1.GetManagementReceiptResponse
-	71, // [71:86] is the sub-list for method output_type
-	56, // [56:71] is the sub-list for method input_type
-	56, // [56:56] is the sub-list for extension type_name
-	56, // [56:56] is the sub-list for extension extendee
-	0,  // [0:56] is the sub-list for field type_name
+	17, // 32: access.v1.SetAssignmentResponse.receipt:type_name -> access.v1.ManagementReceipt
+	6,  // 33: access.v1.SetAssignmentIfCurrentRequest.principal:type_name -> access.v1.PrincipalKey
+	1,  // 34: access.v1.SetAssignmentIfCurrentRequest.role:type_name -> access.v1.NamespaceRole
+	2,  // 35: access.v1.SetAssignmentIfCurrentRequest.expected_current_role:type_name -> access.v1.AssignmentState
+	17, // 36: access.v1.SetAssignmentIfCurrentResponse.receipt:type_name -> access.v1.ManagementReceipt
+	6,  // 37: access.v1.RemoveAssignmentRequest.principal:type_name -> access.v1.PrincipalKey
+	17, // 38: access.v1.RemoveAssignmentResponse.receipt:type_name -> access.v1.ManagementReceipt
+	6,  // 39: access.v1.SetAdminRequest.principal:type_name -> access.v1.PrincipalKey
+	17, // 40: access.v1.SetAdminResponse.receipt:type_name -> access.v1.ManagementReceipt
+	6,  // 41: access.v1.IssueCredentialRequest.principal:type_name -> access.v1.PrincipalKey
+	48, // 42: access.v1.IssueCredentialRequest.expires_at:type_name -> google.protobuf.Timestamp
+	17, // 43: access.v1.IssueCredentialResponse.receipt:type_name -> access.v1.ManagementReceipt
+	6,  // 44: access.v1.RevokeCredentialRequest.principal:type_name -> access.v1.PrincipalKey
+	17, // 45: access.v1.RevokeCredentialResponse.receipt:type_name -> access.v1.ManagementReceipt
+	6,  // 46: access.v1.ListPrincipalsRequest.after_principal:type_name -> access.v1.PrincipalKey
+	8,  // 47: access.v1.ListPrincipalsResponse.principals:type_name -> access.v1.PrincipalMetadata
+	6,  // 48: access.v1.ListPrincipalsResponse.next_principal:type_name -> access.v1.PrincipalKey
+	6,  // 49: access.v1.GetPrincipalRequest.principal:type_name -> access.v1.PrincipalKey
+	8,  // 50: access.v1.GetPrincipalResponse.principal:type_name -> access.v1.PrincipalMetadata
+	9,  // 51: access.v1.GetPrincipalResponse.assignments:type_name -> access.v1.Assignment
+	10, // 52: access.v1.GetPrincipalResponse.credentials:type_name -> access.v1.CredentialMetadata
+	6,  // 53: access.v1.GetNamespaceRequest.after_principal:type_name -> access.v1.PrincipalKey
+	9,  // 54: access.v1.GetNamespaceResponse.assignments:type_name -> access.v1.Assignment
+	6,  // 55: access.v1.GetNamespaceResponse.next_principal:type_name -> access.v1.PrincipalKey
+	16, // 56: access.v1.ListAuditResponse.events:type_name -> access.v1.AuditEvent
+	14, // 57: access.v1.GetManagementReceiptRequest.key:type_name -> access.v1.ManagementReceiptKey
+	17, // 58: access.v1.GetManagementReceiptResponse.receipt:type_name -> access.v1.ManagementReceipt
+	4,  // 59: access.v1.AccessService.GetCaller:input_type -> access.v1.GetCallerRequest
+	18, // 60: access.v1.AccessManagementService.CreatePrincipal:input_type -> access.v1.CreatePrincipalRequest
+	20, // 61: access.v1.AccessManagementService.DisablePrincipal:input_type -> access.v1.DisablePrincipalRequest
+	22, // 62: access.v1.AccessManagementService.CreateNamespace:input_type -> access.v1.CreateNamespaceRequest
+	24, // 63: access.v1.AccessManagementService.SetAssignment:input_type -> access.v1.SetAssignmentRequest
+	26, // 64: access.v1.AccessManagementService.SetAssignmentIfCurrent:input_type -> access.v1.SetAssignmentIfCurrentRequest
+	28, // 65: access.v1.AccessManagementService.RemoveAssignment:input_type -> access.v1.RemoveAssignmentRequest
+	30, // 66: access.v1.AccessManagementService.SetAdmin:input_type -> access.v1.SetAdminRequest
+	32, // 67: access.v1.AccessManagementService.IssueCredential:input_type -> access.v1.IssueCredentialRequest
+	34, // 68: access.v1.AccessManagementService.RevokeCredential:input_type -> access.v1.RevokeCredentialRequest
+	36, // 69: access.v1.AccessManagementService.ListPrincipals:input_type -> access.v1.ListPrincipalsRequest
+	38, // 70: access.v1.AccessManagementService.ListNamespaces:input_type -> access.v1.ListNamespacesRequest
+	40, // 71: access.v1.AccessManagementService.GetPrincipal:input_type -> access.v1.GetPrincipalRequest
+	42, // 72: access.v1.AccessManagementService.GetNamespace:input_type -> access.v1.GetNamespaceRequest
+	44, // 73: access.v1.AccessManagementService.ListAudit:input_type -> access.v1.ListAuditRequest
+	46, // 74: access.v1.AccessManagementService.GetManagementReceipt:input_type -> access.v1.GetManagementReceiptRequest
+	5,  // 75: access.v1.AccessService.GetCaller:output_type -> access.v1.GetCallerResponse
+	19, // 76: access.v1.AccessManagementService.CreatePrincipal:output_type -> access.v1.CreatePrincipalResponse
+	21, // 77: access.v1.AccessManagementService.DisablePrincipal:output_type -> access.v1.DisablePrincipalResponse
+	23, // 78: access.v1.AccessManagementService.CreateNamespace:output_type -> access.v1.CreateNamespaceResponse
+	25, // 79: access.v1.AccessManagementService.SetAssignment:output_type -> access.v1.SetAssignmentResponse
+	27, // 80: access.v1.AccessManagementService.SetAssignmentIfCurrent:output_type -> access.v1.SetAssignmentIfCurrentResponse
+	29, // 81: access.v1.AccessManagementService.RemoveAssignment:output_type -> access.v1.RemoveAssignmentResponse
+	31, // 82: access.v1.AccessManagementService.SetAdmin:output_type -> access.v1.SetAdminResponse
+	33, // 83: access.v1.AccessManagementService.IssueCredential:output_type -> access.v1.IssueCredentialResponse
+	35, // 84: access.v1.AccessManagementService.RevokeCredential:output_type -> access.v1.RevokeCredentialResponse
+	37, // 85: access.v1.AccessManagementService.ListPrincipals:output_type -> access.v1.ListPrincipalsResponse
+	39, // 86: access.v1.AccessManagementService.ListNamespaces:output_type -> access.v1.ListNamespacesResponse
+	41, // 87: access.v1.AccessManagementService.GetPrincipal:output_type -> access.v1.GetPrincipalResponse
+	43, // 88: access.v1.AccessManagementService.GetNamespace:output_type -> access.v1.GetNamespaceResponse
+	45, // 89: access.v1.AccessManagementService.ListAudit:output_type -> access.v1.ListAuditResponse
+	47, // 90: access.v1.AccessManagementService.GetManagementReceipt:output_type -> access.v1.GetManagementReceiptResponse
+	75, // [75:91] is the sub-list for method output_type
+	59, // [59:75] is the sub-list for method input_type
+	59, // [59:59] is the sub-list for extension type_name
+	59, // [59:59] is the sub-list for extension extendee
+	0,  // [0:59] is the sub-list for field type_name
 }
 
 func init() { file_access_v1_access_proto_init() }
@@ -3130,16 +3257,15 @@ func file_access_v1_access_proto_init() {
 	}
 	file_access_v1_access_proto_msgTypes[11].OneofWrappers = []any{}
 	file_access_v1_access_proto_msgTypes[12].OneofWrappers = []any{}
-	file_access_v1_access_proto_msgTypes[20].OneofWrappers = []any{}
-	file_access_v1_access_proto_msgTypes[24].OneofWrappers = []any{}
-	file_access_v1_access_proto_msgTypes[27].OneofWrappers = []any{}
+	file_access_v1_access_proto_msgTypes[26].OneofWrappers = []any{}
+	file_access_v1_access_proto_msgTypes[29].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_access_v1_access_proto_rawDesc), len(file_access_v1_access_proto_rawDesc)),
 			NumEnums:      4,
-			NumMessages:   42,
+			NumMessages:   44,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

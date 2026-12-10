@@ -34,12 +34,20 @@ func (s *server) CreateNamespace(ctx context.Context, in *accessv1.CreateNamespa
 }
 
 func (s *server) SetAssignment(ctx context.Context, in *accessv1.SetAssignmentRequest) (*accessv1.SetAssignmentResponse, error) {
-	r, err := s.store.SetAssignment(ctx, credential(ctx), in.GetRequestId(), decodePrincipal(in.GetPrincipal()),
-		in.GetNamespace(), decodeRole(in.GetRole()), decodeAssignmentState(in.ExpectedCurrentRole))
+	r, err := s.store.SetAssignment(ctx, credential(ctx), in.GetRequestId(), decodePrincipal(in.GetPrincipal()), in.GetNamespace(), decodeRole(in.GetRole()))
 	if err != nil {
 		return nil, wireError(err)
 	}
 	return &accessv1.SetAssignmentResponse{Receipt: encodeReceipt(r)}, nil
+}
+
+func (s *server) SetAssignmentIfCurrent(ctx context.Context, in *accessv1.SetAssignmentIfCurrentRequest) (*accessv1.SetAssignmentIfCurrentResponse, error) {
+	r, err := s.store.SetAssignmentIfCurrent(ctx, credential(ctx), in.GetRequestId(), decodePrincipal(in.GetPrincipal()),
+		in.GetNamespace(), decodeRole(in.GetRole()), decodeAssignmentState(in.GetExpectedCurrentRole()))
+	if err != nil {
+		return nil, wireError(err)
+	}
+	return &accessv1.SetAssignmentIfCurrentResponse{Receipt: encodeReceipt(r)}, nil
 }
 
 func (s *server) RemoveAssignment(ctx context.Context, in *accessv1.RemoveAssignmentRequest) (*accessv1.RemoveAssignmentResponse, error) {

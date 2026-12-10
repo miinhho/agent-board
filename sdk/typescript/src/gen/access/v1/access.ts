@@ -187,14 +187,22 @@ export interface SetAssignmentRequest {
   principal: PrincipalKey | undefined;
   namespace: string;
   role: NamespaceRole;
-  /**
-   * Omit for an unconditional upsert. UNASSIGNED requires no current assignment.
-   * A mismatch fails without changing admission or creating a receipt.
-   */
-  expectedCurrentRole?: AssignmentState | undefined;
 }
 
 export interface SetAssignmentResponse {
+  receipt: ManagementReceipt | undefined;
+}
+
+export interface SetAssignmentIfCurrentRequest {
+  requestId: string;
+  principal: PrincipalKey | undefined;
+  namespace: string;
+  role: NamespaceRole;
+  /** UNASSIGNED requires no current assignment. UNSPECIFIED is invalid. */
+  expectedCurrentRole: AssignmentState;
+}
+
+export interface SetAssignmentIfCurrentResponse {
   receipt: ManagementReceipt | undefined;
 }
 
@@ -1903,7 +1911,7 @@ export const CreateNamespaceResponse: MessageFns<CreateNamespaceResponse> = {
 };
 
 function createBaseSetAssignmentRequest(): SetAssignmentRequest {
-  return { requestId: "", principal: undefined, namespace: "", role: 0, expectedCurrentRole: undefined };
+  return { requestId: "", principal: undefined, namespace: "", role: 0 };
 }
 
 export const SetAssignmentRequest: MessageFns<SetAssignmentRequest> = {
@@ -1920,9 +1928,6 @@ export const SetAssignmentRequest: MessageFns<SetAssignmentRequest> = {
     if (message.role !== 0) {
       writer.uint32(32).int32(message.role);
     }
-    if (message.expectedCurrentRole !== undefined) {
-      writer.uint32(40).int32(message.expectedCurrentRole);
-    }
     return writer;
   },
 
@@ -1936,6 +1941,159 @@ export const SetAssignmentRequest: MessageFns<SetAssignmentRequest> = {
     try {
       const end = length === undefined ? reader.len : reader.pos + length;
       const message = createBaseSetAssignmentRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.requestId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.principal = PrincipalKey.decode(reader, reader.uint32());
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 32) {
+              break;
+            }
+
+            message.role = reader.int32() as any;
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<SetAssignmentRequest>, I>>(base?: I): SetAssignmentRequest {
+    return SetAssignmentRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SetAssignmentRequest>, I>>(object: I): SetAssignmentRequest {
+    const message = createBaseSetAssignmentRequest();
+    message.requestId = object.requestId ?? "";
+    message.principal = (object.principal !== undefined && object.principal !== null)
+      ? PrincipalKey.fromPartial(object.principal)
+      : undefined;
+    message.namespace = object.namespace ?? "";
+    message.role = object.role ?? 0;
+    return message;
+  },
+};
+
+function createBaseSetAssignmentResponse(): SetAssignmentResponse {
+  return { receipt: undefined };
+}
+
+export const SetAssignmentResponse: MessageFns<SetAssignmentResponse> = {
+  encode(message: SetAssignmentResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.receipt !== undefined) {
+      ManagementReceipt.encode(message.receipt, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SetAssignmentResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseSetAssignmentResponse();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.receipt = ManagementReceipt.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<SetAssignmentResponse>, I>>(base?: I): SetAssignmentResponse {
+    return SetAssignmentResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SetAssignmentResponse>, I>>(object: I): SetAssignmentResponse {
+    const message = createBaseSetAssignmentResponse();
+    message.receipt = (object.receipt !== undefined && object.receipt !== null)
+      ? ManagementReceipt.fromPartial(object.receipt)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseSetAssignmentIfCurrentRequest(): SetAssignmentIfCurrentRequest {
+  return { requestId: "", principal: undefined, namespace: "", role: 0, expectedCurrentRole: 0 };
+}
+
+export const SetAssignmentIfCurrentRequest: MessageFns<SetAssignmentIfCurrentRequest> = {
+  encode(message: SetAssignmentIfCurrentRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.requestId !== "") {
+      writer.uint32(10).string(message.requestId);
+    }
+    if (message.principal !== undefined) {
+      PrincipalKey.encode(message.principal, writer.uint32(18).fork()).join();
+    }
+    if (message.namespace !== "") {
+      writer.uint32(26).string(message.namespace);
+    }
+    if (message.role !== 0) {
+      writer.uint32(32).int32(message.role);
+    }
+    if (message.expectedCurrentRole !== 0) {
+      writer.uint32(40).int32(message.expectedCurrentRole);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SetAssignmentIfCurrentRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseSetAssignmentIfCurrentRequest();
       while (reader.pos < end) {
         const tag = reader.uint32();
         switch (tag >>> 3) {
@@ -1991,35 +2149,37 @@ export const SetAssignmentRequest: MessageFns<SetAssignmentRequest> = {
     }
   },
 
-  create<I extends Exact<DeepPartial<SetAssignmentRequest>, I>>(base?: I): SetAssignmentRequest {
-    return SetAssignmentRequest.fromPartial(base ?? ({} as any));
+  create<I extends Exact<DeepPartial<SetAssignmentIfCurrentRequest>, I>>(base?: I): SetAssignmentIfCurrentRequest {
+    return SetAssignmentIfCurrentRequest.fromPartial(base ?? ({} as any));
   },
-  fromPartial<I extends Exact<DeepPartial<SetAssignmentRequest>, I>>(object: I): SetAssignmentRequest {
-    const message = createBaseSetAssignmentRequest();
+  fromPartial<I extends Exact<DeepPartial<SetAssignmentIfCurrentRequest>, I>>(
+    object: I,
+  ): SetAssignmentIfCurrentRequest {
+    const message = createBaseSetAssignmentIfCurrentRequest();
     message.requestId = object.requestId ?? "";
     message.principal = (object.principal !== undefined && object.principal !== null)
       ? PrincipalKey.fromPartial(object.principal)
       : undefined;
     message.namespace = object.namespace ?? "";
     message.role = object.role ?? 0;
-    message.expectedCurrentRole = object.expectedCurrentRole ?? undefined;
+    message.expectedCurrentRole = object.expectedCurrentRole ?? 0;
     return message;
   },
 };
 
-function createBaseSetAssignmentResponse(): SetAssignmentResponse {
+function createBaseSetAssignmentIfCurrentResponse(): SetAssignmentIfCurrentResponse {
   return { receipt: undefined };
 }
 
-export const SetAssignmentResponse: MessageFns<SetAssignmentResponse> = {
-  encode(message: SetAssignmentResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+export const SetAssignmentIfCurrentResponse: MessageFns<SetAssignmentIfCurrentResponse> = {
+  encode(message: SetAssignmentIfCurrentResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
     if (message.receipt !== undefined) {
       ManagementReceipt.encode(message.receipt, writer.uint32(10).fork()).join();
     }
     return writer;
   },
 
-  decode(input: BinaryReader | Uint8Array, length?: number): SetAssignmentResponse {
+  decode(input: BinaryReader | Uint8Array, length?: number): SetAssignmentIfCurrentResponse {
     const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
     const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
     if (previousRecursionDepth >= 100) {
@@ -2028,7 +2188,7 @@ export const SetAssignmentResponse: MessageFns<SetAssignmentResponse> = {
     (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
     try {
       const end = length === undefined ? reader.len : reader.pos + length;
-      const message = createBaseSetAssignmentResponse();
+      const message = createBaseSetAssignmentIfCurrentResponse();
       while (reader.pos < end) {
         const tag = reader.uint32();
         switch (tag >>> 3) {
@@ -2052,11 +2212,13 @@ export const SetAssignmentResponse: MessageFns<SetAssignmentResponse> = {
     }
   },
 
-  create<I extends Exact<DeepPartial<SetAssignmentResponse>, I>>(base?: I): SetAssignmentResponse {
-    return SetAssignmentResponse.fromPartial(base ?? ({} as any));
+  create<I extends Exact<DeepPartial<SetAssignmentIfCurrentResponse>, I>>(base?: I): SetAssignmentIfCurrentResponse {
+    return SetAssignmentIfCurrentResponse.fromPartial(base ?? ({} as any));
   },
-  fromPartial<I extends Exact<DeepPartial<SetAssignmentResponse>, I>>(object: I): SetAssignmentResponse {
-    const message = createBaseSetAssignmentResponse();
+  fromPartial<I extends Exact<DeepPartial<SetAssignmentIfCurrentResponse>, I>>(
+    object: I,
+  ): SetAssignmentIfCurrentResponse {
+    const message = createBaseSetAssignmentIfCurrentResponse();
     message.receipt = (object.receipt !== undefined && object.receipt !== null)
       ? ManagementReceipt.fromPartial(object.receipt)
       : undefined;
@@ -3729,6 +3891,7 @@ export const AccessManagementServiceService = {
       Buffer.from(CreateNamespaceResponse.encode(value).finish()),
     responseDeserialize: (value: Buffer): CreateNamespaceResponse => CreateNamespaceResponse.decode(value),
   },
+  /** Unconditionally inserts or replaces the assignment. */
   setAssignment: {
     path: "/access.v1.AccessManagementService/SetAssignment" as const,
     requestStream: false as const,
@@ -3738,6 +3901,22 @@ export const AccessManagementServiceService = {
     responseSerialize: (value: SetAssignmentResponse): Buffer =>
       Buffer.from(SetAssignmentResponse.encode(value).finish()),
     responseDeserialize: (value: Buffer): SetAssignmentResponse => SetAssignmentResponse.decode(value),
+  },
+  /**
+   * Compares the current role before writing. Never substitute SetAssignment
+   * if the addressed authority does not implement this method.
+   */
+  setAssignmentIfCurrent: {
+    path: "/access.v1.AccessManagementService/SetAssignmentIfCurrent" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: SetAssignmentIfCurrentRequest): Buffer =>
+      Buffer.from(SetAssignmentIfCurrentRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): SetAssignmentIfCurrentRequest => SetAssignmentIfCurrentRequest.decode(value),
+    responseSerialize: (value: SetAssignmentIfCurrentResponse): Buffer =>
+      Buffer.from(SetAssignmentIfCurrentResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): SetAssignmentIfCurrentResponse =>
+      SetAssignmentIfCurrentResponse.decode(value),
   },
   removeAssignment: {
     path: "/access.v1.AccessManagementService/RemoveAssignment" as const,
@@ -3850,7 +4029,13 @@ export interface AccessManagementServiceServer extends UntypedServiceImplementat
   createPrincipal: handleUnaryCall<CreatePrincipalRequest, CreatePrincipalResponse>;
   disablePrincipal: handleUnaryCall<DisablePrincipalRequest, DisablePrincipalResponse>;
   createNamespace: handleUnaryCall<CreateNamespaceRequest, CreateNamespaceResponse>;
+  /** Unconditionally inserts or replaces the assignment. */
   setAssignment: handleUnaryCall<SetAssignmentRequest, SetAssignmentResponse>;
+  /**
+   * Compares the current role before writing. Never substitute SetAssignment
+   * if the addressed authority does not implement this method.
+   */
+  setAssignmentIfCurrent: handleUnaryCall<SetAssignmentIfCurrentRequest, SetAssignmentIfCurrentResponse>;
   removeAssignment: handleUnaryCall<RemoveAssignmentRequest, RemoveAssignmentResponse>;
   setAdmin: handleUnaryCall<SetAdminRequest, SetAdminResponse>;
   issueCredential: handleUnaryCall<IssueCredentialRequest, IssueCredentialResponse>;
@@ -3910,6 +4095,7 @@ export interface AccessManagementServiceClient extends Client {
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: CreateNamespaceResponse) => void,
   ): ClientUnaryCall;
+  /** Unconditionally inserts or replaces the assignment. */
   setAssignment(
     request: SetAssignmentRequest,
     callback: (error: ServiceError | null, response: SetAssignmentResponse) => void,
@@ -3924,6 +4110,25 @@ export interface AccessManagementServiceClient extends Client {
     metadata: Metadata,
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: SetAssignmentResponse) => void,
+  ): ClientUnaryCall;
+  /**
+   * Compares the current role before writing. Never substitute SetAssignment
+   * if the addressed authority does not implement this method.
+   */
+  setAssignmentIfCurrent(
+    request: SetAssignmentIfCurrentRequest,
+    callback: (error: ServiceError | null, response: SetAssignmentIfCurrentResponse) => void,
+  ): ClientUnaryCall;
+  setAssignmentIfCurrent(
+    request: SetAssignmentIfCurrentRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: SetAssignmentIfCurrentResponse) => void,
+  ): ClientUnaryCall;
+  setAssignmentIfCurrent(
+    request: SetAssignmentIfCurrentRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: SetAssignmentIfCurrentResponse) => void,
   ): ClientUnaryCall;
   removeAssignment(
     request: RemoveAssignmentRequest,

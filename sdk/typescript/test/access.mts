@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { promises as dns } from "node:dns";
 import { readFileSync } from "node:fs";
 import {
 	AccessAuthority,
@@ -10,14 +11,16 @@ import {
 import {
 	AssignmentState,
 	GetManagementReceiptRequest,
+	GetNamespaceRequest,
 	GetPrincipalRequest,
 	IssueCredentialRequest,
+	ListAuditRequest,
 	ListNamespacesRequest,
 	ListPrincipalsRequest,
 	NamespaceRole,
 	PrincipalKind,
 	RevokeCredentialRequest,
-	SetAssignmentRequest,
+	SetAssignmentIfCurrentRequest,
 } from "@agent-board/sdk/access/v1";
 
 function env(name: string): string {
@@ -48,7 +51,7 @@ function connect(settings: AccessAuthorityOptions) {
 	return client;
 }
 
-try {
+async function currentReceiver() {
 	const admin = connect(options);
 	const caller = await admin.getCaller();
 	assert.ok(caller.authorityId === options.authorityId);
@@ -66,15 +69,56 @@ try {
 		}),
 		statusIs(RpcStatus.UNAVAILABLE),
 	);
-	const wrongSubject = connect({
-		...options,
-		expectedPrincipal: {
-			...options.expectedPrincipal,
-			subjectId: "wrong-user",
-		},
-	});
+	const unbound = connect({ ...options, expectedPrincipal: undefined });
+	assert.equal((await unbound.getCaller()).subjectId, caller.subjectId);
 	await assert.rejects(
-		wrongSubject.getCaller(),
+		unbound.listPrincipals(ListPrincipalsRequest.fromPartial({})),
+		statusIs(RpcStatus.FAILED_PRECONDITION),
+	);
+	const otherPrincipal = {
+		kind: PrincipalKind.PRINCIPAL_KIND_USER,
+		subjectId: "other-admin",
+	};
+	await admin.createPrincipal({
+		requestId: "create-other-admin",
+		principal: otherPrincipal,
+	});
+	await admin.setAdmin({
+		requestId: "grant-other-admin",
+		principal: otherPrincipal,
+		accessAdmin: true,
+	});
+	const otherCredential = await admin.issueCredential(
+		IssueCredentialRequest.fromPartial({
+			requestId: "issue-other-admin",
+			principal: otherPrincipal,
+			label: "Other admin",
+		}),
+	);
+	assert.ok(otherCredential.bearer);
+	const other = connect({
+		...options,
+		token: otherCredential.bearer,
+		expectedPrincipal: otherPrincipal,
+	});
+	assert.equal((await other.getCaller()).accessAdmin, true);
+	const wrongBearer = connect({ ...options, token: otherCredential.bearer });
+	await assert.rejects(
+		wrongBearer.createNamespace({
+			requestId: "wrong-before-check",
+			namespace: "wrong-before-check",
+		}),
+		statusIs(RpcStatus.UNAVAILABLE),
+	);
+	await assert.rejects(
+		wrongBearer.getCaller(),
+		statusIs(RpcStatus.UNAVAILABLE),
+	);
+	await assert.rejects(
+		wrongBearer.createNamespace({
+			requestId: "wrong-after-check",
+			namespace: "wrong-after-check",
+		}),
 		statusIs(RpcStatus.UNAVAILABLE),
 	);
 
@@ -86,7 +130,7 @@ try {
 	await assert.rejects(legacy.getCaller(), statusIs(RpcStatus.UNAVAILABLE));
 	await assert.rejects(
 		legacy.listPrincipals(ListPrincipalsRequest.fromPartial({})),
-		statusIs(RpcStatus.UNIMPLEMENTED),
+		statusIs(RpcStatus.UNAVAILABLE),
 	);
 
 	const principal = {
@@ -95,8 +139,8 @@ try {
 	};
 	await admin.createPrincipal({ requestId: "create-alice", principal });
 	await admin.createNamespace({ requestId: "create-red", namespace: "red" });
-	const assigned = await admin.setAssignment(
-		SetAssignmentRequest.fromPartial({
+	const assigned = await admin.setAssignmentIfCurrent(
+		SetAssignmentIfCurrentRequest.fromPartial({
 			requestId: "alice-red",
 			principal,
 			namespace: "red",
@@ -172,19 +216,44 @@ try {
 		principal,
 		namespace: "red",
 	});
-	await assert.rejects(
-		admin.setAssignment(
-			SetAssignmentRequest.fromPartial({
-				requestId: "stale-downgrade",
-				principal,
-				namespace: "red",
-				role: NamespaceRole.NAMESPACE_ROLE_MEMBER,
-				expectedCurrentRole: AssignmentState.ASSIGNMENT_STATE_OPERATOR,
-			}),
-		),
-		statusIs(RpcStatus.FAILED_PRECONDITION),
-	);
+	const stale = SetAssignmentIfCurrentRequest.fromPartial({
+		requestId: "stale-downgrade",
+		principal,
+		namespace: "red",
+		role: NamespaceRole.NAMESPACE_ROLE_MEMBER,
+		expectedCurrentRole: AssignmentState.ASSIGNMENT_STATE_OPERATOR,
+	});
+	await rejectWithoutResolverPolicy(options, legacyOptions, stale);
 	assert.deepEqual((await operator.getCaller()).admissions, []);
+	const explicit = await admin.setAssignmentIfCurrent(
+		SetAssignmentIfCurrentRequest.fromPartial({
+			...stale,
+			requestId: "restore-red",
+			role: NamespaceRole.NAMESPACE_ROLE_OPERATOR,
+			expectedCurrentRole: AssignmentState.ASSIGNMENT_STATE_UNASSIGNED,
+		}),
+	);
+	await assert.rejects(
+		admin.getManagementReceipt({
+			key: { ...exactKey, requestId: stale.requestId },
+		}),
+		statusIs(RpcStatus.NOT_FOUND),
+	);
+	const restored = await operator.getCaller();
+	assert.deepEqual(restored.admissions, [
+		{ namespace: "red", role: NamespaceRole.NAMESPACE_ROLE_OPERATOR },
+	]);
+	assert.ok(explicit.receipt?.event?.sequence !== undefined);
+	assert.deepEqual(
+		(
+			await admin.listAudit(
+				ListAuditRequest.fromPartial({
+					afterSequence: explicit.receipt.event.sequence,
+				}),
+			)
+		).events,
+		[],
+	);
 	await admin.revokeCredential(
 		RevokeCredentialRequest.fromPartial({
 			requestId: "revoke-alice",
@@ -201,6 +270,131 @@ try {
 		admin.getCaller(),
 		statusIs(RpcStatus.FAILED_PRECONDITION),
 	);
+}
+
+async function rejectWithoutResolverPolicy(
+	options: AccessAuthorityOptions,
+	legacy: AccessAuthorityOptions,
+	stale: SetAssignmentIfCurrentRequest,
+) {
+	const resolveTxt = dns.resolveTxt;
+	let offered = 0;
+	dns.resolveTxt = (host) => {
+		if (host !== "localhost") return resolveTxt(host);
+		offered++;
+		return Promise.resolve([
+			[
+				`grpc_config=${JSON.stringify([
+					{
+						serviceConfig: {
+							methodConfig: [
+								{
+									name: [
+										{
+											service: "access.v1.AccessManagementService",
+											method: "SetAssignmentIfCurrent",
+										},
+									],
+									retryPolicy: {
+										maxAttempts: 2,
+										initialBackoff: "0.01s",
+										maxBackoff: "0.01s",
+										backoffMultiplier: 1,
+										retryableStatusCodes: ["FAILED_PRECONDITION"],
+									},
+								},
+							],
+						},
+					},
+				])}`,
+			],
+		]);
+	};
+	try {
+		const witness = connect(options);
+		await assert.rejects(
+			witness.setAssignmentIfCurrent(stale),
+			statusIs(RpcStatus.FAILED_PRECONDITION),
+		);
+		assert.equal(
+			offered,
+			0,
+			"pinned client must not consult DNS service policy",
+		);
+		// The ordinary endpoint is a positive control for the resolver fixture.
+		await getCaller(legacy);
+		assert.ok(
+			offered > 0,
+			"ordinary transport did not consult the fixture resolver",
+		);
+	} finally {
+		dns.resolveTxt = resolveTxt;
+	}
+}
+
+async function previousReceiver() {
+	const admin = connect(options);
+	assert.equal((await admin.getCaller()).accessAdmin, true);
+	const principal = {
+		kind: PrincipalKind.PRINCIPAL_KIND_USER,
+		subjectId: "previous-alice",
+	};
+	const namespace = "red";
+	await admin.createPrincipal({
+		requestId: "create-previous-alice",
+		principal,
+	});
+	await admin.createNamespace({ requestId: "create-previous-red", namespace });
+	const assigned = await admin.setAssignment({
+		requestId: "previous-operator",
+		principal,
+		namespace,
+		role: NamespaceRole.NAMESPACE_ROLE_OPERATOR,
+	});
+	const exactKey = assigned.receipt?.event?.key;
+	assert.ok(exactKey);
+	const detail = GetNamespaceRequest.fromPartial({ namespace });
+	assert.equal(
+		(await admin.getNamespace(detail)).assignments[0]?.role,
+		NamespaceRole.NAMESPACE_ROLE_OPERATOR,
+	);
+	const removed = await admin.removeAssignment({
+		requestId: "previous-remove",
+		principal,
+		namespace,
+	});
+	assert.ok(removed.receipt?.event?.sequence !== undefined);
+	const requestId = "previous-stale-downgrade";
+	await assert.rejects(
+		admin.setAssignmentIfCurrent({
+			requestId,
+			principal,
+			namespace,
+			role: NamespaceRole.NAMESPACE_ROLE_MEMBER,
+			expectedCurrentRole: AssignmentState.ASSIGNMENT_STATE_OPERATOR,
+		}),
+		statusIs(RpcStatus.UNIMPLEMENTED),
+	);
+	assert.deepEqual((await admin.getNamespace(detail)).assignments, []);
+	await assert.rejects(
+		admin.getManagementReceipt({ key: { ...exactKey, requestId } }),
+		statusIs(RpcStatus.NOT_FOUND),
+	);
+	assert.deepEqual(
+		(
+			await admin.listAudit(
+				ListAuditRequest.fromPartial({
+					afterSequence: removed.receipt.event.sequence,
+				}),
+			)
+		).events,
+		[],
+	);
+}
+
+try {
+	if (process.env.AB_ACCESS_PRE_CAS === "1") await previousReceiver();
+	else await currentReceiver();
 } finally {
 	for (const client of clients) client.close();
 }

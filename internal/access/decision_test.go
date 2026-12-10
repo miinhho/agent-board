@@ -39,7 +39,7 @@ func TestAdmissionTracksCredentialAndExactNamespaceAcrossReopen(t *testing.T) {
 	for _, namespace := range []string{"red", "blue"} {
 		_, err := s.CreateNamespace(ctx, bearer, "create-"+namespace, namespace)
 		mustOK(t, err)
-		_, err = s.SetAssignment(ctx, bearer, "alice-"+namespace, alice, namespace, Operator, nil)
+		_, err = s.SetAssignment(ctx, bearer, "alice-"+namespace, alice, namespace, Operator)
 		mustOK(t, err)
 	}
 	first := issue(t, s, bearer, "alice-first", alice, CredentialSpec{Label: "first"})
@@ -63,7 +63,7 @@ func TestAdmissionTracksCredentialAndExactNamespaceAcrossReopen(t *testing.T) {
 		snapshot.Assignments[0] != (Assignment{alice, "blue", Operator}) || snapshot.Assignments[1] != (Assignment{alice, "red", Operator}) {
 		t.Fatalf("wrong credential snapshot: %+v", snapshot)
 	}
-	_, err = s.SetAssignment(ctx, bearer, "downgrade-red", alice, "red", Member, new(AssignmentOperator))
+	_, err = s.SetAssignmentIfCurrent(ctx, bearer, "downgrade-red", alice, "red", Member, AssignmentOperator)
 	mustOK(t, err)
 	red, err := s.Admit(ctx, first.Bearer, "red")
 	mustOK(t, err)
@@ -116,7 +116,7 @@ func TestAdmissionUsesOneReadSnapshotWhilePolicyChanges(t *testing.T) {
 	mustOK(t, err)
 	_, err = writer.CreateNamespace(ctx, bearer, "red", "red")
 	mustOK(t, err)
-	_, err = writer.SetAssignment(ctx, bearer, "assign", p, "red", Operator, nil)
+	_, err = writer.SetAssignment(ctx, bearer, "assign", p, "red", Operator)
 	mustOK(t, err)
 	now := time.Now().UTC()
 	c := issue(t, writer, bearer, "operator-token", p, CredentialSpec{Label: "operator", ExpiresAt: now.Add(time.Hour)})

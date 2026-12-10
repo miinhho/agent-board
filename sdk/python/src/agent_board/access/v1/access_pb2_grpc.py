@@ -133,6 +133,11 @@ class AccessManagementServiceStub:
                 request_serializer=agent__board_dot_access_dot_v1_dot_access__pb2.SetAssignmentRequest.SerializeToString,
                 response_deserializer=agent__board_dot_access_dot_v1_dot_access__pb2.SetAssignmentResponse.FromString,
                 _registered_method=True)
+        self.SetAssignmentIfCurrent = channel.unary_unary(
+                '/access.v1.AccessManagementService/SetAssignmentIfCurrent',
+                request_serializer=agent__board_dot_access_dot_v1_dot_access__pb2.SetAssignmentIfCurrentRequest.SerializeToString,
+                response_deserializer=agent__board_dot_access_dot_v1_dot_access__pb2.SetAssignmentIfCurrentResponse.FromString,
+                _registered_method=True)
         self.RemoveAssignment = channel.unary_unary(
                 '/access.v1.AccessManagementService/RemoveAssignment',
                 request_serializer=agent__board_dot_access_dot_v1_dot_access__pb2.RemoveAssignmentRequest.SerializeToString,
@@ -211,7 +216,16 @@ class AccessManagementServiceServicer:
         raise NotImplementedError('Method not implemented!')
 
     def SetAssignment(self, request, context):
-        """Missing associated documentation comment in .proto file."""
+        """Unconditionally inserts or replaces the assignment.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def SetAssignmentIfCurrent(self, request, context):
+        """Compares the current role before writing. Never substitute SetAssignment
+        if the addressed authority does not implement this method.
+        """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
@@ -299,6 +313,11 @@ def add_AccessManagementServiceServicer_to_server(servicer, server):
                     servicer.SetAssignment,
                     request_deserializer=agent__board_dot_access_dot_v1_dot_access__pb2.SetAssignmentRequest.FromString,
                     response_serializer=agent__board_dot_access_dot_v1_dot_access__pb2.SetAssignmentResponse.SerializeToString,
+            ),
+            'SetAssignmentIfCurrent': grpc.unary_unary_rpc_method_handler(
+                    servicer.SetAssignmentIfCurrent,
+                    request_deserializer=agent__board_dot_access_dot_v1_dot_access__pb2.SetAssignmentIfCurrentRequest.FromString,
+                    response_serializer=agent__board_dot_access_dot_v1_dot_access__pb2.SetAssignmentIfCurrentResponse.SerializeToString,
             ),
             'RemoveAssignment': grpc.unary_unary_rpc_method_handler(
                     servicer.RemoveAssignment,
@@ -463,6 +482,33 @@ class AccessManagementService:
             '/access.v1.AccessManagementService/SetAssignment',
             agent__board_dot_access_dot_v1_dot_access__pb2.SetAssignmentRequest.SerializeToString,
             agent__board_dot_access_dot_v1_dot_access__pb2.SetAssignmentResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def SetAssignmentIfCurrent(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/access.v1.AccessManagementService/SetAssignmentIfCurrent',
+            agent__board_dot_access_dot_v1_dot_access__pb2.SetAssignmentIfCurrentRequest.SerializeToString,
+            agent__board_dot_access_dot_v1_dot_access__pb2.SetAssignmentIfCurrentResponse.FromString,
             options,
             channel_credentials,
             insecure,

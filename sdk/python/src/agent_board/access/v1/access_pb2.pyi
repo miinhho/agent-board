@@ -634,14 +634,9 @@ class SetAssignmentRequest(_message.Message):
     PRINCIPAL_FIELD_NUMBER: _builtins.int
     NAMESPACE_FIELD_NUMBER: _builtins.int
     ROLE_FIELD_NUMBER: _builtins.int
-    EXPECTED_CURRENT_ROLE_FIELD_NUMBER: _builtins.int
     request_id: _builtins.str
     namespace: _builtins.str
     role: Global___NamespaceRole.ValueType
-    expected_current_role: Global___AssignmentState.ValueType
-    """Omit for an unconditional upsert. UNASSIGNED requires no current assignment.
-    A mismatch fails without changing admission or creating a receipt.
-    """
     @_builtins.property
     def principal(self) -> Global___PrincipalKey: ...
     def __init__(
@@ -651,15 +646,12 @@ class SetAssignmentRequest(_message.Message):
         principal: Global___PrincipalKey | None = ...,
         namespace: _builtins.str = ...,
         role: Global___NamespaceRole.ValueType = ...,
-        expected_current_role: Global___AssignmentState.ValueType | None = ...,
     ) -> None: ...
-    _HasFieldArgType: _TypeAlias = _typing.Literal["_expected_current_role", b"_expected_current_role", "expected_current_role", b"expected_current_role", "principal", b"principal"]  # noqa: Y015
+    _HasFieldArgType: _TypeAlias = _typing.Literal["principal", b"principal"]  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _typing.Literal["_expected_current_role", b"_expected_current_role", "expected_current_role", b"expected_current_role", "namespace", b"namespace", "principal", b"principal", "request_id", b"request_id", "role", b"role"]  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["namespace", b"namespace", "principal", b"principal", "request_id", b"request_id", "role", b"role"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
-    _WhichOneofReturnType__expected_current_role: _TypeAlias = _typing.Literal["expected_current_role"]  # noqa: Y015
-    _WhichOneofArgType__expected_current_role: _TypeAlias = _typing.Literal["_expected_current_role", b"_expected_current_role"]  # noqa: Y015
-    def WhichOneof(self, oneof_group: _WhichOneofArgType__expected_current_role) -> _WhichOneofReturnType__expected_current_role | None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
 
 Global___SetAssignmentRequest: _TypeAlias = SetAssignmentRequest  # noqa: Y015
 
@@ -682,6 +674,59 @@ class SetAssignmentResponse(_message.Message):
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 
 Global___SetAssignmentResponse: _TypeAlias = SetAssignmentResponse  # noqa: Y015
+
+@_typing.final
+class SetAssignmentIfCurrentRequest(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    REQUEST_ID_FIELD_NUMBER: _builtins.int
+    PRINCIPAL_FIELD_NUMBER: _builtins.int
+    NAMESPACE_FIELD_NUMBER: _builtins.int
+    ROLE_FIELD_NUMBER: _builtins.int
+    EXPECTED_CURRENT_ROLE_FIELD_NUMBER: _builtins.int
+    request_id: _builtins.str
+    namespace: _builtins.str
+    role: Global___NamespaceRole.ValueType
+    expected_current_role: Global___AssignmentState.ValueType
+    """UNASSIGNED requires no current assignment. UNSPECIFIED is invalid."""
+    @_builtins.property
+    def principal(self) -> Global___PrincipalKey: ...
+    def __init__(
+        self,
+        *,
+        request_id: _builtins.str = ...,
+        principal: Global___PrincipalKey | None = ...,
+        namespace: _builtins.str = ...,
+        role: Global___NamespaceRole.ValueType = ...,
+        expected_current_role: Global___AssignmentState.ValueType = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["principal", b"principal"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["expected_current_role", b"expected_current_role", "namespace", b"namespace", "principal", b"principal", "request_id", b"request_id", "role", b"role"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___SetAssignmentIfCurrentRequest: _TypeAlias = SetAssignmentIfCurrentRequest  # noqa: Y015
+
+@_typing.final
+class SetAssignmentIfCurrentResponse(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    RECEIPT_FIELD_NUMBER: _builtins.int
+    @_builtins.property
+    def receipt(self) -> Global___ManagementReceipt: ...
+    def __init__(
+        self,
+        *,
+        receipt: Global___ManagementReceipt | None = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["receipt", b"receipt"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["receipt", b"receipt"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___SetAssignmentIfCurrentResponse: _TypeAlias = SetAssignmentIfCurrentResponse  # noqa: Y015
 
 @_typing.final
 class RemoveAssignmentRequest(_message.Message):

@@ -27,6 +27,34 @@ function npm(args, cwd) {
 	node([process.env.npm_execpath, ...args], cwd);
 }
 
+function verifyAccess(cwd, consumer, previous = false) {
+	const name = "TestPackagedTypeScriptAccess";
+	const output = execFileSync(
+		"go",
+		["test", "-json", "./internal/app", "-run", `^${name}$`, "-count=1"],
+		{
+			cwd,
+			encoding: "utf8",
+			timeout: 45_000,
+			env: {
+				...process.env,
+				GRPC_NODE_USE_ALTERNATIVE_RESOLVER: "false",
+				AGENT_BOARD_ACCESS_SDK_NODE: process.execPath,
+				AGENT_BOARD_ACCESS_SDK_CONSUMER: join(consumer, "access.mjs"),
+				AB_ACCESS_PRE_CAS: previous ? "1" : "0",
+			},
+		},
+	);
+	if (
+		!output.split("\n").some((line) => {
+			if (!line) return false;
+			const event = JSON.parse(line);
+			return event.Test === name && event.Action === "pass";
+		})
+	)
+		throw new Error("Installed Access SDK fixture did not pass");
+}
+
 const proof =
 	"installed tarball compiles and exchanges protobuf messages and gRPC statuses";
 const description = access
@@ -75,29 +103,9 @@ test(description, () => {
 		);
 		if (!access) node(["consumer.mjs"], consumer);
 		if (access || live) {
-			const name = "TestPackagedTypeScriptAccess";
-			const output = execFileSync(
-				"go",
-				["test", "-json", "./internal/app", "-run", `^${name}$`, "-count=1"],
-				{
-					cwd: resolve(sdk, "../.."),
-					encoding: "utf8",
-					timeout: 45_000,
-					env: {
-						...process.env,
-						AGENT_BOARD_ACCESS_SDK_NODE: process.execPath,
-						AGENT_BOARD_ACCESS_SDK_CONSUMER: join(consumer, "access.mjs"),
-					},
-				},
-			);
-			if (
-				!output.split("\n").some((line) => {
-					if (!line) return false;
-					const event = JSON.parse(line);
-					return event.Test === name && event.Action === "pass";
-				})
-			)
-				throw new Error("Installed Access SDK fixture did not pass");
+			verifyAccess(resolve(sdk, "../.."), consumer);
+			const previous = process.env.AGENT_BOARD_ACCESS_SDK_PRE_CAS_DIR;
+			if (previous) verifyAccess(resolve(previous), consumer, true);
 		}
 		if (live) {
 			execFileSync(

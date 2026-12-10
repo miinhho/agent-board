@@ -35,7 +35,7 @@ export interface AccessAuthorityOptions
 	readonly token: string;
 	readonly authorityId: string;
 	readonly tls?: true | Uint8Array;
-	/** Set for a bound session. Omit only when first identifying a caller. */
+	/** Required for management; omit only when first identifying a caller. */
 	readonly expectedPrincipal?: Readonly<wire.PrincipalKey>;
 }
 
@@ -71,24 +71,31 @@ export class AccessAuthority {
 			this.#expectedPrincipal = { kind, subjectId };
 		}
 		this.#authorityId = authorityId;
-		const headers = { [authorityHeader]: authorityId };
+		const profile = {
+			headers: { [authorityHeader]: authorityId },
+			singleAttempt: true as const,
+		};
 		this.#caller = this.#transports.endpoint(
 			options,
 			"",
 			wire.AccessServiceClient,
 			"access",
-			headers,
+			profile,
 		);
 		this.#management = this.#transports.endpoint(
 			options,
 			"",
 			wire.AccessManagementServiceClient,
 			"access",
-			headers,
+			profile,
 		);
 	}
 
-	async getCaller(options?: CallOptions): Promise<wire.GetCallerResponse> {
+	getCaller(options?: CallOptions): Promise<wire.GetCallerResponse> {
+		return this.#readCaller(options);
+	}
+
+	async #readCaller(options?: CallOptions): Promise<wire.GetCallerResponse> {
 		const out = await this.#caller.unary<wire.GetCallerResponse>(
 			(client, ...call) => client.getCaller({}, ...call),
 			options,
@@ -135,6 +142,17 @@ export class AccessAuthority {
 	setAssignment(request: wire.SetAssignmentRequest, options?: CallOptions) {
 		return this.#call<wire.SetAssignmentResponse>(
 			(client, ...call) => client.setAssignment(request, ...call),
+			options,
+		);
+	}
+
+	/** Compare and update without falling back to an unconditional upsert. */
+	setAssignmentIfCurrent(
+		request: wire.SetAssignmentIfCurrentRequest,
+		options?: CallOptions,
+	) {
+		return this.#call<wire.SetAssignmentIfCurrentResponse>(
+			(client, ...call) => client.setAssignmentIfCurrent(request, ...call),
 			options,
 		);
 	}
@@ -227,7 +245,14 @@ export class AccessAuthority {
 		issue: Unary<wire.AccessManagementServiceClient, R>,
 		options?: CallOptions,
 	): Promise<R> {
-		const out = await this.#management.unary(issue, options);
+		if (!this.#expectedPrincipal)
+			throw new RpcError(
+				RpcStatus.FAILED_PRECONDITION,
+				"Access management requires an expected principal",
+			);
+		const budget = this.#management.budget(options);
+		await this.#readCaller(budget);
+		const out = await this.#management.unary(issue, budget);
 		this.#checkAuthority(
 			"receipt" in out ? out.receipt?.authorityId : out.authorityId,
 		);

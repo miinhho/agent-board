@@ -209,14 +209,31 @@ pub struct SetAssignmentRequest {
     pub namespace: ::prost::alloc::string::String,
     #[prost(enumeration = "NamespaceRole", tag = "4")]
     pub role: i32,
-    /// Omit for an unconditional upsert. UNASSIGNED requires no current assignment.
-    /// A mismatch fails without changing admission or creating a receipt.
-    #[prost(enumeration = "AssignmentState", optional, tag = "5")]
-    pub expected_current_role: ::core::option::Option<i32>,
 }
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct SetAssignmentResponse {
+    #[prost(message, optional, tag = "1")]
+    pub receipt: ::core::option::Option<ManagementReceipt>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SetAssignmentIfCurrentRequest {
+    #[prost(string, tag = "1")]
+    pub request_id: ::prost::alloc::string::String,
+    #[prost(message, optional, tag = "2")]
+    pub principal: ::core::option::Option<PrincipalKey>,
+    #[prost(string, tag = "3")]
+    pub namespace: ::prost::alloc::string::String,
+    #[prost(enumeration = "NamespaceRole", tag = "4")]
+    pub role: i32,
+    /// UNASSIGNED requires no current assignment. UNSPECIFIED is invalid.
+    #[prost(enumeration = "AssignmentState", tag = "5")]
+    pub expected_current_role: i32,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SetAssignmentIfCurrentResponse {
     #[prost(message, optional, tag = "1")]
     pub receipt: ::core::option::Option<ManagementReceipt>,
 }
@@ -858,6 +875,7 @@ pub mod access_management_service_client {
                 );
             self.inner.unary(req, path, codec).await
         }
+        /// Unconditionally inserts or replaces the assignment.
         pub async fn set_assignment(
             &mut self,
             request: impl tonic::IntoRequest<super::SetAssignmentRequest>,
@@ -881,6 +899,37 @@ pub mod access_management_service_client {
             req.extensions_mut()
                 .insert(
                     GrpcMethod::new("access.v1.AccessManagementService", "SetAssignment"),
+                );
+            self.inner.unary(req, path, codec).await
+        }
+        /// Compares the current role before writing. Never substitute SetAssignment
+        /// if the addressed authority does not implement this method.
+        pub async fn set_assignment_if_current(
+            &mut self,
+            request: impl tonic::IntoRequest<super::SetAssignmentIfCurrentRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::SetAssignmentIfCurrentResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/access.v1.AccessManagementService/SetAssignmentIfCurrent",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new(
+                        "access.v1.AccessManagementService",
+                        "SetAssignmentIfCurrent",
+                    ),
                 );
             self.inner.unary(req, path, codec).await
         }

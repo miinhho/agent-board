@@ -116,12 +116,17 @@ export class Transports {
 		);
 	}
 
+	// A profile can opt an explicit destination out of resolver-defined service
+	// policy and of both retries and hedging.
 	endpoint<T>(
 		options: Partial<EndpointOptions>,
 		namespace: string,
 		ctor: Service<T>,
 		name: string,
-		headers?: Readonly<Record<string, string>>,
+		profile?: {
+			headers: Readonly<Record<string, string>>;
+			singleAttempt: true;
+		},
 	): Rpc<T> {
 		const { address, token = "", tls = true } = options;
 		const roots = typeof tls === "boolean" ? undefined : Buffer.from(tls);
@@ -143,6 +148,7 @@ export class Transports {
 					address,
 					token,
 					roots?.toString("base64") ?? tls,
+					profile?.singleAttempt ?? false,
 				]);
 				let transport = this.#channels.get(key);
 				if (!transport) {
@@ -152,6 +158,10 @@ export class Transports {
 							: credentials.createSsl(roots);
 					const channel = new Channel(address, creds, {
 						"grpc.use_local_subchannel_pool": 1,
+						...(profile?.singleAttempt && {
+							"grpc.enable_retries": 0,
+							"grpc.service_config_disable_resolution": 1,
+						}),
 					});
 					transport = { channel, creds };
 					this.#channels.set(key, transport);
@@ -165,7 +175,7 @@ export class Transports {
 			namespace,
 			timeoutMs,
 			this.#active,
-			headers,
+			profile?.headers,
 		);
 	}
 

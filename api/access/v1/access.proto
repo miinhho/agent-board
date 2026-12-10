@@ -21,7 +21,11 @@ service AccessManagementService {
   rpc CreatePrincipal(CreatePrincipalRequest) returns (CreatePrincipalResponse);
   rpc DisablePrincipal(DisablePrincipalRequest) returns (DisablePrincipalResponse);
   rpc CreateNamespace(CreateNamespaceRequest) returns (CreateNamespaceResponse);
+  // Unconditionally inserts or replaces the assignment.
   rpc SetAssignment(SetAssignmentRequest) returns (SetAssignmentResponse);
+  // Compares the current role before writing. Never substitute SetAssignment
+  // if the addressed authority does not implement this method.
+  rpc SetAssignmentIfCurrent(SetAssignmentIfCurrentRequest) returns (SetAssignmentIfCurrentResponse);
   rpc RemoveAssignment(RemoveAssignmentRequest) returns (RemoveAssignmentResponse);
   rpc SetAdmin(SetAdminRequest) returns (SetAdminResponse);
   rpc IssueCredential(IssueCredentialRequest) returns (IssueCredentialResponse);
@@ -189,12 +193,24 @@ message SetAssignmentRequest {
   PrincipalKey principal = 2;
   string namespace = 3;
   NamespaceRole role = 4;
-  // Omit for an unconditional upsert. UNASSIGNED requires no current assignment.
-  // A mismatch fails without changing admission or creating a receipt.
-  optional AssignmentState expected_current_role = 5;
+  reserved 5;
+  reserved "expected_current_role";
 }
 
 message SetAssignmentResponse {
+  ManagementReceipt receipt = 1;
+}
+
+message SetAssignmentIfCurrentRequest {
+  string request_id = 1;
+  PrincipalKey principal = 2;
+  string namespace = 3;
+  NamespaceRole role = 4;
+  // UNASSIGNED requires no current assignment. UNSPECIFIED is invalid.
+  AssignmentState expected_current_role = 5;
+}
+
+message SetAssignmentIfCurrentResponse {
   ManagementReceipt receipt = 1;
 }
 

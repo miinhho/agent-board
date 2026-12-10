@@ -127,20 +127,21 @@ var AccessService_ServiceDesc = grpc.ServiceDesc{
 }
 
 const (
-	AccessManagementService_CreatePrincipal_FullMethodName      = "/access.v1.AccessManagementService/CreatePrincipal"
-	AccessManagementService_DisablePrincipal_FullMethodName     = "/access.v1.AccessManagementService/DisablePrincipal"
-	AccessManagementService_CreateNamespace_FullMethodName      = "/access.v1.AccessManagementService/CreateNamespace"
-	AccessManagementService_SetAssignment_FullMethodName        = "/access.v1.AccessManagementService/SetAssignment"
-	AccessManagementService_RemoveAssignment_FullMethodName     = "/access.v1.AccessManagementService/RemoveAssignment"
-	AccessManagementService_SetAdmin_FullMethodName             = "/access.v1.AccessManagementService/SetAdmin"
-	AccessManagementService_IssueCredential_FullMethodName      = "/access.v1.AccessManagementService/IssueCredential"
-	AccessManagementService_RevokeCredential_FullMethodName     = "/access.v1.AccessManagementService/RevokeCredential"
-	AccessManagementService_ListPrincipals_FullMethodName       = "/access.v1.AccessManagementService/ListPrincipals"
-	AccessManagementService_ListNamespaces_FullMethodName       = "/access.v1.AccessManagementService/ListNamespaces"
-	AccessManagementService_GetPrincipal_FullMethodName         = "/access.v1.AccessManagementService/GetPrincipal"
-	AccessManagementService_GetNamespace_FullMethodName         = "/access.v1.AccessManagementService/GetNamespace"
-	AccessManagementService_ListAudit_FullMethodName            = "/access.v1.AccessManagementService/ListAudit"
-	AccessManagementService_GetManagementReceipt_FullMethodName = "/access.v1.AccessManagementService/GetManagementReceipt"
+	AccessManagementService_CreatePrincipal_FullMethodName        = "/access.v1.AccessManagementService/CreatePrincipal"
+	AccessManagementService_DisablePrincipal_FullMethodName       = "/access.v1.AccessManagementService/DisablePrincipal"
+	AccessManagementService_CreateNamespace_FullMethodName        = "/access.v1.AccessManagementService/CreateNamespace"
+	AccessManagementService_SetAssignment_FullMethodName          = "/access.v1.AccessManagementService/SetAssignment"
+	AccessManagementService_SetAssignmentIfCurrent_FullMethodName = "/access.v1.AccessManagementService/SetAssignmentIfCurrent"
+	AccessManagementService_RemoveAssignment_FullMethodName       = "/access.v1.AccessManagementService/RemoveAssignment"
+	AccessManagementService_SetAdmin_FullMethodName               = "/access.v1.AccessManagementService/SetAdmin"
+	AccessManagementService_IssueCredential_FullMethodName        = "/access.v1.AccessManagementService/IssueCredential"
+	AccessManagementService_RevokeCredential_FullMethodName       = "/access.v1.AccessManagementService/RevokeCredential"
+	AccessManagementService_ListPrincipals_FullMethodName         = "/access.v1.AccessManagementService/ListPrincipals"
+	AccessManagementService_ListNamespaces_FullMethodName         = "/access.v1.AccessManagementService/ListNamespaces"
+	AccessManagementService_GetPrincipal_FullMethodName           = "/access.v1.AccessManagementService/GetPrincipal"
+	AccessManagementService_GetNamespace_FullMethodName           = "/access.v1.AccessManagementService/GetNamespace"
+	AccessManagementService_ListAudit_FullMethodName              = "/access.v1.AccessManagementService/ListAudit"
+	AccessManagementService_GetManagementReceipt_FullMethodName   = "/access.v1.AccessManagementService/GetManagementReceipt"
 )
 
 // AccessManagementServiceClient is the client API for AccessManagementService service.
@@ -155,7 +156,11 @@ type AccessManagementServiceClient interface {
 	CreatePrincipal(ctx context.Context, in *CreatePrincipalRequest, opts ...grpc.CallOption) (*CreatePrincipalResponse, error)
 	DisablePrincipal(ctx context.Context, in *DisablePrincipalRequest, opts ...grpc.CallOption) (*DisablePrincipalResponse, error)
 	CreateNamespace(ctx context.Context, in *CreateNamespaceRequest, opts ...grpc.CallOption) (*CreateNamespaceResponse, error)
+	// Unconditionally inserts or replaces the assignment.
 	SetAssignment(ctx context.Context, in *SetAssignmentRequest, opts ...grpc.CallOption) (*SetAssignmentResponse, error)
+	// Compares the current role before writing. Never substitute SetAssignment
+	// if the addressed authority does not implement this method.
+	SetAssignmentIfCurrent(ctx context.Context, in *SetAssignmentIfCurrentRequest, opts ...grpc.CallOption) (*SetAssignmentIfCurrentResponse, error)
 	RemoveAssignment(ctx context.Context, in *RemoveAssignmentRequest, opts ...grpc.CallOption) (*RemoveAssignmentResponse, error)
 	SetAdmin(ctx context.Context, in *SetAdminRequest, opts ...grpc.CallOption) (*SetAdminResponse, error)
 	IssueCredential(ctx context.Context, in *IssueCredentialRequest, opts ...grpc.CallOption) (*IssueCredentialResponse, error)
@@ -211,6 +216,16 @@ func (c *accessManagementServiceClient) SetAssignment(ctx context.Context, in *S
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(SetAssignmentResponse)
 	err := c.cc.Invoke(ctx, AccessManagementService_SetAssignment_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *accessManagementServiceClient) SetAssignmentIfCurrent(ctx context.Context, in *SetAssignmentIfCurrentRequest, opts ...grpc.CallOption) (*SetAssignmentIfCurrentResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetAssignmentIfCurrentResponse)
+	err := c.cc.Invoke(ctx, AccessManagementService_SetAssignmentIfCurrent_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -329,7 +344,11 @@ type AccessManagementServiceServer interface {
 	CreatePrincipal(context.Context, *CreatePrincipalRequest) (*CreatePrincipalResponse, error)
 	DisablePrincipal(context.Context, *DisablePrincipalRequest) (*DisablePrincipalResponse, error)
 	CreateNamespace(context.Context, *CreateNamespaceRequest) (*CreateNamespaceResponse, error)
+	// Unconditionally inserts or replaces the assignment.
 	SetAssignment(context.Context, *SetAssignmentRequest) (*SetAssignmentResponse, error)
+	// Compares the current role before writing. Never substitute SetAssignment
+	// if the addressed authority does not implement this method.
+	SetAssignmentIfCurrent(context.Context, *SetAssignmentIfCurrentRequest) (*SetAssignmentIfCurrentResponse, error)
 	RemoveAssignment(context.Context, *RemoveAssignmentRequest) (*RemoveAssignmentResponse, error)
 	SetAdmin(context.Context, *SetAdminRequest) (*SetAdminResponse, error)
 	IssueCredential(context.Context, *IssueCredentialRequest) (*IssueCredentialResponse, error)
@@ -362,6 +381,9 @@ func (UnimplementedAccessManagementServiceServer) CreateNamespace(context.Contex
 }
 func (UnimplementedAccessManagementServiceServer) SetAssignment(context.Context, *SetAssignmentRequest) (*SetAssignmentResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SetAssignment not implemented")
+}
+func (UnimplementedAccessManagementServiceServer) SetAssignmentIfCurrent(context.Context, *SetAssignmentIfCurrentRequest) (*SetAssignmentIfCurrentResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetAssignmentIfCurrent not implemented")
 }
 func (UnimplementedAccessManagementServiceServer) RemoveAssignment(context.Context, *RemoveAssignmentRequest) (*RemoveAssignmentResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method RemoveAssignment not implemented")
@@ -483,6 +505,24 @@ func _AccessManagementService_SetAssignment_Handler(srv interface{}, ctx context
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(AccessManagementServiceServer).SetAssignment(ctx, req.(*SetAssignmentRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AccessManagementService_SetAssignmentIfCurrent_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetAssignmentIfCurrentRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AccessManagementServiceServer).SetAssignmentIfCurrent(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AccessManagementService_SetAssignmentIfCurrent_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AccessManagementServiceServer).SetAssignmentIfCurrent(ctx, req.(*SetAssignmentIfCurrentRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -689,6 +729,10 @@ var AccessManagementService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SetAssignment",
 			Handler:    _AccessManagementService_SetAssignment_Handler,
+		},
+		{
+			MethodName: "SetAssignmentIfCurrent",
+			Handler:    _AccessManagementService_SetAssignmentIfCurrent_Handler,
 		},
 		{
 			MethodName: "RemoveAssignment",
