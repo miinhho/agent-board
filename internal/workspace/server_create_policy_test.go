@@ -3,7 +3,9 @@ package workspace
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -39,7 +41,7 @@ func TestManagedCreatePolicyServerNamespaceGate(t *testing.T) {
 			const image = "test:image"
 			cfg := Config{DefaultImage: image, AllowedImages: []string{image}, DefaultTTL: time.Minute, MaxTTL: time.Minute}
 			svc, err := NewPolicyService(second, nil, CreatePolicyLimits{
-				ApprovedImages: []string{image}, MaxTTL: time.Minute, ApprovedCommandMaxTTL: time.Minute,
+				ApprovedImages: []string{image}, MaxTTL: 2 * time.Minute, ApprovedCommandMaxTTL: time.Minute,
 			}, func(context.Context, identity.Actor) (bool, error) { return true, nil })
 			if err != nil {
 				t.Fatal(err)
@@ -59,7 +61,86 @@ func TestManagedCreatePolicyServerNamespaceGate(t *testing.T) {
 			if receipt, err := svc.SetCreatePolicy(ctx, editor, req); err != nil || receipt.Namespace != "west" || receipt.Policy.Revision != 1 {
 				t.Fatalf("initialize west on an existing gate: %+v, %v", receipt, err)
 			}
+			t.Run("committed_gate", func(t *testing.T) {
+				testManagedCreatePolicyCommittedGate(t, ctx, first, second, svc, editor, cfg)
+			})
 		})
+	}
+}
+
+func testManagedCreatePolicyCommittedGate(t *testing.T, ctx context.Context, first, second *PolicyServerStore, svc *PolicyService, editor identity.Actor, cfg Config) {
+	t.Helper()
+	tx, err := first.policyTransaction(ctx, editor.Namespace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	pidQuery := `SELECT pg_backend_pid()`
+	waitQuery := `SELECT EXISTS(SELECT 1 FROM pg_stat_activity
+		WHERE datname = current_database() AND $1 = ANY(pg_blocking_pids(pid)))`
+	if first.dialect == mySQL {
+		pidQuery = `SELECT CONNECTION_ID()`
+		waitQuery = `SELECT EXISTS(SELECT 1 FROM performance_schema.data_lock_waits w JOIN performance_schema.threads t
+			ON t.THREAD_ID = w.BLOCKING_THREAD_ID WHERE t.PROCESSLIST_ID = ?)`
+	}
+	var blocker int64
+	if err := tx.QueryRowContext(ctx, pidQuery).Scan(&blocker); err != nil {
+		t.Fatal(err)
+	}
+	one := int64(1)
+	done := make(chan error, 1)
+	go func() {
+		_, err := svc.SetCreatePolicy(ctx, editor, SetCreatePolicyRequest{RequestID: "west-contender", ExpectedRevision: &one, Policy: cfg})
+		done <- err
+	}()
+	// The holder has not updated the row yet. On PostgreSQL a gate that
+	// skips FOR UPDATE would let this contender finish instead of waiting.
+	tick := time.NewTicker(time.Millisecond)
+	defer tick.Stop()
+	for {
+		var waiting bool
+		if err := second.db.QueryRowContext(ctx, waitQuery, blocker).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("west contender completed before the gate released: %v", err)
+		case <-ctx.Done():
+			t.Fatal("server did not observe the west contender waiting")
+		case <-tick.C:
+		}
+	}
+	east := editor
+	east.Namespace = "east"
+	if _, err := svc.SetCreatePolicy(ctx, east, SetCreatePolicyRequest{RequestID: "east-edit", ExpectedRevision: &one, Policy: cfg}); err != nil {
+		t.Fatalf("unrelated namespace could not edit while west was contended: %v", err)
+	}
+	winner := cfg
+	winner.DefaultTTL, winner.MaxTTL = 2*time.Minute, 2*time.Minute
+	data, err := json.Marshal(winner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(ctx, first.queries.update, 2, data, []byte(editor.Namespace)); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrCreatePolicyRevision) {
+			t.Fatalf("contender did not recheck the winning revision: %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatal("west contender did not finish after the gate released")
+	}
+	got, err := svc.GetCreatePolicy(ctx, editor)
+	if err != nil || got.Revision != 2 || got.DefaultTTL != winner.DefaultTTL {
+		t.Fatalf("contender overwrote the winning policy: %+v, %v", got, err)
 	}
 }
 
@@ -121,6 +202,42 @@ func TestManagedCreatePolicyMySQLResumesDDL(t *testing.T) {
 	defer func() { _ = reopened.Close() }()
 	if receipt, err := reopened.writeCreatePolicy(ctx, owner, "init", 0, cfg, Config.Validate); err != nil || receipt.Policy.Revision != 1 {
 		t.Fatalf("completion did not preserve the exact receipt on reopen: %+v, %v", receipt, err)
+	}
+}
+
+func TestManagedCreatePolicyMySQLRefusesWrongEngine(t *testing.T) {
+	dsn := dbtest.DSN(t, "mysql")
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	legacy, err := OpenServerStore(ctx, "mysql", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = legacy.Close() }()
+	ddl := serverCreatePolicyDDL(mySQL)
+	// Match the required receipt columns and key, but provide a table whose
+	// writes would survive rollback of the surrounding policy transaction.
+	if _, err := legacy.db.ExecContext(ctx, strings.Replace(ddl[2], "ENGINE=InnoDB", "ENGINE=MyISAM", 1)); err != nil {
+		t.Fatal(err)
+	}
+	if err := legacy.Close(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := OpenServerStoreWithCreatePolicy(ctx, "mysql", dsn)
+	if got != nil {
+		_ = got.Close()
+	}
+	if !errors.Is(err, errMySQLCreatePolicyEngine) {
+		t.Fatalf("wrong-engine receipt table was not refused: %v", err)
+	}
+	inspection, err := OpenServerStore(ctx, "mysql", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = inspection.Close() }()
+	var version int
+	if err := inspection.db.QueryRowContext(ctx, `SELECT version FROM workspace_create_policy_format WHERE id = 1`).Scan(&version); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("wrong-engine upgrade published a version: %d, %v", version, err)
 	}
 }
 

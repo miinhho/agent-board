@@ -57,6 +57,7 @@ COMMON = {
         "TestManagedCreatePolicyEditDuringProviderCreate/{}",
         "TestManagedCreatePolicyConcurrentRevision/{}",
         "TestManagedCreatePolicyServerNamespaceGate/{}",
+        "TestManagedCreatePolicyServerNamespaceGate/{}/committed_gate",
     ],
 }
 MODELS = {
@@ -76,6 +77,7 @@ def required(engine):
         cases.add(("platform/schemainit", "TestMySQLResumesAfterFirstCoreDDL"))
         cases.add(("platform/schemainit", "TestMySQLCancellationReleasesSessionLock"))
         cases.add(("workspace", "TestManagedCreatePolicyMySQLResumesDDL"))
+        cases.add(("workspace", "TestManagedCreatePolicyMySQLRefusesWrongEngine"))
     else:
         cases.update({
             ("app", "TestLockedPostgresDatabaseFailsRoleStartupAndAllowsRetry/gateway"),

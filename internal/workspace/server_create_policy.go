@@ -84,6 +84,8 @@ func serverCreatePolicyDDL(dialect int) [4]string {
 	}
 }
 
+var errMySQLCreatePolicyEngine = errors.New("Workspace creation policy requires InnoDB tables")
+
 func upgradeServerCreatePolicy(ctx context.Context, conn schemainit.Conn, dialect int) error {
 	ddl := serverCreatePolicyDDL(dialect)
 	if _, err := conn.ExecContext(ctx, ddl[0]); err != nil {
@@ -96,6 +98,9 @@ func upgradeServerCreatePolicy(ctx context.Context, conn schemainit.Conn, dialec
 		}
 		if version != 1 {
 			return errors.New("unsupported Workspace creation policy format")
+		}
+		if dialect == mySQL {
+			return verifyMySQLCreatePolicyEngines(ctx, conn)
 		}
 		return nil
 	}
@@ -130,7 +135,24 @@ func upgradeServerCreatePolicy(ctx context.Context, conn schemainit.Conn, dialec
 	return tx.Commit()
 }
 
+func verifyMySQLCreatePolicyEngines(ctx context.Context, conn schemainit.Conn) error {
+	var count int
+	if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.TABLES
+		WHERE table_schema = DATABASE() AND engine = 'InnoDB'
+		AND table_name IN ('workspaces', 'workspace_create_policy_format', 'workspace_create_policies',
+			'workspace_create_policy_receipts', 'workspace_create_inputs')`).Scan(&count); err != nil {
+		return err
+	}
+	if count != 5 {
+		return errMySQLCreatePolicyEngine
+	}
+	return nil
+}
+
 func verifyMySQLCreatePolicy(ctx context.Context, conn schemainit.Conn) error {
+	if err := verifyMySQLCreatePolicyEngines(ctx, conn); err != nil {
+		return err
+	}
 	// Validate the columns the managed paths use, including for a table that
 	// was already present when CREATE TABLE IF NOT EXISTS was replayed.
 	rows, err := conn.QueryContext(ctx, `SELECT p.namespace, p.revision, p.policy, r.request_key, r.namespace, r.operator_id,
