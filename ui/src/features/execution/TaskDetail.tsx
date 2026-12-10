@@ -5,6 +5,8 @@ import { TextArea } from "@astryxdesign/core/TextArea";
 import * as stylex from "@stylexjs/stylex";
 import { useState } from "react";
 import type { FormEvent } from "react";
+import { InboxLink } from "../inbox/inbox-ui";
+import { SandboxLink } from "../sandbox/sandbox-ui";
 import { maxRunInputBytes, submitRun } from "./execution.functions";
 import type { ExecutionSearch } from "./execution-search";
 import { ExecutionLink, Fact, Time, executionStyles, formatDuration } from "./execution-ui";
@@ -54,7 +56,13 @@ export function TaskDetail({
       </section>
       <dl {...stylex.props(executionStyles.facts)}>
         <Fact label="Task ID">{id}</Fact>
-        <Fact label="Configured Workspace">{spec.workspaceId}</Fact>
+        {spec.workspaceId && (
+          <Fact label="Configured Workspace">
+            <SandboxLink search={{ namespace, workspace: spec.workspaceId }}>
+              {spec.workspaceId}
+            </SandboxLink>
+          </Fact>
+        )}
         <Fact label="Schedule">{scheduleLabels[schedule?.kind ?? "manual"]}</Fact>
         {schedule?.at && (
           <Fact label="Start time">
@@ -70,7 +78,11 @@ export function TaskDetail({
         <Fact label="Retry delay">{formatDuration(spec.retryDelay)}</Fact>
         <Fact label="Maximum failures">{spec.maxFailures ?? "Not recorded"}</Fact>
         {spec.signalSubscriptionId && (
-          <Fact label="Configured subscription">{spec.signalSubscriptionId}</Fact>
+          <Fact label="Configured subscription">
+            <InboxLink search={{ namespace, subscriptionId: spec.signalSubscriptionId }}>
+              {spec.signalSubscriptionId}
+            </InboxLink>
+          </Fact>
         )}
         {spec.signalPublisher && (
           <Fact label="Expected publisher">
