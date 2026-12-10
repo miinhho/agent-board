@@ -14,6 +14,11 @@ export const StopUnconfirmed = meta.story({
 });
 
 export const StopConfirmed = meta.story({ args: { state: "Canceled", commandStop: "confirmed" } });
+
+export const StopConfirmationPending = meta.story({
+  args: { state: "Deadline exceeded", commandStop: "pending" },
+});
+
 export const Waiting = meta.story({
   args: { state: "Waiting" },
   play: async ({ canvas }) => {

@@ -27,7 +27,7 @@ IMAGE = "sdk:fixture"
 RECONCILE_IMAGE = "sdk:lost-create-reply"
 
 
-def sandbox_fixture(expiry, started, disconnected):
+def sandbox_fixture(expiry, started, disconnected, *, console=False):
     class Sandbox(BaseHTTPRequestHandler):
         def log_message(self, *_args):
             pass
@@ -139,6 +139,12 @@ def sandbox_fixture(expiry, started, disconnected):
                 self.send_response(204 if ready else 504)
                 self.end_headers()
                 return
+            if route.path == "/__verify/recovery-allocations" and console:
+                with lock:
+                    allocations = sorted(sandbox_metadata)
+                self.reply_json(200, allocations)
+                return
+
             if route.path == "/v1/sandboxes":
                 choices = parse_qs(route.query).get("metadata", [])
                 wanted = parse_qs(choices[0]) if len(choices) == 1 else {}
@@ -296,7 +302,7 @@ def go_command(directory, env):
     return ["go", "-C", str(consumer), "run", "-mod=mod", "main.go"]
 
 
-def main(command):
+def main(command, *, console=False):
     expiry = dt.datetime(2100, 1, 1, microsecond=123456, tzinfo=dt.timezone.utc)
     expires_at = expiry.isoformat().replace("+00:00", "Z")
     token, worker_token = secrets.token_hex(32), secrets.token_hex(32)
@@ -317,7 +323,7 @@ def main(command):
         seed = directory / ("seed.exe" if os.name == "nt" else "seed")
         subprocess.run(["go", "build", "-o", str(seed), str(HERE / "seed.go")], cwd=ROOT, env=build_env, check=True)
         started, disconnected = threading.Event(), threading.Event()
-        with sandbox_fixture(expires_at, started, disconnected) as sandbox:
+        with sandbox_fixture(expires_at, started, disconnected, console=console) as sandbox:
             threading.Thread(target=sandbox.serve_forever, daemon=True).start()
             try:
                 base = {"tls": tls_files(directory), "credentials": [
@@ -379,10 +385,13 @@ def main(command):
                            "AGENT_BOARD_SDK_EXPIRY_NANOS": str(expiry.microsecond * 1000),
                            "AGENT_BOARD_SDK_COMMAND_STARTED_URL": f"http://127.0.0.1:{sandbox.server_port}/__verify/run-started",
                            "AGENT_BOARD_SDK_WORKER_STARTED_URL": f"http://127.0.0.1:{sandbox.server_port}/__verify/worker-started"}
+                    if console:
+                        env["AGENT_BOARD_VERIFY_CONSOLE"] = "1"
                     with subprocess.Popen([str(seed)], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as fixture:
                         try:
                             env.update(json.loads(fixture.stdout.readline()))
-                            subprocess.run(command or go_command(directory, env), env=env, timeout=120, check=True)
+                            subprocess.run(command or go_command(directory, env), env=env,
+                                           timeout=480 if console else 120, check=True)
                         finally:
                             fixture.stdin.close()
                             try:
@@ -390,11 +399,17 @@ def main(command):
                             except subprocess.TimeoutExpired:
                                 fixture.kill()
                                 fixture.wait()
-                    if not started.is_set() or not disconnected.wait(4):
+                    if not console and (not started.is_set() or not disconnected.wait(4)):
                         raise RuntimeError("consumer did not cancel the active Workspace command stream")
             finally:
                 sandbox.shutdown()
 
 
 if __name__ == "__main__":
-    main(sys.argv[1:])
+    args = sys.argv[1:]
+    if args[:1] == ["--console"]:
+        if len(args) == 1:
+            sys.exit("--console requires a Playwright command")
+        main(args[1:], console=True)
+    else:
+        main(args)

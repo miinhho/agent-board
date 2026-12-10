@@ -1,0 +1,176 @@
+/* oxlint-disable eslint/no-empty-pattern -- Playwright requires object destructuring for fixture dependencies. */
+import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { readFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+import { setTimeout } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { AgentBoard } from "@agent-board/sdk";
+import { expect, test as base, type Locator, type Page } from "@playwright/test";
+
+export { expect };
+export const namespace = "sdk-smoke";
+export const foreignNamespace = "sdk-other";
+export const owner = "sdk-consumer";
+export const guest = "console-guest";
+export const fixtureImage = "sdk:fixture";
+
+export function fixtureValue(name: string) {
+  const value = process.env[name];
+  if (!value) throw new Error(`Missing ${name}; run the console tests with npm run test:e2e.`);
+  return value;
+}
+
+function addresses() {
+  const primary = fixtureValue("AGENT_BOARD_SDK_ENDPOINT");
+  return {
+    primary,
+    inbox: fixtureValue("AGENT_BOARD_SDK_INBOX_ENDPOINT"),
+    execution: process.env.AGENT_BOARD_SDK_EXECUTION_ENDPOINT ?? primary,
+  };
+}
+
+function sdk(role: "operator" | "workload") {
+  const { primary, inbox, execution } = addresses();
+  return new AgentBoard({
+    address: primary,
+    roles: { inbox: { address: inbox }, execution: { address: execution } },
+    tls: readFileSync(fixtureValue("AGENT_BOARD_SDK_CA")),
+    token: fixtureValue(
+      role === "operator" ? "AGENT_BOARD_SDK_TOKEN" : "AGENT_BOARD_SDK_WORKLOAD_TOKEN",
+    ),
+    namespace,
+  });
+}
+
+type Use<T> = (value: T) => Promise<void>;
+
+async function listeningURL(lines: AsyncIterable<string>) {
+  for await (const line of lines) {
+    const match = line.match(/Listening on:\s+(http:\/\/127\.0\.0\.1:\d+)/);
+    if (match) return match[1];
+  }
+  throw new Error("Production console stopped writing before listening");
+}
+
+async function withConsole(executionRoute: "execution" | "inbox", provide: Use<string>) {
+  const roles = addresses();
+  const server = spawn(process.execPath, [".output/server/index.mjs"], {
+    cwd: fileURLToPath(new URL("../", import.meta.url)),
+    env: {
+      ...Object.fromEntries(
+        Object.entries(process.env).filter(
+          ([key]) => !/^(?:AGENT_BOARD_|NITRO_SSL_)|^TEST$/.test(key),
+        ),
+      ),
+      AGENT_BOARD_ADDRESS: roles.primary,
+      AGENT_BOARD_EXECUTION_ADDRESS: roles[executionRoute],
+      AGENT_BOARD_INBOX_ADDRESS: roles.inbox,
+      NODE_EXTRA_CA_CERTS: fixtureValue("AGENT_BOARD_SDK_CA"),
+      NITRO_HOST: "127.0.0.1",
+      NITRO_PORT: "0",
+    },
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  const closed = once(server, "close");
+  const lines = createInterface({ input: server.stdout });
+  const startup = new AbortController();
+  try {
+    const url = await Promise.race([
+      listeningURL(lines),
+      closed.then(([code]) => {
+        throw new Error(`Production console exited before listening (${code})`);
+      }),
+      setTimeout(10_000, undefined, { signal: startup.signal }).then(() => {
+        throw new Error("Production console did not listen within 10 seconds");
+      }),
+    ]);
+    startup.abort();
+    server.stdout.resume();
+    await provide(url);
+  } finally {
+    startup.abort();
+    lines.close();
+    if (server.exitCode === null && server.signalCode === null) server.kill();
+    await closed.catch(() => undefined); // Spawn errors are reported by the startup race.
+  }
+}
+
+export const test = base.extend<
+  { operator: AgentBoard; workload: AgentBoard; guestPage: Page; degradedURL: string },
+  { consoleURL: string }
+>({
+  consoleURL: [
+    async ({}, provide) => withConsole("execution", provide),
+    { scope: "worker", timeout: 15_000 },
+  ],
+  degradedURL: async ({}, provide) => withConsole("inbox", provide),
+  operator: async ({}, provide) => {
+    const client = sdk("operator");
+    try {
+      await provide(client);
+    } finally {
+      client.close();
+    }
+  },
+  workload: async ({}, provide) => {
+    const client = sdk("workload");
+    try {
+      await provide(client);
+    } finally {
+      client.close();
+    }
+  },
+  guestPage: async ({ browser }, provide) => {
+    const page = await browser.newPage();
+    try {
+      await provide(page);
+    } finally {
+      await page.close();
+    }
+  },
+});
+
+export function unique(prefix: string) {
+  return `${prefix}-${randomUUID()}`;
+}
+
+export function consolePath(base: string, path: string, params?: Record<string, string>) {
+  const url = new URL(path, base);
+  url.search = new URLSearchParams({ namespace, ...params }).toString();
+  return url.href;
+}
+
+export function button(scope: Page | Locator, name: string) {
+  return scope.getByRole("button", { name, exact: true });
+}
+
+export function link(scope: Page | Locator, name: string) {
+  return scope.getByRole("link", { name, exact: true });
+}
+
+export function heading(scope: Page | Locator, name: string) {
+  return scope.getByRole("heading", { name, exact: true });
+}
+
+export function text(scope: Page | Locator, value: string) {
+  return scope.getByText(value, { exact: true });
+}
+
+export async function signIn(page: Page, base: string, subject = owner) {
+  await page.goto(consolePath(base, "/"));
+  await page
+    .getByLabel("User token")
+    .fill(
+      fixtureValue(subject === guest ? "AGENT_BOARD_VERIFY_GUEST_TOKEN" : "AGENT_BOARD_SDK_TOKEN"),
+    );
+  await button(page, "Sign in").press("Enter");
+  await expect(text(page, subject)).toBeVisible();
+}
+
+export function providerWitness(path: string, query?: Record<string, string>) {
+  const url = new URL(`/__verify/${path}`, fixtureValue("AGENT_BOARD_SDK_COMMAND_STARTED_URL"));
+  url.search = new URLSearchParams(query).toString();
+  return fetch(url, { signal: AbortSignal.timeout(5_500) });
+}
