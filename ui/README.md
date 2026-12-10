@@ -96,3 +96,23 @@ open the publication in Gateway, and use its MCP tool list and call actions.
 Check the returned aliases and run each tool: the failed tool must show its
 returned content as a tool failure. Repeat with a user lacking access and
 check that the request is rejected without a tool result.
+
+## Deployed Gateway A2A routes
+
+Set `AGENT_BOARD_A2A_ORIGIN` to the trusted Gateway HTTPS origin and
+`AGENT_BOARD_A2A_INDEX_PATH` to the exact path configured in
+[`gateway.a2a_operator.index_path`](../internal/app/a2a_operator.go).
+Gateway builds this index from `gateway.a2a_paths`, not from the capability
+catalog. Only admitted namespace operators can inspect it.
+
+To enable **Verify route**, add the exact mounted path under
+`gateway.a2a_operator.fixtures` with the disposable fixture's `upstream_id`
+and exact HTTPS `endpoint`. Register the upstream and A2A capability and
+grant invocation to the operator who will verify it. Do not opt in a live
+agent: verification sends one test message and can read the resulting
+Task once. A receipt does not prove that the Task completed.
+
+The index and verification request must reach the same Gateway listener
+generation. If a rollout or load balancer moves the request between
+generations, verification fails closed. Re-read the index and select the
+route again once traffic is reaching the intended listener.

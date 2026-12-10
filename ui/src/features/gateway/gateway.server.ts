@@ -2,6 +2,7 @@ import type { AgentBoard, JsonObject } from "@agent-board/sdk";
 import { createServerOnlyFn } from "@tanstack/react-start";
 import { getRequest } from "@tanstack/react-start/server";
 import { rpcResult, withScopedApi, type ApiResult } from "../../server/session.server";
+import { loadA2ARoutes } from "./a2a.server";
 import type { GatewaySearch, ValidatedChange } from "./gateway-input";
 import type {
   GatewayResult,
@@ -44,6 +45,21 @@ async function loadPublication(
 
 export const loadGateway = createServerOnlyFn(async (selection: GatewaySelection) => {
   const { namespace, area = "tools", publication, create } = selection;
+  if (area === "a2a") {
+    const { session, result: routes } = await loadA2ARoutes(namespace);
+    if (
+      session.state !== "signed-in" ||
+      !namespace ||
+      !session.user.namespaces.includes(namespace)
+    ) {
+      return {
+        session,
+        result: { ok: false, reason: routes.ok ? "denied" : routes.reason } as const,
+      };
+    }
+    const view: GatewayView = { area, routes, access: routes.ok ? operatorAccess : routes };
+    return { session, result: { ok: true, value: view } as const };
+  }
   return scoped(namespace, async (gateway, signal): Promise<GatewayView> => {
     const { admin } = gateway;
     const options = { signal };

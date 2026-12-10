@@ -2,6 +2,7 @@ package opensandbox
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -53,6 +54,8 @@ func New(cfg Config) (*Provider, error) {
 		return nil, err
 	}
 	transport := sdk.DefaultTransport()
+	// Keep the SDK's TLS policy and pooling, but never consult ambient proxies.
+	transport.Proxy = nil
 	stream := transport.Clone()
 	stream.DisableKeepAlives = true
 	stream.ResponseHeaderTimeout = 30 * time.Second
@@ -64,13 +67,12 @@ func New(cfg Config) (*Provider, error) {
 		},
 	}
 	connection := sdk.ConnectionConfig{
-		Domain:     strings.TrimRight(base.String(), "/"),
 		Protocol:   base.Scheme,
-		APIKey:     cfg.APIKey,
 		HTTPClient: client,
 	}
-	lifecycle := sdk.NewLifecycleClient(connection.GetBaseURL()+"/"+sdk.APIVersion, connection.GetAPIKey(),
-		sdk.WithHTTPClient(client), sdk.WithTimeout(connection.GetRequestTimeout()))
+	// Resolve a fresh endpoint and its credentials for each command operation.
+	lifecycle := sdk.NewLifecycleClientWithCache(strings.TrimRight(base.String(), "/")+"/"+sdk.APIVersion,
+		cfg.APIKey, nil, sdk.WithHTTPClient(client), sdk.WithTimeout(sdk.DefaultRequestTimeout))
 	return &Provider{connection: connection, lifecycle: lifecycle}, nil
 }
 
@@ -133,9 +135,13 @@ func (p *Provider) Run(ctx context.Context, providerID string, command workspace
 	return p.RunAttempt(ctx, providerID, command, nil, nil)
 }
 
+// Execd's maxScanLineBytes is 16 MiB per fragment. JSON can use six bytes
+// per source byte; leave room for the event envelope and delimiters.
+const execdOutputFrameLimit = 6*(16<<20) + 1024
+
 func (p *Provider) RunAttempt(ctx context.Context, providerID string, command workspace.Command, beforeSubmit func() error, started func(string) error) (workspace.RunResult, error) {
-	// Without readiness options, ConnectSandbox only resolves the execd endpoint.
-	sandbox, err := sdk.ConnectSandbox(ctx, p.connection, providerID)
+	transport := &commandTransport{base: p.connection.HTTPClient.Transport, frameLimit: execdOutputFrameLimit, streamLimit: -1}
+	client, err := p.commandClient(ctx, providerID, transport)
 	if err != nil {
 		return workspace.RunResult{}, classify("connect OpenSandbox sandbox", err)
 	}
@@ -144,31 +150,82 @@ func (p *Provider) RunAttempt(ctx context.Context, providerID string, command wo
 			return workspace.RunResult{}, err
 		}
 	}
-	handlers := &sdk.ExecutionHandlers{SkipAccumulation: true}
 	request := sdk.RunCommandRequest{Argv: command.Argv, Envs: command.Env}
 	if started != nil {
-		handlers.OnInit = func(init sdk.ExecutionInit) error { return started(init.ID) }
 		// Bound the provider command itself even if the stream is lost before
 		// init. Closing an HTTP request alone does not enforce this deadline.
 		if deadline, ok := ctx.Deadline(); ok {
 			request.Timeout = max(1, time.Until(deadline).Milliseconds())
 		}
 	}
-	result, err := sandbox.RunCommandWithOpts(ctx, request, handlers)
+	exitCode, err := runForeground(ctx, client, request, started)
 	if err != nil {
 		return workspace.RunResult{}, fmt.Errorf("run OpenSandbox command: %w", err)
 	}
-	if result.Error != nil {
-		// The SDK can infer an exit from error text; only a wire exit code proves one.
-		if result.Error.ExitCode == nil {
-			return workspace.RunResult{}, fmt.Errorf("OpenSandbox command failed without a process exit: %s", result.Error.Name)
+	return workspace.RunResult{ExitCode: exitCode}, nil
+}
+
+func runForeground(ctx context.Context, client *sdk.ExecdClient, request sdk.RunCommandRequest, started func(string) error) (int, error) {
+	var exitCode *int
+	err := client.RunCommand(ctx, request, func(event sdk.StreamEvent) error {
+		// The SDK can dispatch a partial event when a canceled body stops.
+		if err := ctx.Err(); err != nil {
+			return err
 		}
-		return workspace.RunResult{ExitCode: *result.Error.ExitCode}, nil
+		type exit struct {
+			Name     string `json:"ename"`
+			ExitCode *int   `json:"exit_code"`
+		}
+		var payload struct {
+			exit
+			Type  string `json:"type"`
+			Error *exit  `json:"error"`
+		}
+		if err := json.Unmarshal([]byte(event.Data), &payload); err != nil {
+			return fmt.Errorf("decode OpenSandbox command event: %w", err)
+		}
+		if payload.Type == "" {
+			return errors.New("OpenSandbox command event has no type")
+		}
+		switch payload.Type {
+		case "init":
+			if started != nil {
+				var init sdk.ExecutionInit
+				if err := json.Unmarshal([]byte(event.Data), &init); err != nil {
+					return fmt.Errorf("decode OpenSandbox command init: %w", err)
+				}
+				return started(init.ID)
+			}
+			return nil
+		case "execution_complete":
+			if payload.ExitCode == nil {
+				return errors.New("OpenSandbox completed without reporting a process exit code")
+			}
+		case "error":
+			detail := payload.exit // Older servers also sent a flat error object.
+			if payload.Error != nil {
+				detail = *payload.Error
+			}
+			if detail.ExitCode == nil {
+				return fmt.Errorf("OpenSandbox command failed without a process exit: %s", detail.Name)
+			}
+			payload.ExitCode = detail.ExitCode
+		default:
+			return nil // Ignore output and other non-terminal events.
+		}
+		if exitCode != nil {
+			return errors.New("OpenSandbox reported multiple process exits")
+		}
+		exitCode = payload.ExitCode
+		return nil
+	})
+	if err != nil {
+		return 0, err
 	}
-	if result.Complete.ExitCode == nil {
-		return workspace.RunResult{}, errors.New("OpenSandbox completed without reporting a process exit code")
+	if exitCode == nil {
+		return 0, sdk.ErrIncompleteCommand
 	}
-	return workspace.RunResult{ExitCode: *result.Complete.ExitCode}, nil
+	return *exitCode, nil
 }
 
 func (p *Provider) StopCommand(ctx context.Context, providerID, handle string) (bool, error) {

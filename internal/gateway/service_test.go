@@ -80,10 +80,10 @@ func TestRegistryReopenNamespaceIsolationAndRevocation(t *testing.T) {
 	}
 	_, err = service.ResolveTool(ctx, alice, virtual.ID, "upstream.echo")
 	wantError(t, err, gateway.ErrNotFound)
-	endpoint, err := service.ResolveA2A(ctx, alice, "agent")
+	target, err := service.ResolveA2A(ctx, alice, "agent")
 	must(t, err)
-	if endpoint != "https://alpha.example/a2a" {
-		t.Fatalf("resolved A2A endpoint = %q", endpoint)
+	if target.Endpoint != "https://alpha.example/a2a" {
+		t.Fatalf("resolved A2A endpoint = %q", target.Endpoint)
 	}
 	_, err = service.ResolveA2A(ctx, alice, capability.ID)
 	wantError(t, err, gateway.ErrNotFound)

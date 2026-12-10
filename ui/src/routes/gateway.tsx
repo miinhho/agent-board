@@ -4,6 +4,7 @@ import * as stylex from "@stylexjs/stylex";
 import { Link, createFileRoute, useRouter, useRouterState } from "@tanstack/react-router";
 import { ConsoleFrame } from "../components/ConsoleFrame";
 import { useRouteRetry } from "../components/use-route-retry";
+import { GatewayA2ARoutes } from "../features/gateway/GatewayA2ARoutes";
 import {
   GrantConfiguration,
   RevisionConfiguration,
@@ -76,7 +77,7 @@ function Gateway() {
     session.state === "signed-in" && namespace && session.user.namespaces.includes(namespace)
       ? namespace
       : null;
-  const configurationActive = area !== "tools" && area !== "mcp";
+  const configurationActive = area !== "tools" && area !== "mcp" && area !== "a2a";
   const view = result.ok ? result.value : undefined;
   const canConfigure = view?.access.ok === true;
   function refresh() {
@@ -125,6 +126,9 @@ function Gateway() {
                 <GatewayLink search={{ namespace: active, area: "mcp" }} selected={area === "mcp"}>
                   Live MCP
                 </GatewayLink>
+                <GatewayLink search={{ namespace: active, area: "a2a" }} selected={area === "a2a"}>
+                  A2A routes
+                </GatewayLink>
               </nav>
               {canConfigure && (
                 <nav aria-label="Gateway administration">
@@ -169,12 +173,15 @@ function Gateway() {
                 }
               }}
             />
-            {!configurationActive && !view.access.ok && view.access.reason !== "denied" && (
-              <section {...stylex.props(styles.row)}>
-                <p {...stylex.props(styles.note)}>Could not verify configuration access.</p>
-                <Button label="Check access again" onClick={refresh} />
-              </section>
-            )}
+            {!configurationActive &&
+              area !== "a2a" &&
+              !view.access.ok &&
+              view.access.reason !== "denied" && (
+                <section {...stylex.props(styles.row)}>
+                  <p {...stylex.props(styles.note)}>Could not verify configuration access.</p>
+                  <Button label="Check access again" onClick={refresh} />
+                </section>
+              )}
           </>
         )
       )}
@@ -199,6 +206,15 @@ function GatewayContent({
     case "tools":
     case "mcp":
       return <GatewayTools view={view} namespace={namespace} search={search} retry={refresh} />;
+    case "a2a":
+      return (
+        <GatewayA2ARoutes
+          routes={view.routes}
+          namespace={namespace}
+          path={search.a2aPath}
+          refresh={refresh}
+        />
+      );
     case "blocked":
       return (
         <section {...stylex.props(styles.stack)}>

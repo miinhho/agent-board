@@ -210,10 +210,13 @@ func newGatewayHTTP(shutdown fx.Shutdowner, settings resolvedSettings, service *
 		}
 		routes[relay.Path()] = relay
 	}
+	verification := mountA2AOperator(settings, service, routes)
 	for path, route := range cfg.A2A {
 		var handler http.Handler
 		var err error
-		if relay != nil {
+		if verification != nil {
+			handler, err = verification.NewHandler(service, path, scopedActor, a2aTransport, relay)
+		} else if relay != nil {
 			handler, err = relay.Handler(route.CapabilityID, scopedActor)
 		} else {
 			handler, err = a2ahttp.NewHandlerWithTransport(service, route.CapabilityID, scopedActor, protocols.a2a)

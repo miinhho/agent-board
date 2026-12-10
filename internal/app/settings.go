@@ -71,6 +71,7 @@ type gatewaySettings struct {
 	MCP                map[string]mcpRoute          `json:"mcp_paths"`
 	A2A                map[string]a2aRoute          `json:"a2a_paths"`
 	A2ACardTargets     gateway.CardTargets          `json:"a2a_card_targets"`
+	A2AOperator        *a2aOperatorSettings         `json:"a2a_operator,omitempty"`
 	A2APush            *a2ahttp.PushPolicy          `json:"a2a_push"`
 	Commands           []remoteCommandSettings      `json:"commands"`
 	CommandWorkloads   map[string]workload          `json:"command_workloads"`

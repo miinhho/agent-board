@@ -39,10 +39,10 @@ func TestA2ATaskWriteRequiresCurrentGrantAndEndpoint(t *testing.T) {
 			must(store.SetGrant(ctx, alice.Namespace, grant, true))
 
 			// This is the authorized route the in-flight send used before the registry change.
-			endpoint, err := store.ResolveA2A(ctx, alice, capability.ID)
+			target, err := store.ResolveA2A(ctx, alice, capability.ID)
 			must(err)
-			route := A2ATaskRoute{Endpoint: endpoint, UpstreamID: "upstream-task", ContextID: "context"}
-			key, err := a2aEndpointKey(endpoint)
+			route := A2ATaskRoute{Endpoint: target.Endpoint, UpstreamID: "upstream-task", ContextID: "context", RegistryUpstreamID: target.UpstreamID}
+			key, err := a2aEndpointKey(target.Endpoint)
 			must(err)
 			if tc.want == ErrNotFound {
 				must(store.SetGrant(ctx, alice.Namespace, grant, false))
