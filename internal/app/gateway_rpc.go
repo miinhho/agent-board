@@ -166,6 +166,35 @@ func (r *gatewayRPC) ListManagedMcpTargets(ctx context.Context, _ *gatewayv1.Lis
 	return &gatewayv1.ListManagedMcpTargetsResponse{Targets: values}, nil
 }
 
+func (r *gatewayRPC) InspectCommandRevision(ctx context.Context, request *gatewayv1.InspectCommandRevisionRequest) (*gatewayv1.InspectCommandRevisionResponse, error) {
+	actor, err := actorFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	detail, err := r.svc.InspectCommandRevision(ctx, actor, request.GetCapabilityId(), request.GetRevision(), r.commands)
+	if err != nil {
+		return nil, gatewayError(err)
+	}
+	response := &gatewayv1.InspectCommandRevisionResponse{
+		Command:           &gatewayv1.CommandTarget{Id: detail.Target.ID, Revision: detail.Target.Revision},
+		InvocationAllowed: detail.InvocationAllowed,
+	}
+	switch deployment := detail.Deployment; deployment.Kind {
+	case gateway.NoCommandDeployment:
+		response.DeploymentMatch = gatewayv1.CommandDeploymentMatch_COMMAND_DEPLOYMENT_MATCH_NONE
+	case gateway.WASMCommandDeployment:
+		response.DeploymentMatch = gatewayv1.CommandDeploymentMatch_COMMAND_DEPLOYMENT_MATCH_WASM
+		response.WasmRuntime = deployment.Runtime
+		response.WasmArtifactSha256 = deployment.ArtifactSHA256
+	case gateway.LocalWorkspaceCommandDeployment:
+		response.DeploymentMatch = gatewayv1.CommandDeploymentMatch_COMMAND_DEPLOYMENT_MATCH_LOCAL_WORKSPACE
+		response.WorkspaceImageDigest = deployment.WorkspaceImageDigest
+	case gateway.RemoteWorkspaceCommandRoute:
+		response.DeploymentMatch = gatewayv1.CommandDeploymentMatch_COMMAND_DEPLOYMENT_MATCH_REMOTE_WORKSPACE_ROUTE
+	}
+	return response, nil
+}
+
 func (r *gatewayRPC) CreateVirtualServer(ctx context.Context, request *gatewayv1.CreateVirtualServerRequest) (*gatewayv1.CreateVirtualServerResponse, error) {
 	actor, err := actorFrom(ctx)
 	if err != nil {

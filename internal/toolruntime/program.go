@@ -44,6 +44,7 @@ type Program struct {
 	code                wazero.CompiledModule
 	binding             Binding
 	runtime, handler    string
+	artifactSHA256      string
 	grant               *Grant
 	timeout             time.Duration
 	maxInput, maxOutput int
@@ -88,7 +89,7 @@ func PrepareRegistration(binding Binding, a Artifact, grants map[string]Grant, t
 		return nil, errors.New("registered artifact digest mismatch")
 	}
 	return &Registration{program: Program{
-		binding: binding, runtime: a.Runtime, handler: a.Handler, grant: grant,
+		binding: binding, runtime: a.Runtime, handler: a.Handler, grant: grant, artifactSHA256: a.SHA256,
 		timeout: timeout, maxInput: maxInput, maxOutput: maxOutput,
 	}, source: source}, nil
 }
@@ -156,8 +157,13 @@ func signature(f api.FunctionDefinition, params, results []byte) bool {
 	return f != nil && bytes.Equal(f.ParamTypes(), params) && bytes.Equal(f.ResultTypes(), results)
 }
 func (p *Program) Close(ctx context.Context) error { return p.engine.Close(ctx) }
+
+func (p *Program) MatchesBinding(b Binding) bool { return b == p.binding }
+
+func (p *Program) RuntimePin() (mode, sha256 string) { return p.runtime, p.artifactSHA256 }
+
 func (p *Program) Permits(b Binding, actor identity.Actor) bool {
-	return b == p.binding && actor.Kind == identity.User && actor.SubjectID != "" && actor.Namespace == b.Namespace && (p.grant == nil || p.grant.permits(actor))
+	return p.MatchesBinding(b) && actor.Kind == identity.User && actor.SubjectID != "" && actor.Namespace == b.Namespace && (p.grant == nil || p.grant.permits(actor))
 }
 
 type boundedOutput struct {

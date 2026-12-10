@@ -12,6 +12,7 @@ import {
   UpstreamConfiguration,
 } from "../features/gateway/GatewayConfiguration";
 import { PublicationList, usePublicationEditor } from "../features/gateway/GatewayPublications";
+import { RegisteredCommands } from "../features/gateway/RegisteredCommands";
 import { GatewayTools } from "../features/gateway/GatewayTools";
 import { getGateway } from "../features/gateway/gateway.functions";
 import { gatewaySearch } from "../features/gateway/gateway-input";
@@ -24,17 +25,20 @@ import { privateHeaders } from "../server/private-response";
 const configuration = [
   ["upstreams", "Upstreams"],
   ["revisions", "Register capability"],
+  ["commands", "Registered commands"],
   ["grants", "Grants"],
   ["publications", "Publications"],
 ] as const;
 
 export const Route = createFileRoute("/gateway")({
   validateSearch: gatewaySearch,
-  loaderDeps: ({ search: { namespace, area, publication, create } }) => ({
+  loaderDeps: ({ search: { namespace, area, publication, create, capability, revision } }) => ({
     namespace,
     area,
     publication: area === "mcp" || area === "publications" ? publication : undefined,
     create: area === "publications" ? create : undefined,
+    capability: area === "commands" ? capability : undefined,
+    revision: area === "commands" ? revision : undefined,
   }),
   loader: async ({ deps, abortController }) => {
     try {
@@ -197,6 +201,7 @@ function Gateway() {
               view={view}
               namespace={active}
               search={search}
+              subject={session.user.subject}
               refresh={refresh}
             />
             {!configurationActive &&
@@ -294,11 +299,13 @@ function GatewayContent({
   namespace,
   editor,
   search,
+  subject,
   refresh,
 }: {
   view: GatewayView;
   namespace: string;
   editor: ReactNode;
+  subject: string;
   search: GatewaySearch;
   refresh: () => void;
 }) {
@@ -331,6 +338,11 @@ function GatewayContent({
       );
     case "revisions":
       return <RevisionConfiguration namespace={namespace} upstreams={view.upstreams} />;
+    case "commands":
+    case "command":
+      return (
+        <RegisteredCommands view={view} namespace={namespace} subject={subject} retry={refresh} />
+      );
     case "grants":
       return <GrantConfiguration namespace={namespace} grants={view.grants} refresh={refresh} />;
     case "create-publication":

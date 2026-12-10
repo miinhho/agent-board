@@ -103,6 +103,28 @@ const inspectWorkspace: handleUnaryCall<Buffer, Buffer> = (
 	callback(null, inspectResponse);
 };
 
+const inspectionRequest = Buffer.from(
+	"a20604746573740a046472617712027632",
+	"hex",
+);
+const inspectionResponse = Buffer.from(
+	"0a0c0a0672656e6465721202723110043001",
+	"hex",
+);
+const inspectCommandRevision: handleUnaryCall<Buffer, Buffer> = (
+	{ request },
+	callback,
+) => {
+	if (!request.equals(inspectionRequest)) {
+		callback({
+			code: status.INVALID_ARGUMENT,
+			details: "unexpected exact inspection selection",
+		});
+		return;
+	}
+	callback(null, inspectionResponse);
+};
+
 const peer = new Server();
 peer.addService(
 	{
@@ -129,8 +151,17 @@ peer.addService(
 			responseSerialize: wire,
 			responseDeserialize: wire,
 		},
+		inspectCommandRevision: {
+			path: "/gateway.v1.GatewayService/InspectCommandRevision",
+			requestStream: false,
+			responseStream: false,
+			requestSerialize: wire,
+			requestDeserialize: wire,
+			responseSerialize: wire,
+			responseDeserialize: wire,
+		},
 	},
-	{ listManagedMcpTargets },
+	{ listManagedMcpTargets, inspectCommandRevision },
 );
 peer.addService(
 	{
@@ -222,6 +253,17 @@ try {
 				providerExpiresAt: undefined,
 			},
 		});
+		assert.deepEqual(
+			await client.gateway.admin.capabilities.inspectCommandRevision(
+				"draw",
+				"v2",
+			),
+			{
+				command: { id: "render", revision: "r1" },
+				deployment: { kind: "remoteWorkspaceRoute" },
+				invocationAllowed: true,
+			},
+		);
 	} finally {
 		client.close();
 	}

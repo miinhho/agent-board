@@ -84,6 +84,25 @@ func main() {
 	if console {
 		vars["AGENT_BOARD_VERIFY_FOREIGN_WORKSPACE"] = foreignSpace
 		seedA2AFixtures(ctx, registry, namespace)
+		var targets map[string]string
+		if err := json.Unmarshal([]byte(os.Getenv("AGENT_BOARD_VERIFY_RUNTIME_REVISIONS")), &targets); err != nil {
+			log.Fatal(err)
+		}
+		for _, revision := range []string{"r1", "r2", "r3"} {
+			target := targets[revision]
+			if revision == "r3" {
+				target = targets["r1"]
+			}
+			must(registry.PutCapability(ctx, &gw.PutCapabilityRequest{Namespace: namespace, Capability: &gw.Capability{
+				Id: "runtime-marker", Revision: revision, Permission: "fixture-runtime", InputSchemaJson: schema, OutputSchemaJson: schema,
+				Command: &gw.CommandTarget{Id: "registered-marker", Revision: target},
+			}}))
+		}
+		for _, subject := range []string{"sdk-consumer", "console-runtime-operator"} {
+			must(registry.SetGrant(ctx, &gw.SetGrantRequest{Namespace: namespace, Grant: &gw.Grant{
+				PrincipalKind: "user", SubjectId: subject, Permission: "fixture-runtime",
+			}, Allowed: true}))
+		}
 		must(registry.PutCapability(ctx, &gw.PutCapabilityRequest{Namespace: namespace, Capability: &gw.Capability{Id: "revocable-echo", Revision: "r1", UpstreamId: "sdk-upstream", Protocol: gw.Protocol_PROTOCOL_MCP, UpstreamTool: "echo", Permission: "fixture-revocable", InputSchemaJson: schema, OutputSchemaJson: schema}}))
 		must(registry.SetGrant(ctx, &gw.SetGrantRequest{Namespace: namespace, Grant: &gw.Grant{PrincipalKind: "user", SubjectId: "sdk-consumer", Permission: "fixture-revocable"}, Allowed: true}))
 		const permission = "fixture-live-mcp"
