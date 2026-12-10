@@ -1,5 +1,4 @@
-import type { Attempt, RunSummary } from "@agent-board/sdk";
-import { AttemptReason } from "@agent-board/sdk";
+import type { RunSummary } from "@agent-board/sdk";
 import { Button } from "@astryxdesign/core/Button";
 import { Heading } from "@astryxdesign/core/Heading";
 import {
@@ -16,7 +15,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ApiFailure, ApiResult } from "../../server/session.server";
 import { getCheckpointPreview, requestRunCancel } from "./execution.functions";
 import type { ExecutionSearch } from "./execution-search";
-import type { CheckpointPreview } from "./execution.server";
+import type { AttemptView, CheckpointPreview } from "./execution.server";
 import {
   ExecutionLink,
   Fact,
@@ -112,28 +111,12 @@ function Checkpoint({
   );
 }
 
-const attemptReasons = {
-  [AttemptReason.ATTEMPT_REASON_NONZERO_EXIT]: "Nonzero exit",
-  [AttemptReason.ATTEMPT_REASON_RUNNER_ERROR]: "Runner error",
-  [AttemptReason.ATTEMPT_REASON_INVALID_WAIT]: "Invalid wait request",
-  [AttemptReason.ATTEMPT_REASON_LEASE_EXPIRED]: "Attempt lease expired",
-  [AttemptReason.ATTEMPT_REASON_RUN_DEADLINE]: "Run deadline exceeded",
-  [AttemptReason.ATTEMPT_REASON_CANCELED]: "Run canceled",
-} as Partial<Record<AttemptReason, string>>;
-
-function attemptReason(attempt: Attempt) {
-  return (
-    attemptReasons[attempt.reason] ??
-    (["failed", "expired", "canceled"].includes(attempt.state) ? "Reason not recorded" : null)
-  );
-}
-
 function Attempts({
   attempts,
   refresh,
   showEligibility,
 }: {
-  attempts: ApiResult<Attempt[]>;
+  attempts: ApiResult<AttemptView[]>;
   refresh: () => void;
   showEligibility: boolean;
 }) {
@@ -172,9 +155,11 @@ function Attempts({
                 </TableCell>
                 <TableCell>
                   <Text weight="semibold">{runStateLabel(attempt.state)}</Text>
-                  <Text type="supporting" display="block">
-                    {attemptReason(attempt)}
-                  </Text>
+                  {attempt.reason && (
+                    <Text type="supporting" display="block">
+                      {attempt.reason}
+                    </Text>
+                  )}
                   {attempt.retriedAsAttempt > 0 && (
                     <Text type="supporting" display="block">
                       Retried as Attempt {attempt.retriedAsAttempt}
@@ -227,7 +212,7 @@ export function RunDetail({
   refresh,
 }: {
   run: RunSummary;
-  attempts: ApiResult<Attempt[]>;
+  attempts: ApiResult<AttemptView[]>;
   taskName?: string;
   namespace: string;
   search: ExecutionSearch;

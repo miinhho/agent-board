@@ -1,4 +1,5 @@
 import type { AgentBoard, Attempt, RunSummary, RunSummaryPage, Task } from "@agent-board/sdk";
+import { AttemptReason } from "@agent-board/sdk";
 import { createServerOnlyFn } from "@tanstack/react-start";
 import { getRequest } from "@tanstack/react-start/server";
 import type { ApiResult } from "../../server/session.server";
@@ -12,6 +13,26 @@ import type { TaskDefinition } from "./task-spec";
 const pageSize = 12;
 const checkpointLimit = 16 * 1024;
 
+export type AttemptView = Omit<Attempt, "reason"> & { reason: string | null };
+
+const attemptReasons: Partial<Record<AttemptReason, string>> = {
+  [AttemptReason.ATTEMPT_REASON_NONZERO_EXIT]: "Nonzero exit",
+  [AttemptReason.ATTEMPT_REASON_RUNNER_ERROR]: "Runner error",
+  [AttemptReason.ATTEMPT_REASON_INVALID_WAIT]: "Invalid wait request",
+  [AttemptReason.ATTEMPT_REASON_LEASE_EXPIRED]: "Attempt lease expired",
+  [AttemptReason.ATTEMPT_REASON_RUN_DEADLINE]: "Run deadline exceeded",
+  [AttemptReason.ATTEMPT_REASON_CANCELED]: "Run canceled",
+};
+
+function attemptView({ reason, ...attempt }: Attempt): AttemptView {
+  return {
+    ...attempt,
+    reason:
+      attemptReasons[reason] ??
+      (["failed", "expired", "canceled"].includes(attempt.state) ? "Reason not recorded" : null),
+  };
+}
+
 export type ExecutionView =
   | {
       mode: "lists";
@@ -21,7 +42,12 @@ export type ExecutionView =
     }
   | { mode: "create" }
   | { mode: "task"; task: ApiResult<Task> }
-  | { mode: "run"; run: ApiResult<RunSummary>; attempts: ApiResult<Attempt[]>; taskName?: string };
+  | {
+      mode: "run";
+      run: ApiResult<RunSummary>;
+      attempts: ApiResult<AttemptView[]>;
+      taskName?: string;
+    };
 
 export type CheckpointPreview = {
   bytes: number;
@@ -51,7 +77,7 @@ export const loadExecution = createServerOnlyFn((search: ExecutionSearch) =>
       const runId = search.run;
       const [run, attempts] = await Promise.all([
         rpcResult(() => runs.summary(runId, { signal })),
-        rpcResult(() => runs.listAttempts(runId, { signal })),
+        rpcResult(async () => (await runs.listAttempts(runId, { signal })).map(attemptView)),
       ]);
       const task = run.ok ? await rpcResult(() => tasks.get(run.value.taskId, { signal })) : null;
       return {
