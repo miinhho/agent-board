@@ -15,6 +15,7 @@ import {
   inboxReadRequest,
   publicationOrigin,
 } from "../features/inbox/inbox-location";
+import { useInboxReceiptFocus } from "../features/inbox/inbox-receipt-focus";
 import { inboxReceiptActions, privateInboxFetch } from "../features/inbox/inbox-receipt";
 import type { InboxReceiptActions } from "../features/inbox/inbox-receipt";
 import { InboxProblem, inboxStyles as styles } from "../features/inbox/inbox-ui";
@@ -121,6 +122,7 @@ function Inbox() {
       <Heading level={1}>Inbox</Heading>
       {active ? (
         <InboxWorkspace
+          key={JSON.stringify([session.generation, active])}
           namespace={active}
           subject={session.user.subject}
           generation={session.generation}
@@ -156,6 +158,7 @@ function InboxWorkspace({
   onSearch: (next: InboxLocation) => void;
 }) {
   const { commit, refresh, verifyPublication } = actions;
+  useInboxReceiptFocus(search, generation);
   return (
     <>
       {search.publicationQuery !== undefined && !search.deliveryId ? (
@@ -187,9 +190,9 @@ function InboxWorkspace({
         />
       )}
       <PublishMessage
-        key={JSON.stringify([generation, namespace])}
         namespace={namespace}
         subject={subject}
+        inspectionDenied={!result.ok && result.reason === "denied"}
         commit={commit}
         verify={verifyPublication}
       />

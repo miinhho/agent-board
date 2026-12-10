@@ -131,6 +131,7 @@ export function InboxInspection({
                 publicationQuery: location.publicationQuery,
                 afterPublicationDeliveryId: location.afterPublicationDeliveryId,
               }}
+              resetScroll={false}
             >
               Back to publication deliveries
             </InboxLink>

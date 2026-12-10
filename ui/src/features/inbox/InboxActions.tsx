@@ -3,7 +3,7 @@ import { Heading } from "@astryxdesign/core/Heading";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import * as stylex from "@stylexjs/stylex";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import type { ApiFailure, ApiResult } from "../../server/session.server";
 import { inboxChange, maxPublishTextLength } from "./inbox-input";
@@ -16,9 +16,10 @@ type ActionProps = {
   commit: (change: InboxChange) => Promise<ApiResult<InboxWriteReceipt> | undefined>;
 };
 
-type Registration = { openSubscription: (id: string) => InboxLocation };
+type Registration = { openSubscription: (id: string) => InboxLocation; inspectionDenied?: never };
 type Publishing = {
   subject: string;
+  inspectionDenied: boolean;
   verify: (id: string) => Promise<ApiResult<InboxLocation | null> | undefined>;
 };
 
@@ -42,7 +43,7 @@ export function RegisterSubscription(props: ActionProps & Registration) {
 export function PublishMessage(props: ActionProps & Publishing) {
   return (
     <section aria-labelledby="inbox-publishing" {...stylex.props(styles.group, styles.separated)}>
-      <Heading level={2} id="inbox-publishing">
+      <Heading level={2} id="inbox-publishing" tabIndex={-1}>
         Publishing
       </Heading>
       <InboxAction {...props} action="publish" />
@@ -199,7 +200,11 @@ function InboxAction({
             />
           )}
         </p>
-        <SubmissionFeedback submission={submission} verifyReceipt={verifyReceipt} />
+        <SubmissionFeedback
+          submission={submission}
+          verifyReceipt={verifyReceipt}
+          inspectionDenied={props.inspectionDenied}
+        />
       </form>
     </details>
   );
@@ -208,10 +213,24 @@ function InboxAction({
 function SubmissionFeedback({
   submission,
   verifyReceipt,
+  inspectionDenied,
 }: {
   submission: Submission;
   verifyReceipt: (receipt: PublishReceipt) => Promise<void>;
+  inspectionDenied?: boolean;
 }) {
+  const output = useRef<HTMLOutputElement>(null);
+  const accepted =
+    submission.state === "registered"
+      ? submission.subscriptionId
+      : submission.state === "published"
+        ? submission.receipt.messageId
+        : undefined;
+
+  useEffect(() => {
+    if (accepted) output.current?.focus();
+  }, [accepted]);
+
   return (
     <>
       {submission.state === "rejected" && <InboxProblem reason={submission.reason} />}
@@ -226,7 +245,7 @@ function SubmissionFeedback({
           also fit in 1,024 UTF-8 bytes.
         </p>
       )}
-      <output {...stylex.props(styles.wrap)}>
+      <output ref={output} tabIndex={-1} {...stylex.props(styles.wrap)}>
         {submission.state === "registered" && (
           <>
             Registered subscription <code>{submission.subscriptionId}</code>.
@@ -241,10 +260,13 @@ function SubmissionFeedback({
       {submission.state === "registered" && (
         <InboxLink search={submission.destination}>Open saved subscription</InboxLink>
       )}
-      {submission.state === "published" && (
+      {submission.state === "published" && !inspectionDenied && (
         <PublicationVerification
           verification={submission.verification}
-          retry={() => void verifyReceipt(submission.receipt)}
+          retry={() => {
+            output.current?.focus();
+            void verifyReceipt(submission.receipt);
+          }}
         />
       )}
     </>
@@ -262,7 +284,9 @@ function PublicationVerification({
   const { result } = verification;
   if (result.ok) {
     return result.value ? (
-      <InboxLink search={result.value}>Inspect observed deliveries</InboxLink>
+      <InboxLink search={result.value} itemId={result.value.publicationQuery}>
+        Inspect observed deliveries
+      </InboxLink>
     ) : (
       <output>No recipients for this publication.</output>
     );

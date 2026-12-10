@@ -1,10 +1,13 @@
 import { Button } from "@astryxdesign/core/Button";
 import { Heading } from "@astryxdesign/core/Heading";
 import * as stylex from "@stylexjs/stylex";
-import { useEffect, useRef } from "react";
 import type { InboxLocation } from "./inbox-input";
 import type { InboxResult } from "./inbox.server";
 import { InboxLink, InboxProblem, inboxStyles as styles } from "./inbox-ui";
+
+const publicationStyles = stylex.create({
+  outcome: { whiteSpace: "nowrap" },
+});
 
 export function InboxPublication({
   location,
@@ -17,28 +20,20 @@ export function InboxPublication({
   result: InboxResult;
   refresh: () => void;
 }) {
-  const pane = useRef<HTMLElement>(null);
   const { namespace, publicationQuery, afterPublicationDeliveryId } = location;
   const first = { namespace, publicationQuery };
   const page = { ...first, afterPublicationDeliveryId };
   const view = result.ok && result.value.view === "publication" ? result.value : undefined;
 
-  useEffect(() => {
-    pane.current?.focus();
-  }, [publicationQuery, afterPublicationDeliveryId]);
-
   return (
-    <section
-      ref={pane}
-      tabIndex={-1}
-      aria-labelledby="inbox-publication"
-      {...stylex.props(styles.stack)}
-    >
+    <section tabIndex={-1} aria-labelledby="inbox-publication" {...stylex.props(styles.stack)}>
       <nav aria-label="Publication inspection path">
-        <InboxLink search={origin}>Back to Inbox</InboxLink>
+        <InboxLink search={origin} resetScroll={false}>
+          Back to Inbox
+        </InboxLink>
       </nav>
       <header {...stylex.props(styles.toolbar)}>
-        <Heading level={2} id="inbox-publication">
+        <Heading level={2} id="inbox-publication" tabIndex={-1}>
           Observed deliveries
         </Heading>
         {view && <Button size="sm" label="Refresh deliveries" onClick={refresh} />}
@@ -74,11 +69,15 @@ export function InboxPublication({
             <table aria-label="Publication deliveries" {...stylex.props(styles.table)}>
               <thead>
                 <tr>
-                  {["Subscription", "Delivery ID", "Outcome"].map((label) => (
-                    <th key={label} scope="col" {...stylex.props(styles.cell)}>
-                      {label}
-                    </th>
-                  ))}
+                  <th scope="col" {...stylex.props(styles.cell)}>
+                    Subscription
+                  </th>
+                  <th scope="col" {...stylex.props(styles.cell)}>
+                    Delivery ID
+                  </th>
+                  <th scope="col" {...stylex.props(styles.cell, publicationStyles.outcome)}>
+                    Outcome
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -92,12 +91,15 @@ export function InboxPublication({
                         {subscriptionIdOmitted ? (
                           deliveryId
                         ) : (
-                          <InboxLink search={{ ...page, subscriptionId, deliveryId }}>
+                          <InboxLink
+                            search={{ ...page, subscriptionId, deliveryId }}
+                            itemId={deliveryId}
+                          >
                             {deliveryId}
                           </InboxLink>
                         )}
                       </td>
-                      <td {...stylex.props(styles.cell)}>{state}</td>
+                      <td {...stylex.props(styles.cell, publicationStyles.outcome)}>{state}</td>
                     </tr>
                   ),
                 )}

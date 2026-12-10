@@ -3,7 +3,7 @@ import {
   button,
   consolePath,
   expect,
-  foreignNamespace,
+  guest,
   heading,
   link,
   signIn,
@@ -70,7 +70,7 @@ test("Inbox receipt: replays a dropped publication exactly and retries only veri
   consoleURL,
   operator,
 }) => {
-  const topic = unique("receipt-publish");
+  const topic = `${unique("receipt-publish")}${"x".repeat(800)}`;
   const messageId = `${unique("accepted")}배송`;
   const payload = "Payload from the deliberately dropped publication reply";
   const subscriptions = [unique("original-recipient"), unique("original-recipient")];
@@ -78,8 +78,14 @@ test("Inbox receipt: replays a dropped publication exactly and retries only veri
     await operator.inbox.registerSubscription(topic, id, "sdk-worker");
 
   await signIn(page, consoleURL);
-  const source = consolePath(consoleURL, "/inbox", { topic });
-  await page.goto(source);
+  await page.goto(consolePath(consoleURL, "/inbox"));
+  const topicFilter = page
+    .getByRole("form", { name: "Filter subscriptions" })
+    .getByRole("textbox", { name: "Topic", exact: true });
+  await topicFilter.fill(topic);
+  await topicFilter.press("Enter");
+  await expect(page).toHaveURL((url) => url.searchParams.has("subscriptionQuery"));
+  const source = page.url();
   const form = await compose(page, topic, messageId, payload);
   const writes: string[] = [];
   let committedResponse: string | undefined;
@@ -120,20 +126,28 @@ test("Inbox receipt: replays a dropped publication exactly and retries only veri
   );
   await operator.inbox.registerSubscription(topic, unique("late-recipient"), "sdk-worker");
 
+  await page.setViewportSize({ width: 390, height: 844 });
+  const receipt = form.locator("output").filter({ hasText: `Publication accepted: ${messageId}.` });
+  const verifyAgain = button(form, "Retry delivery verification");
   await button(form, "Retry same publication").press("Enter");
-  await expect(text(form, `Publication accepted: ${messageId}.`)).toBeVisible();
+  await expect(receipt).toBeFocused();
+  await expect(receipt).toBeInViewport({ ratio: 0.9 });
   await expect(text(form, "Could not verify observed deliveries.")).toBeVisible();
   await expect(link(form, "Inspect observed deliveries")).toHaveCount(0);
   expect(writes).toEqual([writes[0], writes[0]]);
   expect(verificationReads).toBe(1);
-  await button(form, "Retry delivery verification").press("Enter");
+  await page.keyboard.press("Tab");
+  await expect(verifyAgain).toBeFocused();
+  await page.keyboard.press("Enter");
   const inspect = link(form, "Inspect observed deliveries");
   await expect(inspect).toBeVisible();
   expect(writes).toHaveLength(2);
   expect(verificationReads).toBe(2);
-  await expect(text(form, `Publication accepted: ${messageId}.`)).toBeVisible();
-  await page.setViewportSize({ width: 390, height: 844 });
-  await inspect.press("Enter");
+  await expect(receipt).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(inspect).toBeFocused();
+  await expect(inspect).toBeInViewport({ ratio: 0.9 });
+  await page.keyboard.press("Enter");
   const region = page.getByRole("region", { name: "Observed deliveries", exact: true });
   const deliveries = region.getByRole("table", { name: "Publication deliveries" });
   await expect(region).toBeFocused();
@@ -141,13 +155,33 @@ test("Inbox receipt: replays a dropped publication exactly and retries only veri
   await expect(deliveries.getByRole("link")).toHaveText(
     accepted.deliveries.map((row) => row.deliveryId),
   );
+  for (const outcome of [
+    deliveries.getByRole("columnheader", { name: "Outcome", exact: true }),
+    ...(await deliveries.getByRole("cell", { name: "pending", exact: true }).all()),
+  ]) {
+    expect(
+      await outcome.evaluate((cell) => {
+        const value = document.createRange();
+        value.selectNodeContents(cell);
+        const [line, wrap] = Array.from(value.getClientRects()).filter((rect) => rect.width > 0);
+        return Boolean(line && !wrap && line.left >= 0 && line.right <= innerWidth);
+      }),
+    ).toBe(true);
+  }
   const first = accepted.deliveries[0];
   await link(deliveries, first.deliveryId).press("Enter");
   await expect(page.getByRole("region", { name: messageId, exact: true })).toBeFocused();
   await expect(heading(page, messageId)).toBeVisible();
   await expect(text(page.getByRole("region", { name: "Payload preview" }), payload)).toBeVisible();
   await link(page, "Back to publication deliveries").press("Enter");
-  await expect(link(deliveries, first.deliveryId)).toBeVisible();
+  const returnedDelivery = link(deliveries, first.deliveryId);
+  await expect(returnedDelivery).toBeFocused();
+  await expect(returnedDelivery).toBeInViewport({ ratio: 0.9 });
+  await page.keyboard.press("Enter");
+  await expect(heading(page, messageId)).toBeVisible();
+  await page.goBack();
+  await expect(returnedDelivery).toBeFocused();
+  await expect(returnedDelivery).toBeInViewport({ ratio: 0.9 });
   const otherMessage = unique("different-publication");
   await operator.inbox.publish(topic, otherMessage, Buffer.from("Unrelated payload"));
   const {
@@ -161,17 +195,43 @@ test("Inbox receipt: replays a dropped publication exactly and retries only veri
   ).toBeVisible();
   await expect(page.getByRole("region", { name: "Payload preview" })).toHaveCount(0);
   await link(page, "Back to publication deliveries").press("Enter");
-  await expect(link(deliveries, first.deliveryId)).toBeVisible();
+  await expect(returnedDelivery).toBeFocused();
   await link(region, "Back to Inbox").press("Enter");
   await expect(page).toHaveURL(source);
-  await expect(text(form, `Publication accepted: ${messageId}.`)).toBeVisible();
+  await expect(topicFilter).toHaveValue(topic);
+  await expect(receipt).toBeVisible();
+  await expect(inspect).toBeFocused();
+  await expect(inspect).toBeInViewport({ ratio: 0.9 });
   expect(writes).toHaveLength(2);
 
-  await page.setViewportSize({ width: 1280, height: 900 });
-  await page.getByRole("combobox", { name: "Namespace", exact: true }).click();
-  await page.getByRole("option", { name: foreignNamespace, exact: true }).click();
-  await expect(page).toHaveURL((url) => url.searchParams.get("namespace") === foreignNamespace);
-  await expect(text(page, `Publication accepted: ${messageId}.`)).toHaveCount(0);
+  await page.keyboard.press("Enter");
+  await expect(region).toBeVisible();
+  const publishing = page.getByRole("region", { name: "Publishing", exact: true });
+  await text(publishing, "Compose a message").press("Enter");
+  await link(region, "Back to Inbox").press("Enter");
+  await expect(page).toHaveURL(source);
+  await expect(heading(publishing, "Publishing")).toBeFocused();
+  await expect(inspect).not.toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(text(publishing, "Compose a message")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await inspect.press("Enter");
+  await expect(region).toBeVisible();
+
+  const replacement = await page.context().newPage();
+  try {
+    await replacement.goto(consolePath(consoleURL, "/"));
+    await button(replacement, "Sign out").click();
+    await expect(heading(replacement, "Sign in to Agent Board")).toBeVisible();
+    await signIn(replacement, consoleURL, guest);
+    await link(region, "Back to Inbox").press("Enter");
+    await expect(text(page.getByRole("banner"), guest)).toBeVisible();
+    await expect(receipt).toHaveCount(0);
+    await expect(inspect).toHaveCount(0);
+    await expect(topicFilter).toHaveValue("");
+  } finally {
+    await replacement.close();
+  }
 });
 
 test("Inbox receipt: zero recipients stay distinct from an unknown publication", async ({
