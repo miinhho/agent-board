@@ -27,7 +27,7 @@ type format struct {
 
 func namespaceFormat(role string) (format, error) {
 	switch role {
-	case "inbox", "execution", "workspace", "gateway":
+	case "inbox", "execution", "workspace", "gateway", "access":
 		prefix := role + "_schema_namespace_v"
 		return format{role: role, prefix: prefix, marker: prefix + "1"}, nil
 	default:

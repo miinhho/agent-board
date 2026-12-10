@@ -4,6 +4,8 @@ import { Heading } from "@astryxdesign/core/Heading";
 import * as stylex from "@stylexjs/stylex";
 import { Link } from "@tanstack/react-router";
 import { useRef, useState } from "react";
+import { useRevealFocusOnResize } from "../../components/use-reveal-focus-on-resize";
+import type { ApiFailure } from "../../server/session.server";
 import { Fact, Time, executionStyles } from "../execution/execution-ui";
 import { checkSandboxProvider, removeSandbox } from "./sandbox.functions";
 import type { ReferenceScan, SandboxDetail } from "./sandbox-types";
@@ -36,6 +38,43 @@ function bindingStatus(inspection: WorkspaceInspection) {
   return expired ? "Expired" : "Not expired at read";
 }
 
+function RecordedBinding({
+  binding,
+  failure,
+  receipt,
+}: {
+  binding: WorkspaceInspection | null;
+  failure?: ApiFailure;
+  receipt?: string;
+}) {
+  return (
+    <section aria-labelledby="sandbox-record" {...stylex.props(styles.group)}>
+      <Heading level={3} id="sandbox-record">
+        Recorded binding
+      </Heading>
+      {binding ? (
+        <dl {...stylex.props(executionStyles.facts, styles.facts)}>
+          <Fact label="Binding status">{bindingStatus(binding)}</Fact>
+          <Fact label="Image">{binding.workspace.image || "Not recorded"}</Fact>
+          <Fact label="Recorded expiry">
+            <Time value={binding.workspace.recordedExpiresAt} />
+          </Fact>
+          <Fact label="Binding read at">
+            <Time value={binding.bindingReadAt} />
+          </Fact>
+        </dl>
+      ) : failure && failure !== "not-found" ? (
+        <p role="alert" {...stylex.props(styles.marginless)}>
+          Recorded binding could not be read. {sandboxFailures[failure]}
+        </p>
+      ) : (
+        <p {...stylex.props(styles.marginless)}>No binding is recorded for this Workspace ID.</p>
+      )}
+      {receipt && <output {...stylex.props(styles.wrap)}>{receipt}</output>}
+    </section>
+  );
+}
+
 export function SandboxDetails({
   detail,
   namespace,
@@ -63,6 +102,8 @@ export function SandboxDetails({
   const [deleted, setDeleted] = useState(false);
   const [message, setMessage] = useState("");
   const busy = useRef(false);
+  const deletionReview = useRef<HTMLElement>(null);
+  useRevealFocusOnResize(deletionReview, 'input[type="checkbox"]');
   const recordedDeletion = binding?.workspace.deletionRecorded ?? false;
   const known = binding !== null;
   const pending = action === "delete";
@@ -157,84 +198,69 @@ export function SandboxDetails({
           onClick={refreshDetails}
         />
       </header>
-      <section aria-labelledby="sandbox-record" {...stylex.props(styles.group)}>
-        <Heading level={3} id="sandbox-record">
-          Recorded binding
-        </Heading>
-        {binding ? (
-          <dl {...stylex.props(executionStyles.facts)}>
-            <Fact label="Binding status">{bindingStatus(binding)}</Fact>
-            <Fact label="Image">{binding.workspace.image || "Not recorded"}</Fact>
-            <Fact label="Recorded expiry">
-              <Time value={binding.workspace.recordedExpiresAt} />
-            </Fact>
-            <Fact label="Binding read at">
-              <Time value={binding.bindingReadAt} />
-            </Fact>
-          </dl>
-        ) : !detail.inspection.ok && detail.inspection.reason !== "not-found" ? (
-          <p role="alert" {...stylex.props(styles.marginless)}>
-            Recorded binding could not be read. {sandboxFailures[detail.inspection.reason]}
-          </p>
-        ) : (
-          <p {...stylex.props(styles.marginless)}>No binding is recorded for this Workspace ID.</p>
-        )}
-        {(deleted || recordedDeletion) && (
-          <output>
-            {recordedDeletion
+      <section {...stylex.props(styles.evidence)}>
+        <RecordedBinding
+          binding={binding}
+          failure={detail.inspection.ok ? undefined : detail.inspection.reason}
+          receipt={
+            recordedDeletion
               ? "Agent Board recorded this deletion. It does not confirm provider termination or cleanup."
-              : `Delete acknowledged for ${workspace}. This does not confirm provider termination or cleanup.`}
-          </output>
-        )}
-      </section>
-      <section aria-labelledby="sandbox-observation" {...stylex.props(styles.group)}>
-        <header {...stylex.props(styles.row, styles.toolbar)}>
-          <Heading level={3} id="sandbox-observation">
-            Provider observation
-          </Heading>
-          {known && (
-            <Button
-              label="Check provider"
-              size="sm"
-              isDisabled={pending || refreshing || checking}
-              isLoading={checking}
-              onClick={checkProvider}
-            />
-          )}
-        </header>
-        <section aria-live="polite" {...stylex.props(styles.group)}>
-          {checking ? (
-            <p {...stylex.props(styles.note)}>Checking provider…</p>
-          ) : checked && !checked.ok ? (
-            <p {...stylex.props(styles.note)}>
-              Provider check did not return an observation. {sandboxFailures[checked.reason]}
-            </p>
-          ) : (
-            <dl {...stylex.props(executionStyles.facts)}>
-              <Fact label="Observation status">
-                {observationLabels[observation?.status ?? "not_queried"]}
-              </Fact>
-              {observation?.checkedAt && (
-                <Fact label="Provider checked at">
-                  <Time value={observation.checkedAt} />
+              : deleted
+                ? `Delete acknowledged for ${workspace}. This does not confirm provider termination or cleanup.`
+                : undefined
+          }
+        />
+        <section aria-labelledby="sandbox-observation" {...stylex.props(styles.group)}>
+          <header {...stylex.props(styles.row, styles.toolbar)}>
+            <Heading level={3} id="sandbox-observation">
+              Provider observation
+            </Heading>
+            {known && (
+              <Button
+                label="Check provider"
+                size="sm"
+                isDisabled={pending || refreshing || checking}
+                isLoading={checking}
+                onClick={checkProvider}
+              />
+            )}
+          </header>
+          <section aria-live="polite" {...stylex.props(styles.group)}>
+            {checking ? (
+              <p {...stylex.props(styles.note)}>Checking provider…</p>
+            ) : checked && !checked.ok ? (
+              <p {...stylex.props(styles.note)}>
+                Provider check did not return an observation. {sandboxFailures[checked.reason]}
+              </p>
+            ) : (
+              <dl {...stylex.props(executionStyles.facts, styles.facts)}>
+                <Fact label="Observation status">
+                  {observationLabels[observation?.status ?? "not_queried"]}
                 </Fact>
-              )}
-              {observation?.status === "present" && (
-                <>
-                  <Fact label="Provider state">{observation.providerState || "Not reported"}</Fact>
-                  {observation.providerExpiresAt && (
-                    <Fact label="Provider expiry">
-                      <Time value={observation.providerExpiresAt} />
+                {observation?.checkedAt && (
+                  <Fact label="Provider checked at">
+                    <Time value={observation.checkedAt} />
+                  </Fact>
+                )}
+                {observation?.status === "present" && (
+                  <>
+                    <Fact label="Provider state">
+                      {observation.providerState || "Not reported"}
                     </Fact>
-                  )}
-                </>
-              )}
-            </dl>
-          )}
+                    {observation.providerExpiresAt && (
+                      <Fact label="Provider expiry">
+                        <Time value={observation.providerExpiresAt} />
+                      </Fact>
+                    )}
+                  </>
+                )}
+              </dl>
+            )}
+          </section>
+          <p {...stylex.props(styles.note)}>
+            A provider check does not confirm process exit or cleanup.
+          </p>
         </section>
-        <p {...stylex.props(styles.note)}>
-          A provider check does not confirm process exit or cleanup.
-        </p>
       </section>
       <section aria-labelledby="sandbox-task-references" {...stylex.props(styles.group)}>
         <Heading level={3} id="sandbox-task-references">
@@ -279,6 +305,7 @@ export function SandboxDetails({
       </section>
       {!deleted && !recordedDeletion && (
         <section
+          ref={deletionReview}
           aria-labelledby="sandbox-delete"
           aria-describedby="sandbox-detail"
           {...stylex.props(styles.group, styles.review, styles.wrap)}

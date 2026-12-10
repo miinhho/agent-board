@@ -5,11 +5,20 @@ import type { ReactNode } from "react";
 import type { ApiFailure } from "../../server/session.server";
 import type { SandboxSearch } from "./sandbox-input";
 
+const inventoryMinWidth = "44rem";
+
 export const sandboxStyles = stylex.create({
   page: { maxWidth: "78rem", marginInline: "auto", padding: spacingVars["--spacing-6"] },
-  detail: { maxWidth: "64rem" },
   stack: { display: "grid", gap: spacingVars["--spacing-4"], minWidth: 0 },
   group: { display: "grid", gap: spacingVars["--spacing-2"], minWidth: 0 },
+  evidence: {
+    display: "grid",
+    gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 27rem), 1fr))",
+    alignItems: "start",
+    gap: spacingVars["--spacing-6"],
+    minWidth: 0,
+  },
+  facts: { gridTemplateColumns: "minmax(0, min(34%, 10rem)) minmax(0, 1fr)" },
   row: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: spacingVars["--spacing-3"] },
   toolbar: { justifyContent: "space-between" },
   link: {
@@ -17,10 +26,24 @@ export const sandboxStyles = stylex.create({
     textDecoration: "underline",
     overflowWrap: "anywhere",
   },
-  note: { color: colorVars["--color-text-secondary"], margin: 0 },
+  note: { color: colorVars["--color-text-secondary"], margin: 0, maxInlineSize: "68ch" },
   wrap: { overflowWrap: "anywhere" },
-  table: { borderCollapse: "collapse", tableLayout: "fixed", width: "100%" },
-  expiryColumn: { width: "38%" },
+  inventory: { containerType: "inline-size" },
+  tableRegion: { minWidth: 0, overflowX: "auto" },
+  table: {
+    borderCollapse: "collapse",
+    tableLayout: "fixed",
+    width: "100%",
+    minWidth: inventoryMinWidth,
+  },
+  tableHint: {
+    display: { default: "none", [`@container (width < ${inventoryMinWidth})`]: "table-caption" },
+    paddingBlockEnd: spacingVars["--spacing-2"],
+    textAlign: "start",
+    color: colorVars["--color-text-secondary"],
+  },
+  idColumn: { width: "40%" },
+  expiryColumn: { width: "16rem" },
   cell: {
     padding: spacingVars["--spacing-2"],
     textAlign: "start",
@@ -33,6 +56,7 @@ export const sandboxStyles = stylex.create({
   form: { maxWidth: "32rem" },
   disclosure: { cursor: "pointer", marginBlockEnd: spacingVars["--spacing-2"] },
   review: {
+    maxInlineSize: "44rem",
     borderBlockStartWidth: borderVars["--border-width"],
     borderBlockStartStyle: "solid",
     borderBlockStartColor: colorVars["--color-border"],

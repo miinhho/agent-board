@@ -1,4 +1,3 @@
-import type { inbox } from "@agent-board/sdk";
 import { Button } from "@astryxdesign/core/Button";
 import { Heading } from "@astryxdesign/core/Heading";
 import { Selector } from "@astryxdesign/core/Selector";
@@ -6,8 +5,11 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import * as stylex from "@stylexjs/stylex";
 import { Fragment, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import { useRevealFocusOnResize } from "../../components/use-reveal-focus-on-resize";
+import { InboxDeliveries, InboxPagination, InboxSubscriptions } from "./InboxLists";
 import { deliveryOutcomes, inboxSearch } from "./inbox-input";
 import type { InboxLocation, InboxSearch } from "./inbox-input";
+import { deliveryLabel, publisher } from "./inbox-labels";
 import { readInboxFilter, restoreInboxSearch, showInboxFilter } from "./inbox-location";
 import type { DeliveryDetail, InboxResult } from "./inbox.server";
 import { InboxLink, InboxProblem, inboxStyles as styles } from "./inbox-ui";
@@ -53,6 +55,8 @@ export function InboxInspection({
   const pane = useRef<HTMLElement>(null);
   const previous = useRef(search);
 
+  useRevealFocusOnResize(pane, "a[data-inbox-item], #inbox-results");
+
   useEffect(() => {
     const prior = previous.current;
     previous.current = search;
@@ -84,6 +88,20 @@ export function InboxInspection({
             return;
           }
         }
+      }
+    }
+    if (
+      !deliveryId &&
+      !prior.deliveryId &&
+      prior.subscriptionId === subscriptionId &&
+      (subscriptionId
+        ? prior.afterDeliveryId !== afterDeliveryId
+        : prior.afterSubscriptionId !== afterSubscriptionId)
+    ) {
+      const results = section.querySelector<HTMLElement>("#inbox-results");
+      if (results) {
+        results.focus();
+        return;
       }
     }
     section.focus();
@@ -131,6 +149,12 @@ export function InboxInspection({
           Read-only inspection. Viewing does not claim or acknowledge a delivery.
         </p>
       )}
+      {view?.view === "subscriptions" && (
+        <InboxPagination source={subscriptionsPage} next={view.nextAfterSubscriptionId} />
+      )}
+      {view?.view === "deliveries" && (
+        <InboxPagination source={deliveriesPage} next={view.nextAfterDeliveryId} />
+      )}
       {(!subscriptionId || !deliveryId) &&
         (result.ok || invalidCursor || expired || result.reason === "unavailable") && (
           <InboxFilters
@@ -170,101 +194,41 @@ export function InboxInspection({
       )}
       {view?.view === "subscriptions" && (
         <>
-          {view.subscriptions.length === 0 ? (
-            <p>
-              {afterSubscriptionId
+          <Heading level={3} id="inbox-results" tabIndex={-1}>
+            {view.subscriptions.length}{" "}
+            {view.subscriptions.length === 1 ? "subscription" : "subscriptions"} on this page
+          </Heading>
+          <InboxSubscriptions
+            items={view.subscriptions}
+            source={subscriptionsPage}
+            empty={
+              afterSubscriptionId
                 ? "No more subscriptions."
                 : filterSubscriptionId || topic
                   ? "No subscriptions match these filters."
-                  : "No subscriptions in this namespace."}
-            </p>
-          ) : (
-            <InboxTable
-              label="Inbox subscriptions"
-              columns={["Subscription ID", "Topic", "Assigned workload"]}
-            >
-              {view.subscriptions.map((item) => (
-                <InboxRow
-                  key={item.subscriptionId}
-                  cells={[
-                    <InboxLink
-                      key="subscription"
-                      search={{ ...subscriptionsPage, subscriptionId: item.subscriptionId }}
-                      itemId={item.subscriptionId}
-                    >
-                      {item.subscriptionId}
-                    </InboxLink>,
-                    item.topicOmitted ? "Topic omitted (too long)" : item.topic,
-                    item.workloadIdOmitted ? "Workload ID omitted (too long)" : item.workloadId,
-                  ]}
-                />
-              ))}
-            </InboxTable>
-          )}
-          {(afterSubscriptionId || view.nextAfterSubscriptionId) && (
-            <nav aria-label="Subscription pages" {...stylex.props(styles.row)}>
-              {afterSubscriptionId && (
-                <InboxLink search={firstSubscriptionsPage}>First subscriptions page</InboxLink>
-              )}
-              {view.nextAfterSubscriptionId && (
-                <InboxLink
-                  search={{
-                    ...subscriptionsPage,
-                    afterSubscriptionId: view.nextAfterSubscriptionId,
-                  }}
-                >
-                  Next subscriptions page
-                </InboxLink>
-              )}
-            </nav>
-          )}
+                  : "No subscriptions in this namespace."
+            }
+          />
           {assignment}
         </>
       )}
       {view?.view === "deliveries" && (
         <>
-          {view.deliveries.length === 0 ? (
-            <p>
-              {afterDeliveryId
+          <Heading level={3} id="inbox-results" tabIndex={-1}>
+            {view.deliveries.length} {view.deliveries.length === 1 ? "delivery" : "deliveries"} on
+            this page
+          </Heading>
+          <InboxDeliveries
+            items={view.deliveries}
+            source={deliveriesPage}
+            empty={
+              afterDeliveryId
                 ? "No more deliveries."
                 : messageId || state
                   ? "No deliveries match these filters."
-                  : "No deliveries for this subscription."}
-            </p>
-          ) : (
-            <InboxTable label="Inbox deliveries" columns={["Message", "Publisher", "State"]}>
-              {view.deliveries.map((item) => (
-                <InboxRow
-                  key={item.deliveryId}
-                  cells={[
-                    <InboxLink
-                      key="delivery"
-                      search={{ ...deliveriesPage, deliveryId: item.deliveryId }}
-                      itemId={item.deliveryId}
-                    >
-                      {deliveryLabel(item)}
-                    </InboxLink>,
-                    publisher(item),
-                    item.state,
-                  ]}
-                />
-              ))}
-            </InboxTable>
-          )}
-          {(afterDeliveryId || view.nextAfterDeliveryId) && (
-            <nav aria-label="Delivery pages" {...stylex.props(styles.row)}>
-              {afterDeliveryId && (
-                <InboxLink search={firstDeliveriesPage}>First deliveries page</InboxLink>
-              )}
-              {view.nextAfterDeliveryId && (
-                <InboxLink
-                  search={{ ...deliveriesPage, afterDeliveryId: view.nextAfterDeliveryId }}
-                >
-                  Next deliveries page
-                </InboxLink>
-              )}
-            </nav>
-          )}
+                  : "No deliveries for this subscription."
+            }
+          />
         </>
       )}
       {view?.view === "detail" && <DeliveryInspection detail={view} />}
@@ -387,57 +351,6 @@ function InboxFilters({
         <Button type="submit" label={deliveries ? "Search deliveries" : "Search subscriptions"} />
       </p>
     </form>
-  );
-}
-
-function deliveryLabel(item: inbox.DeliverySummary) {
-  return item.messageIdOmitted ? `Delivery ${item.deliveryId}` : item.messageId;
-}
-
-function publisher(item: inbox.DeliverySummary) {
-  return item.publisherSubjectIdOmitted
-    ? `${item.publisherKind}: publisher ID omitted (too long)`
-    : `${item.publisherKind}: ${item.publisherSubjectId}`;
-}
-
-function InboxTable({
-  label,
-  columns,
-  children,
-}: {
-  label: string;
-  columns: string[];
-  children: ReactNode;
-}) {
-  return (
-    <table aria-label={label} {...stylex.props(styles.table)}>
-      <thead>
-        <tr>
-          {columns.map((column) => (
-            <th key={column} scope="col" {...stylex.props(styles.cell)}>
-              {column}
-            </th>
-          ))}
-        </tr>
-      </thead>
-      <tbody>{children}</tbody>
-    </table>
-  );
-}
-
-function InboxRow({ cells }: { cells: ReactNode[] }) {
-  const [id, ...values] = cells;
-  return (
-    <tr>
-      <th scope="row" {...stylex.props(styles.cell)}>
-        {id}
-      </th>
-      {values.map((cell, index) => (
-        <td key={index} {...stylex.props(styles.cell)}>
-          {cell}
-        </td>
-      ))}
-    </tr>
   );
 }
 

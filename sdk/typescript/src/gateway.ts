@@ -53,6 +53,46 @@ export interface ManagedMcpTarget {
 		| ({ kind: "command" } & CommandTarget);
 }
 
+export type CommandDeployment =
+	| { kind: "none" }
+	| { kind: "wasm"; runtime: string; artifactSha256: string }
+	| { kind: "localWorkspace"; imageDigest: string }
+	| { kind: "remoteWorkspaceRoute" };
+
+export interface CommandInspection {
+	command: CommandTarget;
+	deployment: CommandDeployment;
+	invocationAllowed: boolean;
+}
+
+function commandDeployment(
+	value: wire.InspectCommandRevisionResponse,
+): CommandDeployment {
+	switch (value.deploymentMatch) {
+		case wire.CommandDeploymentMatch.COMMAND_DEPLOYMENT_MATCH_NONE:
+			return { kind: "none" };
+		case wire.CommandDeploymentMatch.COMMAND_DEPLOYMENT_MATCH_WASM:
+			return {
+				kind: "wasm",
+				runtime: value.wasmRuntime,
+				artifactSha256: value.wasmArtifactSha256,
+			};
+		case wire.CommandDeploymentMatch.COMMAND_DEPLOYMENT_MATCH_LOCAL_WORKSPACE:
+			return {
+				kind: "localWorkspace",
+				imageDigest: value.workspaceImageDigest,
+			};
+		case wire.CommandDeploymentMatch
+			.COMMAND_DEPLOYMENT_MATCH_REMOTE_WORKSPACE_ROUTE:
+			return { kind: "remoteWorkspaceRoute" };
+		default:
+			throw new RpcError(
+				RpcStatus.DATA_LOSS,
+				"Unknown command deployment match",
+			);
+	}
+}
+
 export interface Capability {
 	id: string;
 	revision: string;
@@ -339,6 +379,35 @@ export class GatewayCapabilityRegistry {
 					: undefined,
 			}),
 		);
+	}
+
+	/** Inspect an exact configured command revision as a namespace operator. */
+	async inspectCommandRevision(
+		capabilityId: string,
+		revision: string,
+		options?: CallOptions,
+	): Promise<CommandInspection> {
+		const value = await this.#rpc.unary<wire.InspectCommandRevisionResponse>(
+			(c, m, o, cb) =>
+				c.inspectCommandRevision(
+					{ namespace: this.#rpc.namespace, capabilityId, revision },
+					m,
+					o,
+					cb,
+				),
+			options,
+		);
+		if (!value.command) {
+			throw new RpcError(
+				RpcStatus.DATA_LOSS,
+				"Missing configured command target",
+			);
+		}
+		return {
+			command: value.command,
+			deployment: commandDeployment(value),
+			invocationAllowed: value.invocationAllowed,
+		};
 	}
 
 	/** Configured targets for namespace operators, without checking live eligibility. */

@@ -1,5 +1,6 @@
 import type {
   Capability,
+  CommandInspection,
   Grant,
   ManagedMcpTarget,
   ManagedVirtualServer,
@@ -9,7 +10,7 @@ import type { ApiFailure, ApiResult } from "../../server/session.server";
 import type { A2ARoute } from "./a2a-types";
 import type { PayloadPreview } from "./payload-preview";
 
-export type GatewayFailure = ApiFailure | "route-unconfigured";
+export type GatewayFailure = ApiFailure | "route-unconfigured" | "stale-session";
 export type GatewayResult<T> = { ok: true; value: T } | { ok: false; reason: GatewayFailure };
 export type Invocation = { failed: boolean; output: PayloadPreview };
 export type ManagedPublication = ManagedVirtualServer & { targets: ApiResult<ManagedMcpTarget[]> };
@@ -32,6 +33,13 @@ export type GatewayView = Access &
     | { area: "a2a"; routes: ApiResult<A2ARoute[]> }
     | { area: "blocked"; access: { ok: false; reason: ApiFailure } }
     | { area: "upstreams" | "revisions"; upstreams: Upstream[] }
+    | { area: "commands"; targets: ApiResult<ManagedMcpTarget[]> }
+    | {
+        area: "command";
+        capability: string;
+        revision: string;
+        detail: ApiResult<CommandInspection>;
+      }
     | { area: "grants"; grants: ApiResult<Grant[]> }
     | { area: "publications"; ids: ApiResult<string[]> }
     | { area: "create-publication"; targets: ApiResult<ManagedMcpTarget[]> }

@@ -2,6 +2,7 @@
 
 from contextlib import ExitStack, contextmanager
 import datetime as dt
+from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -188,6 +189,15 @@ def sandbox_fixture(expiry, started, disconnected, *, console=False):
             self.reply_json(200, snapshot)
 
         def do_POST(self):
+            if console and self.path == "/__verify/gateway-traces":
+                body = self.rfile.read(int(self.headers["Content-Length"]))
+                with lock:
+                    for method, marker in runtime_span_names.items():
+                        runtime_rpc_counts[method] += body.count(marker)
+                self.send_response(200)
+                self.send_header("Content-Type", "application/x-protobuf")
+                self.end_headers()
+                return
             if self.path == "/execd/command":
                 self.hold_command()
                 return
@@ -232,6 +242,11 @@ def sandbox_fixture(expiry, started, disconnected, *, console=False):
                         "protocolBinding": "JSONRPC", "protocolVersion": "1.0",
                     }],
                 })
+                return
+            if console and route.path == "/__verify/runtime-rpcs":
+                with lock:
+                    counts = dict(runtime_rpc_counts)
+                self.reply_json(200, counts)
                 return
             if route.path in ("/__verify/run-started", "/__verify/run-stopped"):
                 run_id = parse_qs(route.query).get("run_id", [""])[0]
@@ -374,6 +389,12 @@ def sandbox_fixture(expiry, started, disconnected, *, console=False):
     command_ready = threading.Condition(lock)
     command_runs, interrupted_runs, disconnected_runs = {}, set(), set()
     recovery_commands = {}
+    runtime_rpc_counts = dict.fromkeys(("InspectCommandRevision", "InvokeCapability"), 0)
+    runtime_span_names = {}
+    for method in runtime_rpc_counts:
+        name = f"gateway.v1.GatewayService/{method}".encode()
+        # Match the length-delimited OTLP Span.name field, not a coincidental method substring.
+        runtime_span_names[method] = bytes((0x2a, len(name))) + name
     return FixtureServer(("127.0.0.1", 0), Sandbox)
 
 
@@ -474,6 +495,8 @@ def main(command, *, console=False):
     worker = {"subject_id": WORKER, "kind": "workload"}
     guest = {"subject_id": "console-guest", "kind": "user"}
     guest_token = secrets.token_hex(32)
+    replacement = {"subject_id": "console-runtime-operator", "kind": "user"}
+    replacement_token = secrets.token_hex(32)
     split_required = os.environ.get("AGENT_BOARD_SDK_REQUIRE_SPLIT", "")
     if split_required not in ("", "1"):
         raise ValueError("AGENT_BOARD_SDK_REQUIRE_SPLIT must be 1 when set")
@@ -510,8 +533,15 @@ def main(command, *, console=False):
                     NAMESPACE: {"members": [user, worker, guest], "operators": [user]},
                     SECOND_NAMESPACE: {"members": [user, worker]},
                 }, "inbox": {}}
+                if console:
+                    base["credentials"].append({"token": replacement_token, "principal": replacement})
+                    base["namespaces"][NAMESPACE]["members"].append(replacement)
+                    base["namespaces"][NAMESPACE]["operators"].append(replacement)
                 config, inbox_config = directory / "config.json", directory / "inbox.json"
                 inbox_config.write_text(json.dumps({**base, "data_dir": str(directory / "inbox-data")}), encoding="utf-8")
+                if console:
+                    # The primary admits this scope; the Inbox endpoint's GetCaller does not.
+                    base["namespaces"]["sdk-signout-origin"] = {"members": [user], "operators": [user]}
                 workloads = {NAMESPACE: {USER: {"subject_id": WORKER, "token": worker_token}}}
                 delegation = secrets.token_hex(32)
                 mcp_paths = {
@@ -525,6 +555,25 @@ def main(command, *, console=False):
                 if console:
                     a2a_origin, a2a_gateways = fixtures.enter_context(a2a_fixture(tls, ca))
                     gateway.update(operator_config(a2a_origin, NAMESPACE, "initial"))
+                    registrations = []
+                    for revision in ("r1", "r2"):
+                        artifact = ROOT / "internal" / "toolruntime" / "testdata" / f"inspection-{revision}.wasm"
+                        digest = sha256(artifact.read_bytes()).hexdigest()
+                        # Artifact.Revision hashes the mode, entry point, digest and empty credential reference.
+                        command_revision = sha256(f"wasm-handler-v1\0fixed_marker\0{digest}\0".encode()).hexdigest()
+                        policy = {
+                            "id": "registered-marker", "revision": command_revision, "namespaces": [NAMESPACE],
+                            "input_schema": {"type": "object", "additionalProperties": False},
+                            "output_schema": {"type": "object", "properties": {"marker": {"type": "string"}},
+                                              "required": ["marker"], "additionalProperties": False},
+                        }
+                        registrations.append({
+                            "namespace": NAMESPACE, "policy": policy,
+                            "capability_id": "runtime-marker", "capability_revision": revision,
+                            "artifact": {"path": str(artifact), "sha256": digest, "runtime": "wasm-handler-v1",
+                                         "handler": "fixed_marker"},
+                        })
+                    gateway["registered_runtimes"] = registrations
                 workspace_config = {
                     "url": f"http://127.0.0.1:{sandbox.server_port}", "default_image": IMAGE,
                     "allowed_images": [RECONCILE_IMAGE],
@@ -556,12 +605,20 @@ def main(command, *, console=False):
                             server_env.get("GODEBUG"), "x509usefallbackroots=1",
                         ]))
                     server_env.update(fixture_trust)
+                gateway_env = server_env
+                if console:
+                    gateway_env = {
+                        **server_env,
+                        "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": f"http://127.0.0.1:{sandbox.server_port}/__verify/gateway-traces",
+                        "OTEL_TRACES_SAMPLER": "always_on",
+                        "OTEL_BSP_SCHEDULE_DELAY": "50",
+                    }
                 with ExitStack() as servers:
                     # In CI the default endpoint does not serve Execution at all:
                     # a consumer that ignores its role override must fail.
                     roles = "gateway,inbox,workspace" if split_required else "all"
                     endpoint, mcp_address = servers.enter_context(
-                        running_server(binary, roles, config, server_env, mcp=console)
+                        running_server(binary, roles, config, gateway_env, mcp=console)
                     )
                     if console:
                         for name in ("replacement", "replica"):
@@ -611,6 +668,10 @@ def main(command, *, console=False):
                            "AGENT_BOARD_SDK_WORKER_STARTED_URL": f"http://127.0.0.1:{sandbox.server_port}/__verify/worker-started"}
                     if console:
                         env["AGENT_BOARD_VERIFY_CONSOLE"] = "1"
+                        env["AGENT_BOARD_VERIFY_RUNTIME_OPERATOR_TOKEN"] = replacement_token
+                        env["AGENT_BOARD_VERIFY_RUNTIME_REVISIONS"] = json.dumps({
+                            item["capability_revision"]: item["policy"]["revision"] for item in registrations
+                        })
                         env["AGENT_BOARD_VERIFY_MCP_ORIGIN"] = f"https://{mcp_address}"
                         env["AGENT_BOARD_VERIFY_MCP_PATHS"] = json.dumps({NAMESPACE: mcp_paths})
                         env.update(fixture_trust)

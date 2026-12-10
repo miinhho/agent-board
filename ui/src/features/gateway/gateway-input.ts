@@ -9,7 +9,7 @@ const protocol = z.enum(["mcp", "a2a"]);
 export const gatewaySearch = z.object({
   namespace: namespace.optional().catch(undefined),
   area: z
-    .enum(["tools", "mcp", "a2a", "upstreams", "revisions", "grants", "publications"])
+    .enum(["tools", "mcp", "a2a", "upstreams", "revisions", "commands", "grants", "publications"])
     .optional()
     .catch(undefined),
   capability: registryId.optional().catch(undefined),
@@ -24,6 +24,8 @@ export type GatewaySearch = z.infer<typeof gatewaySearch>;
 export const gatewayScope = z.object({ namespace });
 export const approvedCardInput = gatewayScope.extend({ upstreamId: registryId }).strict();
 export const publicationScope = gatewayScope.extend({ publication: registryId });
+const publicationEditorScope = gatewayScope.extend({ subject: z.string().min(1) });
+export const managedPublicationScope = publicationEditorScope.extend({ publication: registryId });
 export const maxJsonLength = 65_536;
 
 export function readJsonObject(text: string): JsonObject | undefined {
@@ -61,6 +63,7 @@ export const directCall = gatewayScope.extend({
   capability: registryId,
   revision: registryId,
   argumentsJson: jsonObject,
+  expectedSubject: z.string().min(1).max(256).optional(),
 });
 export const liveCall = publicationScope.extend({ tool: toolName, argumentsJson: jsonObject });
 
@@ -113,11 +116,11 @@ export const configureInput = z.discriminatedUnion("operation", [
   gatewayScope.extend({ operation: z.literal("upstream"), upstream: upstreamInput }),
   gatewayScope.extend({ operation: z.literal("capability"), capability: capabilityInput }),
   gatewayScope.extend({ operation: z.literal("grant"), grant: grantInput, allowed: z.boolean() }),
-  gatewayScope.extend({
+  publicationEditorScope.extend({
     operation: z.literal("create-publication"),
     publication: publicationInput,
   }),
-  gatewayScope.extend({
+  publicationEditorScope.extend({
     operation: z.literal("replace-publication"),
     publication: replacementInput,
     contentTag: z.string().min(1).max(256),

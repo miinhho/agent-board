@@ -128,6 +128,8 @@ func TestExecutionDiscovery(t *testing.T) {
 					t.Fatalf("search page %d lost a match: %+v, %q", i, items, token)
 				}
 			}
+			// Keep the folding witness in the first scan regardless of Task ID order.
+			now = now.Add(time.Second)
 			expanded := makeTask(testOwner, "expanded-fold", "exact", strings.Repeat("ⱥ", 171))
 			items, _, err = s.SearchTasks(ctx, testOwner, "exact", "\t"+strings.Repeat("Ⱥ", 171)+" ", "", 1)
 			check(t, err)

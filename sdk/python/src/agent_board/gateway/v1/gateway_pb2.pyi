@@ -36,6 +36,27 @@ PROTOCOL_MCP: Protocol.ValueType  # 1
 PROTOCOL_A2A: Protocol.ValueType  # 2
 Global___Protocol: _TypeAlias = Protocol  # noqa: Y015
 
+class _CommandDeploymentMatch:
+    ValueType = _typing.NewType("ValueType", _builtins.int)
+    V: _TypeAlias = ValueType  # noqa: Y015
+
+class _CommandDeploymentMatchEnumTypeWrapper(_enum_type_wrapper._EnumTypeWrapper[_CommandDeploymentMatch.ValueType], _builtins.type):
+    DESCRIPTOR: _descriptor.EnumDescriptor
+    COMMAND_DEPLOYMENT_MATCH_UNSPECIFIED: _CommandDeploymentMatch.ValueType  # 0
+    COMMAND_DEPLOYMENT_MATCH_NONE: _CommandDeploymentMatch.ValueType  # 1
+    COMMAND_DEPLOYMENT_MATCH_WASM: _CommandDeploymentMatch.ValueType  # 2
+    COMMAND_DEPLOYMENT_MATCH_LOCAL_WORKSPACE: _CommandDeploymentMatch.ValueType  # 3
+    COMMAND_DEPLOYMENT_MATCH_REMOTE_WORKSPACE_ROUTE: _CommandDeploymentMatch.ValueType  # 4
+
+class CommandDeploymentMatch(_CommandDeploymentMatch, metaclass=_CommandDeploymentMatchEnumTypeWrapper): ...
+
+COMMAND_DEPLOYMENT_MATCH_UNSPECIFIED: CommandDeploymentMatch.ValueType  # 0
+COMMAND_DEPLOYMENT_MATCH_NONE: CommandDeploymentMatch.ValueType  # 1
+COMMAND_DEPLOYMENT_MATCH_WASM: CommandDeploymentMatch.ValueType  # 2
+COMMAND_DEPLOYMENT_MATCH_LOCAL_WORKSPACE: CommandDeploymentMatch.ValueType  # 3
+COMMAND_DEPLOYMENT_MATCH_REMOTE_WORKSPACE_ROUTE: CommandDeploymentMatch.ValueType  # 4
+Global___CommandDeploymentMatch: _TypeAlias = CommandDeploymentMatch  # noqa: Y015
+
 @_typing.final
 class Upstream(_message.Message):
     DESCRIPTOR: _descriptor.Descriptor
@@ -633,6 +654,70 @@ class ListManagedMcpTargetsResponse(_message.Message):
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 
 Global___ListManagedMcpTargetsResponse: _TypeAlias = ListManagedMcpTargetsResponse  # noqa: Y015
+
+@_typing.final
+class InspectCommandRevisionRequest(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    NAMESPACE_FIELD_NUMBER: _builtins.int
+    CAPABILITY_ID_FIELD_NUMBER: _builtins.int
+    REVISION_FIELD_NUMBER: _builtins.int
+    namespace: _builtins.str
+    capability_id: _builtins.str
+    revision: _builtins.str
+    """Required public revision. Empty never selects an unversioned or latest row."""
+    def __init__(
+        self,
+        *,
+        namespace: _builtins.str = ...,
+        capability_id: _builtins.str = ...,
+        revision: _builtins.str = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["capability_id", b"capability_id", "namespace", b"namespace", "revision", b"revision"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___InspectCommandRevisionRequest: _TypeAlias = InspectCommandRevisionRequest  # noqa: Y015
+
+@_typing.final
+class InspectCommandRevisionResponse(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    COMMAND_FIELD_NUMBER: _builtins.int
+    DEPLOYMENT_MATCH_FIELD_NUMBER: _builtins.int
+    WASM_RUNTIME_FIELD_NUMBER: _builtins.int
+    WASM_ARTIFACT_SHA256_FIELD_NUMBER: _builtins.int
+    WORKSPACE_IMAGE_DIGEST_FIELD_NUMBER: _builtins.int
+    INVOCATION_ALLOWED_FIELD_NUMBER: _builtins.int
+    deployment_match: Global___CommandDeploymentMatch.ValueType
+    wasm_runtime: _builtins.str
+    """Populated only for a matched WASM registration."""
+    wasm_artifact_sha256: _builtins.str
+    workspace_image_digest: _builtins.str
+    """Populated only for a matched local Workspace registration."""
+    invocation_allowed: _builtins.bool
+    """Current Gateway checks only. No execution or remote peer check is performed."""
+    @_builtins.property
+    def command(self) -> Global___CommandTarget: ...
+    def __init__(
+        self,
+        *,
+        command: Global___CommandTarget | None = ...,
+        deployment_match: Global___CommandDeploymentMatch.ValueType = ...,
+        wasm_runtime: _builtins.str = ...,
+        wasm_artifact_sha256: _builtins.str = ...,
+        workspace_image_digest: _builtins.str = ...,
+        invocation_allowed: _builtins.bool = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["command", b"command"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["command", b"command", "deployment_match", b"deployment_match", "invocation_allowed", b"invocation_allowed", "wasm_artifact_sha256", b"wasm_artifact_sha256", "wasm_runtime", b"wasm_runtime", "workspace_image_digest", b"workspace_image_digest"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___InspectCommandRevisionResponse: _TypeAlias = InspectCommandRevisionResponse  # noqa: Y015
 
 @_typing.final
 class CreateVirtualServerRequest(_message.Message):

@@ -122,14 +122,18 @@ type RunResult struct {
 type Service struct {
 	store         Store
 	provider      Provider
-	defaultImage  string
-	allowedImages map[string]struct{}
-	defaultTTL    time.Duration
+	prepareCreate func(context.Context, identity.Actor, CreateRequest) (createReservation, error)
 	maxTTL        time.Duration
 	observerGate  sync.Mutex
 	observers     sync.WaitGroup
 	lifetime      context.Context
 	stopObservers context.CancelFunc
+}
+
+type createReservation struct {
+	record Record
+	ttl    time.Duration
+	fresh  bool
 }
 
 func NewService(store Store, provider Provider, cfg Config) (*Service, error) {
@@ -141,8 +145,14 @@ func NewService(store Store, provider Provider, cfg Config) (*Service, error) {
 	for _, image := range cfg.AllowedImages {
 		images[image] = struct{}{}
 	}
+	return newService(store, provider, cfg.MaxTTL, func(ctx context.Context, actor identity.Actor, req CreateRequest) (createReservation, error) {
+		return prepareStaticCreate(ctx, store, actor, req, cfg, images)
+	}), nil
+}
+
+func newService(store Store, provider Provider, commandMaxTTL time.Duration, prepare func(context.Context, identity.Actor, CreateRequest) (createReservation, error)) *Service {
 	life, stop := context.WithCancel(context.Background())
-	return &Service{store: store, provider: provider, defaultImage: cfg.DefaultImage, allowedImages: images, defaultTTL: cfg.DefaultTTL, maxTTL: cfg.MaxTTL, lifetime: life, stopObservers: stop}, nil
+	return &Service{store: store, provider: provider, prepareCreate: prepare, maxTTL: commandMaxTTL, lifetime: life, stopObservers: stop}
 }
 
 // StopObservers drains command observations before their backing store closes.
@@ -160,51 +170,17 @@ func (s *Service) Create(ctx context.Context, actor identity.Actor, req CreateRe
 	if req.OperationID == "" || !safeText(req.OperationID) {
 		return Workspace{}, fmt.Errorf("%w: an operation ID is required", ErrInvalidArgument)
 	}
-	record, err := s.store.FindOperation(ctx, actor, req.OperationID)
-	if err == nil {
-		return s.replayCreate(ctx, record, req)
-	}
-	if !errors.Is(err, ErrNotFound) {
+	reservation, err := s.prepareCreate(ctx, actor, req)
+	if err != nil {
 		return Workspace{}, err
 	}
-
-	image := req.Image
-	if image == "" {
-		image = s.defaultImage
-	}
-	if _, allowed := s.allowedImages[image]; !allowed {
-		return Workspace{}, fmt.Errorf("%w: image is not allowed", ErrInvalidArgument)
-	}
-	ttl := req.TTL
-	if ttl == 0 {
-		ttl = s.defaultTTL
-	}
-	if ttl < time.Minute || ttl > s.maxTTL || ttl%time.Second != 0 {
-		return Workspace{}, fmt.Errorf("%w: TTL must be whole seconds from 60 seconds through the configured maximum", ErrInvalidArgument)
-	}
-
-	record = Record{ID: rand.Text(), Owner: actor, Request: req, Image: image}
-	for {
-		reserved, err := s.store.Reserve(ctx, record)
-		if err != nil {
-			return Workspace{}, err
-		}
-		if reserved {
-			break
-		}
-		existing, err := s.store.FindOperation(ctx, actor, req.OperationID)
-		if errors.Is(err, ErrNotFound) {
-			// The competing create was rejected and released its reservation.
-			continue
-		}
-		if err != nil {
-			return Workspace{}, err
-		}
-		return s.replayCreate(ctx, existing, req)
+	record := reservation.record
+	if !reservation.fresh {
+		return s.replayCreate(ctx, record, req)
 	}
 
 	// Never resubmit an ambiguous create; the provider TTL bounds orphan lifetime.
-	runtime, err := s.provider.Create(ctx, record.ID, record.Image, ttl)
+	runtime, err := s.provider.Create(ctx, record.ID, record.Image, reservation.ttl)
 	if errors.Is(err, ErrCreateRejected) {
 		// Persist a known rejection even if the request was canceled after the reply.
 		releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -218,6 +194,57 @@ func (s *Service) Create(ctx context.Context, actor identity.Actor, req CreateRe
 		return Workspace{}, fmt.Errorf("%w: %w", ErrCreateUnknown, err)
 	}
 	return s.bindCreate(ctx, record, runtime)
+}
+
+func prepareStaticCreate(ctx context.Context, store Store, actor identity.Actor, req CreateRequest, cfg Config, images map[string]struct{}) (createReservation, error) {
+	record, err := store.FindOperation(ctx, actor, req.OperationID)
+	if err == nil {
+		return createReservation{record: record}, nil
+	}
+	if !errors.Is(err, ErrNotFound) {
+		return createReservation{}, err
+	}
+	image, ttl, err := resolveCreate(req, cfg, func(image string) bool {
+		_, ok := images[image]
+		return ok
+	})
+	if err != nil {
+		return createReservation{}, err
+	}
+	record = Record{ID: rand.Text(), Owner: actor, Request: req, Image: image}
+	for {
+		reserved, err := store.Reserve(ctx, record)
+		if err != nil {
+			return createReservation{}, err
+		}
+		if reserved {
+			return createReservation{record: record, ttl: ttl, fresh: true}, nil
+		}
+		existing, err := store.FindOperation(ctx, actor, req.OperationID)
+		if errors.Is(err, ErrNotFound) {
+			// The competing create was rejected and released its reservation.
+			continue
+		}
+		return createReservation{record: existing}, err
+	}
+}
+
+func resolveCreate(req CreateRequest, cfg Config, allows func(string) bool) (string, time.Duration, error) {
+	image := req.Image
+	if image == "" {
+		image = cfg.DefaultImage
+	}
+	if !allows(image) {
+		return "", 0, fmt.Errorf("%w: image is not allowed", ErrInvalidArgument)
+	}
+	ttl := req.TTL
+	if ttl == 0 {
+		ttl = cfg.DefaultTTL
+	}
+	if ttl < time.Minute || ttl > cfg.MaxTTL || ttl%time.Second != 0 {
+		return "", 0, fmt.Errorf("%w: TTL must be whole seconds from 60 seconds through the configured maximum", ErrInvalidArgument)
+	}
+	return image, ttl, nil
 }
 
 func (s *Service) replayCreate(ctx context.Context, record Record, req CreateRequest) (Workspace, error) {

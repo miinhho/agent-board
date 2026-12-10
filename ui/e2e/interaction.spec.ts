@@ -78,6 +78,8 @@ test("Gateway: locally rejected arguments do not retain a previous result", asyn
   await expect(
     page.getByRole("alert").filter({ hasText: /Arguments must be a JSON object/ }),
   ).toBeVisible();
+  await expect(text(page, "No result for this submission.")).toBeVisible();
+  await expect(text(page, "Not invoked")).toHaveCount(0);
   await expect(text(page, "Tool completed")).toHaveCount(0);
   await expect(text(page, "Raw result")).toHaveCount(0);
   expect(writes).toBe(0);

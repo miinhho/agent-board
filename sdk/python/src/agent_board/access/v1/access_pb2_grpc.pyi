@@ -34,6 +34,7 @@ class AccessServiceStub:
     GetCaller: _grpc.UnaryUnaryMultiCallable[_access_pb2.GetCallerRequest, _access_pb2.GetCallerResponse]
     """GetCaller reports the authenticated caller and the namespaces this
     endpoint admits them to. Resource operations still authorize separately.
+    On the authority's own endpoint this also requires the authority pin.
     """
 
 @_typing.type_check_only
@@ -42,6 +43,7 @@ class AccessServiceAsyncStub(AccessServiceStub):
     GetCaller: _aio.UnaryUnaryMultiCallable[_access_pb2.GetCallerRequest, _access_pb2.GetCallerResponse]  # type: ignore[assignment]
     """GetCaller reports the authenticated caller and the namespaces this
     endpoint admits them to. Resource operations still authorize separately.
+    On the authority's own endpoint this also requires the authority pin.
     """
 
 class AccessServiceServicer(metaclass=_abc_1.ABCMeta):
@@ -53,6 +55,188 @@ class AccessServiceServicer(metaclass=_abc_1.ABCMeta):
     ) -> _typing.Union[_access_pb2.GetCallerResponse, _abc.Awaitable[_access_pb2.GetCallerResponse]]:
         """GetCaller reports the authenticated caller and the namespaces this
         endpoint admits them to. Resource operations still authorize separately.
+        On the authority's own endpoint this also requires the authority pin.
         """
 
 def add_AccessServiceServicer_to_server(servicer: AccessServiceServicer, server: _typing.Union[_grpc.Server, _aio.Server]) -> None: ...
+
+class AccessManagementServiceStub:
+    """AccessManagementService is addressed directly to the Access authority.
+    Its administration privilege does not require any namespace assignment.
+    Send the expected ID as x-agent-board-authority-id gRPC metadata, along with
+    an Authorization bearer credential. A missing or wrong pin is unavailable.
+    """
+
+    @_typing.overload
+    def __new__(cls, channel: _grpc.Channel) -> _Self: ...
+    @_typing.overload
+    def __new__(cls, channel: _aio.Channel) -> AccessManagementServiceAsyncStub: ...
+    CreatePrincipal: _grpc.UnaryUnaryMultiCallable[_access_pb2.CreatePrincipalRequest, _access_pb2.CreatePrincipalResponse]
+    DisablePrincipal: _grpc.UnaryUnaryMultiCallable[_access_pb2.DisablePrincipalRequest, _access_pb2.DisablePrincipalResponse]
+    CreateNamespace: _grpc.UnaryUnaryMultiCallable[_access_pb2.CreateNamespaceRequest, _access_pb2.CreateNamespaceResponse]
+    SetAssignment: _grpc.UnaryUnaryMultiCallable[_access_pb2.SetAssignmentRequest, _access_pb2.SetAssignmentResponse]
+    """Unconditionally inserts or replaces the assignment."""
+    SetAssignmentIfCurrent: _grpc.UnaryUnaryMultiCallable[_access_pb2.SetAssignmentIfCurrentRequest, _access_pb2.SetAssignmentIfCurrentResponse]
+    """Compares the current role before writing. Never substitute SetAssignment
+    if the addressed authority does not implement this method.
+    """
+    RemoveAssignment: _grpc.UnaryUnaryMultiCallable[_access_pb2.RemoveAssignmentRequest, _access_pb2.RemoveAssignmentResponse]
+    SetAdmin: _grpc.UnaryUnaryMultiCallable[_access_pb2.SetAdminRequest, _access_pb2.SetAdminResponse]
+    IssueCredential: _grpc.UnaryUnaryMultiCallable[_access_pb2.IssueCredentialRequest, _access_pb2.IssueCredentialResponse]
+    RevokeCredential: _grpc.UnaryUnaryMultiCallable[_access_pb2.RevokeCredentialRequest, _access_pb2.RevokeCredentialResponse]
+    ListPrincipals: _grpc.UnaryUnaryMultiCallable[_access_pb2.ListPrincipalsRequest, _access_pb2.ListPrincipalsResponse]
+    ListNamespaces: _grpc.UnaryUnaryMultiCallable[_access_pb2.ListNamespacesRequest, _access_pb2.ListNamespacesResponse]
+    GetPrincipal: _grpc.UnaryUnaryMultiCallable[_access_pb2.GetPrincipalRequest, _access_pb2.GetPrincipalResponse]
+    GetNamespace: _grpc.UnaryUnaryMultiCallable[_access_pb2.GetNamespaceRequest, _access_pb2.GetNamespaceResponse]
+    ListAudit: _grpc.UnaryUnaryMultiCallable[_access_pb2.ListAuditRequest, _access_pb2.ListAuditResponse]
+    GetManagementReceipt: _grpc.UnaryUnaryMultiCallable[_access_pb2.GetManagementReceiptRequest, _access_pb2.GetManagementReceiptResponse]
+    """A missing exact receipt leaves the original outcome unknown."""
+
+@_typing.type_check_only
+class AccessManagementServiceAsyncStub(AccessManagementServiceStub):
+    """AccessManagementService is addressed directly to the Access authority.
+    Its administration privilege does not require any namespace assignment.
+    Send the expected ID as x-agent-board-authority-id gRPC metadata, along with
+    an Authorization bearer credential. A missing or wrong pin is unavailable.
+    """
+
+    def __init__(self, channel: _aio.Channel) -> None: ...
+    CreatePrincipal: _aio.UnaryUnaryMultiCallable[_access_pb2.CreatePrincipalRequest, _access_pb2.CreatePrincipalResponse]  # type: ignore[assignment]
+    DisablePrincipal: _aio.UnaryUnaryMultiCallable[_access_pb2.DisablePrincipalRequest, _access_pb2.DisablePrincipalResponse]  # type: ignore[assignment]
+    CreateNamespace: _aio.UnaryUnaryMultiCallable[_access_pb2.CreateNamespaceRequest, _access_pb2.CreateNamespaceResponse]  # type: ignore[assignment]
+    SetAssignment: _aio.UnaryUnaryMultiCallable[_access_pb2.SetAssignmentRequest, _access_pb2.SetAssignmentResponse]  # type: ignore[assignment]
+    """Unconditionally inserts or replaces the assignment."""
+    SetAssignmentIfCurrent: _aio.UnaryUnaryMultiCallable[_access_pb2.SetAssignmentIfCurrentRequest, _access_pb2.SetAssignmentIfCurrentResponse]  # type: ignore[assignment]
+    """Compares the current role before writing. Never substitute SetAssignment
+    if the addressed authority does not implement this method.
+    """
+    RemoveAssignment: _aio.UnaryUnaryMultiCallable[_access_pb2.RemoveAssignmentRequest, _access_pb2.RemoveAssignmentResponse]  # type: ignore[assignment]
+    SetAdmin: _aio.UnaryUnaryMultiCallable[_access_pb2.SetAdminRequest, _access_pb2.SetAdminResponse]  # type: ignore[assignment]
+    IssueCredential: _aio.UnaryUnaryMultiCallable[_access_pb2.IssueCredentialRequest, _access_pb2.IssueCredentialResponse]  # type: ignore[assignment]
+    RevokeCredential: _aio.UnaryUnaryMultiCallable[_access_pb2.RevokeCredentialRequest, _access_pb2.RevokeCredentialResponse]  # type: ignore[assignment]
+    ListPrincipals: _aio.UnaryUnaryMultiCallable[_access_pb2.ListPrincipalsRequest, _access_pb2.ListPrincipalsResponse]  # type: ignore[assignment]
+    ListNamespaces: _aio.UnaryUnaryMultiCallable[_access_pb2.ListNamespacesRequest, _access_pb2.ListNamespacesResponse]  # type: ignore[assignment]
+    GetPrincipal: _aio.UnaryUnaryMultiCallable[_access_pb2.GetPrincipalRequest, _access_pb2.GetPrincipalResponse]  # type: ignore[assignment]
+    GetNamespace: _aio.UnaryUnaryMultiCallable[_access_pb2.GetNamespaceRequest, _access_pb2.GetNamespaceResponse]  # type: ignore[assignment]
+    ListAudit: _aio.UnaryUnaryMultiCallable[_access_pb2.ListAuditRequest, _access_pb2.ListAuditResponse]  # type: ignore[assignment]
+    GetManagementReceipt: _aio.UnaryUnaryMultiCallable[_access_pb2.GetManagementReceiptRequest, _access_pb2.GetManagementReceiptResponse]  # type: ignore[assignment]
+    """A missing exact receipt leaves the original outcome unknown."""
+
+class AccessManagementServiceServicer(metaclass=_abc_1.ABCMeta):
+    """AccessManagementService is addressed directly to the Access authority.
+    Its administration privilege does not require any namespace assignment.
+    Send the expected ID as x-agent-board-authority-id gRPC metadata, along with
+    an Authorization bearer credential. A missing or wrong pin is unavailable.
+    """
+
+    @_abc_1.abstractmethod
+    def CreatePrincipal(
+        self,
+        request: _access_pb2.CreatePrincipalRequest,
+        context: _ServicerContext,
+    ) -> _typing.Union[_access_pb2.CreatePrincipalResponse, _abc.Awaitable[_access_pb2.CreatePrincipalResponse]]: ...
+
+    @_abc_1.abstractmethod
+    def DisablePrincipal(
+        self,
+        request: _access_pb2.DisablePrincipalRequest,
+        context: _ServicerContext,
+    ) -> _typing.Union[_access_pb2.DisablePrincipalResponse, _abc.Awaitable[_access_pb2.DisablePrincipalResponse]]: ...
+
+    @_abc_1.abstractmethod
+    def CreateNamespace(
+        self,
+        request: _access_pb2.CreateNamespaceRequest,
+        context: _ServicerContext,
+    ) -> _typing.Union[_access_pb2.CreateNamespaceResponse, _abc.Awaitable[_access_pb2.CreateNamespaceResponse]]: ...
+
+    @_abc_1.abstractmethod
+    def SetAssignment(
+        self,
+        request: _access_pb2.SetAssignmentRequest,
+        context: _ServicerContext,
+    ) -> _typing.Union[_access_pb2.SetAssignmentResponse, _abc.Awaitable[_access_pb2.SetAssignmentResponse]]:
+        """Unconditionally inserts or replaces the assignment."""
+
+    @_abc_1.abstractmethod
+    def SetAssignmentIfCurrent(
+        self,
+        request: _access_pb2.SetAssignmentIfCurrentRequest,
+        context: _ServicerContext,
+    ) -> _typing.Union[_access_pb2.SetAssignmentIfCurrentResponse, _abc.Awaitable[_access_pb2.SetAssignmentIfCurrentResponse]]:
+        """Compares the current role before writing. Never substitute SetAssignment
+        if the addressed authority does not implement this method.
+        """
+
+    @_abc_1.abstractmethod
+    def RemoveAssignment(
+        self,
+        request: _access_pb2.RemoveAssignmentRequest,
+        context: _ServicerContext,
+    ) -> _typing.Union[_access_pb2.RemoveAssignmentResponse, _abc.Awaitable[_access_pb2.RemoveAssignmentResponse]]: ...
+
+    @_abc_1.abstractmethod
+    def SetAdmin(
+        self,
+        request: _access_pb2.SetAdminRequest,
+        context: _ServicerContext,
+    ) -> _typing.Union[_access_pb2.SetAdminResponse, _abc.Awaitable[_access_pb2.SetAdminResponse]]: ...
+
+    @_abc_1.abstractmethod
+    def IssueCredential(
+        self,
+        request: _access_pb2.IssueCredentialRequest,
+        context: _ServicerContext,
+    ) -> _typing.Union[_access_pb2.IssueCredentialResponse, _abc.Awaitable[_access_pb2.IssueCredentialResponse]]: ...
+
+    @_abc_1.abstractmethod
+    def RevokeCredential(
+        self,
+        request: _access_pb2.RevokeCredentialRequest,
+        context: _ServicerContext,
+    ) -> _typing.Union[_access_pb2.RevokeCredentialResponse, _abc.Awaitable[_access_pb2.RevokeCredentialResponse]]: ...
+
+    @_abc_1.abstractmethod
+    def ListPrincipals(
+        self,
+        request: _access_pb2.ListPrincipalsRequest,
+        context: _ServicerContext,
+    ) -> _typing.Union[_access_pb2.ListPrincipalsResponse, _abc.Awaitable[_access_pb2.ListPrincipalsResponse]]: ...
+
+    @_abc_1.abstractmethod
+    def ListNamespaces(
+        self,
+        request: _access_pb2.ListNamespacesRequest,
+        context: _ServicerContext,
+    ) -> _typing.Union[_access_pb2.ListNamespacesResponse, _abc.Awaitable[_access_pb2.ListNamespacesResponse]]: ...
+
+    @_abc_1.abstractmethod
+    def GetPrincipal(
+        self,
+        request: _access_pb2.GetPrincipalRequest,
+        context: _ServicerContext,
+    ) -> _typing.Union[_access_pb2.GetPrincipalResponse, _abc.Awaitable[_access_pb2.GetPrincipalResponse]]: ...
+
+    @_abc_1.abstractmethod
+    def GetNamespace(
+        self,
+        request: _access_pb2.GetNamespaceRequest,
+        context: _ServicerContext,
+    ) -> _typing.Union[_access_pb2.GetNamespaceResponse, _abc.Awaitable[_access_pb2.GetNamespaceResponse]]: ...
+
+    @_abc_1.abstractmethod
+    def ListAudit(
+        self,
+        request: _access_pb2.ListAuditRequest,
+        context: _ServicerContext,
+    ) -> _typing.Union[_access_pb2.ListAuditResponse, _abc.Awaitable[_access_pb2.ListAuditResponse]]: ...
+
+    @_abc_1.abstractmethod
+    def GetManagementReceipt(
+        self,
+        request: _access_pb2.GetManagementReceiptRequest,
+        context: _ServicerContext,
+    ) -> _typing.Union[_access_pb2.GetManagementReceiptResponse, _abc.Awaitable[_access_pb2.GetManagementReceiptResponse]]:
+        """A missing exact receipt leaves the original outcome unknown."""
+
+def add_AccessManagementServiceServicer_to_server(servicer: AccessManagementServiceServicer, server: _typing.Union[_grpc.Server, _aio.Server]) -> None: ...

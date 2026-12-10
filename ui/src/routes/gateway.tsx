@@ -2,6 +2,7 @@ import { Button } from "@astryxdesign/core/Button";
 import { Heading } from "@astryxdesign/core/Heading";
 import * as stylex from "@stylexjs/stylex";
 import { Link, createFileRoute, useRouter, useRouterState } from "@tanstack/react-router";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ConsoleFrame } from "../components/ConsoleFrame";
 import { useRouteRetry } from "../components/use-route-retry";
 import { GatewayA2ARoutes } from "../features/gateway/GatewayA2ARoutes";
@@ -10,35 +11,46 @@ import {
   RevisionConfiguration,
   UpstreamConfiguration,
 } from "../features/gateway/GatewayConfiguration";
-import {
-  ManagedPublicationEditor,
-  PublicationEditor,
-  PublicationList,
-} from "../features/gateway/GatewayPublications";
+import { PublicationList, usePublicationEditor } from "../features/gateway/GatewayPublications";
+import { RegisteredCommands } from "../features/gateway/RegisteredCommands";
 import { GatewayTools } from "../features/gateway/GatewayTools";
 import { getGateway } from "../features/gateway/gateway.functions";
 import { gatewaySearch } from "../features/gateway/gateway-input";
 import type { GatewaySearch } from "../features/gateway/gateway-input";
 import type { GatewayView } from "../features/gateway/gateway-types";
 import { GatewayLink, Problem, gatewayStyles as styles } from "../features/gateway/gateway-ui";
+import type { ApiResult } from "../server/session.server";
 import { privateHeaders } from "../server/private-response";
 
 const configuration = [
   ["upstreams", "Upstreams"],
   ["revisions", "Register capability"],
+  ["commands", "Registered commands"],
   ["grants", "Grants"],
   ["publications", "Publications"],
 ] as const;
 
 export const Route = createFileRoute("/gateway")({
   validateSearch: gatewaySearch,
-  loaderDeps: ({ search: { namespace, area, publication, create } }) => ({
+  loaderDeps: ({ search: { namespace, area, publication, create, capability, revision } }) => ({
     namespace,
     area,
     publication: area === "mcp" || area === "publications" ? publication : undefined,
     create: area === "publications" ? create : undefined,
+    capability: area === "commands" ? capability : undefined,
+    revision: area === "commands" ? revision : undefined,
   }),
-  loader: ({ deps, abortController }) => getGateway({ data: deps, signal: abortController.signal }),
+  loader: async ({ deps, abortController }) => {
+    try {
+      return await getGateway({ data: deps, signal: abortController.signal });
+    } catch (error) {
+      if (abortController.signal.aborted) throw error;
+      return {
+        session: { state: "unavailable" },
+        result: { ok: false, reason: "unavailable" },
+      } as const;
+    }
+  },
   gcTime: 0,
   preload: false,
   headers: () => privateHeaders,
@@ -83,6 +95,24 @@ function Gateway() {
   function refresh() {
     if (router.latestLocation.href === origin) void router.invalidate();
   }
+  const subject = session.state === "signed-in" ? session.user.subject : undefined;
+  const signOut = useGatewaySignOut(result, subject);
+  const { editor, confirmDiscard } = usePublicationEditor({
+    search,
+    subject,
+    result,
+    retry: refresh,
+    signOut,
+    onCreate(publication) {
+      if (router.latestLocation.href === origin) {
+        void navigate({
+          search: { namespace: active ?? undefined, area: "publications", publication },
+          replace: true,
+          ignoreBlocker: true,
+        });
+      }
+    },
+  });
   if (session.state !== "signed-in") {
     return (
       <main {...stylex.props(styles.page, styles.stack)}>
@@ -107,6 +137,13 @@ function Gateway() {
       user={session.user}
       namespace={active}
       onNamespaceChange={(next) => void navigate({ search: next ? { namespace: next, area } : {} })}
+      confirmSignOut={() => {
+        if (!signOut.isBlocked() && !confirmDiscard()) return false;
+        signOut.begin();
+        return true;
+      }}
+      onSignOutUnconfirmed={signOut.unconfirmed}
+      onSignOutFailure={signOut.verified}
     >
       <Heading level={1}>Gateway</Heading>
       {!result.ok ? (
@@ -160,18 +197,12 @@ function Gateway() {
                 active,
                 configurationActive ? area : "caller",
               ])}
+              editor={editor}
               view={view}
               namespace={active}
               search={search}
+              subject={session.user.subject}
               refresh={refresh}
-              onCreate={(publication) => {
-                if (router.latestLocation.href === origin) {
-                  void navigate({
-                    search: { namespace: active, area: "publications", publication },
-                    replace: true,
-                  });
-                }
-              }}
             />
             {!configurationActive &&
               area !== "a2a" &&
@@ -189,18 +220,94 @@ function Gateway() {
   );
 }
 
+type GatewaySignOutAttempt = {
+  phase: "request" | "checking" | "retry" | "verified";
+  subject?: string;
+  owner: () => void;
+  previous: ApiResult<GatewayView>;
+};
+
+function gatewayAdmissionError(result: ApiResult<GatewayView>) {
+  if (!result.ok) return result.reason;
+  const view = result.value;
+  switch (view.area) {
+    case "blocked":
+      return view.access.reason;
+    case "publication":
+      return view.snapshot.ok ? undefined : view.snapshot.reason;
+    case "create-publication":
+      return view.targets.ok ? undefined : view.targets.reason;
+  }
+}
+
+function useGatewaySignOut(result: ApiResult<GatewayView>, subject: string | undefined) {
+  const [attempt, setAttempt] = useState<GatewaySignOutAttempt | null>(null);
+  const attemptRef = useRef(attempt);
+  const resultRef = useRef(result);
+  let current = attempt;
+  if (attempt && attempt.phase !== "request" && result !== attempt.previous) {
+    const error = gatewayAdmissionError(result);
+    if (error && attempt.phase === "checking") {
+      current = { ...attempt, phase: "retry", previous: result };
+    } else if (
+      !error &&
+      (attempt.phase === "retry" ||
+        attempt.phase === "verified" ||
+        (subject !== undefined && subject !== attempt.subject))
+    ) {
+      current = null;
+    }
+  }
+  if (current !== attempt) setAttempt(current);
+  useLayoutEffect(() => {
+    attemptRef.current = current;
+    resultRef.current = result;
+  }, [current, result]);
+
+  function record(next: GatewaySignOutAttempt) {
+    attemptRef.current = next;
+    setAttempt(next);
+  }
+
+  function begin() {
+    record({ phase: "request", subject, owner: begin, previous: resultRef.current });
+  }
+
+  return {
+    pending: current !== null,
+    quarantined: current !== null && current.phase !== "request",
+    isBlocked: () => attemptRef.current !== null,
+    begin,
+    unconfirmed() {
+      const pending = attemptRef.current;
+      if (pending?.owner === begin && pending.phase === "request") {
+        // A destination loaded while the POST was pending is not a sign-out recheck.
+        record({ ...pending, phase: "checking", previous: resultRef.current });
+      }
+    },
+    verified() {
+      const pending = attemptRef.current;
+      if (pending?.owner === begin && (pending.phase === "checking" || pending.phase === "retry")) {
+        record({ ...pending, phase: "verified" });
+      }
+    },
+  };
+}
+
 function GatewayContent({
   view,
   namespace,
+  editor,
   search,
+  subject,
   refresh,
-  onCreate,
 }: {
   view: GatewayView;
   namespace: string;
+  editor: ReactNode;
+  subject: string;
   search: GatewaySearch;
   refresh: () => void;
-  onCreate: (id: string) => void;
 }) {
   switch (view.area) {
     case "tools":
@@ -231,35 +338,24 @@ function GatewayContent({
       );
     case "revisions":
       return <RevisionConfiguration namespace={namespace} upstreams={view.upstreams} />;
+    case "commands":
+    case "command":
+      return (
+        <RegisteredCommands view={view} namespace={namespace} subject={subject} retry={refresh} />
+      );
     case "grants":
       return <GrantConfiguration namespace={namespace} grants={view.grants} refresh={refresh} />;
     case "create-publication":
+    case "publication":
       return (
         <section {...stylex.props(styles.stack)}>
           <GatewayLink search={{ namespace, area: "publications" }}>
             All managed publications
           </GatewayLink>
-          {view.targets.ok ? (
-            <PublicationEditor
-              namespace={namespace}
-              targets={view.targets.value}
-              onCreate={onCreate}
-            />
-          ) : (
-            <Problem reason={view.targets.reason} retry={refresh} />
-          )}
+          {editor}
         </section>
       );
     case "publications":
       return <PublicationList namespace={namespace} ids={view.ids} retry={refresh} />;
-    case "publication":
-      return (
-        <ManagedPublicationEditor
-          namespace={namespace}
-          snapshot={view.snapshot}
-          selectedAlias={search.tool}
-          retry={refresh}
-        />
-      );
   }
 }

@@ -109,6 +109,7 @@ const failures: Record<GatewayFailure, string> = {
   "not-found": "Not found for this account in the selected namespace.",
   invalid: "Gateway rejected the supplied values.",
   conflict: "The request conflicts with the current configuration.",
+  "stale-session": "The signed-in account changed. Review the command again before invoking it.",
   "route-unconfigured": "The console has no live MCP route configured for this publication.",
 };
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/miinhho/agent-board/internal/platform/identity"
@@ -27,12 +28,74 @@ type Definition struct {
 
 type InvocationResult struct {
 	Output json.RawMessage
-	Failed bool // An executed tool reported failure; not an authorization or transport error.
+	Failed bool // Gateway reported a tool failure; execution might not have started.
 }
 
 type CommandProvider interface {
 	Describe(context.Context, identity.Actor, CommandBinding) (*Definition, error)
 	Invoke(context.Context, identity.Actor, CommandBinding, json.RawMessage) (*InvocationResult, error)
+}
+
+type CommandDeploymentKind uint8
+
+const (
+	NoCommandDeployment CommandDeploymentKind = iota
+	WASMCommandDeployment
+	LocalWorkspaceCommandDeployment
+	RemoteWorkspaceCommandRoute
+)
+
+type CommandDeployment struct {
+	Kind                                          CommandDeploymentKind
+	Runtime, ArtifactSHA256, WorkspaceImageDigest string
+}
+
+type CommandInspection struct {
+	Target            CommandTarget
+	Deployment        CommandDeployment
+	InvocationAllowed bool
+}
+
+type CommandInspector interface {
+	Describe(context.Context, identity.Actor, CommandBinding) (*Definition, error)
+	Deployment(namespace string, binding CommandBinding) CommandDeployment
+}
+
+func (s *Service) InspectCommandRevision(ctx context.Context, actor identity.Actor, id, revision string, commands CommandInspector) (CommandInspection, error) {
+	if err := s.authorizeOperator(actor); err != nil {
+		return CommandInspection{}, err
+	}
+	if ValidateID(id) != nil || ValidateID(revision) != nil {
+		return CommandInspection{}, ErrInvalid
+	}
+	target, err := s.store.GetManagedCommandTarget(ctx, actor.Namespace, id, revision)
+	if err != nil {
+		return CommandInspection{}, err
+	}
+	binding := CommandBinding{CapabilityID: id, CapabilityRevision: revision, Target: target}
+	detail := CommandInspection{Target: target, Deployment: commands.Deployment(actor.Namespace, binding)}
+	if detail.Deployment.Kind == NoCommandDeployment {
+		return detail, nil
+	}
+	route, err := s.store.ResolveRevision(ctx, actor, id, revision)
+	if errors.Is(err, ErrNotFound) {
+		return detail, nil
+	}
+	if err != nil {
+		return CommandInspection{}, err
+	}
+	if route.Command == nil || route.CommandBinding() != binding {
+		return detail, nil
+	}
+	_, err = commands.Describe(ctx, actor, binding)
+	if errors.Is(err, ErrNotFound) {
+		return detail, nil
+	}
+	if err != nil {
+		return CommandInspection{}, err
+	}
+	detail.InvocationAllowed = true
+	return detail, nil
 }
 
 // UpstreamInvoker must call beforeDispatch after any connection handshake
