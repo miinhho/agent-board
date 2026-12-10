@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/gateway/a2ahttp"
 	"github.com/miinhho/agent-board/internal/platform/auth"
 	"github.com/miinhho/agent-board/internal/platform/identity"
@@ -59,16 +60,6 @@ type a2aRoute struct {
 	CapabilityID string `json:"capability_id"`
 }
 
-type a2aCardSettings struct {
-	Namespace         string            `json:"namespace"`
-	Operator          principalSettings `json:"operator"`
-	UpstreamID        string            `json:"upstream_id"`
-	CardURL           string            `json:"card_url"`
-	ApprovedEndpoints []string          `json:"approved_endpoints"`
-	RequireStreaming  bool              `json:"require_streaming"`
-	RequirePush       bool              `json:"require_push"`
-}
-
 type tlsFiles struct {
 	Cert string `json:"cert"`
 	Key  string `json:"key"`
@@ -79,7 +70,7 @@ type gatewaySettings struct {
 	HTTPListen         string                       `json:"http_listen"`
 	MCP                map[string]mcpRoute          `json:"mcp_paths"`
 	A2A                map[string]a2aRoute          `json:"a2a_paths"`
-	A2ACards           []a2aCardSettings            `json:"a2a_cards"`
+	A2ACardTargets     gateway.CardTargets          `json:"a2a_card_targets"`
 	A2APush            *a2ahttp.PushPolicy          `json:"a2a_push"`
 	Commands           []remoteCommandSettings      `json:"commands"`
 	CommandWorkloads   map[string]workload          `json:"command_workloads"`

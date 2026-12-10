@@ -21,6 +21,7 @@ export const gatewaySearch = z.object({
 
 export type GatewaySearch = z.infer<typeof gatewaySearch>;
 export const gatewayScope = z.object({ namespace });
+export const approvedCardInput = gatewayScope.extend({ upstreamId: registryId }).strict();
 export const publicationScope = gatewayScope.extend({ publication: registryId });
 export const maxJsonLength = 65_536;
 

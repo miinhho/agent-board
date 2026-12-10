@@ -102,6 +102,15 @@ async fn verify_gateway(gateway: Gateway, config: &ConnectionOptions) -> Check {
     let capabilities = gateway.capabilities();
     admin.upstreams().put(upstream.clone()).await?;
     assert!(admin.upstreams().list().await?.contains(&upstream));
+    let approved_card = admin.upstreams().register_a2a_card("sdk-a2a-card").await?;
+    let approved_upstream = Upstream {
+        id: "sdk-a2a-card".into(),
+        endpoint: env::var("AGENT_BOARD_VERIFY_CARD_ENDPOINT")?,
+        protocol: Protocol::A2a,
+    };
+    assert_eq!(approved_card.upstream, approved_upstream);
+    assert!(approved_card.streaming && !approved_card.push);
+    assert!(admin.upstreams().list().await?.contains(&approved_upstream));
     assert!(
         admin
             .virtual_servers()

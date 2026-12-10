@@ -21,6 +21,7 @@ from ._execution import (
     Worker,
 )
 from ._gateway import (
+    A2ACardReceipt,
     AdminCapabilities,
     Capabilities,
     Capability,
@@ -69,6 +70,7 @@ from ._workspaces import (
 )
 
 __all__ = [
+    "A2ACardReceipt",
     "AdminCapabilities",
     "AgentBoard",
     "Attempt",

@@ -163,6 +163,13 @@ export const invokeLiveTool = createServerOnlyFn(
   },
 );
 
+export const registerA2ACard = createServerOnlyFn(async (namespace: string, upstreamId: string) => {
+  const { result } = await scoped(namespace, ({ admin }, signal) =>
+    admin.upstreams.registerA2ACard(upstreamId, { signal }),
+  );
+  return result;
+});
+
 export const applyConfiguration = createServerOnlyFn(async (change: ValidatedChange) => {
   const { result } = await scoped(change.namespace, async ({ admin }, signal) => {
     const options = { signal };

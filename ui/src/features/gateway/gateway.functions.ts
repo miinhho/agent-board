@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { privateResponse } from "../../server/private-response";
 import {
+  approvedCardInput,
   configureInput,
   directCall,
   gatewaySearch,
@@ -13,6 +14,7 @@ import {
   invokeLiveTool,
   loadGateway,
   readPublication,
+  registerA2ACard,
 } from "./gateway.server";
 
 export const getGateway = createServerFn({ method: "GET" })
@@ -43,3 +45,8 @@ export const writeGateway = createServerFn({ method: "POST" })
   .middleware([privateResponse])
   .validator(configureInput)
   .handler(({ data }) => applyConfiguration(data));
+
+export const registerGatewayA2ACard = createServerFn({ method: "POST" })
+  .middleware([privateResponse])
+  .validator(approvedCardInput)
+  .handler(({ data }) => registerA2ACard(data.namespace, data.upstreamId));

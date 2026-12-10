@@ -28,56 +28,66 @@ func TestDiscoveryRequiresOperatorApprovedCompatibleCard(t *testing.T) {
 	approved := a2a.NewAgentInterface(endpoint, a2a.TransportProtocolJSONRPC)
 	var calls atomic.Int32
 	mux.HandleFunc("/agent", func(w http.ResponseWriter, _ *http.Request) { calls.Add(1); w.WriteHeader(500) })
-	card := func(path string, iface *a2a.AgentInterface, auth bool) {
+	card := func(path string, iface *a2a.AgentInterface) {
 		c := &a2a.AgentCard{Name: "agent", Version: "1", Description: "read", DefaultInputModes: []string{"text/plain"}, DefaultOutputModes: []string{"text/plain"}, Skills: []a2a.AgentSkill{}, SupportedInterfaces: []*a2a.AgentInterface{iface}}
-		if auth {
+		switch path {
+		case "/auth":
 			c.SecurityRequirements = a2a.SecurityRequirementsOptions{{"provider-auth": {}}}
+		case "/extension":
+			c.Capabilities.Extensions = []a2a.AgentExtension{{URI: "https://example.invalid/required", Required: true}}
 		}
 		mux.Handle(path, a2asrv.NewStaticAgentCardHandler(c))
 	}
-	card("/unapproved", a2a.NewAgentInterface(server.URL+"/other", a2a.TransportProtocolJSONRPC), false)
+	card("/unapproved", a2a.NewAgentInterface(server.URL+"/other", a2a.TransportProtocolJSONRPC))
 	old := *approved
 	old.ProtocolVersion = "0.3"
-	card("/old", &old, false)
+	card("/old", &old)
 	badPatch := *approved
 	badPatch.ProtocolVersion = "1.0.bad"
-	card("/bad-patch", &badPatch, false)
+	card("/bad-patch", &badPatch)
 	approved.ProtocolVersion = "1.0.7"
-	card("/binding", a2a.NewAgentInterface(endpoint, a2a.TransportProtocolHTTPJSON), false)
-	card("/auth", approved, true)
-	card("/card", approved, false)
+	card("/binding", a2a.NewAgentInterface(endpoint, a2a.TransportProtocolHTTPJSON))
+	card("/auth", approved)
+	card("/extension", approved)
+	card("/card", approved)
 	mux.HandleFunc("/redirect", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/card", http.StatusTemporaryRedirect)
 	})
 	mux.HandleFunc("/forbidden", func(w http.ResponseWriter, _ *http.Request) { t.Error("unprivileged caller fetched a card") })
-	spec := gateway.CardRegistration{Operator: alice, UpstreamID: "provider", CardURL: server.URL + "/forbidden", ApprovedEndpoints: []string{endpoint}}
-	if err := s.RegisterA2ACard(t.Context(), spec, nil); !errors.Is(err, gateway.ErrForbidden) {
+	spec := gateway.CardTarget{CardURL: server.URL + "/forbidden", ApprovedEndpoints: []string{endpoint}}
+	targets := gateway.CardTargets{operator.Namespace: {"provider": spec}}
+	registrar := gateway.NewCardRegistrar(s, targets, &http.Transport{})
+	if _, err := registrar.RegisterA2ACard(t.Context(), alice, "provider"); !errors.Is(err, gateway.ErrForbidden) {
 		t.Fatalf("nonoperator: %v", err)
 	}
-	spec.Operator = operator
-	spec.Operator.Namespace = "other"
-	if err := s.RegisterA2ACard(t.Context(), spec, nil); !errors.Is(err, gateway.ErrForbidden) {
+	other := operator
+	other.Namespace = "other"
+	if _, err := registrar.RegisterA2ACard(t.Context(), other, "provider"); !errors.Is(err, gateway.ErrForbidden) {
 		t.Fatalf("operator in another namespace: %v", err)
 	}
-	spec.Operator = operator
-	for _, path := range []string{"/unapproved", "/old", "/bad-patch", "/binding", "/auth", "/redirect"} {
+	register := func(target gateway.CardTarget) error {
+		targets[operator.Namespace]["provider"] = target
+		_, err := registrar.RegisterA2ACard(t.Context(), operator, "provider")
+		return err
+	}
+	for _, path := range []string{"/unapproved", "/old", "/bad-patch", "/binding", "/auth", "/extension", "/redirect"} {
 		spec.CardURL = server.URL + path
-		if err := s.RegisterA2ACard(t.Context(), spec, nil); err == nil {
+		if err := register(spec); err == nil {
 			t.Fatalf("accepted incompatible card %s", path)
 		}
 	}
 	spec.CardURL = server.URL + "/card"
 	spec.RequireStreaming = true
-	if err := s.RegisterA2ACard(t.Context(), spec, nil); !errors.Is(err, gateway.ErrInvalid) {
+	if err := register(spec); !errors.Is(err, gateway.ErrInvalid) {
 		t.Fatalf("card lacking streaming: %v", err)
 	}
 	spec.RequireStreaming = false
 	spec.RequirePush = true
-	if err := s.RegisterA2ACard(t.Context(), spec, nil); !errors.Is(err, gateway.ErrInvalid) {
+	if err := register(spec); !errors.Is(err, gateway.ErrInvalid) {
 		t.Fatalf("card lacking push: %v", err)
 	}
 	spec.RequirePush = false
-	must(t, s.RegisterA2ACard(t.Context(), spec, nil))
+	must(t, register(spec))
 	allowAgent(t, s, alice)
 	h, err := a2ahttp.NewHandler(s, "agent", principal(alice))
 	must(t, err)
@@ -87,7 +97,7 @@ func TestDiscoveryRequiresOperatorApprovedCompatibleCard(t *testing.T) {
 	if calls.Load() != 0 {
 		t.Fatal("unsupported stream reached upstream")
 	}
-	must(t, s.PutUpstream(t.Context(), spec.Operator, gateway.Upstream{ID: spec.UpstreamID, Protocol: gateway.A2A, Endpoint: endpoint}))
+	must(t, s.PutUpstream(t.Context(), operator, gateway.Upstream{ID: "provider", Protocol: gateway.A2A, Endpoint: endpoint}))
 	invokeRPC(t, ingress.URL, "SendStreamingMessage", sendParams, -32603)
 	if calls.Load() != 1 {
 		t.Fatal("explicit registration retained obsolete card capabilities")

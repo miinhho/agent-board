@@ -3,9 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -49,12 +47,14 @@ func TestGatewayDiscoveredAgentBlockingFollowUp(t *testing.T) {
 	token := strings.Repeat("s", 32)
 	cfg := fixtureAdmission(serviceSettings{DataDir: t.TempDir(), Gateway: &gatewaySettings{
 		HTTPListen: "127.0.0.1:0", A2A: map[string]a2aRoute{"/approvals": {Namespace: op.Namespace, CapabilityID: "approval"}},
-		A2ACards: []a2aCardSettings{{Namespace: op.Namespace, Operator: testPrincipal(op.Principal), UpstreamID: "provider", CardURL: provider.URL + "/.well-known/agent-card.json", ApprovedEndpoints: []string{endpoint}}},
+		A2ACardTargets: gateway.CardTargets{op.Namespace: {"provider": {CardURL: provider.URL + "/.well-known/agent-card.json", ApprovedEndpoints: []string{endpoint}}}},
 	}}, []fixtureCredential{{Token: token, Principal: op}}, op)
 	var web *gatewayHTTP
 	client := gatewayv1.NewGatewayServiceClient(testConnection(t, startRole(t, Gateway, cfg, fx.Populate(&web))))
 	ctx := outgoingCredential(t.Context(), token)
-	_, err := client.PutCapability(ctx, &gatewayv1.PutCapabilityRequest{Namespace: op.Namespace, Capability: &gatewayv1.Capability{Id: "approval", Protocol: gatewayv1.Protocol_PROTOCOL_A2A, UpstreamId: "provider", Permission: "review"}})
+	_, err := client.RegisterA2ACard(ctx, &gatewayv1.RegisterA2ACardRequest{Namespace: op.Namespace, UpstreamId: "provider"})
+	mustWork(t, err)
+	_, err = client.PutCapability(ctx, &gatewayv1.PutCapabilityRequest{Namespace: op.Namespace, Capability: &gatewayv1.Capability{Id: "approval", Protocol: gatewayv1.Protocol_PROTOCOL_A2A, UpstreamId: "provider", Permission: "review"}})
 	mustWork(t, err)
 	_, err = client.SetGrant(ctx, &gatewayv1.SetGrantRequest{Namespace: op.Namespace, Grant: &gatewayv1.Grant{PrincipalKind: "user", SubjectId: op.SubjectID, Permission: "review"}, Allowed: true})
 	mustWork(t, err)
@@ -87,72 +87,4 @@ func TestGatewayDiscoveredAgentBlockingFollowUp(t *testing.T) {
 	if done.ID != created.ID || done.Status.State != a2a.TaskStateCompleted || len(done.Artifacts) != 1 || len(done.Artifacts[0].Parts) != 1 || done.Artifacts[0].Parts[0].Content != a2a.Text("approved") {
 		t.Fatalf("blocking follow-up lost task or artifact: %+v", done)
 	}
-}
-
-func TestGatewayDiscoveryDoesNotWriteBeforeHTTPBind(t *testing.T) {
-	ctx := t.Context()
-	op := identity.Actor{Namespace: "approval", Principal: identity.Principal{SubjectID: "operator", Kind: identity.User}}
-	const capID, upstreamID = "approval", "provider"
-	mux := http.NewServeMux()
-	provider := httptest.NewServer(mux)
-	t.Cleanup(provider.Close)
-	replacement := provider.URL + "/replacement"
-	mux.Handle("/card", a2asrv.NewStaticAgentCardHandler(&a2a.AgentCard{
-		Name: "Approvals", Description: "Review an approval", Version: "1",
-		DefaultInputModes: []string{"text/plain"}, DefaultOutputModes: []string{"text/plain"}, Skills: []a2a.AgentSkill{},
-		SupportedInterfaces: []*a2a.AgentInterface{a2a.NewAgentInterface(replacement, a2a.TransportProtocolJSONRPC)},
-	}))
-	cfg := fixtureAdmission(serviceSettings{DataDir: t.TempDir(), Gateway: &gatewaySettings{
-		A2ACards: []a2aCardSettings{{Namespace: op.Namespace, Operator: testPrincipal(op.Principal), UpstreamID: upstreamID, CardURL: provider.URL + "/card", ApprovedEndpoints: []string{replacement}}},
-	}}, []fixtureCredential{{Token: strings.Repeat("s", 32), Principal: op}}, op)
-	route := gateway.A2ATaskRoute{Endpoint: provider.URL + "/original", UpstreamID: "original-task", ContextID: "original-context"}
-	taskID := func() string {
-		store, err := gateway.OpenSQLite(ctx, cfg.database("gateway"))
-		mustWork(t, err)
-		defer func() { mustWork(t, store.Close()) }()
-		mustWork(t, store.PutUpstream(ctx, op.Namespace, gateway.Upstream{ID: upstreamID, Protocol: gateway.A2A, Endpoint: route.Endpoint}))
-		mustWork(t, store.PutCapability(ctx, op.Namespace, gateway.Capability{ID: capID, Protocol: gateway.A2A, UpstreamID: upstreamID, Permission: "review"}))
-		mustWork(t, store.SetGrant(ctx, op.Namespace, gateway.Grant{Kind: op.Kind, SubjectID: op.SubjectID, Permission: "review"}, true))
-		id, err := gateway.NewService(store, nil).BindA2ATask(ctx, op, capID, route)
-		mustWork(t, err)
-		return id
-	}()
-
-	occupied, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
-	mustWork(t, err)
-	t.Cleanup(func() { _ = occupied.Close() })
-	cfg.Gateway.HTTPListen = occupied.Addr().String()
-	start := func() error {
-		t.Helper()
-		options, err := configuredOptions(Config{Role: Gateway, Listen: "127.0.0.1:0", ConfigFile: writeTestSettings(t, cfg)})
-		mustWork(t, err)
-		app := fx.New(options, fx.NopLogger)
-		err = app.Start(ctx)
-		if err == nil {
-			mustWork(t, app.Stop(ctx))
-		}
-		return err
-	}
-	var bindErr *net.OpError
-	if err := start(); !errors.As(err, &bindErr) || bindErr.Op != "listen" || bindErr.Addr == nil || bindErr.Addr.String() != cfg.Gateway.HTTPListen {
-		t.Fatalf("expected failed HTTP bind, got %v", err)
-	}
-	store, err := gateway.OpenSQLite(ctx, cfg.database("gateway"))
-	mustWork(t, err)
-	t.Cleanup(func() { mustWork(t, store.Close()) })
-	got, err := gateway.NewService(store, nil).ResolveA2ATask(ctx, op, capID, taskID)
-	if err != nil || got != route {
-		t.Fatalf("failed HTTP bind changed the original Task route: (%+v, %v), want %+v", got, err, route)
-	}
-
-	mustWork(t, occupied.Close())
-	cfg.Gateway.A2ACards[0].CardURL = provider.URL + "/missing-card"
-	if err := start(); !errors.Is(err, gateway.ErrUpstream) {
-		t.Fatalf("expected card discovery failure, got %v", err)
-	}
-	rebound, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.Gateway.HTTPListen)
-	if err != nil {
-		t.Fatalf("failed discovery leaked the Gateway HTTP listener: %v", err)
-	}
-	mustWork(t, rebound.Close())
 }

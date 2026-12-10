@@ -34,6 +34,12 @@ export interface Upstream {
 	endpoint: string;
 	protocol: Protocol;
 }
+
+export interface A2ACardReceipt {
+	upstream: Upstream;
+	streaming: boolean;
+	push: boolean;
+}
 export interface CommandTarget {
 	id: string;
 	revision: string;
@@ -233,6 +239,35 @@ export class GatewayUpstreams {
 				),
 			options,
 		);
+	}
+
+	/** Registers the selected interface from a deployment-approved Agent Card. */
+	async registerA2ACard(
+		upstreamId: string,
+		options?: CallOptions,
+	): Promise<A2ACardReceipt> {
+		const { upstream, streaming, push } =
+			await this.#rpc.unary<wire.RegisterA2ACardResponse>(
+				(c, m, o, cb) =>
+					c.registerA2ACard(
+						{ namespace: this.#rpc.namespace, upstreamId },
+						m,
+						o,
+						cb,
+					),
+				options,
+			);
+		if (!upstream) {
+			throw new RpcError(
+				RpcStatus.DATA_LOSS,
+				"A2A card receipt is missing its upstream",
+			);
+		}
+		return {
+			upstream: { ...upstream, protocol: protocolFromWire(upstream.protocol) },
+			streaming,
+			push,
+		};
 	}
 
 	/** Lists upstreams in the bound namespace. Requires operator access. */

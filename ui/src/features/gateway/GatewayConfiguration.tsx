@@ -1,4 +1,4 @@
-import type { Grant, Upstream } from "@agent-board/sdk";
+import type { A2ACardReceipt, Grant, Upstream } from "@agent-board/sdk";
 import { useImperativeAlertDialog } from "@astryxdesign/core/AlertDialog";
 import { Button } from "@astryxdesign/core/Button";
 import { Heading } from "@astryxdesign/core/Heading";
@@ -9,8 +9,8 @@ import * as stylex from "@stylexjs/stylex";
 import { useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import type { ApiResult } from "../../server/session.server";
-import { writeGateway } from "./gateway.functions";
-import { configureInput, maxJsonLength } from "./gateway-input";
+import { registerGatewayA2ACard, writeGateway } from "./gateway.functions";
+import { approvedCardInput, configureInput, maxJsonLength } from "./gateway-input";
 import type { ConfigChange } from "./gateway-input";
 import { Problem, gatewayStyles as styles, useGatewayAction } from "./gateway-ui";
 
@@ -47,7 +47,8 @@ export function UpstreamConfiguration({
           ))}
         </ConfigTable>
       )}
-      <Heading level={3}>Register an upstream</Heading>
+      <ApprovedCardRegistration namespace={namespace} refresh={refresh} />
+      <Heading level={3}>Register by endpoint URL</Heading>
       <p {...stylex.props(styles.note)}>Using an existing ID and protocol updates its endpoint.</p>
       <ChangeForm
         label="Save upstream"
@@ -68,6 +69,66 @@ export function UpstreamConfiguration({
         />
         <Field label="Endpoint URL" name="endpoint" type="url" />
       </ChangeForm>
+    </section>
+  );
+}
+
+function ApprovedCardRegistration({
+  namespace,
+  refresh,
+}: {
+  namespace: string;
+  refresh: () => void;
+}) {
+  const [invalidId, setInvalidId] = useState(false);
+  const action = useGatewayAction<A2ACardReceipt>();
+  const result = action.result;
+  const receipt = result?.ok ? result.value : undefined;
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (action.pending) return;
+    const upstreamId = field(new FormData(event.currentTarget), "upstreamId");
+    const parsed = approvedCardInput.safeParse({ namespace, upstreamId });
+    setInvalidId(!parsed.success);
+    if (!parsed.success) {
+      action.reset();
+      return;
+    }
+    const response = await action.send(() => registerGatewayA2ACard({ data: parsed.data }));
+    if (response?.ok) refresh();
+  }
+
+  return (
+    <section {...stylex.props(styles.stack)}>
+      <Heading level={3}>Register from approved card</Heading>
+      <p {...stylex.props(styles.note)}>
+        Enter the upstream ID approved for this namespace in your deployment.
+      </p>
+      <form onSubmit={submit} {...stylex.props(styles.form)}>
+        <Field label="Approved upstream ID" name="upstreamId" />
+        <section {...stylex.props(styles.row)}>
+          <Button
+            type="submit"
+            label="Register from card"
+            variant="primary"
+            isLoading={action.pending}
+          />
+        </section>
+        {invalidId && (
+          <p role="alert">
+            Enter an upstream ID using letters, numbers, dots, underscores, or hyphens.
+          </p>
+        )}
+        {result && !result.ok && <Problem reason={result.reason} />}
+        {receipt && (
+          <output>
+            Registered {receipt.upstream.id} at {receipt.upstream.endpoint}. Streaming:{" "}
+            {receipt.streaming ? "supported" : "not supported"}. Push notifications:{" "}
+            {receipt.push ? "supported" : "not supported"}.
+          </output>
+        )}
+      </form>
     </section>
   );
 }

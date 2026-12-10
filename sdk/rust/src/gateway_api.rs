@@ -87,6 +87,13 @@ pub struct Upstream {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct A2aCardReceipt {
+    pub upstream: Upstream,
+    pub streaming: bool,
+    pub push: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandTarget {
     pub id: String,
     pub revision: String,
@@ -314,6 +321,35 @@ impl Upstreams {
             )
             .await?;
         Ok(())
+    }
+
+    /// Registers the selected interface from a deployment-approved Agent Card.
+    pub async fn register_a2a_card(&self, upstream_id: &str) -> Result<A2aCardReceipt> {
+        let reply = self
+            .0
+            .call(
+                None,
+                wire::RegisterA2aCardRequest {
+                    namespace: self.0.namespace().to_owned(),
+                    upstream_id: upstream_id.into(),
+                },
+                |channel, request| async move {
+                    GatewayServiceClient::new(channel)
+                        .register_a2a_card(request)
+                        .await
+                },
+            )
+            .await?;
+        let upstream = required(reply.upstream, "A2A card receipt upstream")?;
+        Ok(A2aCardReceipt {
+            upstream: Upstream {
+                id: upstream.id,
+                endpoint: upstream.endpoint,
+                protocol: upstream.protocol.into(),
+            },
+            streaming: reply.streaming,
+            push: reply.push,
+        })
     }
 
     /// Lists upstreams in the bound namespace. This requires operator access.

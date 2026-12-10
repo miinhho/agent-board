@@ -3,12 +3,14 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 
 	gatewayv1 "github.com/miinhho/agent-board/gen/go/gateway/v1"
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/gateway/mcphttp"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 type gatewayRPC struct {
@@ -16,6 +18,7 @@ type gatewayRPC struct {
 	svc      *gateway.Service
 	commands *commandRouter
 	mcp      mcphttp.Adapter
+	cards    *gateway.CardRegistrar
 }
 
 func (r *gatewayRPC) PutUpstream(ctx context.Context, request *gatewayv1.PutUpstreamRequest) (*gatewayv1.PutUpstreamResponse, error) {
@@ -28,6 +31,25 @@ func (r *gatewayRPC) PutUpstream(ctx context.Context, request *gatewayv1.PutUpst
 		ID: upstream.GetId(), Endpoint: upstream.GetEndpoint(), Protocol: gatewayProtocol(upstream.GetProtocol()),
 	})
 	return &gatewayv1.PutUpstreamResponse{}, gatewayError(err)
+}
+
+func (r *gatewayRPC) RegisterA2ACard(ctx context.Context, request *gatewayv1.RegisterA2ACardRequest) (*gatewayv1.RegisterA2ACardResponse, error) {
+	actor, err := actorFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	receipt, err := r.cards.RegisterA2ACard(ctx, actor, request.GetUpstreamId())
+	if errors.Is(err, gateway.ErrUpstream) {
+		return nil, status.Error(codes.Unavailable, "Agent Card unavailable")
+	}
+	if err != nil {
+		return nil, gatewayError(err)
+	}
+	return &gatewayv1.RegisterA2ACardResponse{
+		Upstream:  &gatewayv1.Upstream{Id: receipt.Upstream.ID, Endpoint: receipt.Upstream.Endpoint, Protocol: protoProtocol(receipt.Upstream.Protocol)},
+		Streaming: receipt.Streaming,
+		Push:      receipt.Push,
+	}, nil
 }
 func (r *gatewayRPC) PutCapability(ctx context.Context, request *gatewayv1.PutCapabilityRequest) (*gatewayv1.PutCapabilityResponse, error) {
 	actor, err := actorFrom(ctx)

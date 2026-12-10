@@ -65,6 +65,12 @@ type Upstream struct {
 	Protocol     Protocol
 }
 
+// A2ACardReceipt describes the endpoint and flags committed by registration.
+type A2ACardReceipt struct {
+	Upstream        Upstream
+	Streaming, Push bool
+}
+
 type CommandTarget struct{ ID, Revision string }
 
 type Capability struct {
@@ -188,6 +194,23 @@ func (g *GatewayCapabilities) Invoke(ctx context.Context, id, revision string, i
 func (g *Upstreams) Put(ctx context.Context, upstream Upstream) error {
 	_, err := unary(ctx, *g.role, wire.NewGatewayServiceClient, wire.GatewayServiceClient.PutUpstream, &wire.PutUpstreamRequest{Namespace: g.role.namespace, Upstream: &wire.Upstream{Id: upstream.ID, Endpoint: upstream.Endpoint, Protocol: wire.Protocol(upstream.Protocol)}})
 	return err
+}
+
+// RegisterA2ACard retrieves an approved card and registers its selected interface.
+func (g *Upstreams) RegisterA2ACard(ctx context.Context, id string) (A2ACardReceipt, error) {
+	res, err := unary(ctx, *g.role, wire.NewGatewayServiceClient, wire.GatewayServiceClient.RegisterA2ACard, &wire.RegisterA2ACardRequest{Namespace: g.role.namespace, UpstreamId: id})
+	if err != nil {
+		return A2ACardReceipt{}, err
+	}
+	u := res.GetUpstream()
+	if u == nil {
+		return A2ACardReceipt{}, status.Error(codes.DataLoss, "A2A card receipt is missing its upstream")
+	}
+	return A2ACardReceipt{
+		Upstream:  Upstream{ID: u.GetId(), Endpoint: u.GetEndpoint(), Protocol: Protocol(u.GetProtocol())},
+		Streaming: res.GetStreaming(),
+		Push:      res.GetPush(),
+	}, nil
 }
 
 // List lists upstreams in the bound namespace and requires operator authority.

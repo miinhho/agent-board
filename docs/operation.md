@@ -37,9 +37,8 @@ Gateway MCP or A2A route fixes its namespace in configuration. A token that
 works in one namespace does not confer access to another.
 
 Grant operator rights only to admitted principals that administer resources
-in that namespace. Configure Gateway card registration with an operator from
-the card's namespace. Command tool policies and registered runtime bindings
-are also namespace-scoped; configure an admitted command workload for each
+in that namespace. Command tool policies and registered runtime bindings are
+also namespace-scoped; configure an admitted command workload for each
 namespace that invokes Workspace commands through Gateway.
 
 Before updating a Gateway that serves A2A, configure its callers to send
@@ -52,6 +51,32 @@ namespace, even when roles share a process. Where Execution calls a separate
 Inbox or Workspace service, configure the worker's bearer credential and
 admit that same principal to the namespace on the receiving peer. Leave
 peer addresses unset for co-located roles.
+
+## Register an A2A Agent Card
+
+Deployment approval lives in `gateway.a2a_card_targets`, keyed first by
+namespace and then by upstream ID. Set `card_url` and `approved_endpoints`
+for each target. A target grants permission to register; it does not
+register an upstream or mount a route. The card URL uses HTTPS with
+certificate and hostname verification against the process's system trust
+store. Plain HTTP is allowed for approved literal loopback URLs for local
+development. Use trusted DNS and restrict outbound traffic to approved
+destinations; Gateway does not use the environment's HTTP proxy for card
+discovery.
+
+In the Web UI, open Gateway **Upstreams** in the target namespace and select
+**Register from approved card**. Enter the approved upstream ID. An operator
+can also call `RegisterA2ACard` through the Gateway SDK. The receipt reports
+the selected endpoint and its committed streaming and push flags. It does
+not confirm a mounted route, an invocation grant, or a working agent.
+
+When upgrading from a deployment using `gateway.a2a_cards`, stop every old
+startup writer sharing the Gateway database before registering anything
+with the new version. Remove the old field (it is rejected), retain the
+database and existing HTTP mounts, and carry forward only the card targets
+operators may register explicitly. Existing registrations survive restart
+and need not be registered again. Keep the old startup writer disarmed if
+rolling back.
 
 ## Secure split roles
 

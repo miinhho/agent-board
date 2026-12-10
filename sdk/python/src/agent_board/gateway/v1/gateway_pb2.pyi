@@ -245,6 +245,55 @@ class PutUpstreamResponse(_message.Message):
 Global___PutUpstreamResponse: _TypeAlias = PutUpstreamResponse  # noqa: Y015
 
 @_typing.final
+class RegisterA2ACardRequest(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    NAMESPACE_FIELD_NUMBER: _builtins.int
+    UPSTREAM_ID_FIELD_NUMBER: _builtins.int
+    namespace: _builtins.str
+    upstream_id: _builtins.str
+    """Identifies a deployment-approved target in the requested namespace."""
+    def __init__(
+        self,
+        *,
+        namespace: _builtins.str = ...,
+        upstream_id: _builtins.str = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["namespace", b"namespace", "upstream_id", b"upstream_id"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___RegisterA2ACardRequest: _TypeAlias = RegisterA2ACardRequest  # noqa: Y015
+
+@_typing.final
+class RegisterA2ACardResponse(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    UPSTREAM_FIELD_NUMBER: _builtins.int
+    STREAMING_FIELD_NUMBER: _builtins.int
+    PUSH_FIELD_NUMBER: _builtins.int
+    streaming: _builtins.bool
+    push: _builtins.bool
+    @_builtins.property
+    def upstream(self) -> Global___Upstream: ...
+    def __init__(
+        self,
+        *,
+        upstream: Global___Upstream | None = ...,
+        streaming: _builtins.bool = ...,
+        push: _builtins.bool = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["upstream", b"upstream"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["push", b"push", "streaming", b"streaming", "upstream", b"upstream"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___RegisterA2ACardResponse: _TypeAlias = RegisterA2ACardResponse  # noqa: Y015
+
+@_typing.final
 class PutCapabilityRequest(_message.Message):
     DESCRIPTOR: _descriptor.Descriptor
 
