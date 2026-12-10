@@ -181,10 +181,13 @@ func verifyMySQLAssignmentStorage(ctx context.Context, q queries) error {
 			return err
 		}
 		var unique bool
+		// GROUP_CONCAT skips NULL, including the column_name of a functional key part.
+		arity := strings.Count(expected.uniqueKey, ",") + 1
 		if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM information_schema.statistics
 			WHERE `+assignmentMySQLCatalogScope+` AND table_name = ? AND non_unique = 0
-			GROUP BY index_name HAVING GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',') = ?
-			AND SUM(sub_part IS NOT NULL) = 0)`, expected.table, expected.uniqueKey).Scan(&unique); err != nil {
+			GROUP BY index_name HAVING COUNT(*) = ? AND COUNT(*) = COUNT(column_name)
+			AND GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',') = ?
+			AND SUM(sub_part IS NOT NULL) = 0)`, expected.table, arity, expected.uniqueKey).Scan(&unique); err != nil {
 			return err
 		}
 		if !unique {

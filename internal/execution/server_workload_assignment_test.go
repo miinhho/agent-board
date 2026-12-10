@@ -32,6 +32,9 @@ func TestServerWorkloadAssignments(t *testing.T) {
 			t.Run("populated_cutover", func(t *testing.T) {
 				testServerWorkloadAssignmentCutover(t, driver, dbtest.DSN(t, driver))
 			})
+			if driver == "mysql" {
+				t.Run("malformed_index", testMySQLAssignmentFunctionalIndex)
+			}
 		})
 	}
 }
@@ -257,6 +260,106 @@ func testServerWorkloadAssignmentCutover(t *testing.T, driver, dsn string) {
 			t.Fatal("cutover changed the existing Run")
 		}
 	})
+}
+
+func testMySQLAssignmentFunctionalIndex(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		published bool
+	}{{"marker_absent", false}, {"marker_published", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			dsn := dbtest.DSN(t, "mysql")
+			legacy, err := OpenServerStore(ctx, "mysql", dsn)
+			check(t, err)
+			t.Cleanup(func() { check(t, legacy.Close()) })
+			q := legacy.(*sqlStore).queries
+			old, err := NewService(legacy, Config{Runner: programFunc(func(context.Context, AttemptInput) (Outcome, error) { return Outcome{}, nil })})
+			check(t, err)
+			legacyTask := makeTask(t, old, "legacy", signalSpec())
+			seed := WorkloadAssignmentSeed{testOwner.Namespace, testOwner.SubjectID, "worker-a"}
+			admit := func(context.Context, string, string, string) error { return nil }
+			cutover := WorkloadAssignmentCutover{
+				Seeds: []WorkloadAssignmentSeed{seed},
+				Admit: admit,
+				LookupInboxConsumer: func(_ context.Context, namespace, subscription string) (string, bool, error) {
+					if namespace != seed.Namespace || subscription != legacyTask.Spec.SignalSubscriptionID {
+						return "", false, ErrAssignmentUnavailable
+					}
+					return seed.WorkloadID, true, nil
+				},
+			}
+			if tc.published {
+				store, err := OpenServerWithWorkloadAssignments(ctx, "mysql", dsn, cutover)
+				check(t, err)
+				service, err := NewWorkloadAssignmentService(store, func(_ context.Context, actor identity.Actor) (bool, error) {
+					return actor == testOwner, nil
+				}, admit)
+				check(t, err)
+				_, err = service.SetWorkloadAssignment(ctx, testOwner, SetWorkloadAssignmentRequest{
+					"rotate", seed.OwnerID, "worker-b", new(AssignmentRevision(1)),
+				})
+				check(t, err)
+				check(t, store.Close())
+			} else {
+				// Model an interrupted MySQL upgrade with committed DDL but no completion row.
+				check(t, execServerSchema(ctx, q, mysqlAssignmentSchema))
+			}
+			var exactIndex string
+			check(t, q.QueryRowContext(ctx, `SELECT index_name FROM information_schema.statistics
+				WHERE `+assignmentMySQLCatalogScope+` AND table_name = 'execution_workload_assignments' AND non_unique = 0
+				GROUP BY index_name HAVING GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ',') = 'namespace,owner_hash'`).Scan(&exactIndex))
+			_, err = q.ExecContext(ctx, "ALTER TABLE execution_workload_assignments DROP INDEX `"+strings.ReplaceAll(exactIndex, "`", "``")+
+				"`, ADD UNIQUE INDEX malformed_owner (namespace, owner_hash, (revision + 0))")
+			check(t, err)
+			var totalParts, namedParts int
+			check(t, q.QueryRowContext(ctx, `SELECT COUNT(*), COUNT(column_name) FROM information_schema.statistics
+				WHERE `+assignmentMySQLCatalogScope+` AND table_name = 'execution_workload_assignments' AND index_name = 'malformed_owner'`).
+				Scan(&totalParts, &namedParts))
+			if totalParts != 3 || namedParts != 2 {
+				t.Fatalf("fixture did not expose two named parts and a functional part: %d / %d", namedParts, totalParts)
+			}
+
+			type state struct {
+				definition, pinnedWorkload          string
+				assignment                          WorkloadAssignment
+				historical, receipts, pins, markers int
+			}
+			snapshot := func() state {
+				t.Helper()
+				var out state
+				var table string
+				check(t, q.QueryRowContext(ctx, `SHOW CREATE TABLE execution_workload_assignments`).Scan(&table, &out.definition))
+				var err error
+				out.assignment, err = readWorkloadAssignment(ctx, q, seed.Namespace, seed.OwnerID)
+				check(t, err)
+				check(t, q.QueryRowContext(ctx, `SELECT
+					(SELECT COUNT(*) FROM execution_assignment_workload_owners),
+					(SELECT COUNT(*) FROM execution_workload_assignment_receipts),
+					(SELECT COUNT(*) FROM execution_task_inbox_consumers),
+					(SELECT COUNT(*) FROM execution_workload_assignment_format),
+					COALESCE((SELECT workload_id FROM execution_task_inbox_consumers WHERE task_id = ?), '')`, q.value(legacyTask.ID)).
+					Scan(&out.historical, &out.receipts, &out.pins, &out.markers, &out.pinnedWorkload))
+				return out
+			}
+			before := snapshot()
+			if tc.published != (before.markers == 1) {
+				t.Fatalf("fixture did not create expected marker state: %d", before.markers)
+			}
+			opened, err := OpenServerWithWorkloadAssignments(ctx, "mysql", dsn, cutover)
+			if opened != nil {
+				_ = opened.Close()
+				t.Fatal("functional key part made an inexact unique index look valid")
+			}
+			wantError(t, err, ErrAssignmentCutover)
+			if !strings.Contains(err.Error(), "missing exact key in execution_workload_assignments") {
+				t.Fatalf("cutover did not reject the inexact assignment key: %v", err)
+			}
+			if after := snapshot(); after != before {
+				t.Fatal("refused opening changed assignment schema or data")
+			}
+		})
+	}
 }
 
 func verifyServerAssignmentSchema(t *testing.T, q queries, present bool) {
