@@ -54,9 +54,10 @@ async function listeningURL(lines: AsyncIterable<string>) {
   throw new Error("Production console stopped writing before listening");
 }
 
-async function withConsole(
-  route: "normal" | "execution-unavailable" | "inbox-unavailable",
+export async function withConsole(
+  route: "execution" | "inbox" | "inbox-unavailable",
   provide: Use<string>,
+  workspaceAddress?: string,
 ) {
   const roles = addresses();
   const server = spawn(process.execPath, [".output/server/index.mjs"], {
@@ -68,11 +69,12 @@ async function withConsole(
         ),
       ),
       AGENT_BOARD_ADDRESS: roles.primary,
-      AGENT_BOARD_EXECUTION_ADDRESS: route === "execution-unavailable" ? roles.inbox : roles.execution,
+      AGENT_BOARD_EXECUTION_ADDRESS: route === "inbox" ? roles.inbox : roles.execution,
       AGENT_BOARD_INBOX_ADDRESS:
         route === "inbox-unavailable"
           ? new URL(fixtureValue("AGENT_BOARD_SDK_COMMAND_STARTED_URL")).host
           : roles.inbox,
+      AGENT_BOARD_WORKSPACE_ADDRESS: workspaceAddress,
       AGENT_BOARD_MCP_ORIGIN: fixtureValue("AGENT_BOARD_VERIFY_MCP_ORIGIN"),
       AGENT_BOARD_MCP_PATHS: fixtureValue("AGENT_BOARD_VERIFY_MCP_PATHS"),
       NODE_EXTRA_CA_CERTS: fixtureValue("AGENT_BOARD_SDK_CA"),
@@ -116,10 +118,10 @@ export const test = base.extend<
   { consoleURL: string }
 >({
   consoleURL: [
-    async ({}, provide) => withConsole("normal", provide),
+    async ({}, provide) => withConsole("execution", provide),
     { scope: "worker", timeout: 15_000 },
   ],
-  degradedURL: async ({}, provide) => withConsole("execution-unavailable", provide),
+  degradedURL: async ({}, provide) => withConsole("inbox", provide),
   inboxUnavailableURL: async ({}, provide) => withConsole("inbox-unavailable", provide),
   operator: async ({}, provide) => {
     const client = sdk("operator");

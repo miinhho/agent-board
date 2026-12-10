@@ -6,6 +6,7 @@ import {
 	inbox,
 	workspace,
 	type ManagedMcpTarget,
+	type WorkspaceInspection,
 } from "@agent-board/sdk";
 import {
 	ExecutionServiceClient,
@@ -13,7 +14,10 @@ import {
 } from "@agent-board/sdk/execution/v1";
 import { GatewayServiceClient } from "@agent-board/sdk/gateway/v1";
 import { InboxServiceClient } from "@agent-board/sdk/inbox/v1";
-import { WorkspaceServiceClient } from "@agent-board/sdk/workspace/v1";
+import {
+	ListWorkspacesResponse,
+	WorkspaceServiceClient,
+} from "@agent-board/sdk/workspace/v1";
 import {
 	type handleUnaryCall,
 	Server,
@@ -25,6 +29,16 @@ assert.equal(execution.ExecutionServiceClient, ExecutionServiceClient);
 assert.equal(gateway.GatewayServiceClient, GatewayServiceClient);
 assert.equal(inbox.InboxServiceClient, InboxServiceClient);
 assert.equal(workspace.WorkspaceServiceClient, WorkspaceServiceClient);
+
+// Old raw consumers can still construct and encode the original list summary.
+const workspaceList: ListWorkspacesResponse = {
+	workspaces: [{ id: "space", image: "fixture", recordedExpiresAt: undefined }],
+	nextAfterWorkspaceId: "",
+};
+assert.deepEqual(
+	Buffer.from(ListWorkspacesResponse.encode(workspaceList).finish()),
+	Buffer.from("0a100a057370616365120766697874757265", "hex"),
+);
 
 // Independent wire fixture: two runs, opaque input, a timestamp whose int64
 // exceeds JS's safe integer range, and an explicitly present zero exit code.
@@ -69,6 +83,26 @@ const listManagedMcpTargets: handleUnaryCall<Buffer, Buffer> = (
 	callback(null, catalogResponse);
 };
 
+const inspectRequest = Buffer.from("0a0573706163651001a2060474657374", "hex");
+const inspectResponse = Buffer.from(
+	"0a1f0a0573706163651207666978747572651a0b088180808080808010100b2001" +
+		"120b088180808080808010100c1a0f084d120b088180808080808010100d",
+	"hex",
+);
+const inspectWorkspace: handleUnaryCall<Buffer, Buffer> = (
+	{ request },
+	callback,
+) => {
+	if (!request.equals(inspectRequest)) {
+		callback({
+			code: status.INVALID_ARGUMENT,
+			details: "unexpected Workspace inspection request",
+		});
+		return;
+	}
+	callback(null, inspectResponse);
+};
+
 const peer = new Server();
 peer.addService(
 	{
@@ -98,6 +132,20 @@ peer.addService(
 	},
 	{ listManagedMcpTargets },
 );
+peer.addService(
+	{
+		inspectWorkspace: {
+			path: "/workspace.v1.WorkspaceService/InspectWorkspace",
+			requestStream: false,
+			responseStream: false,
+			requestSerialize: wire,
+			requestDeserialize: wire,
+			responseSerialize: wire,
+			responseDeserialize: wire,
+		},
+	},
+	{ inspectWorkspace },
+);
 try {
 	const port = await new Promise<number>((resolve, reject) => {
 		peer.bindAsync(
@@ -114,6 +162,7 @@ try {
 		roles: {
 			execution: { address: `127.0.0.1:${port}`, tls: false, timeoutMs: 3000 },
 			gateway: { address: `127.0.0.1:${port}`, tls: false, timeoutMs: 3000 },
+			workspaces: { address: `127.0.0.1:${port}`, tls: false, timeoutMs: 3000 },
 		},
 	});
 	try {
@@ -153,6 +202,26 @@ try {
 				target: { kind: "command", id: "render", revision: "r1" },
 			},
 		]);
+		const inspection: WorkspaceInspection = await client.workspaces.inspect(
+			"space",
+			{ observeProvider: true },
+		);
+		const seconds = 9007199254740993n;
+		assert.deepEqual(inspection, {
+			workspace: {
+				id: "space",
+				image: "fixture",
+				recordedExpiresAt: { seconds, nanos: 11 },
+				deletionRecorded: true,
+			},
+			bindingReadAt: { seconds, nanos: 12 },
+			providerObservation: {
+				status: "unknown",
+				checkedAt: { seconds, nanos: 13 },
+				providerState: "",
+				providerExpiresAt: undefined,
+			},
+		});
 	} finally {
 		client.close();
 	}

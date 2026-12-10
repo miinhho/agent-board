@@ -30,6 +30,7 @@ from agent_board import (
     ToolBinding,
     Upstream,
     VirtualServer,
+    WorkspaceProviderObservationStatus,
     WorkspaceSummary,
 )
 
@@ -399,6 +400,17 @@ def main() -> None:
                 int(os.environ["AGENT_BOARD_SDK_EXPIRY_NANOS"]),
             ), space
             assert agent.workspaces.get(space.id) == space
+            inspected = agent.workspaces.inspect(space.id, observe_provider=True)
+            observation = inspected.provider_observation
+            assert inspected.workspace.id == space.id
+            assert inspected.workspace.image == space.image
+            assert inspected.workspace.recorded_expires_at == space.expires_at
+            assert not inspected.workspace.deletion_recorded
+            assert inspected.binding_read_at is not None
+            assert observation.status is WorkspaceProviderObservationStatus.PRESENT
+            assert observation.checked_at is not None
+            assert observation.provider_state == space.state
+            assert observation.provider_expires_at == space.expires_at
             seeded = os.environ["AGENT_BOARD_SDK_WORKSPACE"]
             first = agent.workspaces.list(page_size=1)
             (first_space,) = first.workspaces
@@ -433,6 +445,23 @@ def main() -> None:
                 else:
                     raise AssertionError("canceled Workspace command returned a result")
         expect_status(grpc.StatusCode.NOT_FOUND, agent.workspaces.get, space.id)
+        recorded = agent.workspaces.inspect(space.id)
+        assert (
+            recorded.workspace.id == space.id and recorded.workspace.deletion_recorded
+        )
+        assert recorded.workspace.recorded_expires_at == space.expires_at
+        assert (
+            recorded.provider_observation.status
+            is WorkspaceProviderObservationStatus.NOT_QUERIED
+        )
+        assert recorded.provider_observation.checked_at is None
+        observed = agent.workspaces.inspect(space.id, observe_provider=True)
+        assert observed.workspace == recorded.workspace
+        assert (
+            observed.provider_observation.status
+            is WorkspaceProviderObservationStatus.ABSENT
+        )
+        assert observed.provider_observation.checked_at is not None
         remaining = agent.workspaces.list()
         assert [item.id for item in remaining.workspaces] == [seeded], remaining
         assert remaining.next_after_workspace_id == "", remaining

@@ -5,6 +5,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import timedelta
+from enum import IntEnum
 
 import grpc
 
@@ -47,6 +48,55 @@ class WorkspaceSummary:
             if value.HasField("recorded_expires_at")
             else None,
         )
+
+
+@dataclass(frozen=True)
+class WorkspaceBinding(WorkspaceSummary):
+    """The binding's recorded deletion does not establish provider absence or exit."""
+
+    deletion_recorded: bool
+
+
+class WorkspaceProviderObservationStatus(IntEnum):
+    NOT_QUERIED = wire.WORKSPACE_PROVIDER_OBSERVATION_STATUS_NOT_QUERIED
+    PRESENT = wire.WORKSPACE_PROVIDER_OBSERVATION_STATUS_PRESENT
+    ABSENT = wire.WORKSPACE_PROVIDER_OBSERVATION_STATUS_ABSENT
+    UNAVAILABLE = wire.WORKSPACE_PROVIDER_OBSERVATION_STATUS_UNAVAILABLE
+    UNKNOWN = -1
+
+
+@dataclass(frozen=True)
+class WorkspaceProviderObservation:
+    status: WorkspaceProviderObservationStatus
+    checked_at: Instant | None
+    provider_state: str
+    provider_expires_at: Instant | None
+
+    @classmethod
+    def _from_wire(
+        cls, value: wire.WorkspaceProviderObservation | None
+    ) -> WorkspaceProviderObservation:
+        if value is None:
+            return cls(WorkspaceProviderObservationStatus.UNKNOWN, None, "", None)
+        try:
+            status = WorkspaceProviderObservationStatus(value.status)
+        except ValueError:
+            status = WorkspaceProviderObservationStatus.UNKNOWN
+        return cls(
+            status,
+            _instant(value.checked_at) if value.HasField("checked_at") else None,
+            value.provider_state,
+            _instant(value.provider_expires_at)
+            if value.HasField("provider_expires_at")
+            else None,
+        )
+
+
+@dataclass(frozen=True)
+class WorkspaceInspection:
+    workspace: WorkspaceBinding
+    binding_read_at: Instant | None
+    provider_observation: WorkspaceProviderObservation
 
 
 @dataclass(frozen=True)
@@ -117,6 +167,42 @@ class Workspaces:
         if not reply.HasField("workspace"):
             raise RuntimeError("GetWorkspace returned no workspace")
         return Workspace._from_wire(reply.workspace)
+
+    def inspect(
+        self, workspace_id: str, *, observe_provider: bool = False
+    ) -> WorkspaceInspection:
+        """Read an exact binding, including expired and deleted bindings, without querying the provider by default."""
+        role = self._role
+        reply = role.rpc.InspectWorkspace(
+            wire.InspectWorkspaceRequest(
+                namespace=role.namespace,
+                workspace_id=workspace_id,
+                observe_provider=observe_provider,
+            ),
+            metadata=role.metadata,
+            timeout=role.timeout,
+        )
+        if not reply.HasField("workspace"):
+            raise RuntimeError("InspectWorkspace returned no workspace")
+        space = reply.workspace
+        return WorkspaceInspection(
+            WorkspaceBinding(
+                space.id,
+                space.image,
+                _instant(space.recorded_expires_at)
+                if space.HasField("recorded_expires_at")
+                else None,
+                space.deletion_recorded,
+            ),
+            _instant(reply.binding_read_at)
+            if reply.HasField("binding_read_at")
+            else None,
+            WorkspaceProviderObservation._from_wire(
+                reply.provider_observation
+                if reply.HasField("provider_observation")
+                else None
+            ),
+        )
 
     def list(
         self, *, after_workspace_id: str = "", page_size: int = 0

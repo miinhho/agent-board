@@ -27,7 +27,45 @@ IMAGE = "sdk:fixture"
 RECONCILE_IMAGE = "sdk:lost-create-reply"
 
 
+class LifecycleWitness:
+    def __init__(self, provider_id):
+        self.provider_id = provider_id
+        self.gets = 0
+        self.deletes = 0
+        self.mode = "normal"
+
+
 def sandbox_fixture(expiry, started, disconnected, *, console=False):
+    class RecoveryCommand:
+        def __init__(self, run_id, attempt_id):
+            self.run_id = run_id
+            self.attempt_id = attempt_id
+            self.process = subprocess.Popen(
+                [sys.executable, "-I", "-c", "import time; time.sleep(600)"],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+            self.interrupts = 0
+            self.finished_at = None
+
+        def interrupt(self):
+            self.interrupts += 1
+            if self.interrupts == 2 and self.process.poll() is None:
+                self.process.kill()
+                self.process.wait(timeout=2)
+                self.finished_at = dt.datetime.now(dt.timezone.utc).isoformat()
+
+    class FixtureServer(ThreadingHTTPServer):
+        closing = False
+
+        def server_close(self):
+            with lock:
+                self.closing = True
+                for command in recovery_commands.values():
+                    if command.process.poll() is None:
+                        command.process.kill()
+                    command.process.wait(timeout=2)
+            super().server_close()
+
     class Sandbox(BaseHTTPRequestHandler):
         def log_message(self, *_args):
             pass
@@ -46,11 +84,12 @@ def sandbox_fixture(expiry, started, disconnected, *, console=False):
         def hold_command(self):
             request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             argv = request.get("argv")
-            watched = argv == ["sdk-cancel"]
-            run_id = request.get("envs", {}).get("AGENT_BOARD_RUN_ID") if watched else None
+            recovery = console and argv == ["sdk-stop-recovery"]
+            watched = recovery or argv == ["sdk-cancel"]
+            env = request.get("envs", {})
+            run_id = env.get("AGENT_BOARD_RUN_ID") if watched else None
             exit_code = 0 if argv == ["sdk-finish"] else None
             if argv == ["sdk-wait-once"]:
-                env = request.get("envs", {})
                 run_id, attempt_id = env.get("AGENT_BOARD_RUN_ID"), env.get("AGENT_BOARD_ATTEMPT_ID")
                 if not run_id or not attempt_id:
                     self.send_error(400, "worker fixture requires the Run and Attempt identity")
@@ -69,6 +108,17 @@ def sandbox_fixture(expiry, started, disconnected, *, console=False):
             elif not watched and exit_code is None:
                 self.send_error(400, "unexpected test command")
                 return
+            handle = secrets.token_hex(12) if run_id else None
+            if recovery:
+                attempt_id = env.get("AGENT_BOARD_ATTEMPT_ID")
+                if not handle or not attempt_id:
+                    self.send_error(400, "stop recovery requires the Run and Attempt identity")
+                    return
+                with lock:
+                    if self.server.closing:
+                        self.send_error(503)
+                        return
+                    recovery_commands[handle] = RecoveryCommand(run_id, attempt_id)
             if exit_code is not None:
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
@@ -80,8 +130,7 @@ def sandbox_fixture(expiry, started, disconnected, *, console=False):
             self.send_header("Content-Type", "text/event-stream")
             self.end_headers()
             if watched:
-                if run_id:
-                    handle = secrets.token_hex(12)
+                if handle:
                     with command_ready:
                         command_runs[handle] = run_id
                         command_ready.notify_all()
@@ -101,9 +150,39 @@ def sandbox_fixture(expiry, started, disconnected, *, console=False):
                             disconnected_runs.add(run_id)
                             command_ready.notify_all()
 
+        def lifecycle_control(self, route, *, update=False):
+            workspace_id = parse_qs(route.query).get("workspace_id", [""])[0]
+            mode = None
+            if update:
+                request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                mode = request.get("mode")
+                if mode not in ("retain", "offline", "normal", "absent"):
+                    self.send_error(400, "unknown test lifecycle mode")
+                    return
+            with lock:
+                witness = lifecycle_by_workspace.get(workspace_id)
+                if witness is not None:
+                    if mode is not None:
+                        witness.mode = mode
+                        if mode == "absent":
+                            sandbox_ids.discard(witness.provider_id)
+                    snapshot = {
+                        "provider_id": witness.provider_id,
+                        "gets": witness.gets,
+                        "deletes": witness.deletes,
+                    }
+            if witness is None:
+                self.send_error(404)
+                return
+            self.reply_json(200, snapshot)
+
         def do_POST(self):
             if self.path == "/execd/command":
                 self.hold_command()
+                return
+            route = urlsplit(self.path)
+            if route.path == "/__verify/sandbox-lifecycle" and console:
+                self.lifecycle_control(route, update=True)
                 return
             if self.path != "/v1/sandboxes":
                 self.send_error(404)
@@ -116,6 +195,11 @@ def sandbox_fixture(expiry, started, disconnected, *, console=False):
             sandbox_id = secrets.token_hex(12)
             with lock:
                 sandbox_ids.add(sandbox_id)
+                workspace_id = request.get("metadata", {}).get("agent-board-workspace")
+                if console and workspace_id:
+                    witness = LifecycleWitness(sandbox_id)
+                    lifecycle_by_workspace[workspace_id] = witness
+                    lifecycle_by_provider[sandbox_id] = witness
                 if image == RECONCILE_IMAGE:
                     sandbox_metadata[sandbox_id] = request["metadata"]
             if image == RECONCILE_IMAGE:
@@ -125,6 +209,9 @@ def sandbox_fixture(expiry, started, disconnected, *, console=False):
 
         def do_GET(self):
             route = urlsplit(self.path)
+            if route.path == "/__verify/sandbox-lifecycle" and console:
+                self.lifecycle_control(route)
+                return
             if route.path in ("/__verify/run-started", "/__verify/run-stopped"):
                 run_id = parse_qs(route.query).get("run_id", [""])[0]
                 if route.path == "/__verify/run-started" and not run_id:
@@ -138,6 +225,39 @@ def sandbox_fixture(expiry, started, disconnected, *, console=False):
                         )
                 self.send_response(204 if ready else 504)
                 self.end_headers()
+                return
+            if route.path == "/__verify/stop-recovery" and console:
+                query = parse_qs(route.query)
+                run_id = query.get("run_id", [""])[0]
+                attempt_id = query.get("attempt_id", [""])[0]
+                with lock:
+                    matches = [
+                        (handle, command) for handle, command in recovery_commands.items()
+                        if (command.run_id, command.attempt_id) == (run_id, attempt_id)
+                    ]
+                    if len(matches) != 1:
+                        self.send_error(404)
+                        return
+                    handle, command = matches[0]
+                    self.reply_json(200, {
+                        "handle": handle, "interrupts": command.interrupts,
+                        "exit_code": command.process.poll(), "finished_at": command.finished_at,
+                    })
+                return
+            status_prefix = "/execd/command/status/"
+            if route.path.startswith(status_prefix):
+                handle = route.path.removeprefix(status_prefix)
+                with lock:
+                    command = recovery_commands.get(handle)
+                    if command is None:
+                        self.send_error(404)
+                    elif command.interrupts < 3:
+                        # An acknowledged interrupt (even after exit) may have no status receipt.
+                        self.send_error(503, "exit observation unavailable")
+                    else:
+                        self.reply_json(200, {
+                            "id": handle, "running": False, "finished_at": command.finished_at,
+                        })
                 return
             if route.path == "/__verify/recovery-allocations" and console:
                 with lock:
@@ -183,6 +303,13 @@ def sandbox_fixture(expiry, started, disconnected, *, console=False):
             sandbox_id = self.path.removeprefix("/v1/sandboxes/")
             with lock:
                 exists = sandbox_id in sandbox_ids
+                witness = lifecycle_by_provider.get(sandbox_id)
+                if witness is not None:
+                    witness.gets += 1
+                offline = witness is not None and witness.mode == "offline"
+            if offline:
+                self.send_error(503, "provider observation unavailable")
+                return
             if not exists:
                 self.send_error(404)
                 return
@@ -194,6 +321,8 @@ def sandbox_fixture(expiry, started, disconnected, *, console=False):
                 handle = parse_qs(route.query).get("id", [""])[0]
                 with command_ready:
                     run_id = command_runs.get(handle)
+                    if handle in recovery_commands:
+                        recovery_commands[handle].interrupt()
                     if run_id is not None:
                         interrupted_runs.add(run_id)
                         command_ready.notify_all()
@@ -202,22 +331,28 @@ def sandbox_fixture(expiry, started, disconnected, *, console=False):
                 return
             sandbox_id = self.path.removeprefix("/v1/sandboxes/")
             with lock:
+                witness = lifecycle_by_provider.get(sandbox_id)
+                if witness is not None:
+                    witness.deletes += 1
                 if sandbox_id not in sandbox_ids:
                     self.send_error(404)
                     return
-                sandbox_ids.remove(sandbox_id)
-                sandbox_metadata.pop(sandbox_id, None)
+                if witness is None or witness.mode != "retain":
+                    sandbox_ids.remove(sandbox_id)
+                    sandbox_metadata.pop(sandbox_id, None)
             self.send_response(204)
             self.end_headers()
 
     lock = threading.Lock()
     sandbox_ids = set()
     sandbox_metadata = {}
+    lifecycle_by_workspace, lifecycle_by_provider = {}, {}
     worker_attempts = {}
     worker_ready = threading.Condition(lock)
     command_ready = threading.Condition(lock)
     command_runs, interrupted_runs, disconnected_runs = {}, set(), set()
-    return ThreadingHTTPServer(("127.0.0.1", 0), Sandbox)
+    recovery_commands = {}
+    return FixtureServer(("127.0.0.1", 0), Sandbox)
 
 
 def read_startup(process, ready, logs, listeners):
@@ -353,15 +488,16 @@ def main(command, *, console=False):
                     path: {"namespace": NAMESPACE, "virtual_server_id": publication}
                     for publication, path in mcp_paths.items()
                 }} if console else {}
+                workspace_config = {
+                    "url": f"http://127.0.0.1:{sandbox.server_port}", "default_image": IMAGE,
+                    "allowed_images": [RECONCILE_IMAGE],
+                    "allow_loopback_http": True,
+                }
                 config.write_text(json.dumps({
                     **base, "data_dir": str(directory / "data"),
                     "workspace_delegation_secret": delegation,
                     "gateway": gateway,
-                    "workspace": {
-                        "url": f"http://127.0.0.1:{sandbox.server_port}", "default_image": IMAGE,
-                        "allowed_images": [RECONCILE_IMAGE],
-                        "allow_loopback_http": True,
-                    },
+                    "workspace": workspace_config,
                     "execution": {"workloads": workloads},
                 }), encoding="utf-8")
                 # Discard ambient telemetry exporters rather than sending to a real collector.
@@ -407,6 +543,13 @@ def main(command, *, console=False):
                         env["AGENT_BOARD_VERIFY_CONSOLE"] = "1"
                         env["AGENT_BOARD_VERIFY_MCP_ORIGIN"] = f"https://{mcp_address}"
                         env["AGENT_BOARD_VERIFY_MCP_PATHS"] = json.dumps({NAMESPACE: mcp_paths})
+                        recovery_config = directory / "workspace-recovery.json"
+                        recovery_config.write_text(json.dumps({
+                            **base, "data_dir": str(directory / "workspace-recovery-data"),
+                            "workspace": workspace_config,
+                        }), encoding="utf-8")
+                        env["AGENT_BOARD_VERIFY_BINARY"] = str(binary)
+                        env["AGENT_BOARD_VERIFY_WORKSPACE_CONFIG"] = str(recovery_config)
                     with subprocess.Popen([str(seed)], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as fixture:
                         try:
                             env.update(json.loads(fixture.stdout.readline()))

@@ -1,7 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { privateResponse } from "../../server/private-response";
-import { createAttempt, deleteRequest, sandboxSearch } from "./sandbox-input";
-import { createSandbox, deleteSandbox, loadSandbox } from "./sandbox.server";
+import { createAttempt, deleteRequest, inspectRequest, sandboxSearch } from "./sandbox-input";
+import { createSandbox, deleteSandbox, loadSandbox, observeSandbox } from "./sandbox.server";
 
 export const getSandbox = createServerFn({ method: "GET" })
   .middleware([privateResponse])
@@ -12,6 +12,11 @@ export const submitSandbox = createServerFn({ method: "POST" })
   .middleware([privateResponse])
   .validator(createAttempt)
   .handler(({ data }) => createSandbox(data));
+
+export const checkSandboxProvider = createServerFn({ method: "POST" })
+  .middleware([privateResponse])
+  .validator(inspectRequest)
+  .handler(({ data }) => observeSandbox(data));
 
 export const removeSandbox = createServerFn({ method: "POST" })
   .middleware([privateResponse])

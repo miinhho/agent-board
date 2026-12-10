@@ -19,6 +19,7 @@ declare module "@tanstack/history" {
 }
 
 export function ExecutionConsole({
+  subject,
   namespace,
   result,
   search,
@@ -26,6 +27,7 @@ export function ExecutionConsole({
   onActionNavigate,
   refresh,
 }: {
+  subject: string;
   namespace: string;
   result: ApiResult<ExecutionView>;
   search: ExecutionSearch;
@@ -139,6 +141,7 @@ export function ExecutionConsole({
           <TaskDetail
             key={result.value.task.value.id}
             task={result.value.task.value}
+            subject={subject}
             namespace={namespace}
             search={search}
             onStarted={(run) => onActionNavigate({ ...search, run })}

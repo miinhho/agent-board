@@ -30,5 +30,7 @@ pub use transport::{
 };
 pub use types::Timestamp;
 pub use workspaces::{
-    TemporaryError, Workspace, WorkspaceListOptions, WorkspacePage, WorkspaceSummary, Workspaces,
+    TemporaryError, Workspace, WorkspaceBinding, WorkspaceInspectOptions, WorkspaceInspection,
+    WorkspaceListOptions, WorkspacePage, WorkspaceProviderObservation,
+    WorkspaceProviderObservationStatus, WorkspaceSummary, Workspaces,
 };

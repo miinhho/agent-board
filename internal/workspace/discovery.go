@@ -14,6 +14,7 @@ type Summary struct {
 	ID                string
 	Image             string
 	RecordedExpiresAt time.Time
+	DeletionRecorded  bool
 }
 
 func (s *Service) List(ctx context.Context, actor identity.Actor, after string, limit int) ([]Summary, string, error) {

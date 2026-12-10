@@ -1,9 +1,12 @@
-import type {
-	CreateWorkspaceResponse,
-	GetWorkspaceResponse,
-	ListWorkspacesResponse,
-	RunCommandResponse,
-	WorkspaceServiceClient,
+import {
+	type CreateWorkspaceResponse,
+	type GetWorkspaceResponse,
+	type InspectWorkspaceResponse,
+	type ListWorkspacesResponse,
+	type RunCommandResponse,
+	WorkspaceProviderObservationStatus as WireObservationStatus,
+	type WorkspaceServiceClient,
+	type WorkspaceSummary as WireWorkspaceSummary,
 } from "./gen/workspace/v1/workspace";
 import type { Duration, Timestamp } from "./time";
 import { type CallOptions, positive, type Rpc, required } from "./transport";
@@ -20,6 +23,62 @@ export interface WorkspaceSummary {
 	image: string;
 	recordedExpiresAt?: Timestamp;
 }
+
+export interface WorkspaceBinding extends WorkspaceSummary {
+	/** A recorded deletion does not establish provider absence or process exit. */
+	deletionRecorded: boolean;
+}
+
+export interface WorkspaceInspectOptions extends CallOptions {
+	observeProvider?: boolean;
+}
+
+export interface WorkspaceInspection {
+	workspace: WorkspaceBinding;
+	/** The time of the binding read, independent of the later provider observation. */
+	bindingReadAt?: Timestamp;
+	providerObservation: WorkspaceProviderObservation;
+}
+
+export type WorkspaceProviderObservationStatus =
+	| "not_queried"
+	| "present"
+	| "absent"
+	| "unavailable"
+	| "unknown";
+
+export interface WorkspaceProviderObservation {
+	status: WorkspaceProviderObservationStatus;
+	checkedAt?: Timestamp;
+	providerState: string;
+	providerExpiresAt?: Timestamp;
+}
+
+function observationStatus(
+	value: WireObservationStatus | undefined,
+): WorkspaceProviderObservationStatus {
+	switch (value) {
+		case WireObservationStatus.WORKSPACE_PROVIDER_OBSERVATION_STATUS_NOT_QUERIED:
+			return "not_queried";
+		case WireObservationStatus.WORKSPACE_PROVIDER_OBSERVATION_STATUS_PRESENT:
+			return "present";
+		case WireObservationStatus.WORKSPACE_PROVIDER_OBSERVATION_STATUS_ABSENT:
+			return "absent";
+		case WireObservationStatus.WORKSPACE_PROVIDER_OBSERVATION_STATUS_UNAVAILABLE:
+			return "unavailable";
+		default:
+			return "unknown";
+	}
+}
+
+function workspaceSummary({
+	id,
+	image,
+	recordedExpiresAt,
+}: WireWorkspaceSummary): WorkspaceSummary {
+	return { id, image, recordedExpiresAt };
+}
+
 export interface WorkspaceListOptions extends CallOptions {
 	afterWorkspaceId?: string;
 	pageSize?: number;
@@ -78,15 +137,18 @@ export class Workspaces {
 		return required(workspace, "workspace");
 	}
 
-	/** Lists recorded Workspace bindings, not live provider state. */
-	async list(options?: WorkspaceListOptions): Promise<WorkspacePage> {
-		return this.#rpc.unary<ListWorkspacesResponse>(
+	/** Reads an exact binding, including expired and deleted bindings. Defaults to a DB-only read. */
+	async inspect(
+		workspaceId: string,
+		options?: WorkspaceInspectOptions,
+	): Promise<WorkspaceInspection> {
+		const reply = await this.#rpc.unary<InspectWorkspaceResponse>(
 			(c, m, o, cb) =>
-				c.listWorkspaces(
+				c.inspectWorkspace(
 					{
 						namespace: this.#rpc.namespace,
-						afterWorkspaceId: options?.afterWorkspaceId ?? "",
-						pageSize: options?.pageSize ?? 0,
+						workspaceId,
+						observeProvider: options?.observeProvider ?? false,
 					},
 					m,
 					o,
@@ -94,6 +156,44 @@ export class Workspaces {
 				),
 			options,
 		);
+		const { id, image, recordedExpiresAt, deletionRecorded } = required(
+			reply.workspace,
+			"workspace",
+		);
+		const observation = reply.providerObservation;
+		return {
+			workspace: { id, image, recordedExpiresAt, deletionRecorded },
+			bindingReadAt: reply.bindingReadAt,
+			providerObservation: {
+				status: observationStatus(observation?.status),
+				checkedAt: observation?.checkedAt,
+				providerState: observation?.providerState ?? "",
+				providerExpiresAt: observation?.providerExpiresAt,
+			},
+		};
+	}
+
+	/** Lists recorded Workspace bindings, not live provider state. */
+	async list(options?: WorkspaceListOptions): Promise<WorkspacePage> {
+		const { workspaces, nextAfterWorkspaceId } =
+			await this.#rpc.unary<ListWorkspacesResponse>(
+				(c, m, o, cb) =>
+					c.listWorkspaces(
+						{
+							namespace: this.#rpc.namespace,
+							afterWorkspaceId: options?.afterWorkspaceId ?? "",
+							pageSize: options?.pageSize ?? 0,
+						},
+						m,
+						o,
+						cb,
+					),
+				options,
+			);
+		return {
+			workspaces: workspaces.map(workspaceSummary),
+			nextAfterWorkspaceId,
+		};
 	}
 
 	async run(

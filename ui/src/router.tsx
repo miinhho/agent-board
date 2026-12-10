@@ -1,15 +1,20 @@
 import { createRouter as createTanStackRouter } from "@tanstack/react-router";
+import { submitRun } from "./features/execution/execution.functions";
+import { createStartIntents } from "./features/execution/start-intents";
 import { parseConsoleSearch, stringifyConsoleSearch } from "./features/inbox/inbox-location";
 import { routeTree } from "./routeTree.gen";
 
 export function getRouter() {
-  return createTanStackRouter({
+  const router = createTanStackRouter({
     routeTree,
     parseSearch: parseConsoleSearch,
     stringifySearch: stringifyConsoleSearch,
     scrollRestoration: true,
     defaultPreload: "intent",
     defaultPreloadStaleTime: 0,
+  });
+  return Object.assign(router, {
+    startIntents: createStartIntents((data) => submitRun({ data })),
   });
 }
 
