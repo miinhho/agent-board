@@ -16,6 +16,10 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./access/v1": {
+      "types": "./dist/gen/access/v1/access.d.ts",
+      "default": "./dist/gen/access/v1/access.js"
+    },
     "./execution/v1": {
       "types": "./dist/gen/execution/v1/execution.d.ts",
       "default": "./dist/gen/execution/v1/execution.js"

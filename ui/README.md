@@ -3,6 +3,8 @@
 Use Node.js 24 and npm. From this directory:
 
 ```sh
+npm --prefix ../sdk/typescript ci
+npm --prefix ../sdk/typescript run build
 npm ci
 npx playwright install chromium
 npm run dev
@@ -24,5 +26,14 @@ npm run build
 npm start
 ```
 
-Deploy the Nitro `.output/` directory as a Node server; the SPA uses the
-server for its routes and can use same-origin server functions.
+Set `AGENT_BOARD_ADDRESS` to the gRPC address of any enabled Agent Board
+role in the deployment. Sign in with an existing **user** token; workload
+tokens cannot sign in. Namespace membership comes from the deployment's
+admission policy.
+
+Deploy Nitro's `.output/` as a single Node server behind HTTPS. The console
+keeps credentials in process memory; restarting the process signs users out.
+Use authenticated TLS to Agent Board. For loopback development only, set
+`AGENT_BOARD_LOCAL_HTTP=1`, use a literal loopback gRPC address, and bind the
+console to loopback (`npm run dev -- --host 127.0.0.1`, or set
+`NITRO_HOST=127.0.0.1` for `npm start`).

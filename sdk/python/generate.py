@@ -30,6 +30,7 @@ def main() -> int:
             *(
                 f"agent_board/{name}/v1/{name}.proto"
                 for name in (
+                    "access",
                     "execution",
                     "gateway",
                     "inbox",

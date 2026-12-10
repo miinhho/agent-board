@@ -1,0 +1,19 @@
+syntax = "proto3";
+
+package access.v1;
+
+option go_package = "github.com/miinhho/agent-board/gen/go/access/v1;accessv1";
+
+service AccessService {
+  // GetCaller reports the authenticated caller and the namespaces this
+  // endpoint admits them to. Resource operations still authorize separately.
+  rpc GetCaller(GetCallerRequest) returns (GetCallerResponse);
+}
+
+message GetCallerRequest {}
+
+message GetCallerResponse {
+  string subject_id = 1;
+  string principal_kind = 2;
+  repeated string namespaces = 3;
+}

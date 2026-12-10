@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 )
 
 var (
@@ -74,6 +75,18 @@ func (p Namespaces) Admit(name string, principal Principal) (Actor, error) {
 		return Actor{}, ErrNamespaceDenied
 	}
 	return Actor{Namespace: name, Principal: principal}, nil
+}
+
+// AdmittedNames lists only the namespaces that admit the specified principal.
+func (p Namespaces) AdmittedNames(principal Principal) []string {
+	var names []string
+	for name, members := range p.members {
+		if _, ok := members[principal]; ok {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names
 }
 
 func (p Namespaces) IsOperator(actor Actor) bool {

@@ -96,12 +96,29 @@ export class Transports {
 
 	role<T>(defaults: AgentBoardOptions, role: Role, ctor: Service<T>): Rpc<T> {
 		const override = defaults.roles?.[role];
-		const address = override?.address ?? defaults.address;
-		const token = override?.token ?? defaults.token ?? "";
-		const tls = override?.tls ?? defaults.tls ?? true;
+		return this.endpoint(
+			{
+				address: override?.address ?? defaults.address,
+				token: override?.token ?? defaults.token,
+				tls: override?.tls ?? defaults.tls,
+				timeoutMs: override?.timeoutMs ?? defaults.timeoutMs,
+			},
+			defaults.namespace,
+			ctor,
+			role,
+		);
+	}
+
+	endpoint<T>(
+		options: Partial<EndpointOptions>,
+		namespace: string,
+		ctor: Service<T>,
+		name: string,
+	): Rpc<T> {
+		const { address, token = "", tls = true } = options;
 		const roots = typeof tls === "boolean" ? undefined : Buffer.from(tls);
 		const timeoutMs = positive(
-			override?.timeoutMs ?? defaults.timeoutMs ?? defaultTimeoutMs,
+			options.timeoutMs ?? defaultTimeoutMs,
 			"timeoutMs",
 		);
 		let client: T | undefined;
@@ -112,7 +129,7 @@ export class Transports {
 						status.FAILED_PRECONDITION,
 						"AgentBoard is closed",
 					);
-				if (!address) throw new TypeError(`No address configured for ${role}`);
+				if (!address) throw new TypeError(`No address configured for ${name}`);
 				if (client !== undefined) return client;
 				const key = JSON.stringify([
 					address,
@@ -137,7 +154,7 @@ export class Transports {
 				return client;
 			},
 			token,
-			defaults.namespace,
+			namespace,
 			timeoutMs,
 			this.#active,
 		);

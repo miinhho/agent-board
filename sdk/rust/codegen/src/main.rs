@@ -5,6 +5,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let api = sdk.join("../../api");
     let output = sdk.join("src/generated");
     let protos = [
+        "access/v1/access.proto",
         "execution/v1/execution.proto",
         "gateway/v1/gateway.proto",
         "inbox/v1/inbox.proto",
