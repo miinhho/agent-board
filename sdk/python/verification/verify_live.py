@@ -17,13 +17,16 @@ import grpc
 
 from agent_board import (
     AgentBoard,
+    Grant,
     Protocol,
     Publisher,
     RoleOptions,
     RunPart,
     RunSizeLimitError,
     TaskSpec,
+    ToolBinding,
     Upstream,
+    VirtualServer,
 )
 
 
@@ -76,6 +79,31 @@ def verify_gateway(agent: AgentBoard, consumer: AgentBoard, prefix: str) -> None
     )
     gateway.admin.upstreams.put(upstream)
     assert upstream in gateway.admin.upstreams.list()
+
+    servers = gateway.admin.virtual_servers
+    name = f"{prefix}-publication"
+    original = VirtualServer(name, (ToolBinding("echo", "echo", "r1"),))
+    winner = VirtualServer(name, (ToolBinding("winner", "echo", "r1"),))
+    servers.create(original)
+    assert name in servers.list_managed()
+    before = servers.get_managed(name)
+    assert before.content_tag and before.virtual_server == original
+    expect_status(
+        grpc.StatusCode.PERMISSION_DENIED,
+        consumer.gateway.admin.virtual_servers.get_managed,
+        name,
+    )
+    expect_status(grpc.StatusCode.ALREADY_EXISTS, servers.create, winner)
+    servers.replace(winner, before.content_tag)
+    expect_status(
+        grpc.StatusCode.ABORTED, servers.replace, original, before.content_tag
+    )
+    after = servers.get_managed(name)
+    assert after.virtual_server == winner
+    assert after.content_tag and after.content_tag != before.content_tag
+    assert Grant("user", "sdk-consumer", "echo") in gateway.admin.grants.list()
+    published = gateway.tools.call(name, "winner", arguments)
+    assert not published.is_error and published.structured_content == arguments
 
 
 def verify_inbox(agent: AgentBoard, consumer: AgentBoard, prefix: str) -> None:

@@ -19,16 +19,21 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	GatewayService_PutUpstream_FullMethodName        = "/gateway.v1.GatewayService/PutUpstream"
-	GatewayService_PutCapability_FullMethodName      = "/gateway.v1.GatewayService/PutCapability"
-	GatewayService_SetGrant_FullMethodName           = "/gateway.v1.GatewayService/SetGrant"
-	GatewayService_PutVirtualServer_FullMethodName   = "/gateway.v1.GatewayService/PutVirtualServer"
-	GatewayService_ListUpstreams_FullMethodName      = "/gateway.v1.GatewayService/ListUpstreams"
-	GatewayService_ListCapabilities_FullMethodName   = "/gateway.v1.GatewayService/ListCapabilities"
-	GatewayService_ListVirtualServers_FullMethodName = "/gateway.v1.GatewayService/ListVirtualServers"
-	GatewayService_ListTools_FullMethodName          = "/gateway.v1.GatewayService/ListTools"
-	GatewayService_CallTool_FullMethodName           = "/gateway.v1.GatewayService/CallTool"
-	GatewayService_InvokeCapability_FullMethodName   = "/gateway.v1.GatewayService/InvokeCapability"
+	GatewayService_PutUpstream_FullMethodName               = "/gateway.v1.GatewayService/PutUpstream"
+	GatewayService_PutCapability_FullMethodName             = "/gateway.v1.GatewayService/PutCapability"
+	GatewayService_SetGrant_FullMethodName                  = "/gateway.v1.GatewayService/SetGrant"
+	GatewayService_PutVirtualServer_FullMethodName          = "/gateway.v1.GatewayService/PutVirtualServer"
+	GatewayService_ListGrants_FullMethodName                = "/gateway.v1.GatewayService/ListGrants"
+	GatewayService_ListManagedVirtualServers_FullMethodName = "/gateway.v1.GatewayService/ListManagedVirtualServers"
+	GatewayService_GetManagedVirtualServer_FullMethodName   = "/gateway.v1.GatewayService/GetManagedVirtualServer"
+	GatewayService_CreateVirtualServer_FullMethodName       = "/gateway.v1.GatewayService/CreateVirtualServer"
+	GatewayService_ReplaceVirtualServer_FullMethodName      = "/gateway.v1.GatewayService/ReplaceVirtualServer"
+	GatewayService_ListUpstreams_FullMethodName             = "/gateway.v1.GatewayService/ListUpstreams"
+	GatewayService_ListCapabilities_FullMethodName          = "/gateway.v1.GatewayService/ListCapabilities"
+	GatewayService_ListVirtualServers_FullMethodName        = "/gateway.v1.GatewayService/ListVirtualServers"
+	GatewayService_ListTools_FullMethodName                 = "/gateway.v1.GatewayService/ListTools"
+	GatewayService_CallTool_FullMethodName                  = "/gateway.v1.GatewayService/CallTool"
+	GatewayService_InvokeCapability_FullMethodName          = "/gateway.v1.GatewayService/InvokeCapability"
 )
 
 // GatewayServiceClient is the client API for GatewayService service.
@@ -39,6 +44,11 @@ type GatewayServiceClient interface {
 	PutCapability(ctx context.Context, in *PutCapabilityRequest, opts ...grpc.CallOption) (*PutCapabilityResponse, error)
 	SetGrant(ctx context.Context, in *SetGrantRequest, opts ...grpc.CallOption) (*SetGrantResponse, error)
 	PutVirtualServer(ctx context.Context, in *PutVirtualServerRequest, opts ...grpc.CallOption) (*PutVirtualServerResponse, error)
+	ListGrants(ctx context.Context, in *ListGrantsRequest, opts ...grpc.CallOption) (*ListGrantsResponse, error)
+	ListManagedVirtualServers(ctx context.Context, in *ListManagedVirtualServersRequest, opts ...grpc.CallOption) (*ListManagedVirtualServersResponse, error)
+	GetManagedVirtualServer(ctx context.Context, in *GetManagedVirtualServerRequest, opts ...grpc.CallOption) (*GetManagedVirtualServerResponse, error)
+	CreateVirtualServer(ctx context.Context, in *CreateVirtualServerRequest, opts ...grpc.CallOption) (*CreateVirtualServerResponse, error)
+	ReplaceVirtualServer(ctx context.Context, in *ReplaceVirtualServerRequest, opts ...grpc.CallOption) (*ReplaceVirtualServerResponse, error)
 	ListUpstreams(ctx context.Context, in *ListUpstreamsRequest, opts ...grpc.CallOption) (*ListUpstreamsResponse, error)
 	ListCapabilities(ctx context.Context, in *ListCapabilitiesRequest, opts ...grpc.CallOption) (*ListCapabilitiesResponse, error)
 	ListVirtualServers(ctx context.Context, in *ListVirtualServersRequest, opts ...grpc.CallOption) (*ListVirtualServersResponse, error)
@@ -89,6 +99,56 @@ func (c *gatewayServiceClient) PutVirtualServer(ctx context.Context, in *PutVirt
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(PutVirtualServerResponse)
 	err := c.cc.Invoke(ctx, GatewayService_PutVirtualServer_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *gatewayServiceClient) ListGrants(ctx context.Context, in *ListGrantsRequest, opts ...grpc.CallOption) (*ListGrantsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListGrantsResponse)
+	err := c.cc.Invoke(ctx, GatewayService_ListGrants_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *gatewayServiceClient) ListManagedVirtualServers(ctx context.Context, in *ListManagedVirtualServersRequest, opts ...grpc.CallOption) (*ListManagedVirtualServersResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListManagedVirtualServersResponse)
+	err := c.cc.Invoke(ctx, GatewayService_ListManagedVirtualServers_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *gatewayServiceClient) GetManagedVirtualServer(ctx context.Context, in *GetManagedVirtualServerRequest, opts ...grpc.CallOption) (*GetManagedVirtualServerResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetManagedVirtualServerResponse)
+	err := c.cc.Invoke(ctx, GatewayService_GetManagedVirtualServer_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *gatewayServiceClient) CreateVirtualServer(ctx context.Context, in *CreateVirtualServerRequest, opts ...grpc.CallOption) (*CreateVirtualServerResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CreateVirtualServerResponse)
+	err := c.cc.Invoke(ctx, GatewayService_CreateVirtualServer_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *gatewayServiceClient) ReplaceVirtualServer(ctx context.Context, in *ReplaceVirtualServerRequest, opts ...grpc.CallOption) (*ReplaceVirtualServerResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReplaceVirtualServerResponse)
+	err := c.cc.Invoke(ctx, GatewayService_ReplaceVirtualServer_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -163,6 +223,11 @@ type GatewayServiceServer interface {
 	PutCapability(context.Context, *PutCapabilityRequest) (*PutCapabilityResponse, error)
 	SetGrant(context.Context, *SetGrantRequest) (*SetGrantResponse, error)
 	PutVirtualServer(context.Context, *PutVirtualServerRequest) (*PutVirtualServerResponse, error)
+	ListGrants(context.Context, *ListGrantsRequest) (*ListGrantsResponse, error)
+	ListManagedVirtualServers(context.Context, *ListManagedVirtualServersRequest) (*ListManagedVirtualServersResponse, error)
+	GetManagedVirtualServer(context.Context, *GetManagedVirtualServerRequest) (*GetManagedVirtualServerResponse, error)
+	CreateVirtualServer(context.Context, *CreateVirtualServerRequest) (*CreateVirtualServerResponse, error)
+	ReplaceVirtualServer(context.Context, *ReplaceVirtualServerRequest) (*ReplaceVirtualServerResponse, error)
 	ListUpstreams(context.Context, *ListUpstreamsRequest) (*ListUpstreamsResponse, error)
 	ListCapabilities(context.Context, *ListCapabilitiesRequest) (*ListCapabilitiesResponse, error)
 	ListVirtualServers(context.Context, *ListVirtualServersRequest) (*ListVirtualServersResponse, error)
@@ -190,6 +255,21 @@ func (UnimplementedGatewayServiceServer) SetGrant(context.Context, *SetGrantRequ
 }
 func (UnimplementedGatewayServiceServer) PutVirtualServer(context.Context, *PutVirtualServerRequest) (*PutVirtualServerResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method PutVirtualServer not implemented")
+}
+func (UnimplementedGatewayServiceServer) ListGrants(context.Context, *ListGrantsRequest) (*ListGrantsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListGrants not implemented")
+}
+func (UnimplementedGatewayServiceServer) ListManagedVirtualServers(context.Context, *ListManagedVirtualServersRequest) (*ListManagedVirtualServersResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListManagedVirtualServers not implemented")
+}
+func (UnimplementedGatewayServiceServer) GetManagedVirtualServer(context.Context, *GetManagedVirtualServerRequest) (*GetManagedVirtualServerResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetManagedVirtualServer not implemented")
+}
+func (UnimplementedGatewayServiceServer) CreateVirtualServer(context.Context, *CreateVirtualServerRequest) (*CreateVirtualServerResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreateVirtualServer not implemented")
+}
+func (UnimplementedGatewayServiceServer) ReplaceVirtualServer(context.Context, *ReplaceVirtualServerRequest) (*ReplaceVirtualServerResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ReplaceVirtualServer not implemented")
 }
 func (UnimplementedGatewayServiceServer) ListUpstreams(context.Context, *ListUpstreamsRequest) (*ListUpstreamsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListUpstreams not implemented")
@@ -298,6 +378,96 @@ func _GatewayService_PutVirtualServer_Handler(srv interface{}, ctx context.Conte
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(GatewayServiceServer).PutVirtualServer(ctx, req.(*PutVirtualServerRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _GatewayService_ListGrants_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListGrantsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GatewayServiceServer).ListGrants(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: GatewayService_ListGrants_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GatewayServiceServer).ListGrants(ctx, req.(*ListGrantsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _GatewayService_ListManagedVirtualServers_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListManagedVirtualServersRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GatewayServiceServer).ListManagedVirtualServers(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: GatewayService_ListManagedVirtualServers_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GatewayServiceServer).ListManagedVirtualServers(ctx, req.(*ListManagedVirtualServersRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _GatewayService_GetManagedVirtualServer_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetManagedVirtualServerRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GatewayServiceServer).GetManagedVirtualServer(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: GatewayService_GetManagedVirtualServer_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GatewayServiceServer).GetManagedVirtualServer(ctx, req.(*GetManagedVirtualServerRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _GatewayService_CreateVirtualServer_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateVirtualServerRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GatewayServiceServer).CreateVirtualServer(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: GatewayService_CreateVirtualServer_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GatewayServiceServer).CreateVirtualServer(ctx, req.(*CreateVirtualServerRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _GatewayService_ReplaceVirtualServer_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReplaceVirtualServerRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GatewayServiceServer).ReplaceVirtualServer(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: GatewayService_ReplaceVirtualServer_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GatewayServiceServer).ReplaceVirtualServer(ctx, req.(*ReplaceVirtualServerRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -432,6 +602,26 @@ var GatewayService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "PutVirtualServer",
 			Handler:    _GatewayService_PutVirtualServer_Handler,
+		},
+		{
+			MethodName: "ListGrants",
+			Handler:    _GatewayService_ListGrants_Handler,
+		},
+		{
+			MethodName: "ListManagedVirtualServers",
+			Handler:    _GatewayService_ListManagedVirtualServers_Handler,
+		},
+		{
+			MethodName: "GetManagedVirtualServer",
+			Handler:    _GatewayService_GetManagedVirtualServer_Handler,
+		},
+		{
+			MethodName: "CreateVirtualServer",
+			Handler:    _GatewayService_CreateVirtualServer_Handler,
+		},
+		{
+			MethodName: "ReplaceVirtualServer",
+			Handler:    _GatewayService_ReplaceVirtualServer_Handler,
 		},
 		{
 			MethodName: "ListUpstreams",

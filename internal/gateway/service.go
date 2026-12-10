@@ -13,12 +13,13 @@ import (
 )
 
 var (
-	ErrInvalid         = errors.New("invalid gateway input")
-	ErrUnauthenticated = errors.New("gateway principal required")
-	ErrForbidden       = errors.New("gateway operation forbidden")
-	ErrNotFound        = errors.New("gateway resource not found")
-	ErrConflict        = errors.New("gateway resource conflicts with existing registration")
-	ErrUpstream        = errors.New("gateway upstream failed")
+	ErrInvalid          = errors.New("invalid gateway input")
+	ErrUnauthenticated  = errors.New("gateway principal required")
+	ErrForbidden        = errors.New("gateway operation forbidden")
+	ErrNotFound         = errors.New("gateway resource not found")
+	ErrConflict         = errors.New("gateway resource conflicts with existing registration")
+	ErrStalePublication = errors.New("virtual server publication changed")
+	ErrUpstream         = errors.New("gateway upstream failed")
 )
 
 type Protocol string
@@ -99,7 +100,12 @@ type Store interface {
 	PutUpstream(ctx context.Context, namespace string, upstream Upstream) error
 	PutCapability(ctx context.Context, namespace string, capability Capability) error
 	SetGrant(ctx context.Context, namespace string, grant Grant, allowed bool) error
-	PutVirtualServer(ctx context.Context, namespace string, server VirtualServer) error
+	// A nil condition writes unconditionally; an empty tag requires absence.
+	// Otherwise the complete publication must match the tag before replacement.
+	WriteVirtualServer(ctx context.Context, namespace string, server VirtualServer, expectedTag *string) error
+	ListGrants(ctx context.Context, namespace string) ([]Grant, error)
+	ListManagedVirtualServers(ctx context.Context, namespace string) ([]string, error)
+	GetManagedVirtualServer(ctx context.Context, namespace, id string) (Publication, error)
 	ListUpstreams(ctx context.Context, namespace string) ([]Upstream, error)
 	ListCapabilities(ctx context.Context, actor identity.Actor) ([]Capability, error)
 	ListVirtualServers(ctx context.Context, actor identity.Actor) ([]string, error)
@@ -239,6 +245,24 @@ func (s *Service) SetGrant(ctx context.Context, p identity.Actor, grant Grant, a
 
 // PutVirtualServer atomically replaces the complete explicit alias allowlist.
 func (s *Service) PutVirtualServer(ctx context.Context, p identity.Actor, server VirtualServer) error {
+	return s.writeVirtualServer(ctx, p, server, nil)
+}
+
+func (s *Service) CreateVirtualServer(ctx context.Context, p identity.Actor, server VirtualServer) error {
+	return s.writeVirtualServer(ctx, p, server, new(string))
+}
+
+func (s *Service) ReplaceVirtualServer(ctx context.Context, p identity.Actor, server VirtualServer, expectedTag string) error {
+	if !validContentTag(expectedTag) {
+		if err := s.authorizeOperator(p); err != nil {
+			return err
+		}
+		return ErrInvalid
+	}
+	return s.writeVirtualServer(ctx, p, server, &expectedTag)
+}
+
+func (s *Service) writeVirtualServer(ctx context.Context, p identity.Actor, server VirtualServer, expectedTag *string) error {
 	if err := s.authorizeOperator(p); err != nil {
 		return err
 	}
@@ -255,7 +279,7 @@ func (s *Service) PutVirtualServer(ctx context.Context, p identity.Actor, server
 		}
 		aliases[binding.Alias] = struct{}{}
 	}
-	return s.store.PutVirtualServer(ctx, p.Namespace, server)
+	return s.store.WriteVirtualServer(ctx, p.Namespace, server, expectedTag)
 }
 
 func (s *Service) ListUpstreams(ctx context.Context, p identity.Actor) ([]Upstream, error) {

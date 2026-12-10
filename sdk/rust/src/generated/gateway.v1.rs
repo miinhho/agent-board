@@ -119,6 +119,73 @@ pub struct PutVirtualServerRequest {
 pub struct PutVirtualServerResponse {}
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ListGrantsRequest {
+    #[prost(string, tag = "100")]
+    pub namespace: ::prost::alloc::string::String,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct ListGrantsResponse {
+    #[prost(message, repeated, tag = "1")]
+    pub grants: ::prost::alloc::vec::Vec<Grant>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ListManagedVirtualServersRequest {
+    #[prost(string, tag = "100")]
+    pub namespace: ::prost::alloc::string::String,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ListManagedVirtualServersResponse {
+    #[prost(string, repeated, tag = "1")]
+    pub ids: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct GetManagedVirtualServerRequest {
+    #[prost(string, tag = "100")]
+    pub namespace: ::prost::alloc::string::String,
+    #[prost(string, tag = "1")]
+    pub virtual_server_id: ::prost::alloc::string::String,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct GetManagedVirtualServerResponse {
+    /// Complete explicit publication, including bindings hidden from discovery.
+    #[prost(message, optional, tag = "1")]
+    pub virtual_server: ::core::option::Option<VirtualServer>,
+    /// Identifies the complete content, not its edit history.
+    #[prost(string, tag = "2")]
+    pub content_tag: ::prost::alloc::string::String,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct CreateVirtualServerRequest {
+    #[prost(string, tag = "100")]
+    pub namespace: ::prost::alloc::string::String,
+    #[prost(message, optional, tag = "1")]
+    pub virtual_server: ::core::option::Option<VirtualServer>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CreateVirtualServerResponse {}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct ReplaceVirtualServerRequest {
+    #[prost(string, tag = "100")]
+    pub namespace: ::prost::alloc::string::String,
+    #[prost(message, optional, tag = "1")]
+    pub virtual_server: ::core::option::Option<VirtualServer>,
+    /// Required content tag returned by GetManagedVirtualServer.
+    #[prost(string, tag = "2")]
+    pub expected_content_tag: ::prost::alloc::string::String,
+}
+#[allow(clippy::all)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ReplaceVirtualServerResponse {}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ListUpstreamsRequest {
     #[prost(string, tag = "100")]
     pub namespace: ::prost::alloc::string::String,
@@ -421,6 +488,140 @@ pub mod gateway_service_client {
             req.extensions_mut()
                 .insert(
                     GrpcMethod::new("gateway.v1.GatewayService", "PutVirtualServer"),
+                );
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn list_grants(
+            &mut self,
+            request: impl tonic::IntoRequest<super::ListGrantsRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::ListGrantsResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/gateway.v1.GatewayService/ListGrants",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(GrpcMethod::new("gateway.v1.GatewayService", "ListGrants"));
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn list_managed_virtual_servers(
+            &mut self,
+            request: impl tonic::IntoRequest<super::ListManagedVirtualServersRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::ListManagedVirtualServersResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/gateway.v1.GatewayService/ListManagedVirtualServers",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new(
+                        "gateway.v1.GatewayService",
+                        "ListManagedVirtualServers",
+                    ),
+                );
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn get_managed_virtual_server(
+            &mut self,
+            request: impl tonic::IntoRequest<super::GetManagedVirtualServerRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::GetManagedVirtualServerResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/gateway.v1.GatewayService/GetManagedVirtualServer",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new(
+                        "gateway.v1.GatewayService",
+                        "GetManagedVirtualServer",
+                    ),
+                );
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn create_virtual_server(
+            &mut self,
+            request: impl tonic::IntoRequest<super::CreateVirtualServerRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::CreateVirtualServerResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/gateway.v1.GatewayService/CreateVirtualServer",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new("gateway.v1.GatewayService", "CreateVirtualServer"),
+                );
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn replace_virtual_server(
+            &mut self,
+            request: impl tonic::IntoRequest<super::ReplaceVirtualServerRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::ReplaceVirtualServerResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/gateway.v1.GatewayService/ReplaceVirtualServer",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new("gateway.v1.GatewayService", "ReplaceVirtualServer"),
                 );
             self.inner.unary(req, path, codec).await
         }

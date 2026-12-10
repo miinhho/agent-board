@@ -27,7 +27,6 @@ type GatewayTools struct{ role *role }
 type GatewayCapabilities struct{ role *role }
 
 // GatewayAdmin groups registry operations but does not confer authority.
-// Upstream inventory is operator-gated; the other lists are caller-filtered.
 type GatewayAdmin struct {
 	Upstreams      Upstreams
 	Capabilities   CapabilityRegistry
@@ -80,6 +79,12 @@ type ToolBinding struct{ Alias, CapabilityID, Revision string }
 type VirtualServer struct {
 	ID    string
 	Tools []ToolBinding
+}
+
+// ManagedVirtualServer contains the complete publication and its content tag.
+type ManagedVirtualServer struct {
+	VirtualServer VirtualServer
+	ContentTag    string
 }
 
 type Grant struct{ PrincipalKind, SubjectID, Permission string }
@@ -238,10 +243,7 @@ func (g *CapabilityRegistry) List(ctx context.Context) ([]Capability, error) {
 }
 
 func (g *VirtualServers) Put(ctx context.Context, server VirtualServer) error {
-	tools := mapSlice(server.Tools, func(tool ToolBinding) *wire.ToolBinding {
-		return &wire.ToolBinding{Alias: tool.Alias, CapabilityId: tool.CapabilityID, Revision: tool.Revision}
-	})
-	_, err := unary(ctx, *g.role, wire.NewGatewayServiceClient, wire.GatewayServiceClient.PutVirtualServer, &wire.PutVirtualServerRequest{Namespace: g.role.namespace, VirtualServer: &wire.VirtualServer{Id: server.ID, Tools: tools}})
+	_, err := unary(ctx, *g.role, wire.NewGatewayServiceClient, wire.GatewayServiceClient.PutVirtualServer, &wire.PutVirtualServerRequest{Namespace: g.role.namespace, VirtualServer: virtualServerToWire(server)})
 	return err
 }
 
@@ -249,6 +251,59 @@ func (g *VirtualServers) Put(ctx context.Context, server VirtualServer) error {
 func (g *VirtualServers) List(ctx context.Context) ([]string, error) {
 	res, err := unary(ctx, *g.role, wire.NewGatewayServiceClient, wire.GatewayServiceClient.ListVirtualServers, &wire.ListVirtualServersRequest{Namespace: g.role.namespace})
 	return res.GetIds(), err
+}
+
+// ListManaged returns the operator inventory in the bound namespace.
+func (g *VirtualServers) ListManaged(ctx context.Context) ([]string, error) {
+	res, err := unary(ctx, *g.role, wire.NewGatewayServiceClient, wire.GatewayServiceClient.ListManagedVirtualServers, &wire.ListManagedVirtualServersRequest{Namespace: g.role.namespace})
+	return res.GetIds(), err
+}
+
+// GetManaged returns the complete publication, including bindings hidden from discovery.
+func (g *VirtualServers) GetManaged(ctx context.Context, id string) (ManagedVirtualServer, error) {
+	res, err := unary(ctx, *g.role, wire.NewGatewayServiceClient, wire.GatewayServiceClient.GetManagedVirtualServer, &wire.GetManagedVirtualServerRequest{Namespace: g.role.namespace, VirtualServerId: id})
+	if err != nil {
+		return ManagedVirtualServer{}, err
+	}
+	server := res.GetVirtualServer()
+	if server == nil || res.GetContentTag() == "" {
+		return ManagedVirtualServer{}, status.Error(codes.DataLoss, "incomplete managed virtual server")
+	}
+	return ManagedVirtualServer{
+		VirtualServer: VirtualServer{ID: server.GetId(), Tools: mapSlice(server.GetTools(), func(tool *wire.ToolBinding) ToolBinding {
+			return ToolBinding{Alias: tool.GetAlias(), CapabilityID: tool.GetCapabilityId(), Revision: tool.GetRevision()}
+		})},
+		ContentTag: res.GetContentTag(),
+	}, nil
+}
+
+// Create fails with AlreadyExists if the ID is already registered.
+func (g *VirtualServers) Create(ctx context.Context, server VirtualServer) error {
+	_, err := unary(ctx, *g.role, wire.NewGatewayServiceClient, wire.GatewayServiceClient.CreateVirtualServer, &wire.CreateVirtualServerRequest{Namespace: g.role.namespace, VirtualServer: virtualServerToWire(server)})
+	return err
+}
+
+// Replace publishes the complete server only if its current content matches the tag.
+func (g *VirtualServers) Replace(ctx context.Context, server VirtualServer, expectedContentTag string) error {
+	_, err := unary(ctx, *g.role, wire.NewGatewayServiceClient, wire.GatewayServiceClient.ReplaceVirtualServer, &wire.ReplaceVirtualServerRequest{Namespace: g.role.namespace, VirtualServer: virtualServerToWire(server), ExpectedContentTag: expectedContentTag})
+	return err
+}
+
+func virtualServerToWire(server VirtualServer) *wire.VirtualServer {
+	return &wire.VirtualServer{Id: server.ID, Tools: mapSlice(server.Tools, func(tool ToolBinding) *wire.ToolBinding {
+		return &wire.ToolBinding{Alias: tool.Alias, CapabilityId: tool.CapabilityID, Revision: tool.Revision}
+	})}
+}
+
+// List returns the grants in the bound namespace and requires operator authority.
+func (g *Grants) List(ctx context.Context) ([]Grant, error) {
+	res, err := unary(ctx, *g.role, wire.NewGatewayServiceClient, wire.GatewayServiceClient.ListGrants, &wire.ListGrantsRequest{Namespace: g.role.namespace})
+	if err != nil {
+		return nil, err
+	}
+	return mapSlice(res.GetGrants(), func(grant *wire.Grant) Grant {
+		return Grant{PrincipalKind: grant.GetPrincipalKind(), SubjectID: grant.GetSubjectId(), Permission: grant.GetPermission()}
+	}), nil
 }
 
 func (g *Grants) Allow(ctx context.Context, grant Grant) error {

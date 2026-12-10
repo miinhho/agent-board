@@ -9,6 +9,11 @@ service GatewayService {
   rpc PutCapability(PutCapabilityRequest) returns (PutCapabilityResponse);
   rpc SetGrant(SetGrantRequest) returns (SetGrantResponse);
   rpc PutVirtualServer(PutVirtualServerRequest) returns (PutVirtualServerResponse);
+  rpc ListGrants(ListGrantsRequest) returns (ListGrantsResponse);
+  rpc ListManagedVirtualServers(ListManagedVirtualServersRequest) returns (ListManagedVirtualServersResponse);
+  rpc GetManagedVirtualServer(GetManagedVirtualServerRequest) returns (GetManagedVirtualServerResponse);
+  rpc CreateVirtualServer(CreateVirtualServerRequest) returns (CreateVirtualServerResponse);
+  rpc ReplaceVirtualServer(ReplaceVirtualServerRequest) returns (ReplaceVirtualServerResponse);
   rpc ListUpstreams(ListUpstreamsRequest) returns (ListUpstreamsResponse);
   rpc ListCapabilities(ListCapabilitiesRequest) returns (ListCapabilitiesResponse);
   rpc ListVirtualServers(ListVirtualServersRequest) returns (ListVirtualServersResponse);
@@ -80,6 +85,40 @@ message PutVirtualServerRequest {
   VirtualServer virtual_server = 1;
 }
 message PutVirtualServerResponse {}
+message ListGrantsRequest {
+  string namespace = 100;
+}
+message ListGrantsResponse {
+  repeated Grant grants = 1;
+}
+message ListManagedVirtualServersRequest {
+  string namespace = 100;
+}
+message ListManagedVirtualServersResponse {
+  repeated string ids = 1;
+}
+message GetManagedVirtualServerRequest {
+  string namespace = 100;
+  string virtual_server_id = 1;
+}
+message GetManagedVirtualServerResponse {
+  // Complete explicit publication, including bindings hidden from discovery.
+  VirtualServer virtual_server = 1;
+  // Identifies the complete content, not its edit history.
+  string content_tag = 2;
+}
+message CreateVirtualServerRequest {
+  string namespace = 100;
+  VirtualServer virtual_server = 1;
+}
+message CreateVirtualServerResponse {}
+message ReplaceVirtualServerRequest {
+  string namespace = 100;
+  VirtualServer virtual_server = 1;
+  // Required content tag returned by GetManagedVirtualServer.
+  string expected_content_tag = 2;
+}
+message ReplaceVirtualServerResponse {}
 message ListUpstreamsRequest {
   string namespace = 100;
 }

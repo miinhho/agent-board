@@ -98,10 +98,43 @@ try {
 		inputSchema: schema,
 		outputSchema: schema,
 	});
-	await gateway.admin.virtualServers.put({
+	const servers = gateway.admin.virtualServers;
+	const created = {
 		id,
 		tools: [{ alias: "echo", capabilityId: id, revision: "r1" }],
+	};
+	const winner = {
+		id,
+		tools: [{ alias: "winner", capabilityId: id, revision: "r1" }],
+	};
+	await servers.create(created);
+	assert.ok((await servers.listManaged()).includes(id));
+	const before = await servers.getManaged(id);
+	assert.deepEqual(before.virtualServer, created);
+	assert.ok(before.contentTag);
+	await assert.rejects(workload.gateway.admin.virtualServers.getManaged(id), {
+		code: RpcStatus.PERMISSION_DENIED,
 	});
+	await assert.rejects(servers.create(winner), {
+		code: RpcStatus.ALREADY_EXISTS,
+	});
+	await servers.replace(winner, before.contentTag);
+	await assert.rejects(servers.replace(created, before.contentTag), {
+		code: RpcStatus.ABORTED,
+	});
+	const after = await servers.getManaged(id);
+	assert.deepEqual(after.virtualServer, winner);
+	assert.ok(after.contentTag);
+	assert.notEqual(after.contentTag, before.contentTag);
+	const otherNamespace = new AgentBoard({ ...options, namespace: "sdk-other" });
+	try {
+		await assert.rejects(
+			otherNamespace.gateway.admin.virtualServers.getManaged(id),
+			{ code: RpcStatus.PERMISSION_DENIED },
+		);
+	} finally {
+		otherNamespace.close();
+	}
 	assert.ok(!(await gateway.admin.virtualServers.list()).includes(id));
 	const grant = {
 		principalKind: "user",
@@ -110,6 +143,12 @@ try {
 	};
 	await gateway.admin.grants.allow(grant);
 	try {
+		assert.deepEqual(
+			(await gateway.admin.grants.list()).find(
+				(entry) => entry.permission === id,
+			),
+			grant,
+		);
 		assert.ok((await gateway.admin.virtualServers.list()).includes(id));
 		const entry = (await gateway.admin.capabilities.list()).find(
 			(entry) => entry.id === id,
@@ -117,13 +156,18 @@ try {
 		assert.deepEqual(entry?.inputSchema, schema);
 		assert.deepEqual(entry?.outputSchema, schema);
 		assert.deepEqual(
-			(await gateway.tools.call(id, "echo", { text: "granted" }))
+			(await gateway.tools.call(id, "winner", { text: "granted" }))
 				.structuredContent,
 			{ text: "granted" },
 		);
 	} finally {
 		await gateway.admin.grants.revoke(grant);
 	}
+	assert.ok(
+		!(await gateway.admin.grants.list()).some(
+			(entry) => entry.permission === id,
+		),
+	);
 	assert.ok(!(await gateway.admin.virtualServers.list()).includes(id));
 	assert.ok(
 		!(await gateway.admin.capabilities.list()).some((entry) => entry.id === id),

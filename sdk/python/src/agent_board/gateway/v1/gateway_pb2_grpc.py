@@ -54,6 +54,31 @@ class GatewayServiceStub:
                 request_serializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.PutVirtualServerRequest.SerializeToString,
                 response_deserializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.PutVirtualServerResponse.FromString,
                 _registered_method=True)
+        self.ListGrants = channel.unary_unary(
+                '/gateway.v1.GatewayService/ListGrants',
+                request_serializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.ListGrantsRequest.SerializeToString,
+                response_deserializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.ListGrantsResponse.FromString,
+                _registered_method=True)
+        self.ListManagedVirtualServers = channel.unary_unary(
+                '/gateway.v1.GatewayService/ListManagedVirtualServers',
+                request_serializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.ListManagedVirtualServersRequest.SerializeToString,
+                response_deserializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.ListManagedVirtualServersResponse.FromString,
+                _registered_method=True)
+        self.GetManagedVirtualServer = channel.unary_unary(
+                '/gateway.v1.GatewayService/GetManagedVirtualServer',
+                request_serializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.GetManagedVirtualServerRequest.SerializeToString,
+                response_deserializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.GetManagedVirtualServerResponse.FromString,
+                _registered_method=True)
+        self.CreateVirtualServer = channel.unary_unary(
+                '/gateway.v1.GatewayService/CreateVirtualServer',
+                request_serializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.CreateVirtualServerRequest.SerializeToString,
+                response_deserializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.CreateVirtualServerResponse.FromString,
+                _registered_method=True)
+        self.ReplaceVirtualServer = channel.unary_unary(
+                '/gateway.v1.GatewayService/ReplaceVirtualServer',
+                request_serializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.ReplaceVirtualServerRequest.SerializeToString,
+                response_deserializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.ReplaceVirtualServerResponse.FromString,
+                _registered_method=True)
         self.ListUpstreams = channel.unary_unary(
                 '/gateway.v1.GatewayService/ListUpstreams',
                 request_serializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.ListUpstreamsRequest.SerializeToString,
@@ -108,6 +133,36 @@ class GatewayServiceServicer:
         raise NotImplementedError('Method not implemented!')
 
     def PutVirtualServer(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ListGrants(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ListManagedVirtualServers(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetManagedVirtualServer(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def CreateVirtualServer(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ReplaceVirtualServer(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -171,6 +226,31 @@ def add_GatewayServiceServicer_to_server(servicer, server):
                     servicer.PutVirtualServer,
                     request_deserializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.PutVirtualServerRequest.FromString,
                     response_serializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.PutVirtualServerResponse.SerializeToString,
+            ),
+            'ListGrants': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListGrants,
+                    request_deserializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.ListGrantsRequest.FromString,
+                    response_serializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.ListGrantsResponse.SerializeToString,
+            ),
+            'ListManagedVirtualServers': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListManagedVirtualServers,
+                    request_deserializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.ListManagedVirtualServersRequest.FromString,
+                    response_serializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.ListManagedVirtualServersResponse.SerializeToString,
+            ),
+            'GetManagedVirtualServer': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetManagedVirtualServer,
+                    request_deserializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.GetManagedVirtualServerRequest.FromString,
+                    response_serializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.GetManagedVirtualServerResponse.SerializeToString,
+            ),
+            'CreateVirtualServer': grpc.unary_unary_rpc_method_handler(
+                    servicer.CreateVirtualServer,
+                    request_deserializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.CreateVirtualServerRequest.FromString,
+                    response_serializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.CreateVirtualServerResponse.SerializeToString,
+            ),
+            'ReplaceVirtualServer': grpc.unary_unary_rpc_method_handler(
+                    servicer.ReplaceVirtualServer,
+                    request_deserializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.ReplaceVirtualServerRequest.FromString,
+                    response_serializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.ReplaceVirtualServerResponse.SerializeToString,
             ),
             'ListUpstreams': grpc.unary_unary_rpc_method_handler(
                     servicer.ListUpstreams,
@@ -311,6 +391,141 @@ class GatewayService:
             '/gateway.v1.GatewayService/PutVirtualServer',
             agent__board_dot_gateway_dot_v1_dot_gateway__pb2.PutVirtualServerRequest.SerializeToString,
             agent__board_dot_gateway_dot_v1_dot_gateway__pb2.PutVirtualServerResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListGrants(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/gateway.v1.GatewayService/ListGrants',
+            agent__board_dot_gateway_dot_v1_dot_gateway__pb2.ListGrantsRequest.SerializeToString,
+            agent__board_dot_gateway_dot_v1_dot_gateway__pb2.ListGrantsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListManagedVirtualServers(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/gateway.v1.GatewayService/ListManagedVirtualServers',
+            agent__board_dot_gateway_dot_v1_dot_gateway__pb2.ListManagedVirtualServersRequest.SerializeToString,
+            agent__board_dot_gateway_dot_v1_dot_gateway__pb2.ListManagedVirtualServersResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetManagedVirtualServer(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/gateway.v1.GatewayService/GetManagedVirtualServer',
+            agent__board_dot_gateway_dot_v1_dot_gateway__pb2.GetManagedVirtualServerRequest.SerializeToString,
+            agent__board_dot_gateway_dot_v1_dot_gateway__pb2.GetManagedVirtualServerResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def CreateVirtualServer(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/gateway.v1.GatewayService/CreateVirtualServer',
+            agent__board_dot_gateway_dot_v1_dot_gateway__pb2.CreateVirtualServerRequest.SerializeToString,
+            agent__board_dot_gateway_dot_v1_dot_gateway__pb2.CreateVirtualServerResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ReplaceVirtualServer(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/gateway.v1.GatewayService/ReplaceVirtualServer',
+            agent__board_dot_gateway_dot_v1_dot_gateway__pb2.ReplaceVirtualServerRequest.SerializeToString,
+            agent__board_dot_gateway_dot_v1_dot_gateway__pb2.ReplaceVirtualServerResponse.FromString,
             options,
             channel_credentials,
             insecure,

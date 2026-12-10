@@ -59,6 +59,12 @@ export interface VirtualServer {
 	id: string;
 	tools: ToolBinding[];
 }
+
+export interface ManagedVirtualServer {
+	virtualServer: VirtualServer;
+	contentTag: string;
+}
+
 export interface Grant {
 	principalKind: string;
 	subjectId: string;
@@ -324,6 +330,82 @@ export class GatewayVirtualServers {
 		);
 		return ids;
 	}
+
+	/** IDs in the bound namespace's operator inventory. */
+	async listManaged(options?: CallOptions): Promise<string[]> {
+		const { ids } =
+			await this.#rpc.unary<wire.ListManagedVirtualServersResponse>(
+				(c, m, o, cb) =>
+					c.listManagedVirtualServers(
+						{ namespace: this.#rpc.namespace },
+						m,
+						o,
+						cb,
+					),
+				options,
+			);
+		return ids;
+	}
+
+	/** Complete publication, including bindings hidden from discovery. */
+	async getManaged(
+		id: string,
+		options?: CallOptions,
+	): Promise<ManagedVirtualServer> {
+		const { virtualServer, contentTag } =
+			await this.#rpc.unary<wire.GetManagedVirtualServerResponse>(
+				(c, m, o, cb) =>
+					c.getManagedVirtualServer(
+						{ namespace: this.#rpc.namespace, virtualServerId: id },
+						m,
+						o,
+						cb,
+					),
+				options,
+			);
+		if (!virtualServer || !contentTag) {
+			throw new RpcError(
+				RpcStatus.DATA_LOSS,
+				"Incomplete managed virtual server",
+			);
+		}
+		return { virtualServer, contentTag };
+	}
+
+	/** Creates a publication without overwriting an existing ID. */
+	async create(
+		virtualServer: VirtualServer,
+		options?: CallOptions,
+	): Promise<void> {
+		await this.#rpc.unary(
+			(c, m, o, cb) =>
+				c.createVirtualServer(
+					{ namespace: this.#rpc.namespace, virtualServer },
+					m,
+					o,
+					cb,
+				),
+			options,
+		);
+	}
+
+	/** Replaces the complete publication only if its content tag still matches. */
+	async replace(
+		virtualServer: VirtualServer,
+		expectedContentTag: string,
+		options?: CallOptions,
+	): Promise<void> {
+		await this.#rpc.unary(
+			(c, m, o, cb) =>
+				c.replaceVirtualServer(
+					{ namespace: this.#rpc.namespace, virtualServer, expectedContentTag },
+					m,
+					o,
+					cb,
+				),
+			options,
+		);
+	}
 }
 
 export class GatewayGrants {
@@ -331,6 +413,16 @@ export class GatewayGrants {
 	/** @internal */
 	constructor(rpc: Rpc<wire.GatewayServiceClient>) {
 		this.#rpc = rpc;
+	}
+
+	/** Grants in the bound namespace (requires operator authorization). */
+	async list(options?: CallOptions): Promise<Grant[]> {
+		const { grants } = await this.#rpc.unary<wire.ListGrantsResponse>(
+			(c, m, o, cb) =>
+				c.listGrants({ namespace: this.#rpc.namespace }, m, o, cb),
+			options,
+		);
+		return grants;
 	}
 
 	async allow(grant: Grant, options?: CallOptions): Promise<void> {

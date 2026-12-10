@@ -120,23 +120,47 @@ async fn verify_gateway(gateway: Gateway, config: &ConnectionOptions) -> Check {
     echo.id = "rust-echo".into();
     echo.permission = "rust-echo-permission".into();
     admin.capabilities().put(echo).await?;
-    admin
-        .virtual_servers()
-        .put(VirtualServer {
-            id: "rust-tools".into(),
-            tools: vec![ToolBinding {
-                alias: "rust-echo".into(),
-                capability_id: "rust-echo".into(),
-                revision: "r1".into(),
-            }],
-        })
-        .await?;
+    let servers = admin.virtual_servers();
+    let original = VirtualServer {
+        id: "rust-tools".into(),
+        tools: vec![ToolBinding {
+            alias: "rust-echo".into(),
+            capability_id: "rust-echo".into(),
+            revision: "r1".into(),
+        }],
+    };
+    let mut winner = original.clone();
+    winner.tools[0].alias = "winner".into();
+    servers.create(original.clone()).await?;
+    assert!(servers.list_managed().await?.contains(&original.id));
+    assert!(!servers.list().await?.contains(&original.id));
+    let before = servers.get_managed(&original.id).await?;
+    assert_eq!(before.virtual_server, original);
+    assert!(!before.content_tag.is_empty());
+    assert_eq!(
+        servers.create(winner.clone()).await.unwrap_err().code(),
+        Some(Code::AlreadyExists)
+    );
+    servers.replace(winner.clone(), &before.content_tag).await?;
+    assert_eq!(
+        servers
+            .replace(original, &before.content_tag)
+            .await
+            .unwrap_err()
+            .code(),
+        Some(Code::Aborted)
+    );
+    let after = servers.get_managed(&winner.id).await?;
+    assert_eq!(after.virtual_server, winner);
+    assert!(!after.content_tag.is_empty());
+    assert_ne!(after.content_tag, before.content_tag);
     let grant = Grant {
         principal_kind: "user".into(),
         subject_id: "sdk-consumer".into(),
         permission: "rust-echo-permission".into(),
     };
     admin.grants().allow(grant.clone()).await?;
+    assert!(admin.grants().list().await?.contains(&grant));
     assert!(
         admin
             .virtual_servers()
@@ -145,7 +169,14 @@ async fn verify_gateway(gateway: Gateway, config: &ConnectionOptions) -> Check {
             .iter()
             .any(|id| id == "rust-tools")
     );
-    admin.grants().revoke(grant).await?;
+    let published_input = json!({"text": "published"});
+    let published = tools
+        .call("rust-tools", "winner", published_input.as_object().unwrap())
+        .await?;
+    assert!(!published.is_error);
+    assert_eq!(published.structured_content, Some(published_input));
+    admin.grants().revoke(grant.clone()).await?;
+    assert!(!admin.grants().list().await?.contains(&grant));
     assert!(
         !admin
             .virtual_servers()

@@ -94,16 +94,31 @@ func gateway(ctx context.Context, gateway *agentboard.Gateway, endpoint agentboa
 		ID: name, Revision: "r1", UpstreamID: "sdk-upstream", UpstreamTool: "echo", Protocol: agentboard.ProtocolMCP,
 		Permission: name, Description: "Go registered echo", InputSchema: toolSchema, OutputSchema: toolSchema,
 	}))
-	check(gateway.Admin.VirtualServers.Put(ctx, agentboard.VirtualServer{ID: name, Tools: []agentboard.ToolBinding{
+	servers := gateway.Admin.VirtualServers
+	original := agentboard.VirtualServer{ID: name, Tools: []agentboard.ToolBinding{
 		{Alias: "echo", CapabilityID: name, Revision: "r1"},
-	}}))
+	}}
+	winner := agentboard.VirtualServer{ID: name, Tools: []agentboard.ToolBinding{
+		{Alias: "winner", CapabilityID: name, Revision: "r1"},
+	}}
+	check(servers.Create(ctx, original))
+	require(slices.Contains(must(servers.ListManaged(ctx)), name), "operator inventory omitted the ungranted publication")
+	before := must(servers.GetManaged(ctx, name))
+	require(before.ContentTag != "" && reflect.DeepEqual(before.VirtualServer, original), "incorrect complete publication: %+v", before)
+	require(status.Code(servers.Create(ctx, winner)) == codes.AlreadyExists, "duplicate create did not return AlreadyExists")
+	check(servers.Replace(ctx, winner, before.ContentTag))
+	require(status.Code(servers.Replace(ctx, original, before.ContentTag)) == codes.Aborted, "stale replacement did not return Aborted")
+	after := must(servers.GetManaged(ctx, name))
+	require(after.ContentTag != "" && after.ContentTag != before.ContentTag && reflect.DeepEqual(after.VirtualServer, winner), "stale replacement clobbered the winner: %+v", after)
 	grant := agentboard.Grant{PrincipalKind: "user", SubjectID: "sdk-consumer", Permission: name}
 	require(!slices.Contains(must(gateway.Admin.VirtualServers.List(ctx)), name), "ungranted virtual server was visible")
 	check(gateway.Admin.Grants.Allow(ctx, grant))
+	require(slices.Contains(must(gateway.Admin.Grants.List(ctx)), grant), "operator inventory omitted the new grant")
 	require(slices.Contains(must(gateway.Admin.VirtualServers.List(ctx)), name), "grant did not expose the virtual server")
-	alias = must(gateway.Tools.Call(ctx, name, "echo", input))
+	alias = must(gateway.Tools.Call(ctx, name, "winner", input))
 	require(!alias.IsError && reflect.DeepEqual(alias.StructuredContent, input), "registered binding did not invoke: %+v", alias)
 	check(gateway.Admin.Grants.Revoke(ctx, grant))
+	require(!slices.Contains(must(gateway.Admin.Grants.List(ctx)), grant), "operator inventory retained the revoked grant")
 	require(!slices.Contains(must(gateway.Admin.VirtualServers.List(ctx)), name), "revoked virtual server remained visible")
 	log.Println("Gateway: native discovery and invocation results, registry update and TLS/authentication failures")
 }

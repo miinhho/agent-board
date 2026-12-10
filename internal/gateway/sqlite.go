@@ -159,12 +159,26 @@ VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING`, namespace, grant.Kind, grant.Subjec
 }
 
 func (s *SQLiteStore) PutVirtualServer(ctx context.Context, namespace string, server VirtualServer) error {
+	return s.WriteVirtualServer(ctx, namespace, server, nil)
+}
+
+func (s *SQLiteStore) WriteVirtualServer(ctx context.Context, namespace string, server VirtualServer, expectedTag *string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, `INSERT INTO gateway_virtual_servers(namespace, id) VALUES (?, ?) ON CONFLICT DO NOTHING`, namespace, server.ID); err != nil {
+	if expectedTag == nil || *expectedTag == "" {
+		res, err := tx.ExecContext(ctx, `INSERT INTO gateway_virtual_servers(namespace, id) VALUES (?, ?) ON CONFLICT DO NOTHING`, namespace, server.ID)
+		if err != nil {
+			return err
+		}
+		if expectedTag != nil {
+			if err := requireChange(res, nil, ErrConflict); err != nil {
+				return err
+			}
+		}
+	} else if err := matchPublication(ctx, tx.QueryContext, namespace, server.ID, *expectedTag); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM gateway_publications WHERE namespace = ? AND server_id = ?`, namespace, server.ID); err != nil {

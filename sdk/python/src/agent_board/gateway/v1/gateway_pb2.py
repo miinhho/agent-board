@@ -24,7 +24,7 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n$agent_board/gateway/v1/gateway.proto\x12\ngateway.v1\"P\n\x08Upstream\x12\n\n\x02id\x18\x01 \x01(\t\x12\x10\n\x08\x65ndpoint\x18\x02 \x01(\t\x12&\n\x08protocol\x18\x03 \x01(\x0e\x32\x14.gateway.v1.Protocol\"-\n\rCommandTarget\x12\n\n\x02id\x18\x01 \x01(\t\x12\x10\n\x08revision\x18\x02 \x01(\t\"\x8a\x02\n\nCapability\x12\n\n\x02id\x18\x01 \x01(\t\x12\x13\n\x0bupstream_id\x18\x02 \x01(\t\x12\x15\n\rupstream_tool\x18\x03 \x01(\t\x12\x12\n\npermission\x18\x04 \x01(\t\x12\x13\n\x0b\x64\x65scription\x18\x05 \x01(\t\x12&\n\x08protocol\x18\x06 \x01(\x0e\x32\x14.gateway.v1.Protocol\x12*\n\x07\x63ommand\x18\x07 \x01(\x0b\x32\x19.gateway.v1.CommandTarget\x12\x10\n\x08revision\x18\x08 \x01(\t\x12\x19\n\x11input_schema_json\x18\t \x01(\x0c\x12\x1a\n\x12output_schema_json\x18\n \x01(\x0c\"E\n\x0bToolBinding\x12\r\n\x05\x61lias\x18\x01 \x01(\t\x12\x15\n\rcapability_id\x18\x02 \x01(\t\x12\x10\n\x08revision\x18\x03 \x01(\t\"C\n\rVirtualServer\x12\n\n\x02id\x18\x01 \x01(\t\x12&\n\x05tools\x18\x02 \x03(\x0b\x32\x17.gateway.v1.ToolBinding\"G\n\x05Grant\x12\x16\n\x0eprincipal_kind\x18\x01 \x01(\t\x12\x12\n\nsubject_id\x18\x02 \x01(\t\x12\x12\n\npermission\x18\x03 \x01(\t\"O\n\x12PutUpstreamRequest\x12\x11\n\tnamespace\x18\x64 \x01(\t\x12&\n\x08upstream\x18\x01 \x01(\x0b\x32\x14.gateway.v1.Upstream\"\x15\n\x13PutUpstreamResponse\"U\n\x14PutCapabilityRequest\x12\x11\n\tnamespace\x18\x64 \x01(\t\x12*\n\ncapability\x18\x01 \x01(\x0b\x32\x16.gateway.v1.Capability\"\x17\n\x15PutCapabilityResponse\"W\n\x0fSetGrantRequest\x12\x11\n\tnamespace\x18\x64 \x01(\t\x12 \n\x05grant\x18\x01 \x01(\x0b\x32\x11.gateway.v1.Grant\x12\x0f\n\x07\x61llowed\x18\x02 \x01(\x08\"\x12\n\x10SetGrantResponse\"_\n\x17PutVirtualServerRequest\x12\x11\n\tnamespace\x18\x64 \x01(\t\x12\x31\n\x0evirtual_server\x18\x01 \x01(\x0b\x32\x19.gateway.v1.VirtualServer\"\x1a\n\x18PutVirtualServerResponse\")\n\x14ListUpstreamsRequest\x12\x11\n\tnamespace\x18\x64 \x01(\t\"@\n\x15ListUpstreamsResponse\x12\'\n\tupstreams\x18\x01 \x03(\x0b\x32\x14.gateway.v1.Upstream\",\n\x17ListCapabilitiesRequest\x12\x11\n\tnamespace\x18\x64 \x01(\t\"H\n\x18ListCapabilitiesResponse\x12,\n\x0c\x63\x61pabilities\x18\x01 \x03(\x0b\x32\x16.gateway.v1.Capability\".\n\x19ListVirtualServersRequest\x12\x11\n\tnamespace\x18\x64 \x01(\t\")\n\x1aListVirtualServersResponse\x12\x0b\n\x03ids\x18\x01 \x03(\t\"@\n\x10ListToolsRequest\x12\x11\n\tnamespace\x18\x64 \x01(\t\x12\x19\n\x11virtual_server_id\x18\x01 \x01(\t\";\n\x11ListToolsResponse\x12&\n\x05tools\x18\x01 \x03(\x0b\x32\x17.gateway.v1.ToolBinding\"f\n\x0f\x43\x61llToolRequest\x12\x11\n\tnamespace\x18\x64 \x01(\t\x12\x19\n\x11virtual_server_id\x18\x01 \x01(\t\x12\r\n\x05\x61lias\x18\x02 \x01(\t\x12\x16\n\x0e\x61rguments_json\x18\x03 \x01(\x0c\"\'\n\x10\x43\x61llToolResponse\x12\x13\n\x0bresult_json\x18\x01 \x01(\x0c\"i\n\x17InvokeCapabilityRequest\x12\x11\n\tnamespace\x18\x64 \x01(\t\x12\x15\n\rcapability_id\x18\x01 \x01(\t\x12\x10\n\x08revision\x18\x02 \x01(\t\x12\x12\n\ninput_json\x18\x03 \x01(\x0c\"?\n\x18InvokeCapabilityResponse\x12\x13\n\x0boutput_json\x18\x01 \x01(\x0c\x12\x0e\n\x06\x66\x61iled\x18\x02 \x01(\x08*H\n\x08Protocol\x12\x18\n\x14PROTOCOL_UNSPECIFIED\x10\x00\x12\x10\n\x0cPROTOCOL_MCP\x10\x01\x12\x10\n\x0cPROTOCOL_A2A\x10\x02\x32\xe6\x06\n\x0eGatewayService\x12N\n\x0bPutUpstream\x12\x1e.gateway.v1.PutUpstreamRequest\x1a\x1f.gateway.v1.PutUpstreamResponse\x12T\n\rPutCapability\x12 .gateway.v1.PutCapabilityRequest\x1a!.gateway.v1.PutCapabilityResponse\x12\x45\n\x08SetGrant\x12\x1b.gateway.v1.SetGrantRequest\x1a\x1c.gateway.v1.SetGrantResponse\x12]\n\x10PutVirtualServer\x12#.gateway.v1.PutVirtualServerRequest\x1a$.gateway.v1.PutVirtualServerResponse\x12T\n\rListUpstreams\x12 .gateway.v1.ListUpstreamsRequest\x1a!.gateway.v1.ListUpstreamsResponse\x12]\n\x10ListCapabilities\x12#.gateway.v1.ListCapabilitiesRequest\x1a$.gateway.v1.ListCapabilitiesResponse\x12\x63\n\x12ListVirtualServers\x12%.gateway.v1.ListVirtualServersRequest\x1a&.gateway.v1.ListVirtualServersResponse\x12H\n\tListTools\x12\x1c.gateway.v1.ListToolsRequest\x1a\x1d.gateway.v1.ListToolsResponse\x12\x45\n\x08\x43\x61llTool\x12\x1b.gateway.v1.CallToolRequest\x1a\x1c.gateway.v1.CallToolResponse\x12]\n\x10InvokeCapability\x12#.gateway.v1.InvokeCapabilityRequest\x1a$.gateway.v1.InvokeCapabilityResponseB<Z:github.com/miinhho/agent-board/gen/go/gateway/v1;gatewayv1b\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n$agent_board/gateway/v1/gateway.proto\x12\ngateway.v1\"P\n\x08Upstream\x12\n\n\x02id\x18\x01 \x01(\t\x12\x10\n\x08\x65ndpoint\x18\x02 \x01(\t\x12&\n\x08protocol\x18\x03 \x01(\x0e\x32\x14.gateway.v1.Protocol\"-\n\rCommandTarget\x12\n\n\x02id\x18\x01 \x01(\t\x12\x10\n\x08revision\x18\x02 \x01(\t\"\x8a\x02\n\nCapability\x12\n\n\x02id\x18\x01 \x01(\t\x12\x13\n\x0bupstream_id\x18\x02 \x01(\t\x12\x15\n\rupstream_tool\x18\x03 \x01(\t\x12\x12\n\npermission\x18\x04 \x01(\t\x12\x13\n\x0b\x64\x65scription\x18\x05 \x01(\t\x12&\n\x08protocol\x18\x06 \x01(\x0e\x32\x14.gateway.v1.Protocol\x12*\n\x07\x63ommand\x18\x07 \x01(\x0b\x32\x19.gateway.v1.CommandTarget\x12\x10\n\x08revision\x18\x08 \x01(\t\x12\x19\n\x11input_schema_json\x18\t \x01(\x0c\x12\x1a\n\x12output_schema_json\x18\n \x01(\x0c\"E\n\x0bToolBinding\x12\r\n\x05\x61lias\x18\x01 \x01(\t\x12\x15\n\rcapability_id\x18\x02 \x01(\t\x12\x10\n\x08revision\x18\x03 \x01(\t\"C\n\rVirtualServer\x12\n\n\x02id\x18\x01 \x01(\t\x12&\n\x05tools\x18\x02 \x03(\x0b\x32\x17.gateway.v1.ToolBinding\"G\n\x05Grant\x12\x16\n\x0eprincipal_kind\x18\x01 \x01(\t\x12\x12\n\nsubject_id\x18\x02 \x01(\t\x12\x12\n\npermission\x18\x03 \x01(\t\"O\n\x12PutUpstreamRequest\x12\x11\n\tnamespace\x18\x64 \x01(\t\x12&\n\x08upstream\x18\x01 \x01(\x0b\x32\x14.gateway.v1.Upstream\"\x15\n\x13PutUpstreamResponse\"U\n\x14PutCapabilityRequest\x12\x11\n\tnamespace\x18\x64 \x01(\t\x12*\n\ncapability\x18\x01 \x01(\x0b\x32\x16.gateway.v1.Capability\"\x17\n\x15PutCapabilityResponse\"W\n\x0fSetGrantRequest\x12\x11\n\tnamespace\x18\x64 \x01(\t\x12 \n\x05grant\x18\x01 \x01(\x0b\x32\x11.gateway.v1.Grant\x12\x0f\n\x07\x61llowed\x18\x02 \x01(\x08\"\x12\n\x10SetGrantResponse\"_\n\x17PutVirtualServerRequest\x12\x11\n\tnamespace\x18\x64 \x01(\t\x12\x31\n\x0evirtual_server\x18\x01 \x01(\x0b\x32\x19.gateway.v1.VirtualServer\"\x1a\n\x18PutVirtualServerResponse\"&\n\x11ListGrantsRequest\x12\x11\n\tnamespace\x18\x64 \x01(\t\"7\n\x12ListGrantsResponse\x12!\n\x06grants\x18\x01 \x03(\x0b\x32\x11.gateway.v1.Grant\"5\n ListManagedVirtualServersRequest\x12\x11\n\tnamespace\x18\x64 \x01(\t\"0\n!ListManagedVirtualServersResponse\x12\x0b\n\x03ids\x18\x01 \x03(\t\"N\n\x1eGetManagedVirtualServerRequest\x12\x11\n\tnamespace\x18\x64 \x01(\t\x12\x19\n\x11virtual_server_id\x18\x01 \x01(\t\"i\n\x1fGetManagedVirtualServerResponse\x12\x31\n\x0evirtual_server\x18\x01 \x01(\x0b\x32\x19.gateway.v1.VirtualServer\x12\x13\n\x0b\x63ontent_tag\x18\x02 \x01(\t\"b\n\x1a\x43reateVirtualServerRequest\x12\x11\n\tnamespace\x18\x64 \x01(\t\x12\x31\n\x0evirtual_server\x18\x01 \x01(\x0b\x32\x19.gateway.v1.VirtualServer\"\x1d\n\x1b\x43reateVirtualServerResponse\"\x81\x01\n\x1bReplaceVirtualServerRequest\x12\x11\n\tnamespace\x18\x64 \x01(\t\x12\x31\n\x0evirtual_server\x18\x01 \x01(\x0b\x32\x19.gateway.v1.VirtualServer\x12\x1c\n\x14\x65xpected_content_tag\x18\x02 \x01(\t\"\x1e\n\x1cReplaceVirtualServerResponse\")\n\x14ListUpstreamsRequest\x12\x11\n\tnamespace\x18\x64 \x01(\t\"@\n\x15ListUpstreamsResponse\x12\'\n\tupstreams\x18\x01 \x03(\x0b\x32\x14.gateway.v1.Upstream\",\n\x17ListCapabilitiesRequest\x12\x11\n\tnamespace\x18\x64 \x01(\t\"H\n\x18ListCapabilitiesResponse\x12,\n\x0c\x63\x61pabilities\x18\x01 \x03(\x0b\x32\x16.gateway.v1.Capability\".\n\x19ListVirtualServersRequest\x12\x11\n\tnamespace\x18\x64 \x01(\t\")\n\x1aListVirtualServersResponse\x12\x0b\n\x03ids\x18\x01 \x03(\t\"@\n\x10ListToolsRequest\x12\x11\n\tnamespace\x18\x64 \x01(\t\x12\x19\n\x11virtual_server_id\x18\x01 \x01(\t\";\n\x11ListToolsResponse\x12&\n\x05tools\x18\x01 \x03(\x0b\x32\x17.gateway.v1.ToolBinding\"f\n\x0f\x43\x61llToolRequest\x12\x11\n\tnamespace\x18\x64 \x01(\t\x12\x19\n\x11virtual_server_id\x18\x01 \x01(\t\x12\r\n\x05\x61lias\x18\x02 \x01(\t\x12\x16\n\x0e\x61rguments_json\x18\x03 \x01(\x0c\"\'\n\x10\x43\x61llToolResponse\x12\x13\n\x0bresult_json\x18\x01 \x01(\x0c\"i\n\x17InvokeCapabilityRequest\x12\x11\n\tnamespace\x18\x64 \x01(\t\x12\x15\n\rcapability_id\x18\x01 \x01(\t\x12\x10\n\x08revision\x18\x02 \x01(\t\x12\x12\n\ninput_json\x18\x03 \x01(\x0c\"?\n\x18InvokeCapabilityResponse\x12\x13\n\x0boutput_json\x18\x01 \x01(\x0c\x12\x0e\n\x06\x66\x61iled\x18\x02 \x01(\x08*H\n\x08Protocol\x12\x18\n\x14PROTOCOL_UNSPECIFIED\x10\x00\x12\x10\n\x0cPROTOCOL_MCP\x10\x01\x12\x10\n\x0cPROTOCOL_A2A\x10\x02\x32\xf4\n\n\x0eGatewayService\x12N\n\x0bPutUpstream\x12\x1e.gateway.v1.PutUpstreamRequest\x1a\x1f.gateway.v1.PutUpstreamResponse\x12T\n\rPutCapability\x12 .gateway.v1.PutCapabilityRequest\x1a!.gateway.v1.PutCapabilityResponse\x12\x45\n\x08SetGrant\x12\x1b.gateway.v1.SetGrantRequest\x1a\x1c.gateway.v1.SetGrantResponse\x12]\n\x10PutVirtualServer\x12#.gateway.v1.PutVirtualServerRequest\x1a$.gateway.v1.PutVirtualServerResponse\x12K\n\nListGrants\x12\x1d.gateway.v1.ListGrantsRequest\x1a\x1e.gateway.v1.ListGrantsResponse\x12x\n\x19ListManagedVirtualServers\x12,.gateway.v1.ListManagedVirtualServersRequest\x1a-.gateway.v1.ListManagedVirtualServersResponse\x12r\n\x17GetManagedVirtualServer\x12*.gateway.v1.GetManagedVirtualServerRequest\x1a+.gateway.v1.GetManagedVirtualServerResponse\x12\x66\n\x13\x43reateVirtualServer\x12&.gateway.v1.CreateVirtualServerRequest\x1a\'.gateway.v1.CreateVirtualServerResponse\x12i\n\x14ReplaceVirtualServer\x12\'.gateway.v1.ReplaceVirtualServerRequest\x1a(.gateway.v1.ReplaceVirtualServerResponse\x12T\n\rListUpstreams\x12 .gateway.v1.ListUpstreamsRequest\x1a!.gateway.v1.ListUpstreamsResponse\x12]\n\x10ListCapabilities\x12#.gateway.v1.ListCapabilitiesRequest\x1a$.gateway.v1.ListCapabilitiesResponse\x12\x63\n\x12ListVirtualServers\x12%.gateway.v1.ListVirtualServersRequest\x1a&.gateway.v1.ListVirtualServersResponse\x12H\n\tListTools\x12\x1c.gateway.v1.ListToolsRequest\x1a\x1d.gateway.v1.ListToolsResponse\x12\x45\n\x08\x43\x61llTool\x12\x1b.gateway.v1.CallToolRequest\x1a\x1c.gateway.v1.CallToolResponse\x12]\n\x10InvokeCapability\x12#.gateway.v1.InvokeCapabilityRequest\x1a$.gateway.v1.InvokeCapabilityResponseB<Z:github.com/miinhho/agent-board/gen/go/gateway/v1;gatewayv1b\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -32,8 +32,8 @@ _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'agent_board.gateway.v1.gate
 if not _descriptor._USE_C_DESCRIPTORS:
   _globals['DESCRIPTOR']._loaded_options = None
   _globals['DESCRIPTOR']._serialized_options = b'Z:github.com/miinhho/agent-board/gen/go/gateway/v1;gatewayv1'
-  _globals['_PROTOCOL']._serialized_start=1877
-  _globals['_PROTOCOL']._serialized_end=1949
+  _globals['_PROTOCOL']._serialized_start=2561
+  _globals['_PROTOCOL']._serialized_end=2633
   _globals['_UPSTREAM']._serialized_start=52
   _globals['_UPSTREAM']._serialized_end=132
   _globals['_COMMANDTARGET']._serialized_start=134
@@ -62,30 +62,50 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_PUTVIRTUALSERVERREQUEST']._serialized_end=1083
   _globals['_PUTVIRTUALSERVERRESPONSE']._serialized_start=1085
   _globals['_PUTVIRTUALSERVERRESPONSE']._serialized_end=1111
-  _globals['_LISTUPSTREAMSREQUEST']._serialized_start=1113
-  _globals['_LISTUPSTREAMSREQUEST']._serialized_end=1154
-  _globals['_LISTUPSTREAMSRESPONSE']._serialized_start=1156
-  _globals['_LISTUPSTREAMSRESPONSE']._serialized_end=1220
-  _globals['_LISTCAPABILITIESREQUEST']._serialized_start=1222
-  _globals['_LISTCAPABILITIESREQUEST']._serialized_end=1266
-  _globals['_LISTCAPABILITIESRESPONSE']._serialized_start=1268
-  _globals['_LISTCAPABILITIESRESPONSE']._serialized_end=1340
-  _globals['_LISTVIRTUALSERVERSREQUEST']._serialized_start=1342
-  _globals['_LISTVIRTUALSERVERSREQUEST']._serialized_end=1388
-  _globals['_LISTVIRTUALSERVERSRESPONSE']._serialized_start=1390
-  _globals['_LISTVIRTUALSERVERSRESPONSE']._serialized_end=1431
-  _globals['_LISTTOOLSREQUEST']._serialized_start=1433
-  _globals['_LISTTOOLSREQUEST']._serialized_end=1497
-  _globals['_LISTTOOLSRESPONSE']._serialized_start=1499
-  _globals['_LISTTOOLSRESPONSE']._serialized_end=1558
-  _globals['_CALLTOOLREQUEST']._serialized_start=1560
-  _globals['_CALLTOOLREQUEST']._serialized_end=1662
-  _globals['_CALLTOOLRESPONSE']._serialized_start=1664
-  _globals['_CALLTOOLRESPONSE']._serialized_end=1703
-  _globals['_INVOKECAPABILITYREQUEST']._serialized_start=1705
-  _globals['_INVOKECAPABILITYREQUEST']._serialized_end=1810
-  _globals['_INVOKECAPABILITYRESPONSE']._serialized_start=1812
-  _globals['_INVOKECAPABILITYRESPONSE']._serialized_end=1875
-  _globals['_GATEWAYSERVICE']._serialized_start=1952
-  _globals['_GATEWAYSERVICE']._serialized_end=2822
+  _globals['_LISTGRANTSREQUEST']._serialized_start=1113
+  _globals['_LISTGRANTSREQUEST']._serialized_end=1151
+  _globals['_LISTGRANTSRESPONSE']._serialized_start=1153
+  _globals['_LISTGRANTSRESPONSE']._serialized_end=1208
+  _globals['_LISTMANAGEDVIRTUALSERVERSREQUEST']._serialized_start=1210
+  _globals['_LISTMANAGEDVIRTUALSERVERSREQUEST']._serialized_end=1263
+  _globals['_LISTMANAGEDVIRTUALSERVERSRESPONSE']._serialized_start=1265
+  _globals['_LISTMANAGEDVIRTUALSERVERSRESPONSE']._serialized_end=1313
+  _globals['_GETMANAGEDVIRTUALSERVERREQUEST']._serialized_start=1315
+  _globals['_GETMANAGEDVIRTUALSERVERREQUEST']._serialized_end=1393
+  _globals['_GETMANAGEDVIRTUALSERVERRESPONSE']._serialized_start=1395
+  _globals['_GETMANAGEDVIRTUALSERVERRESPONSE']._serialized_end=1500
+  _globals['_CREATEVIRTUALSERVERREQUEST']._serialized_start=1502
+  _globals['_CREATEVIRTUALSERVERREQUEST']._serialized_end=1600
+  _globals['_CREATEVIRTUALSERVERRESPONSE']._serialized_start=1602
+  _globals['_CREATEVIRTUALSERVERRESPONSE']._serialized_end=1631
+  _globals['_REPLACEVIRTUALSERVERREQUEST']._serialized_start=1634
+  _globals['_REPLACEVIRTUALSERVERREQUEST']._serialized_end=1763
+  _globals['_REPLACEVIRTUALSERVERRESPONSE']._serialized_start=1765
+  _globals['_REPLACEVIRTUALSERVERRESPONSE']._serialized_end=1795
+  _globals['_LISTUPSTREAMSREQUEST']._serialized_start=1797
+  _globals['_LISTUPSTREAMSREQUEST']._serialized_end=1838
+  _globals['_LISTUPSTREAMSRESPONSE']._serialized_start=1840
+  _globals['_LISTUPSTREAMSRESPONSE']._serialized_end=1904
+  _globals['_LISTCAPABILITIESREQUEST']._serialized_start=1906
+  _globals['_LISTCAPABILITIESREQUEST']._serialized_end=1950
+  _globals['_LISTCAPABILITIESRESPONSE']._serialized_start=1952
+  _globals['_LISTCAPABILITIESRESPONSE']._serialized_end=2024
+  _globals['_LISTVIRTUALSERVERSREQUEST']._serialized_start=2026
+  _globals['_LISTVIRTUALSERVERSREQUEST']._serialized_end=2072
+  _globals['_LISTVIRTUALSERVERSRESPONSE']._serialized_start=2074
+  _globals['_LISTVIRTUALSERVERSRESPONSE']._serialized_end=2115
+  _globals['_LISTTOOLSREQUEST']._serialized_start=2117
+  _globals['_LISTTOOLSREQUEST']._serialized_end=2181
+  _globals['_LISTTOOLSRESPONSE']._serialized_start=2183
+  _globals['_LISTTOOLSRESPONSE']._serialized_end=2242
+  _globals['_CALLTOOLREQUEST']._serialized_start=2244
+  _globals['_CALLTOOLREQUEST']._serialized_end=2346
+  _globals['_CALLTOOLRESPONSE']._serialized_start=2348
+  _globals['_CALLTOOLRESPONSE']._serialized_end=2387
+  _globals['_INVOKECAPABILITYREQUEST']._serialized_start=2389
+  _globals['_INVOKECAPABILITYREQUEST']._serialized_end=2494
+  _globals['_INVOKECAPABILITYRESPONSE']._serialized_start=2496
+  _globals['_INVOKECAPABILITYRESPONSE']._serialized_end=2559
+  _globals['_GATEWAYSERVICE']._serialized_start=2636
+  _globals['_GATEWAYSERVICE']._serialized_end=4032
 # @@protoc_insertion_point(module_scope)

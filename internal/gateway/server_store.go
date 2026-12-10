@@ -209,13 +209,43 @@ func (s *ServerStore) SetGrant(ctx context.Context, namespace string, g Grant, a
 	return err
 }
 func (s *ServerStore) PutVirtualServer(ctx context.Context, namespace string, v VirtualServer) error {
+	return s.WriteVirtualServer(ctx, namespace, v, nil)
+}
+
+func (s *ServerStore) WriteVirtualServer(ctx context.Context, namespace string, v VirtualServer, expectedTag *string) error {
 	return s.transact(ctx, func(t serverTx) error {
-		if err := t.exec(ctx, `INSERT INTO gateway_virtual_servers(namespace,id) VALUES(?,?)`+s.ignoreDuplicate("id"), namespace, v.ID); err != nil {
-			return err
+		const insert = `INSERT INTO gateway_virtual_servers(namespace,id) VALUES(?,?)`
+		switch {
+		case expectedTag == nil:
+			if err := t.exec(ctx, insert+s.ignoreDuplicate("id"), namespace, v.ID); err != nil {
+				return err
+			}
+		case *expectedTag == "":
+			if err := t.exec(ctx, insert, namespace, v.ID); err != nil {
+				var my *mysql.MySQLError
+				var pg *pgconn.PgError
+				if errors.As(err, &my) && my.Number == 1062 || errors.As(err, &pg) && pg.Code == "23505" {
+					return ErrConflict
+				}
+				return err
+			}
 		}
-		var n int
-		if err := t.one(ctx, `SELECT 1 FROM gateway_virtual_servers WHERE namespace=? AND id=? FOR UPDATE`, namespace, v.ID).Scan(&n); err != nil {
-			return err
+		if expectedTag == nil || *expectedTag != "" {
+			var n int
+			if err := t.one(ctx, `SELECT 1 FROM gateway_virtual_servers WHERE namespace=? AND id=? FOR UPDATE`, namespace, v.ID).Scan(&n); err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					return ErrStalePublication
+				}
+				return err
+			}
+		}
+		if expectedTag != nil && *expectedTag != "" {
+			query := func(ctx context.Context, q string, args ...any) (*sql.Rows, error) {
+				return t.tx.QueryContext(ctx, s.bind(q), args...)
+			}
+			if err := matchPublication(ctx, query, namespace, v.ID, *expectedTag); err != nil {
+				return err
+			}
 		}
 		if err := t.exec(ctx, `DELETE FROM gateway_publications WHERE namespace=? AND server_id=?`, namespace, v.ID); err != nil {
 			return err

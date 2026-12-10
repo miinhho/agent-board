@@ -169,6 +169,25 @@ class VirtualServer:
     id: str
     tools: tuple[ToolBinding, ...] = ()
 
+    def _wire(self) -> wire.VirtualServer:
+        return wire.VirtualServer(
+            id=self.id,
+            tools=[
+                wire.ToolBinding(
+                    alias=item.alias,
+                    capability_id=item.capability_id,
+                    revision=item.revision,
+                )
+                for item in self.tools
+            ],
+        )
+
+
+@dataclass(frozen=True)
+class ManagedVirtualServer:
+    virtual_server: VirtualServer
+    content_tag: str
+
 
 @dataclass(frozen=True)
 class Grant:
@@ -305,17 +324,7 @@ class VirtualServers:
         role.rpc.PutVirtualServer(
             wire.PutVirtualServerRequest(
                 namespace=self._role.namespace,
-                virtual_server=wire.VirtualServer(
-                    id=server.id,
-                    tools=[
-                        wire.ToolBinding(
-                            alias=item.alias,
-                            capability_id=item.capability_id,
-                            revision=item.revision,
-                        )
-                        for item in server.tools
-                    ],
-                ),
+                virtual_server=server._wire(),
             ),
             metadata=role.metadata,
             timeout=role.timeout,
@@ -331,10 +340,81 @@ class VirtualServers:
         )
         return tuple(reply.ids)
 
+    def list_managed(self) -> tuple[str, ...]:
+        """Return IDs in the bound namespace's operator inventory."""
+        role = self._role
+        reply = role.rpc.ListManagedVirtualServers(
+            wire.ListManagedVirtualServersRequest(namespace=role.namespace),
+            metadata=role.metadata,
+            timeout=role.timeout,
+        )
+        return tuple(reply.ids)
+
+    def get_managed(self, virtual_server_id: str) -> ManagedVirtualServer:
+        """Return the complete publication, including bindings hidden from discovery."""
+        role = self._role
+        reply = role.rpc.GetManagedVirtualServer(
+            wire.GetManagedVirtualServerRequest(
+                namespace=role.namespace, virtual_server_id=virtual_server_id
+            ),
+            metadata=role.metadata,
+            timeout=role.timeout,
+        )
+        if not reply.HasField("virtual_server") or not reply.content_tag:
+            raise ValueError("incomplete managed virtual server")
+        server = reply.virtual_server
+        return ManagedVirtualServer(
+            VirtualServer(
+                server.id,
+                tuple(
+                    ToolBinding(item.alias, item.capability_id, item.revision)
+                    for item in server.tools
+                ),
+            ),
+            reply.content_tag,
+        )
+
+    def create(self, server: VirtualServer) -> None:
+        """Create a publication without overwriting an existing ID."""
+        role = self._role
+        role.rpc.CreateVirtualServer(
+            wire.CreateVirtualServerRequest(
+                namespace=role.namespace, virtual_server=server._wire()
+            ),
+            metadata=role.metadata,
+            timeout=role.timeout,
+        )
+
+    def replace(self, server: VirtualServer, expected_content_tag: str) -> None:
+        """Replace the complete publication only if its content tag still matches."""
+        role = self._role
+        role.rpc.ReplaceVirtualServer(
+            wire.ReplaceVirtualServerRequest(
+                namespace=role.namespace,
+                virtual_server=server._wire(),
+                expected_content_tag=expected_content_tag,
+            ),
+            metadata=role.metadata,
+            timeout=role.timeout,
+        )
+
 
 class Grants:
     def __init__(self, role: _Role[GatewayServiceStub]) -> None:
         self._role = role
+
+    def list(self) -> tuple[Grant, ...]:
+        """List grants in the bound namespace (requires operator authorization)."""
+        role = self._role
+        reply = role.rpc.ListGrants(
+            wire.ListGrantsRequest(namespace=role.namespace),
+            metadata=role.metadata,
+            timeout=role.timeout,
+        )
+        return tuple(
+            Grant(item.principal_kind, item.subject_id, item.permission)
+            for item in reply.grants
+        )
 
     def _set_grant(self, grant: Grant, allowed: bool) -> None:
         role = self._role
