@@ -171,8 +171,8 @@ func TestManagedMcpUpstreamUses(t *testing.T) {
 
 			must(t, store.Close())
 			page, err = svc.ListManagedMcpUpstreamUses(ctx, op, "Peer", 1, "")
-			if err == nil || errors.Is(err, gateway.ErrNotFound) {
-				t.Fatalf("closed registry must fail the read, not report an absent upstream: %v", err)
+			if err == nil || errors.Is(err, gateway.ErrNotFound) || errors.Is(err, gateway.ErrForbidden) {
+				t.Fatalf("closed registry must fail the authorized read, not report absence or denial: %v", err)
 			}
 			checkPage(page, nil, false, false)
 			page, err = svc.ListManagedMcpUpstreamUses(ctx, caller, "Peer", 1, "")
