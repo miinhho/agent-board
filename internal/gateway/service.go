@@ -108,6 +108,7 @@ type Store interface {
 	GetManagedVirtualServer(ctx context.Context, namespace, id string) (Publication, error)
 	ListManagedMcpTargets(ctx context.Context, namespace string) ([]ManagedMcpTarget, error)
 	GetManagedCommandTarget(ctx context.Context, namespace, capabilityID, revision string) (CommandTarget, error)
+	ListManagedMcpUpstreamUses(ctx context.Context, namespace, upstreamID string, pageSize int, pageToken string) (ManagedMcpUpstreamUsesPage, error)
 	ListUpstreams(ctx context.Context, namespace string) ([]Upstream, error)
 	ListCapabilities(ctx context.Context, actor identity.Actor) ([]Capability, error)
 	ListVirtualServers(ctx context.Context, actor identity.Actor) ([]string, error)
