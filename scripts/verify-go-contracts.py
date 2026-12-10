@@ -53,6 +53,11 @@ COMMON = {
         "TestWorkspaceOpaqueBindings/{}",
         "TestWorkspaceNamespaceIsolation/{}",
         "TestWorkspaceDiscovery/{}",
+        "TestManagedCreatePolicyUpgradeAndRestart/{}",
+        "TestManagedCreatePolicyEditDuringProviderCreate/{}",
+        "TestManagedCreatePolicyConcurrentRevision/{}",
+        "TestManagedCreatePolicyServerNamespaceGate/{}",
+        "TestManagedCreatePolicyServerNamespaceGate/{}/committed_gate",
     ],
 }
 MODELS = {
@@ -71,6 +76,8 @@ def required(engine):
         cases.add(("inbox", "TestInboxServerMySQLRepeatedHour"))
         cases.add(("platform/schemainit", "TestMySQLResumesAfterFirstCoreDDL"))
         cases.add(("platform/schemainit", "TestMySQLCancellationReleasesSessionLock"))
+        cases.add(("workspace", "TestManagedCreatePolicyMySQLResumesDDL"))
+        cases.add(("workspace", "TestManagedCreatePolicyMySQLRefusesWrongEngine"))
     else:
         cases.update({
             ("app", "TestLockedPostgresDatabaseFailsRoleStartupAndAllowsRetry/gateway"),
@@ -78,6 +85,7 @@ def required(engine):
             ("platform/dbtest", "TestPostgresRejectsUnsupportedDatabaseEncodingBeforeMigration"),
             ("platform/dbtest", "TestPostgresUsesUTF8OnEveryConnection"),
             ("platform/schemainit", "TestPostgresInitialDDLIsAtomic"),
+            ("workspace", "TestManagedCreatePolicyPostgresUpgradeRollsBack"),
         })
     return cases
 

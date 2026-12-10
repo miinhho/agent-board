@@ -40,6 +40,13 @@ CREATE TABLE IF NOT EXISTS workspace_provider (
 const recordColumns = `id, namespace, owner_id, operation_id, requested_image,
 	requested_ttl, image, provider_id, expires_at, deleted`
 
+const findSQLiteWorkspaceOperation = `SELECT ` + recordColumns + ` FROM workspaces
+	WHERE namespace = ? AND owner_id = ? AND operation_id = ?`
+
+const insertSQLiteWorkspace = `INSERT INTO workspaces
+	(id, namespace, owner_id, operation_id, requested_image, requested_ttl, image)
+	VALUES (?, ?, ?, ?, ?, ?, ?)`
+
 type SQLiteStore struct {
 	db *sql.DB
 }
@@ -77,8 +84,7 @@ func (s *SQLiteStore) SetProvider(ctx context.Context, name string) error {
 }
 
 func (s *SQLiteStore) FindOperation(ctx context.Context, actor identity.Actor, operationID string) (Record, error) {
-	return scanRecord(s.db.QueryRowContext(ctx, `SELECT `+recordColumns+` FROM workspaces
-		WHERE namespace = ? AND owner_id = ? AND operation_id = ?`, actor.Namespace, actor.SubjectID, operationID))
+	return scanRecord(s.db.QueryRowContext(ctx, findSQLiteWorkspaceOperation, actor.Namespace, actor.SubjectID, operationID))
 }
 
 func (s *SQLiteStore) FindWorkspace(ctx context.Context, actor identity.Actor, id string) (Record, error) {
@@ -109,9 +115,7 @@ func scanRecord(row *sql.Row) (Record, error) {
 }
 
 func (s *SQLiteStore) Reserve(ctx context.Context, record Record) (bool, error) {
-	result, err := s.db.ExecContext(ctx, `INSERT INTO workspaces
-		(id, namespace, owner_id, operation_id, requested_image, requested_ttl, image)
-		VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (namespace, owner_id, operation_id) DO NOTHING`,
+	result, err := s.db.ExecContext(ctx, insertSQLiteWorkspace+` ON CONFLICT (namespace, owner_id, operation_id) DO NOTHING`,
 		record.ID, record.Owner.Namespace, record.Owner.SubjectID, record.Request.OperationID,
 		record.Request.Image, record.Request.TTL, record.Image)
 	if err != nil {
