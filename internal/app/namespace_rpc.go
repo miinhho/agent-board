@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 
+	accessv1 "github.com/miinhho/agent-board/gen/go/access/v1"
 	"github.com/miinhho/agent-board/internal/platform/auth"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"google.golang.org/grpc"
@@ -41,7 +42,7 @@ func admitRequest(ctx context.Context, policy identity.Namespaces, req any) (con
 
 func namespaceUnary(policy identity.Namespaces) grpc.UnaryServerInterceptor {
 	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
-		if strings.HasPrefix(info.FullMethod, "/grpc.health.v1.Health/") {
+		if info.FullMethod == accessv1.AccessService_GetCaller_FullMethodName || strings.HasPrefix(info.FullMethod, "/grpc.health.v1.Health/") {
 			return handler(ctx, req)
 		}
 		ctx, err := admitRequest(ctx, policy, req)

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"time"
 
+	accessv1 "github.com/miinhho/agent-board/gen/go/access/v1"
 	executionv1 "github.com/miinhho/agent-board/gen/go/execution/v1"
 	gatewayv1 "github.com/miinhho/agent-board/gen/go/gateway/v1"
 	inboxv1 "github.com/miinhho/agent-board/gen/go/inbox/v1"
@@ -74,7 +75,9 @@ func resolvedOptions(cfg Config, settings resolvedSettings, programs runtimeProg
 		fx.Decorate(func(tel *telemetry) *grpc.Server {
 			return configuredGRPC(settings.tlsConfig, settings.credentials, settings.identity, tel.serverOptions()...)
 		}),
-		fx.Invoke(resources.useLifecycle, registerReadiness),
+		fx.Invoke(resources.useLifecycle, registerReadiness, func(server *grpc.Server) {
+			accessv1.RegisterAccessServiceServer(server, accessRPC{policy: settings.identity})
+		}),
 	), nil
 }
 

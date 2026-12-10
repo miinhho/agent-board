@@ -1,3 +1,4 @@
+export { getCaller } from "./access";
 export { AgentBoard } from "./agent-board";
 export * from "./execution";
 export * from "./gateway";
