@@ -139,6 +139,24 @@ class ManagedMcpTarget:
 
 
 @dataclass(frozen=True)
+class ManagedMcpUpstreamUse:
+    """A saved relationship; an empty revision is the exact unversioned capability."""
+
+    capability_id: str
+    revision: str
+    upstream_tool: str
+    publication_id: str
+    alias: str
+
+
+@dataclass(frozen=True)
+class ManagedMcpUpstreamUsesPage:
+    uses: tuple[ManagedMcpUpstreamUse, ...]
+    next_page_token: str
+    unused: bool
+
+
+@dataclass(frozen=True)
 class Capability:
     id: str
     revision: str = ""
@@ -342,6 +360,36 @@ class Upstreams:
         return tuple(
             Upstream(item.id, item.endpoint, Protocol(item.protocol))
             for item in reply.upstreams
+        )
+
+    def list_uses(
+        self, upstream_id: str, *, page_token: str = "", page_size: int = 0
+    ) -> ManagedMcpUpstreamUsesPage:
+        """Read saved MCP relationships in the bound namespace (operator only)."""
+        role = self._role
+        reply = role.rpc.ListManagedMcpUpstreamUses(
+            wire.ListManagedMcpUpstreamUsesRequest(
+                namespace=role.namespace,
+                upstream_id=upstream_id,
+                page_token=page_token,
+                page_size=page_size,
+            ),
+            metadata=role.metadata,
+            timeout=role.timeout,
+        )
+        return ManagedMcpUpstreamUsesPage(
+            tuple(
+                ManagedMcpUpstreamUse(
+                    item.capability_id,
+                    item.revision,
+                    item.upstream_tool,
+                    item.publication_id,
+                    item.alias,
+                )
+                for item in reply.uses
+            ),
+            reply.next_page_token,
+            reply.unused,
         )
 
 

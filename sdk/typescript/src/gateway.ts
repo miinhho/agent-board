@@ -53,6 +53,26 @@ export interface ManagedMcpTarget {
 		| ({ kind: "command" } & CommandTarget);
 }
 
+export interface ManagedMcpUpstreamUse {
+	capabilityId: string;
+	/** Empty identifies the exact unversioned capability. */
+	revision: string;
+	upstreamTool: string;
+	publicationId: string;
+	alias: string;
+}
+
+export interface ManagedMcpUpstreamUsesPage {
+	uses: ManagedMcpUpstreamUse[];
+	nextPageToken: string;
+	unused: boolean;
+}
+
+export interface UpstreamUsesOptions extends CallOptions {
+	pageToken?: string;
+	pageSize?: number;
+}
+
 export type CommandDeployment =
 	| { kind: "none" }
 	| { kind: "wasm"; runtime: string; artifactSha256: string }
@@ -321,6 +341,28 @@ export class GatewayUpstreams {
 			...upstream,
 			protocol: protocolFromWire(upstream.protocol),
 		}));
+	}
+
+	/** Reads saved MCP relationships, not live exposure. Requires operator access. */
+	async listUses(
+		upstreamId: string,
+		options?: UpstreamUsesOptions,
+	): Promise<ManagedMcpUpstreamUsesPage> {
+		return this.#rpc.unary<wire.ListManagedMcpUpstreamUsesResponse>(
+			(c, m, o, cb) =>
+				c.listManagedMcpUpstreamUses(
+					{
+						namespace: this.#rpc.namespace,
+						upstreamId,
+						pageToken: options?.pageToken ?? "",
+						pageSize: options?.pageSize ?? 0,
+					},
+					m,
+					o,
+					cb,
+				),
+			options,
+		);
 	}
 }
 

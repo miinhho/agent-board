@@ -656,6 +656,98 @@ class ListManagedMcpTargetsResponse(_message.Message):
 Global___ListManagedMcpTargetsResponse: _TypeAlias = ListManagedMcpTargetsResponse  # noqa: Y015
 
 @_typing.final
+class ListManagedMcpUpstreamUsesRequest(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    NAMESPACE_FIELD_NUMBER: _builtins.int
+    UPSTREAM_ID_FIELD_NUMBER: _builtins.int
+    PAGE_SIZE_FIELD_NUMBER: _builtins.int
+    PAGE_TOKEN_FIELD_NUMBER: _builtins.int
+    namespace: _builtins.str
+    upstream_id: _builtins.str
+    page_size: _builtins.int
+    """Zero uses the default. Explicit page sizes are 1 through 100."""
+    page_token: _builtins.str
+    """Opaque continuation from the same namespace and upstream."""
+    def __init__(
+        self,
+        *,
+        namespace: _builtins.str = ...,
+        upstream_id: _builtins.str = ...,
+        page_size: _builtins.int = ...,
+        page_token: _builtins.str = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["namespace", b"namespace", "page_size", b"page_size", "page_token", b"page_token", "upstream_id", b"upstream_id"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___ListManagedMcpUpstreamUsesRequest: _TypeAlias = ListManagedMcpUpstreamUsesRequest  # noqa: Y015
+
+@_typing.final
+class ManagedMcpUpstreamUse(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    CAPABILITY_ID_FIELD_NUMBER: _builtins.int
+    REVISION_FIELD_NUMBER: _builtins.int
+    UPSTREAM_TOOL_FIELD_NUMBER: _builtins.int
+    PUBLICATION_ID_FIELD_NUMBER: _builtins.int
+    ALIAS_FIELD_NUMBER: _builtins.int
+    capability_id: _builtins.str
+    revision: _builtins.str
+    """Empty identifies the exact unversioned capability, never the latest revision."""
+    upstream_tool: _builtins.str
+    publication_id: _builtins.str
+    """Both fields are empty only when the revision has no saved publication binding."""
+    alias: _builtins.str
+    def __init__(
+        self,
+        *,
+        capability_id: _builtins.str = ...,
+        revision: _builtins.str = ...,
+        upstream_tool: _builtins.str = ...,
+        publication_id: _builtins.str = ...,
+        alias: _builtins.str = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["alias", b"alias", "capability_id", b"capability_id", "publication_id", b"publication_id", "revision", b"revision", "upstream_tool", b"upstream_tool"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___ManagedMcpUpstreamUse: _TypeAlias = ManagedMcpUpstreamUse  # noqa: Y015
+
+@_typing.final
+class ListManagedMcpUpstreamUsesResponse(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    USES_FIELD_NUMBER: _builtins.int
+    NEXT_PAGE_TOKEN_FIELD_NUMBER: _builtins.int
+    UNUSED_FIELD_NUMBER: _builtins.int
+    next_page_token: _builtins.str
+    unused: _builtins.bool
+    """True only on an initial page for a registered upstream with no uses."""
+    @_builtins.property
+    def uses(self) -> _containers.RepeatedCompositeFieldContainer[Global___ManagedMcpUpstreamUse]:
+        """These saved relationships do not establish reachability or caller visibility."""
+
+    def __init__(
+        self,
+        *,
+        uses: _abc.Iterable[Global___ManagedMcpUpstreamUse] | None = ...,
+        next_page_token: _builtins.str = ...,
+        unused: _builtins.bool = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["next_page_token", b"next_page_token", "unused", b"unused", "uses", b"uses"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___ListManagedMcpUpstreamUsesResponse: _TypeAlias = ListManagedMcpUpstreamUsesResponse  # noqa: Y015
+
+@_typing.final
 class InspectCommandRevisionRequest(_message.Message):
     DESCRIPTOR: _descriptor.Descriptor
 

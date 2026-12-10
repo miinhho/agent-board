@@ -185,6 +185,33 @@ export interface ListManagedMcpTargetsResponse {
   targets: ManagedMcpTarget[];
 }
 
+export interface ListManagedMcpUpstreamUsesRequest {
+  namespace: string;
+  upstreamId: string;
+  /** Zero uses the default. Explicit page sizes are 1 through 100. */
+  pageSize: number;
+  /** Opaque continuation from the same namespace and upstream. */
+  pageToken: string;
+}
+
+export interface ManagedMcpUpstreamUse {
+  capabilityId: string;
+  /** Empty identifies the exact unversioned capability, never the latest revision. */
+  revision: string;
+  upstreamTool: string;
+  /** Both fields are empty only when the revision has no saved publication binding. */
+  publicationId: string;
+  alias: string;
+}
+
+export interface ListManagedMcpUpstreamUsesResponse {
+  /** These saved relationships do not establish reachability or caller visibility. */
+  uses: ManagedMcpUpstreamUse[];
+  nextPageToken: string;
+  /** True only on an initial page for a registered upstream with no uses. */
+  unused: boolean;
+}
+
 export interface InspectCommandRevisionRequest {
   namespace: string;
   capabilityId: string;
@@ -2085,6 +2112,287 @@ export const ListManagedMcpTargetsResponse: MessageFns<ListManagedMcpTargetsResp
   },
 };
 
+function createBaseListManagedMcpUpstreamUsesRequest(): ListManagedMcpUpstreamUsesRequest {
+  return { namespace: "", upstreamId: "", pageSize: 0, pageToken: "" };
+}
+
+export const ListManagedMcpUpstreamUsesRequest: MessageFns<ListManagedMcpUpstreamUsesRequest> = {
+  encode(message: ListManagedMcpUpstreamUsesRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.namespace !== "") {
+      writer.uint32(802).string(message.namespace);
+    }
+    if (message.upstreamId !== "") {
+      writer.uint32(10).string(message.upstreamId);
+    }
+    if (message.pageSize !== 0) {
+      writer.uint32(16).int32(message.pageSize);
+    }
+    if (message.pageToken !== "") {
+      writer.uint32(26).string(message.pageToken);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ListManagedMcpUpstreamUsesRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseListManagedMcpUpstreamUsesRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 100: {
+            if (tag !== 802) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.upstreamId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.pageSize = reader.int32();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.pageToken = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ListManagedMcpUpstreamUsesRequest>, I>>(
+    base?: I,
+  ): ListManagedMcpUpstreamUsesRequest {
+    return ListManagedMcpUpstreamUsesRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ListManagedMcpUpstreamUsesRequest>, I>>(
+    object: I,
+  ): ListManagedMcpUpstreamUsesRequest {
+    const message = createBaseListManagedMcpUpstreamUsesRequest();
+    message.namespace = object.namespace ?? "";
+    message.upstreamId = object.upstreamId ?? "";
+    message.pageSize = object.pageSize ?? 0;
+    message.pageToken = object.pageToken ?? "";
+    return message;
+  },
+};
+
+function createBaseManagedMcpUpstreamUse(): ManagedMcpUpstreamUse {
+  return { capabilityId: "", revision: "", upstreamTool: "", publicationId: "", alias: "" };
+}
+
+export const ManagedMcpUpstreamUse: MessageFns<ManagedMcpUpstreamUse> = {
+  encode(message: ManagedMcpUpstreamUse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.capabilityId !== "") {
+      writer.uint32(10).string(message.capabilityId);
+    }
+    if (message.revision !== "") {
+      writer.uint32(18).string(message.revision);
+    }
+    if (message.upstreamTool !== "") {
+      writer.uint32(26).string(message.upstreamTool);
+    }
+    if (message.publicationId !== "") {
+      writer.uint32(34).string(message.publicationId);
+    }
+    if (message.alias !== "") {
+      writer.uint32(42).string(message.alias);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ManagedMcpUpstreamUse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseManagedMcpUpstreamUse();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.capabilityId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.revision = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.upstreamTool = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.publicationId = reader.string();
+            continue;
+          }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.alias = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ManagedMcpUpstreamUse>, I>>(base?: I): ManagedMcpUpstreamUse {
+    return ManagedMcpUpstreamUse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ManagedMcpUpstreamUse>, I>>(object: I): ManagedMcpUpstreamUse {
+    const message = createBaseManagedMcpUpstreamUse();
+    message.capabilityId = object.capabilityId ?? "";
+    message.revision = object.revision ?? "";
+    message.upstreamTool = object.upstreamTool ?? "";
+    message.publicationId = object.publicationId ?? "";
+    message.alias = object.alias ?? "";
+    return message;
+  },
+};
+
+function createBaseListManagedMcpUpstreamUsesResponse(): ListManagedMcpUpstreamUsesResponse {
+  return { uses: [], nextPageToken: "", unused: false };
+}
+
+export const ListManagedMcpUpstreamUsesResponse: MessageFns<ListManagedMcpUpstreamUsesResponse> = {
+  encode(message: ListManagedMcpUpstreamUsesResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.uses) {
+      ManagedMcpUpstreamUse.encode(v!, writer.uint32(10).fork()).join();
+    }
+    if (message.nextPageToken !== "") {
+      writer.uint32(18).string(message.nextPageToken);
+    }
+    if (message.unused !== false) {
+      writer.uint32(24).bool(message.unused);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ListManagedMcpUpstreamUsesResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseListManagedMcpUpstreamUsesResponse();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.uses.push(ManagedMcpUpstreamUse.decode(reader, reader.uint32()));
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.nextPageToken = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.unused = reader.bool();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ListManagedMcpUpstreamUsesResponse>, I>>(
+    base?: I,
+  ): ListManagedMcpUpstreamUsesResponse {
+    return ListManagedMcpUpstreamUsesResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ListManagedMcpUpstreamUsesResponse>, I>>(
+    object: I,
+  ): ListManagedMcpUpstreamUsesResponse {
+    const message = createBaseListManagedMcpUpstreamUsesResponse();
+    message.uses = object.uses?.map((e) => ManagedMcpUpstreamUse.fromPartial(e)) || [];
+    message.nextPageToken = object.nextPageToken ?? "";
+    message.unused = object.unused ?? false;
+    return message;
+  },
+};
+
 function createBaseInspectCommandRevisionRequest(): InspectCommandRevisionRequest {
   return { namespace: "", capabilityId: "", revision: "" };
 }
@@ -3381,6 +3689,19 @@ export const GatewayServiceService = {
       Buffer.from(ListManagedMcpTargetsResponse.encode(value).finish()),
     responseDeserialize: (value: Buffer): ListManagedMcpTargetsResponse => ListManagedMcpTargetsResponse.decode(value),
   },
+  listManagedMcpUpstreamUses: {
+    path: "/gateway.v1.GatewayService/ListManagedMcpUpstreamUses" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: ListManagedMcpUpstreamUsesRequest): Buffer =>
+      Buffer.from(ListManagedMcpUpstreamUsesRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): ListManagedMcpUpstreamUsesRequest =>
+      ListManagedMcpUpstreamUsesRequest.decode(value),
+    responseSerialize: (value: ListManagedMcpUpstreamUsesResponse): Buffer =>
+      Buffer.from(ListManagedMcpUpstreamUsesResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): ListManagedMcpUpstreamUsesResponse =>
+      ListManagedMcpUpstreamUsesResponse.decode(value),
+  },
   inspectCommandRevision: {
     path: "/gateway.v1.GatewayService/InspectCommandRevision" as const,
     requestStream: false as const,
@@ -3488,6 +3809,7 @@ export interface GatewayServiceServer extends UntypedServiceImplementation {
   listManagedVirtualServers: handleUnaryCall<ListManagedVirtualServersRequest, ListManagedVirtualServersResponse>;
   getManagedVirtualServer: handleUnaryCall<GetManagedVirtualServerRequest, GetManagedVirtualServerResponse>;
   listManagedMcpTargets: handleUnaryCall<ListManagedMcpTargetsRequest, ListManagedMcpTargetsResponse>;
+  listManagedMcpUpstreamUses: handleUnaryCall<ListManagedMcpUpstreamUsesRequest, ListManagedMcpUpstreamUsesResponse>;
   inspectCommandRevision: handleUnaryCall<InspectCommandRevisionRequest, InspectCommandRevisionResponse>;
   createVirtualServer: handleUnaryCall<CreateVirtualServerRequest, CreateVirtualServerResponse>;
   replaceVirtualServer: handleUnaryCall<ReplaceVirtualServerRequest, ReplaceVirtualServerResponse>;
@@ -3634,6 +3956,21 @@ export interface GatewayServiceClient extends Client {
     metadata: Metadata,
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: ListManagedMcpTargetsResponse) => void,
+  ): ClientUnaryCall;
+  listManagedMcpUpstreamUses(
+    request: ListManagedMcpUpstreamUsesRequest,
+    callback: (error: ServiceError | null, response: ListManagedMcpUpstreamUsesResponse) => void,
+  ): ClientUnaryCall;
+  listManagedMcpUpstreamUses(
+    request: ListManagedMcpUpstreamUsesRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: ListManagedMcpUpstreamUsesResponse) => void,
+  ): ClientUnaryCall;
+  listManagedMcpUpstreamUses(
+    request: ListManagedMcpUpstreamUsesRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: ListManagedMcpUpstreamUsesResponse) => void,
   ): ClientUnaryCall;
   inspectCommandRevision(
     request: InspectCommandRevisionRequest,
