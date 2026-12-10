@@ -83,6 +83,7 @@ func main() {
 	vars := map[string]string{"AGENT_BOARD_SDK_TASK": task, "AGENT_BOARD_SDK_WORKSPACE": space}
 	if console {
 		vars["AGENT_BOARD_VERIFY_FOREIGN_WORKSPACE"] = foreignSpace
+		seedA2AFixtures(ctx, registry, namespace)
 		must(registry.PutCapability(ctx, &gw.PutCapabilityRequest{Namespace: namespace, Capability: &gw.Capability{Id: "revocable-echo", Revision: "r1", UpstreamId: "sdk-upstream", Protocol: gw.Protocol_PROTOCOL_MCP, UpstreamTool: "echo", Permission: "fixture-revocable", InputSchemaJson: schema, OutputSchemaJson: schema}}))
 		must(registry.SetGrant(ctx, &gw.SetGrantRequest{Namespace: namespace, Grant: &gw.Grant{PrincipalKind: "user", SubjectId: "sdk-consumer", Permission: "fixture-revocable"}, Allowed: true}))
 		const permission = "fixture-live-mcp"
@@ -119,4 +120,31 @@ func main() {
 	}
 	// The launcher closes stdin after the consumer finishes using the MCP upstream.
 	_, _ = io.Copy(io.Discard, os.Stdin)
+}
+
+func seedA2AFixtures(ctx context.Context, initial gw.GatewayServiceClient, namespace string) {
+	origin := os.Getenv("AGENT_BOARD_VERIFY_A2A_ORIGIN")
+	transport := must(credentials.NewClientTLSFromFile(os.Getenv("AGENT_BOARD_SDK_CA"), ""))
+	conn := must(grpc.NewClient(os.Getenv("AGENT_BOARD_VERIFY_A2A_REPLACEMENT"), grpc.WithTransportCredentials(transport)))
+	defer conn.Close()
+	for _, target := range []struct {
+		registry gw.GatewayServiceClient
+		fixture  string
+	}{{initial, "initial"}, {gw.NewGatewayServiceClient(conn), "replacement"}} {
+		for _, entry := range []struct{ id, provider string }{
+			{"console-a2a", target.fixture}, {"console-a2a-message", "message"},
+		} {
+			const protocol = gw.Protocol_PROTOCOL_A2A
+			upstream := "fixture-" + entry.provider
+			must(target.registry.PutUpstream(ctx, &gw.PutUpstreamRequest{Namespace: namespace, Upstream: &gw.Upstream{
+				Id: upstream, Protocol: protocol, Endpoint: origin + "/provider/" + entry.provider,
+			}}))
+			must(target.registry.PutCapability(ctx, &gw.PutCapabilityRequest{Namespace: namespace, Capability: &gw.Capability{
+				Id: entry.id, Protocol: protocol, UpstreamId: upstream, Permission: "fixture-live-a2a",
+			}}))
+		}
+		must(target.registry.SetGrant(ctx, &gw.SetGrantRequest{Namespace: namespace, Grant: &gw.Grant{
+			PrincipalKind: "user", SubjectId: "sdk-consumer", Permission: "fixture-live-a2a",
+		}, Allowed: true}))
+	}
 }

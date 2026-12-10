@@ -209,8 +209,10 @@ func checkGatewayApprovedCardRegistration(t *testing.T) {
 		t.Helper()
 		resolved, err := service.ResolveA2ATask(t.Context(), op, capID, handle)
 		mustWork(t, err)
-		if resolved != original {
-			t.Fatalf("task route: %+v, want %+v", resolved, original)
+		want := original
+		want.RegistryUpstreamID = upstreamID
+		if resolved != want {
+			t.Fatalf("task route: %+v, want %+v", resolved, want)
 		}
 		delivery, err := service.ResolvePushDelivery(t.Context(), callbackBearer)
 		mustWork(t, err)

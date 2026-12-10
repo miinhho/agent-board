@@ -13,9 +13,10 @@ import (
 
 // A2ATaskRoute carries the upstream identifiers for a verified task owner.
 type A2ATaskRoute struct {
-	Endpoint   string
-	UpstreamID string
-	ContextID  string
+	Endpoint           string
+	RegistryUpstreamID string
+	UpstreamID         string
+	ContextID          string
 }
 
 // BindA2ATask stores an upstream Task only while its owner can use that route.

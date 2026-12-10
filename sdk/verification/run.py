@@ -18,6 +18,8 @@ import zipfile
 import time
 from urllib.parse import parse_qs, urlsplit
 
+from a2a_fixture import INDEX_PATH, a2a_fixture, operator_config
+
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -428,7 +430,7 @@ def tls_files(directory):
 
     openssl("req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",
             "-subj", "/CN=SDK test CA", "-days", "1", "-keyout", "ca.key", "-out", "ca.pem",
-            "-addext", "basicConstraints=critical,CA:TRUE")
+            "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign,cRLSign")
     openssl("req", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-subj",
             "/CN=localhost", "-keyout", "server.key", "-out", "server.csr")
     (directory / "extensions").write_text("subjectAltName=IP:127.0.0.1,DNS:localhost\nextendedKeyUsage=serverAuth\n")
@@ -481,15 +483,27 @@ def main(command, *, console=False):
         build_env = {key: value for key, value in os.environ.items()
                      if not key.startswith(("AGENT_BOARD_SDK_", "AGENT_BOARD_VERIFY_"))}
         build_env["GOWORK"] = "off"
-        subprocess.run(["go", "build", "-o", str(binary), "./cmd/agent-board"],
+        fixture_build = []
+        trust_fixture_ca = console or split_required
+        windows_fixture_ca = trust_fixture_ca and os.name == "nt"
+        if windows_fixture_ca:
+            trust_file = "fixture_trust_windows.go"
+            overlay = directory / "trust-overlay.json"
+            overlay.write_text(json.dumps({"Replace": {
+                str(ROOT / "cmd" / "agent-board" / trust_file): str(HERE / trust_file)
+            }}), encoding="utf-8")
+            fixture_build = ["-overlay", str(overlay), "-tags", "sdk_fixture"]
+        subprocess.run(["go", "build", *fixture_build, "-o", str(binary), "./cmd/agent-board"],
                        cwd=ROOT, env=build_env, check=True)
         seed = directory / ("seed.exe" if os.name == "nt" else "seed")
         subprocess.run(["go", "build", "-o", str(seed), str(HERE / "seed.go")], cwd=ROOT, env=build_env, check=True)
         started, disconnected = threading.Event(), threading.Event()
-        with sandbox_fixture(expires_at, started, disconnected, console=console) as sandbox:
+        with sandbox_fixture(expires_at, started, disconnected, console=console) as sandbox, ExitStack() as fixtures:
             threading.Thread(target=sandbox.serve_forever, daemon=True).start()
             try:
-                base = {"tls": tls_files(directory), "credentials": [
+                tls = tls_files(directory)
+                ca = directory / "ca.pem"
+                base = {"tls": tls, "credentials": [
                     {"token": token, "principal": user}, {"token": worker_token, "principal": worker},
                     {"token": guest_token, "principal": guest},
                 ], "namespaces": {
@@ -508,6 +522,9 @@ def main(command, *, console=False):
                     path: {"namespace": NAMESPACE, "virtual_server_id": publication}
                     for publication, path in mcp_paths.items()
                 }} if console else {}
+                if console:
+                    a2a_origin, a2a_gateways = fixtures.enter_context(a2a_fixture(tls, ca))
+                    gateway.update(operator_config(a2a_origin, NAMESPACE, "initial"))
                 workspace_config = {
                     "url": f"http://127.0.0.1:{sandbox.server_port}", "default_image": IMAGE,
                     "allowed_images": [RECONCILE_IMAGE],
@@ -529,6 +546,16 @@ def main(command, *, console=False):
                 }), encoding="utf-8")
                 # Discard ambient telemetry exporters rather than sending to a real collector.
                 server_env = {key: value for key, value in os.environ.items() if not key.startswith("OTEL_")}
+                fixture_trust = {}
+                if trust_fixture_ca:
+                    ca_dir = directory / "ca-dir"
+                    ca_dir.mkdir()
+                    fixture_trust.update(SSL_CERT_FILE=str(ca), SSL_CERT_DIR=str(ca_dir))
+                    if windows_fixture_ca:
+                        fixture_trust["GODEBUG"] = ",".join(filter(None, [
+                            server_env.get("GODEBUG"), "x509usefallbackroots=1",
+                        ]))
+                    server_env.update(fixture_trust)
                 with ExitStack() as servers:
                     # In CI the default endpoint does not serve Execution at all:
                     # a consumer that ignores its role override must fail.
@@ -536,6 +563,24 @@ def main(command, *, console=False):
                     endpoint, mcp_address = servers.enter_context(
                         running_server(binary, roles, config, server_env, mcp=console)
                     )
+                    if console:
+                        for name in ("replacement", "replica"):
+                            a2a_config = directory / f"a2a-{name}.json"
+                            # The replica shares the primary registry and task handles so
+                            # a crossing cannot fail merely because the task is missing.
+                            shares_primary = name == "replica"
+                            a2a_config.write_text(json.dumps({
+                                **base, "data_dir": str(directory / ("data" if shares_primary else "a2a-replacement")),
+                                "gateway": {"http_listen": "127.0.0.1:0", **operator_config(
+                                    a2a_origin, NAMESPACE, "initial" if shares_primary else "replacement",
+                                )},
+                            }), encoding="utf-8")
+                            grpc_address, a2a_gateways[name] = servers.enter_context(
+                                running_server(binary, "gateway", a2a_config, server_env, mcp=True)
+                            )
+                            if not shares_primary:
+                                replacement_endpoint = grpc_address
+                        a2a_gateways["initial"] = mcp_address
                     inbox_endpoint, _ = servers.enter_context(running_server(binary, "inbox", inbox_config, server_env))
                     execution_env = {}
                     if split_required:
@@ -549,11 +594,8 @@ def main(command, *, console=False):
                                 "workspace_address": f"tls://{endpoint}",
                             },
                         }), encoding="utf-8")
-                        ca_dir = directory / "ca-dir"
-                        ca_dir.mkdir()
-                        link_trust = {**server_env, "SSL_CERT_FILE": str(directory / "ca.pem"), "SSL_CERT_DIR": str(ca_dir)}
                         execution_endpoint, _ = servers.enter_context(
-                            running_server(binary, "execution", execution_config, link_trust)
+                            running_server(binary, "execution", execution_config, server_env)
                         )
                         execution_env["AGENT_BOARD_SDK_EXECUTION_ENDPOINT"] = execution_endpoint
                         print("Packaged consumer uses Execution-only RPC and explicit remote TLS backend links", flush=True)
@@ -571,6 +613,10 @@ def main(command, *, console=False):
                         env["AGENT_BOARD_VERIFY_CONSOLE"] = "1"
                         env["AGENT_BOARD_VERIFY_MCP_ORIGIN"] = f"https://{mcp_address}"
                         env["AGENT_BOARD_VERIFY_MCP_PATHS"] = json.dumps({NAMESPACE: mcp_paths})
+                        env.update(fixture_trust)
+                        env["AGENT_BOARD_VERIFY_A2A_ORIGIN"] = a2a_origin
+                        env["AGENT_BOARD_VERIFY_A2A_INDEX_PATH"] = INDEX_PATH
+                        env["AGENT_BOARD_VERIFY_A2A_REPLACEMENT"] = replacement_endpoint
                         recovery_config = directory / "workspace-recovery.json"
                         recovery_config.write_text(json.dumps({
                             **base, "data_dir": str(directory / "workspace-recovery-data"),

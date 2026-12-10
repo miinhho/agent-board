@@ -343,7 +343,7 @@ func (r resolvedSettings) resolveExecution() error {
 func (r *resolvedSettings) resolveGateway(grpcListen, dir string) error {
 	cfg := r.Gateway
 	if cfg.HTTPListen == "" {
-		if len(cfg.MCP)+len(cfg.A2A) != 0 || cfg.A2APush != nil {
+		if len(cfg.MCP)+len(cfg.A2A) != 0 || cfg.A2APush != nil || cfg.A2AOperator != nil {
 			return errors.New("protocol paths require gateway.http_listen")
 		}
 	} else if err := validateListen(cfg.HTTPListen, r.tlsConfig != nil); err != nil {
@@ -380,11 +380,15 @@ func (r *resolvedSettings) resolveGateway(grpcListen, dir string) error {
 		if _, duplicate := routes[relay.Path]; duplicate || !validRoute(relay.Path) {
 			return errors.New("invalid or duplicate A2A relay path")
 		}
+		routes[relay.Path] = struct{}{}
 		for _, destination := range cfg.A2APush.Destinations {
 			if _, ok := r.Namespaces[destination.Namespace]; !ok {
 				return errors.New("A2A push destination references an unknown namespace")
 			}
 		}
+	}
+	if err := cfg.validateA2AOperator(routes); err != nil {
+		return err
 	}
 	for namespace, targets := range cfg.A2ACardTargets {
 		if _, known := r.Namespaces[namespace]; !known {
