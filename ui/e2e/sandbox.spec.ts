@@ -167,11 +167,26 @@ test("Sandbox: preserve the inventory and exact lookup through reflow and Back",
   const observation = detail.getByRole("region", { name: "Provider observation" });
   await button(observation, "Check provider").press("Enter");
   await expect(text(observation, "Running")).toBeVisible();
-  await page.setViewportSize({ width: 1440, height: 960 });
+  await page.setViewportSize({ width: 1440, height: 650 });
   await expect(name).toBeVisible();
   await expect(text(observation, "Running")).toBeVisible();
   await expect(button(observation, "Check provider")).toBeFocused();
-  await page.setViewportSize({ width: 390, height: 844 });
+  const references = detail.getByRole("region", { name: "Task reference scan" });
+  const referenceCount = await references.getByRole("link").count();
+  for (let index = 0; index <= referenceCount; index++) await page.keyboard.press("Tab");
+  const reviewed = reviewReferences(page);
+  await expect(reviewed).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(reviewed).toBeChecked();
+  await expect(reviewed).toBeInViewport({ ratio: 1 });
+  const selected = page.url();
+
+  await page.setViewportSize({ width: 390, height: 650 });
+  await expect(reviewed).toBeInViewport({ ratio: 1 });
+  await expect(reviewed).toBeFocused();
+  await expect(reviewed).toBeChecked();
+  await expect(page).toHaveURL(selected);
+  await expect(text(observation, "Running")).toBeVisible();
 
   await page.goBack();
   await expect(row).toBeFocused();

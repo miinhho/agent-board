@@ -4,6 +4,7 @@ import { Heading } from "@astryxdesign/core/Heading";
 import * as stylex from "@stylexjs/stylex";
 import { Link } from "@tanstack/react-router";
 import { useRef, useState } from "react";
+import { useRevealFocusOnResize } from "../../components/use-reveal-focus-on-resize";
 import type { ApiFailure } from "../../server/session.server";
 import { Fact, Time, executionStyles } from "../execution/execution-ui";
 import { checkSandboxProvider, removeSandbox } from "./sandbox.functions";
@@ -101,6 +102,8 @@ export function SandboxDetails({
   const [deleted, setDeleted] = useState(false);
   const [message, setMessage] = useState("");
   const busy = useRef(false);
+  const deletionReview = useRef<HTMLElement>(null);
+  useRevealFocusOnResize(deletionReview, 'input[type="checkbox"]');
   const recordedDeletion = binding?.workspace.deletionRecorded ?? false;
   const known = binding !== null;
   const pending = action === "delete";
@@ -302,6 +305,7 @@ export function SandboxDetails({
       </section>
       {!deleted && !recordedDeletion && (
         <section
+          ref={deletionReview}
           aria-labelledby="sandbox-delete"
           aria-describedby="sandbox-detail"
           {...stylex.props(styles.group, styles.review, styles.wrap)}
