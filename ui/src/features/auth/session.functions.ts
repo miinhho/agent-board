@@ -1,10 +1,10 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-import { beginSession, currentUser, endSession } from "../../server/session.server";
-
-export const readSession = createServerFn({ method: "GET" }).handler(() => currentUser());
+import { beginSession, endSession } from "../../server/session.server";
+import { privateResponse } from "../../server/private-response";
 
 export const signIn = createServerFn({ method: "POST" })
+  .middleware([privateResponse])
   .validator(
     z
       .string()
@@ -20,4 +20,6 @@ export const signIn = createServerFn({ method: "POST" })
     }
   });
 
-export const signOut = createServerFn({ method: "POST" }).handler(() => endSession());
+export const signOut = createServerFn({ method: "POST" })
+  .middleware([privateResponse])
+  .handler(() => endSession());

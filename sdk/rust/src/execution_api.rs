@@ -70,6 +70,22 @@ pub struct Task {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskListItem {
+    pub id: String,
+    pub workspace_id: String,
+    pub executable: String,
+    pub schedule_kind: ScheduleKind,
+    pub created_at: Option<Timestamp>,
+    pub workspace_id_omitted: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskPage {
+    pub tasks: Vec<TaskListItem>,
+    pub next_page_token: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Run {
     pub id: String,
     pub task_id: String,
@@ -84,6 +100,28 @@ pub struct Run {
     pub exit_code: Option<i32>,
     /// Command-stop evidence is separate from the Run's lifecycle state.
     pub command_stop: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunSummary {
+    pub id: String,
+    pub task_id: String,
+    pub state: String,
+    pub created_at: Option<Timestamp>,
+    pub deadline: Option<Timestamp>,
+    pub finished_at: Option<Timestamp>,
+    pub exit_code: Option<i32>,
+    /// Command-stop evidence is separate from the Run's lifecycle state.
+    pub command_stop: Option<String>,
+    pub has_checkpoint: bool,
+    pub wait_key: Option<String>,
+    pub wait_key_omitted: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunSummaryPage {
+    pub runs: Vec<RunSummary>,
+    pub next_page_token: Option<String>,
 }
 
 impl Run {
@@ -192,12 +230,61 @@ impl Tasks {
             .await?;
         required(reply.task, "missing Task")?.try_into()
     }
+
+    pub async fn list(
+        &self,
+        workspace_id: Option<&str>,
+        page_token: Option<&str>,
+        page_size: i32,
+    ) -> Result<TaskPage> {
+        let reply = self
+            .0
+            .call(
+                None,
+                wire::ListTasksRequest {
+                    namespace: self.0.namespace().to_owned(),
+                    workspace_id: workspace_id.unwrap_or_default().into(),
+                    page_token: page_token.unwrap_or_default().into(),
+                    page_size,
+                },
+                |channel, request| async move {
+                    ExecutionServiceClient::new(channel)
+                        .list_tasks(request)
+                        .await
+                },
+            )
+            .await?;
+        Ok(TaskPage {
+            tasks: reply.tasks.into_iter().map(Into::into).collect(),
+            next_page_token: nonempty(reply.next_page_token),
+        })
+    }
 }
 
 impl Runs {
     pub async fn start(&self, task_id: &str, operation_id: &str, input: Vec<u8>) -> Result<Run> {
-        let reply = self
-            .0
+        let reply = self.start_run(task_id, operation_id, input, false).await?;
+        Ok(required(reply.run, "missing started Run")?.into())
+    }
+
+    pub async fn start_summary(
+        &self,
+        task_id: &str,
+        operation_id: &str,
+        input: Vec<u8>,
+    ) -> Result<RunSummary> {
+        let reply = self.start_run(task_id, operation_id, input, true).await?;
+        Ok(required(reply.summary, "missing started Run summary")?.into())
+    }
+
+    async fn start_run(
+        &self,
+        task_id: &str,
+        operation_id: &str,
+        input: Vec<u8>,
+        summary_only: bool,
+    ) -> Result<wire::StartRunResponse> {
+        self.0
             .call(
                 None,
                 wire::StartRunRequest {
@@ -205,6 +292,7 @@ impl Runs {
                     task_id: task_id.into(),
                     operation_id: operation_id.into(),
                     input,
+                    summary_only,
                 },
                 |channel, request| async move {
                     ExecutionServiceClient::new(channel)
@@ -212,8 +300,7 @@ impl Runs {
                         .await
                 },
             )
-            .await?;
-        Ok(required(reply.run, "missing started Run")?.into())
+            .await
     }
 
     pub async fn get(&self, id: &str) -> Result<Run> {
@@ -258,6 +345,54 @@ impl Runs {
             .into_iter()
             .map(Into::into)
             .collect())
+    }
+
+    pub async fn summary(&self, id: &str) -> Result<RunSummary> {
+        let reply = self
+            .0
+            .call(
+                None,
+                wire::GetRunSummaryRequest {
+                    namespace: self.0.namespace().to_owned(),
+                    run_id: id.into(),
+                },
+                |channel, request| async move {
+                    ExecutionServiceClient::new(channel)
+                        .get_run_summary(request)
+                        .await
+                },
+            )
+            .await?;
+        Ok(required(reply.summary, "missing Run summary")?.into())
+    }
+
+    pub async fn list_summaries(
+        &self,
+        task_id: Option<&str>,
+        page_token: Option<&str>,
+        page_size: i32,
+    ) -> Result<RunSummaryPage> {
+        let reply = self
+            .0
+            .call(
+                None,
+                wire::ListRunSummariesRequest {
+                    namespace: self.0.namespace().to_owned(),
+                    task_id: task_id.unwrap_or_default().into(),
+                    page_token: page_token.unwrap_or_default().into(),
+                    page_size,
+                },
+                |channel, request| async move {
+                    ExecutionServiceClient::new(channel)
+                        .list_run_summaries(request)
+                        .await
+                },
+            )
+            .await?;
+        Ok(RunSummaryPage {
+            runs: reply.runs.into_iter().map(Into::into).collect(),
+            next_page_token: nonempty(reply.next_page_token),
+        })
     }
 
     /// `None` starts at the first page. Pass back the returned exclusive cursor for the next page.
@@ -353,13 +488,23 @@ impl Runs {
     /// Explicitly cancels a Run. If the RPC fails in transit, read the Run to reconcile whether
     /// cancellation committed. A canceled Run does not itself confirm that a process stopped.
     pub async fn cancel(&self, id: &str) -> Result<Run> {
-        let reply = self
-            .0
+        let reply = self.cancel_run(id, false).await?;
+        Ok(required(reply.run, "missing canceled Run")?.into())
+    }
+
+    pub async fn cancel_summary(&self, id: &str) -> Result<RunSummary> {
+        let reply = self.cancel_run(id, true).await?;
+        Ok(required(reply.summary, "missing canceled Run summary")?.into())
+    }
+
+    async fn cancel_run(&self, id: &str, summary_only: bool) -> Result<wire::CancelRunResponse> {
+        self.0
             .call(
                 None,
                 wire::CancelRunRequest {
                     namespace: self.0.namespace().to_owned(),
                     run_id: id.into(),
+                    summary_only,
                 },
                 |channel, request| async move {
                     ExecutionServiceClient::new(channel)
@@ -367,8 +512,7 @@ impl Runs {
                         .await
                 },
             )
-            .await?;
-        Ok(required(reply.run, "missing canceled Run")?.into())
+            .await
     }
 
     /// Streams raw chunks in order. Only a successful end-of-stream completes the read.
@@ -621,6 +765,37 @@ impl From<wire::Run> for Run {
             finished_at: run.finished_at.map(Into::into),
             exit_code: run.exit_code,
             command_stop: nonempty(run.command_stop),
+        }
+    }
+}
+
+impl From<wire::TaskListItem> for TaskListItem {
+    fn from(task: wire::TaskListItem) -> Self {
+        Self {
+            id: task.id,
+            workspace_id: task.workspace_id,
+            executable: task.executable,
+            schedule_kind: decode_schedule_kind(task.schedule_kind),
+            created_at: task.created_at.map(Into::into),
+            workspace_id_omitted: task.workspace_id_omitted,
+        }
+    }
+}
+
+impl From<wire::RunSummary> for RunSummary {
+    fn from(run: wire::RunSummary) -> Self {
+        Self {
+            id: run.id,
+            task_id: run.task_id,
+            state: run.state,
+            created_at: run.created_at.map(Into::into),
+            deadline: run.deadline.map(Into::into),
+            finished_at: run.finished_at.map(Into::into),
+            exit_code: run.exit_code,
+            command_stop: nonempty(run.command_stop),
+            has_checkpoint: run.has_checkpoint,
+            wait_key: nonempty(run.wait_key),
+            wait_key_omitted: run.wait_key_omitted,
         }
     }
 }

@@ -31,6 +31,11 @@ role in the deployment. Sign in with an existing **user** token; workload
 tokens cannot sign in. Namespace membership comes from the deployment's
 admission policy.
 
+The Execution view uses `AGENT_BOARD_EXECUTION_ADDRESS` when set; in a split
+deployment, point it at the Execution role. If unset, the view uses
+`AGENT_BOARD_ADDRESS`. In loopback mode, both addresses must be literal loopback
+addresses.
+
 Deploy Nitro's `.output/` as a single Node server behind HTTPS. The console
 keeps credentials in process memory; restarting the process signs users out.
 Use authenticated TLS to Agent Board. For loopback development only, set

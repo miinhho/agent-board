@@ -19,18 +19,21 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	ExecutionService_CreateTask_FullMethodName     = "/execution.v1.ExecutionService/CreateTask"
-	ExecutionService_GetTask_FullMethodName        = "/execution.v1.ExecutionService/GetTask"
-	ExecutionService_StartRun_FullMethodName       = "/execution.v1.ExecutionService/StartRun"
-	ExecutionService_GetRun_FullMethodName         = "/execution.v1.ExecutionService/GetRun"
-	ExecutionService_ListRuns_FullMethodName       = "/execution.v1.ExecutionService/ListRuns"
-	ExecutionService_ReadRun_FullMethodName        = "/execution.v1.ExecutionService/ReadRun"
-	ExecutionService_ListRunIds_FullMethodName     = "/execution.v1.ExecutionService/ListRunIds"
-	ExecutionService_ListAttempts_FullMethodName   = "/execution.v1.ExecutionService/ListAttempts"
-	ExecutionService_CancelRun_FullMethodName      = "/execution.v1.ExecutionService/CancelRun"
-	ExecutionService_SaveCheckpoint_FullMethodName = "/execution.v1.ExecutionService/SaveCheckpoint"
-	ExecutionService_PrepareWait_FullMethodName    = "/execution.v1.ExecutionService/PrepareWait"
-	ExecutionService_ParkAttempt_FullMethodName    = "/execution.v1.ExecutionService/ParkAttempt"
+	ExecutionService_CreateTask_FullMethodName       = "/execution.v1.ExecutionService/CreateTask"
+	ExecutionService_GetTask_FullMethodName          = "/execution.v1.ExecutionService/GetTask"
+	ExecutionService_ListTasks_FullMethodName        = "/execution.v1.ExecutionService/ListTasks"
+	ExecutionService_StartRun_FullMethodName         = "/execution.v1.ExecutionService/StartRun"
+	ExecutionService_GetRun_FullMethodName           = "/execution.v1.ExecutionService/GetRun"
+	ExecutionService_GetRunSummary_FullMethodName    = "/execution.v1.ExecutionService/GetRunSummary"
+	ExecutionService_ListRunSummaries_FullMethodName = "/execution.v1.ExecutionService/ListRunSummaries"
+	ExecutionService_ListRuns_FullMethodName         = "/execution.v1.ExecutionService/ListRuns"
+	ExecutionService_ReadRun_FullMethodName          = "/execution.v1.ExecutionService/ReadRun"
+	ExecutionService_ListRunIds_FullMethodName       = "/execution.v1.ExecutionService/ListRunIds"
+	ExecutionService_ListAttempts_FullMethodName     = "/execution.v1.ExecutionService/ListAttempts"
+	ExecutionService_CancelRun_FullMethodName        = "/execution.v1.ExecutionService/CancelRun"
+	ExecutionService_SaveCheckpoint_FullMethodName   = "/execution.v1.ExecutionService/SaveCheckpoint"
+	ExecutionService_PrepareWait_FullMethodName      = "/execution.v1.ExecutionService/PrepareWait"
+	ExecutionService_ParkAttempt_FullMethodName      = "/execution.v1.ExecutionService/ParkAttempt"
 )
 
 // ExecutionServiceClient is the client API for ExecutionService service.
@@ -39,8 +42,11 @@ const (
 type ExecutionServiceClient interface {
 	CreateTask(ctx context.Context, in *CreateTaskRequest, opts ...grpc.CallOption) (*CreateTaskResponse, error)
 	GetTask(ctx context.Context, in *GetTaskRequest, opts ...grpc.CallOption) (*GetTaskResponse, error)
+	ListTasks(ctx context.Context, in *ListTasksRequest, opts ...grpc.CallOption) (*ListTasksResponse, error)
 	StartRun(ctx context.Context, in *StartRunRequest, opts ...grpc.CallOption) (*StartRunResponse, error)
 	GetRun(ctx context.Context, in *GetRunRequest, opts ...grpc.CallOption) (*GetRunResponse, error)
+	GetRunSummary(ctx context.Context, in *GetRunSummaryRequest, opts ...grpc.CallOption) (*GetRunSummaryResponse, error)
+	ListRunSummaries(ctx context.Context, in *ListRunSummariesRequest, opts ...grpc.CallOption) (*ListRunSummariesResponse, error)
 	ListRuns(ctx context.Context, in *ListRunsRequest, opts ...grpc.CallOption) (*ListRunsResponse, error)
 	// Bounded alternatives to the full unary GetRun and ListRuns replies.
 	ReadRun(ctx context.Context, in *ReadRunRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ReadRunResponse], error)
@@ -80,6 +86,16 @@ func (c *executionServiceClient) GetTask(ctx context.Context, in *GetTaskRequest
 	return out, nil
 }
 
+func (c *executionServiceClient) ListTasks(ctx context.Context, in *ListTasksRequest, opts ...grpc.CallOption) (*ListTasksResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListTasksResponse)
+	err := c.cc.Invoke(ctx, ExecutionService_ListTasks_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *executionServiceClient) StartRun(ctx context.Context, in *StartRunRequest, opts ...grpc.CallOption) (*StartRunResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(StartRunResponse)
@@ -94,6 +110,26 @@ func (c *executionServiceClient) GetRun(ctx context.Context, in *GetRunRequest, 
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetRunResponse)
 	err := c.cc.Invoke(ctx, ExecutionService_GetRun_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *executionServiceClient) GetRunSummary(ctx context.Context, in *GetRunSummaryRequest, opts ...grpc.CallOption) (*GetRunSummaryResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetRunSummaryResponse)
+	err := c.cc.Invoke(ctx, ExecutionService_GetRunSummary_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *executionServiceClient) ListRunSummaries(ctx context.Context, in *ListRunSummariesRequest, opts ...grpc.CallOption) (*ListRunSummariesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListRunSummariesResponse)
+	err := c.cc.Invoke(ctx, ExecutionService_ListRunSummaries_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -195,8 +231,11 @@ func (c *executionServiceClient) ParkAttempt(ctx context.Context, in *ParkAttemp
 type ExecutionServiceServer interface {
 	CreateTask(context.Context, *CreateTaskRequest) (*CreateTaskResponse, error)
 	GetTask(context.Context, *GetTaskRequest) (*GetTaskResponse, error)
+	ListTasks(context.Context, *ListTasksRequest) (*ListTasksResponse, error)
 	StartRun(context.Context, *StartRunRequest) (*StartRunResponse, error)
 	GetRun(context.Context, *GetRunRequest) (*GetRunResponse, error)
+	GetRunSummary(context.Context, *GetRunSummaryRequest) (*GetRunSummaryResponse, error)
+	ListRunSummaries(context.Context, *ListRunSummariesRequest) (*ListRunSummariesResponse, error)
 	ListRuns(context.Context, *ListRunsRequest) (*ListRunsResponse, error)
 	// Bounded alternatives to the full unary GetRun and ListRuns replies.
 	ReadRun(*ReadRunRequest, grpc.ServerStreamingServer[ReadRunResponse]) error
@@ -222,11 +261,20 @@ func (UnimplementedExecutionServiceServer) CreateTask(context.Context, *CreateTa
 func (UnimplementedExecutionServiceServer) GetTask(context.Context, *GetTaskRequest) (*GetTaskResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetTask not implemented")
 }
+func (UnimplementedExecutionServiceServer) ListTasks(context.Context, *ListTasksRequest) (*ListTasksResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListTasks not implemented")
+}
 func (UnimplementedExecutionServiceServer) StartRun(context.Context, *StartRunRequest) (*StartRunResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method StartRun not implemented")
 }
 func (UnimplementedExecutionServiceServer) GetRun(context.Context, *GetRunRequest) (*GetRunResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetRun not implemented")
+}
+func (UnimplementedExecutionServiceServer) GetRunSummary(context.Context, *GetRunSummaryRequest) (*GetRunSummaryResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetRunSummary not implemented")
+}
+func (UnimplementedExecutionServiceServer) ListRunSummaries(context.Context, *ListRunSummariesRequest) (*ListRunSummariesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListRunSummaries not implemented")
 }
 func (UnimplementedExecutionServiceServer) ListRuns(context.Context, *ListRunsRequest) (*ListRunsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListRuns not implemented")
@@ -309,6 +357,24 @@ func _ExecutionService_GetTask_Handler(srv interface{}, ctx context.Context, dec
 	return interceptor(ctx, in, info, handler)
 }
 
+func _ExecutionService_ListTasks_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListTasksRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ExecutionServiceServer).ListTasks(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ExecutionService_ListTasks_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ExecutionServiceServer).ListTasks(ctx, req.(*ListTasksRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _ExecutionService_StartRun_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(StartRunRequest)
 	if err := dec(in); err != nil {
@@ -341,6 +407,42 @@ func _ExecutionService_GetRun_Handler(srv interface{}, ctx context.Context, dec 
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(ExecutionServiceServer).GetRun(ctx, req.(*GetRunRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ExecutionService_GetRunSummary_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetRunSummaryRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ExecutionServiceServer).GetRunSummary(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ExecutionService_GetRunSummary_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ExecutionServiceServer).GetRunSummary(ctx, req.(*GetRunSummaryRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ExecutionService_ListRunSummaries_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListRunSummariesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ExecutionServiceServer).ListRunSummaries(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ExecutionService_ListRunSummaries_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ExecutionServiceServer).ListRunSummaries(ctx, req.(*ListRunSummariesRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -498,12 +600,24 @@ var ExecutionService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _ExecutionService_GetTask_Handler,
 		},
 		{
+			MethodName: "ListTasks",
+			Handler:    _ExecutionService_ListTasks_Handler,
+		},
+		{
 			MethodName: "StartRun",
 			Handler:    _ExecutionService_StartRun_Handler,
 		},
 		{
 			MethodName: "GetRun",
 			Handler:    _ExecutionService_GetRun_Handler,
+		},
+		{
+			MethodName: "GetRunSummary",
+			Handler:    _ExecutionService_GetRunSummary_Handler,
+		},
+		{
+			MethodName: "ListRunSummaries",
+			Handler:    _ExecutionService_ListRunSummaries_Handler,
 		},
 		{
 			MethodName: "ListRuns",

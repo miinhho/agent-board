@@ -245,6 +245,19 @@ try {
 		assert.equal(found.spec.workspaceId, space.id);
 		assert.deepEqual(found.spec.argv, spec.argv);
 		assert.equal(found.spec.schedule?.kind, "manual");
+		const taskPage = await tasks.list({ workspaceId: space.id });
+		assert.deepEqual(
+			taskPage.tasks.map(({ id, workspaceId, scheduleKind }) => ({
+				id,
+				workspaceId,
+				scheduleKind,
+			})),
+			[{ id: cancelTask.id, workspaceId: space.id, scheduleKind: "manual" }],
+		);
+		assert.deepEqual(
+			(await tasks.list({ workspaceId: `${space.id}-missing` })).tasks,
+			[],
+		);
 		const toCancel = await runs.start(cancelTask.id, id, Buffer.from("cancel"));
 		await activeAttempt(toCancel.id);
 		const temporaryApp = new AgentBoard(options);
@@ -259,6 +272,29 @@ try {
 			temporaryApp.close();
 		}
 		assert.equal((await runs.get(toCancel.id)).state, "running");
+		const replay = await runs.startSummary(
+			cancelTask.id,
+			id,
+			Buffer.from("cancel"),
+		);
+		assert.equal(replay.id, toCancel.id);
+		const summary = await runs.summary(toCancel.id);
+		assert.equal(summary.taskId, cancelTask.id);
+		assert.equal(summary.state, "running");
+		assert.ok(summary.createdAt);
+		const runPage = await runs.listSummaries({ taskId: cancelTask.id });
+		assert.deepEqual(
+			runPage.runs.map(({ id }) => id),
+			[toCancel.id],
+		);
+		const compactCancel = await runs.cancelSummary(toCancel.id);
+		assert.equal(compactCancel.id, toCancel.id);
+		assert.equal(compactCancel.state, "canceled");
+		assert.ok(
+			["pending", "confirmed", "unconfirmed"].includes(
+				compactCancel.commandStop,
+			),
+		);
 		assert.equal((await runs.cancel(toCancel.id)).state, "canceled");
 
 		const topic = `${id}-signal`;

@@ -61,6 +61,18 @@ type Task struct {
 	InitialRunID string
 }
 
+type TaskListItem struct {
+	ID, WorkspaceID, Executable string
+	ScheduleKind                ScheduleKind
+	CreatedAt                   time.Time
+	WorkspaceIDOmitted          bool
+}
+
+type TaskPage struct {
+	Tasks         []TaskListItem
+	NextPageToken string
+}
+
 type Run struct {
 	ID, TaskID, State                string
 	Input, Checkpoint, SignalPayload []byte
@@ -68,6 +80,19 @@ type Run struct {
 	Deadline, FinishedAt             time.Time
 	ExitCode                         *int32
 	CommandStop                      string
+}
+
+type RunSummary struct {
+	ID, TaskID, State               string
+	CreatedAt, Deadline, FinishedAt time.Time
+	ExitCode                        *int32
+	CommandStop, WaitKey            string
+	HasCheckpoint, WaitKeyOmitted   bool
+}
+
+type RunSummaryPage struct {
+	Runs          []RunSummary
+	NextPageToken string
 }
 
 type Attempt struct {
@@ -106,12 +131,38 @@ func (e *Tasks) Get(ctx context.Context, id string) (*Task, error) {
 	return taskValue(res.GetTask())
 }
 
+// List fetches a page of Tasks. An empty workspaceID leaves the list unfiltered.
+func (e *Tasks) List(ctx context.Context, workspaceID, pageToken string, pageSize int32) (TaskPage, error) {
+	res, err := unary(ctx, *e.role, wire.NewExecutionServiceClient, wire.ExecutionServiceClient.ListTasks, &wire.ListTasksRequest{Namespace: e.role.namespace, WorkspaceId: workspaceID, PageToken: pageToken, PageSize: pageSize})
+	if err != nil {
+		return TaskPage{}, err
+	}
+	tasks := make([]TaskListItem, len(res.GetTasks()))
+	for i, t := range res.GetTasks() {
+		tasks[i] = TaskListItem{ID: t.GetId(), WorkspaceID: t.GetWorkspaceId(), Executable: t.GetExecutable(),
+			ScheduleKind: ScheduleKind(t.GetScheduleKind()), CreatedAt: timestamp(t.GetCreatedAt()), WorkspaceIDOmitted: t.GetWorkspaceIdOmitted()}
+	}
+	return TaskPage{Tasks: tasks, NextPageToken: res.GetNextPageToken()}, nil
+}
+
 func (e *Runs) Start(ctx context.Context, taskID, operationID string, input []byte) (*Run, error) {
-	res, err := unary(ctx, *e.role, wire.NewExecutionServiceClient, wire.ExecutionServiceClient.StartRun, &wire.StartRunRequest{Namespace: e.role.namespace, TaskId: taskID, OperationId: operationID, Input: input})
+	res, err := e.start(ctx, taskID, operationID, input, false)
 	if err != nil {
 		return nil, err
 	}
 	return runValue(res.GetRun())
+}
+
+func (e *Runs) StartSummary(ctx context.Context, taskID, operationID string, input []byte) (*RunSummary, error) {
+	res, err := e.start(ctx, taskID, operationID, input, true)
+	if err != nil {
+		return nil, err
+	}
+	return runSummaryValue(res.GetSummary())
+}
+
+func (e *Runs) start(ctx context.Context, taskID, operationID string, input []byte, summaryOnly bool) (*wire.StartRunResponse, error) {
+	return unary(ctx, *e.role, wire.NewExecutionServiceClient, wire.ExecutionServiceClient.StartRun, &wire.StartRunRequest{Namespace: e.role.namespace, TaskId: taskID, OperationId: operationID, Input: input, SummaryOnly: summaryOnly})
 }
 
 func (e *Runs) Get(ctx context.Context, id string) (*Run, error) {
@@ -136,6 +187,30 @@ func (e *Runs) List(ctx context.Context, taskID string) ([]Run, error) {
 		runs[i] = runFields(item)
 	}
 	return runs, nil
+}
+
+func (e *Runs) Summary(ctx context.Context, id string) (*RunSummary, error) {
+	res, err := unary(ctx, *e.role, wire.NewExecutionServiceClient, wire.ExecutionServiceClient.GetRunSummary, &wire.GetRunSummaryRequest{Namespace: e.role.namespace, RunId: id})
+	if err != nil {
+		return nil, err
+	}
+	return runSummaryValue(res.GetSummary())
+}
+
+// ListSummaries fetches a page without payload bytes. An empty taskID leaves the list unfiltered.
+func (e *Runs) ListSummaries(ctx context.Context, taskID, pageToken string, pageSize int32) (RunSummaryPage, error) {
+	res, err := unary(ctx, *e.role, wire.NewExecutionServiceClient, wire.ExecutionServiceClient.ListRunSummaries, &wire.ListRunSummariesRequest{Namespace: e.role.namespace, TaskId: taskID, PageToken: pageToken, PageSize: pageSize})
+	if err != nil {
+		return RunSummaryPage{}, err
+	}
+	runs := make([]RunSummary, len(res.GetRuns()))
+	for i, r := range res.GetRuns() {
+		if r.GetId() == "" {
+			return RunSummaryPage{}, status.Error(codes.Internal, "Execution response omitted a Run ID")
+		}
+		runs[i] = runSummaryFields(r)
+	}
+	return RunSummaryPage{Runs: runs, NextPageToken: res.GetNextPageToken()}, nil
 }
 
 // ListIDs fetches a page in insertion order. Pass NextAfterRunID as the
@@ -182,11 +257,23 @@ func (e *Runs) ListAttempts(ctx context.Context, id string) ([]Attempt, error) {
 // Cancel records a cancellation request. After a transport error, use
 // Get to reconcile; failure to receive the reply does not undo cancellation.
 func (e *Runs) Cancel(ctx context.Context, id string) (*Run, error) {
-	res, err := unary(ctx, *e.role, wire.NewExecutionServiceClient, wire.ExecutionServiceClient.CancelRun, &wire.CancelRunRequest{Namespace: e.role.namespace, RunId: id})
+	res, err := e.cancel(ctx, id, false)
 	if err != nil {
 		return nil, err
 	}
 	return runValue(res.GetRun())
+}
+
+func (e *Runs) CancelSummary(ctx context.Context, id string) (*RunSummary, error) {
+	res, err := e.cancel(ctx, id, true)
+	if err != nil {
+		return nil, err
+	}
+	return runSummaryValue(res.GetSummary())
+}
+
+func (e *Runs) cancel(ctx context.Context, id string, summaryOnly bool) (*wire.CancelRunResponse, error) {
+	return unary(ctx, *e.role, wire.NewExecutionServiceClient, wire.ExecutionServiceClient.CancelRun, &wire.CancelRunRequest{Namespace: e.role.namespace, RunId: id, SummaryOnly: summaryOnly})
 }
 
 // Read yields one chunk at a time. An error means the read is incomplete;
@@ -367,4 +454,18 @@ func runValue(r *wire.Run) (*Run, error) {
 func runFields(r *wire.Run) Run {
 	return Run{ID: r.GetId(), TaskID: r.GetTaskId(), State: r.GetState(), Input: r.GetInput(), Checkpoint: r.GetCheckpoint(), SignalPayload: r.GetSignalPayload(),
 		WaitKey: r.GetWaitKey(), ActiveAttemptID: r.GetActiveAttemptId(), Deadline: timestamp(r.GetDeadline()), FinishedAt: timestamp(r.GetFinishedAt()), ExitCode: r.ExitCode, CommandStop: r.GetCommandStop()}
+}
+
+func runSummaryValue(r *wire.RunSummary) (*RunSummary, error) {
+	if r.GetId() == "" {
+		return nil, status.Error(codes.Internal, "Execution response omitted its Run ID")
+	}
+	value := runSummaryFields(r)
+	return &value, nil
+}
+
+func runSummaryFields(r *wire.RunSummary) RunSummary {
+	return RunSummary{ID: r.GetId(), TaskID: r.GetTaskId(), State: r.GetState(), CreatedAt: timestamp(r.GetCreatedAt()),
+		Deadline: timestamp(r.GetDeadline()), FinishedAt: timestamp(r.GetFinishedAt()), ExitCode: r.ExitCode,
+		CommandStop: r.GetCommandStop(), HasCheckpoint: r.GetHasCheckpoint(), WaitKey: r.GetWaitKey(), WaitKeyOmitted: r.GetWaitKeyOmitted()}
 }

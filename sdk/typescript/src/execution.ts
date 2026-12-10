@@ -57,15 +57,44 @@ export interface Task {
 	initialRunId: string;
 }
 
+export interface TaskListItem {
+	id: string;
+	workspaceId: string;
+	executable: string;
+	scheduleKind: ScheduleKind;
+	createdAt?: Timestamp;
+	workspaceIdOmitted: boolean;
+}
+
+export interface TaskPage {
+	tasks: TaskListItem[];
+	nextPageToken: string;
+}
+
+interface PageOptions extends CallOptions {
+	pageToken?: string;
+	pageSize?: number;
+}
+
+export interface TaskListOptions extends PageOptions {
+	workspaceId?: string;
+}
+
+export interface RunSummaryListOptions extends PageOptions {
+	taskId?: string;
+}
+
+function scheduleKindFromWire(value: wire.ScheduleKind): ScheduleKind {
+	const kind = scheduleNames.get(value);
+	if (!kind)
+		throw new RpcError(RpcStatus.DATA_LOSS, `Unknown schedule kind: ${value}`);
+	return kind;
+}
+
 function taskFromWire({ id, initialRunId, spec: taskSpec }: wire.Task): Task {
 	const { schedule, ...spec } = required(taskSpec, "task spec");
 	if (!schedule) return { id, initialRunId, spec };
-	const kind = scheduleNames.get(schedule.kind);
-	if (!kind)
-		throw new RpcError(
-			RpcStatus.DATA_LOSS,
-			`Unknown schedule kind: ${schedule.kind}`,
-		);
+	const kind = scheduleKindFromWire(schedule.kind);
 	return {
 		id,
 		initialRunId,
@@ -87,6 +116,26 @@ export interface Run {
 	exitCode?: number;
 	commandStop: string;
 }
+
+export interface RunSummary {
+	id: string;
+	taskId: string;
+	state: string;
+	createdAt?: Timestamp;
+	deadline?: Timestamp;
+	finishedAt?: Timestamp;
+	exitCode?: number;
+	commandStop: string;
+	hasCheckpoint: boolean;
+	waitKey: string;
+	waitKeyOmitted: boolean;
+}
+
+export interface RunSummaryPage {
+	runs: RunSummary[];
+	nextPageToken: string;
+}
+
 export interface Attempt {
 	id: string;
 	state: string;
@@ -180,6 +229,32 @@ export class Tasks {
 		);
 		return taskFromWire(required(task, "task"));
 	}
+
+	async list(options?: TaskListOptions): Promise<TaskPage> {
+		const { tasks, nextPageToken } =
+			await this.#rpc.unary<wire.ListTasksResponse>(
+				(c, m, o, cb) =>
+					c.listTasks(
+						{
+							namespace: this.#rpc.namespace,
+							workspaceId: options?.workspaceId ?? "",
+							pageToken: options?.pageToken ?? "",
+							pageSize: options?.pageSize ?? 0,
+						},
+						m,
+						o,
+						cb,
+					),
+				options,
+			);
+		return {
+			tasks: tasks.map(({ scheduleKind, ...task }) => ({
+				...task,
+				scheduleKind: scheduleKindFromWire(scheduleKind),
+			})),
+			nextPageToken,
+		};
+	}
 }
 
 export class Runs {
@@ -195,17 +270,55 @@ export class Runs {
 		input: Buffer,
 		options?: CallOptions,
 	): Promise<Run> {
-		const { run } = await this.#rpc.unary<wire.StartRunResponse>(
+		const { run } = await this.#start(
+			taskId,
+			operationId,
+			input,
+			false,
+			options,
+		);
+		return required(run, "run");
+	}
+
+	async startSummary(
+		taskId: string,
+		operationId: string,
+		input?: Buffer,
+		options?: CallOptions,
+	): Promise<RunSummary> {
+		const { summary } = await this.#start(
+			taskId,
+			operationId,
+			input,
+			true,
+			options,
+		);
+		return required(summary, "run summary");
+	}
+
+	#start(
+		taskId: string,
+		operationId: string,
+		input: Buffer | undefined,
+		summaryOnly: boolean,
+		options?: CallOptions,
+	): Promise<wire.StartRunResponse> {
+		return this.#rpc.unary(
 			(c, m, o, cb) =>
 				c.startRun(
-					{ namespace: this.#rpc.namespace, taskId, operationId, input },
+					wire.StartRunRequest.create({
+						namespace: this.#rpc.namespace,
+						taskId,
+						operationId,
+						input,
+						summaryOnly,
+					}),
 					m,
 					o,
 					cb,
 				),
 			options,
 		);
-		return required(run, "run");
 	}
 
 	async get(runId: string, options?: CallOptions): Promise<Run> {
@@ -224,6 +337,33 @@ export class Runs {
 			options,
 		);
 		return runs;
+	}
+
+	async summary(runId: string, options?: CallOptions): Promise<RunSummary> {
+		const { summary } = await this.#rpc.unary<wire.GetRunSummaryResponse>(
+			(c, m, o, cb) =>
+				c.getRunSummary({ namespace: this.#rpc.namespace, runId }, m, o, cb),
+			options,
+		);
+		return required(summary, "run summary");
+	}
+
+	listSummaries(options?: RunSummaryListOptions): Promise<RunSummaryPage> {
+		return this.#rpc.unary(
+			(c, m, o, cb) =>
+				c.listRunSummaries(
+					{
+						namespace: this.#rpc.namespace,
+						taskId: options?.taskId ?? "",
+						pageToken: options?.pageToken ?? "",
+						pageSize: options?.pageSize ?? 0,
+					},
+					m,
+					o,
+					cb,
+				),
+			options,
+		);
 	}
 
 	listIds(taskId: string, options?: RunIdOptions): Promise<RunIdPage> {
@@ -292,12 +432,33 @@ export class Runs {
 
 	/** On transport failure, query the Run to reconcile whether cancel committed. */
 	async cancel(runId: string, options?: CallOptions): Promise<Run> {
-		const { run } = await this.#rpc.unary<wire.CancelRunResponse>(
+		const { run } = await this.#cancel(runId, false, options);
+		return required(run, "run");
+	}
+
+	async cancelSummary(
+		runId: string,
+		options?: CallOptions,
+	): Promise<RunSummary> {
+		const { summary } = await this.#cancel(runId, true, options);
+		return required(summary, "run summary");
+	}
+
+	#cancel(
+		runId: string,
+		summaryOnly: boolean,
+		options?: CallOptions,
+	): Promise<wire.CancelRunResponse> {
+		return this.#rpc.unary(
 			(c, m, o, cb) =>
-				c.cancelRun({ namespace: this.#rpc.namespace, runId }, m, o, cb),
+				c.cancelRun(
+					{ namespace: this.#rpc.namespace, runId, summaryOnly },
+					m,
+					o,
+					cb,
+				),
 			options,
 		);
-		return required(run, "run");
 	}
 
 	/** Wait for a terminal lifecycle state, without canceling the remote Run. */

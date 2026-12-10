@@ -1,24 +1,24 @@
-import { getCaller, RpcError, RpcStatus } from "@agent-board/sdk";
+import { AgentBoard, getCaller, RpcError, RpcStatus } from "@agent-board/sdk";
+import type { Role } from "@agent-board/sdk";
 import { createServerOnlyFn } from "@tanstack/react-start";
-import {
-  deleteCookie,
-  getCookie,
-  setCookie,
-  setResponseHeader,
-} from "@tanstack/react-start/server";
+import { deleteCookie, getCookie, setCookie } from "@tanstack/react-start/server";
 import { randomBytes } from "node:crypto";
 
 const ttl = 8 * 60 * 60;
 const maxSessions = 1024;
 const sessions = new Map<string, { token: string; expiresAt: number }>();
 
+function checkTransport(address: string, local: boolean) {
+  if (local && !/^(127\.0\.0\.1|\[::1\]):[0-9]+$/.test(address)) {
+    throw new Error("Plaintext console connections require a literal loopback address");
+  }
+}
+
 function config() {
   const address = process.env.AGENT_BOARD_ADDRESS;
   if (!address) throw new Error("AGENT_BOARD_ADDRESS is required");
   const local = process.env.AGENT_BOARD_LOCAL_HTTP === "1";
-  if (local && !/^(127\.0\.0\.1|\[::1\]):[0-9]+$/.test(address)) {
-    throw new Error("Plaintext console connections require a literal loopback address");
-  }
+  checkTransport(address, local);
   return { address, local };
 }
 
@@ -38,7 +38,9 @@ function revoke() {
   deleteCookie(name, options);
 }
 
-async function verifiedUser(token: string) {
+type SessionUser = { subject: string; namespaces: string[] };
+
+async function verifiedUser(token: string): Promise<SessionUser | null> {
   const { address, local } = config();
   try {
     const caller = await getCaller({ address, token, tls: !local, timeoutMs: 4000 });
@@ -51,7 +53,6 @@ async function verifiedUser(token: string) {
 }
 
 export const beginSession = createServerOnlyFn(async (token: string) => {
-  setResponseHeader("Cache-Control", "private, no-store");
   const user = await verifiedUser(token);
   if (!user) return { ok: false, reason: "credential" } as const;
   const now = Date.now();
@@ -69,27 +70,99 @@ export const beginSession = createServerOnlyFn(async (token: string) => {
 });
 
 export const endSession = createServerOnlyFn(() => {
-  setResponseHeader("Cache-Control", "private, no-store");
   revoke();
 });
 
-export const currentUser = createServerOnlyFn(async () => {
-  setResponseHeader("Cache-Control", "private, no-store");
+type Authenticated = { state: "signed-in"; user: SessionUser; token: string };
+type Authentication = Authenticated | { state: "signed-out" | "unavailable" };
+type Session = Omit<Authenticated, "token"> | Exclude<Authentication, Authenticated>;
+
+async function authenticate(): Promise<Authentication> {
   const id = getCookie(cookie().name);
-  const session = id ? sessions.get(id) : undefined;
-  if (!session) return { state: "signed-out" } as const;
-  if (session.expiresAt <= Date.now()) {
+  const entry = id ? sessions.get(id) : undefined;
+  if (!entry) return { state: "signed-out" };
+  if (entry.expiresAt <= Date.now()) {
     revoke();
-    return { state: "signed-out" } as const;
+    return { state: "signed-out" };
   }
   try {
-    const user = await verifiedUser(session.token);
+    const user = await verifiedUser(entry.token);
     if (!user) {
       revoke();
-      return { state: "signed-out" } as const;
+      return { state: "signed-out" };
     }
-    return { state: "signed-in", user } as const;
+    return { state: "signed-in", user, token: entry.token };
   } catch {
-    return { state: "unavailable" } as const;
+    return { state: "unavailable" };
   }
+}
+
+export type ApiFailure =
+  | "signed-out"
+  | "unavailable"
+  | "namespace-required"
+  | "denied"
+  | "not-found"
+  | "invalid"
+  | "conflict";
+export type ApiResult<T> = { ok: true; value: T } | { ok: false; reason: ApiFailure };
+
+export const rpcResult = createServerOnlyFn(async function rpcResult<T>(
+  action: () => Promise<T>,
+): Promise<ApiResult<T>> {
+  try {
+    return { ok: true, value: await action() };
+  } catch (error) {
+    if (error instanceof RpcError) {
+      switch (error.code) {
+        case RpcStatus.UNAUTHENTICATED:
+          return { ok: false, reason: "signed-out" };
+        case RpcStatus.PERMISSION_DENIED:
+          return { ok: false, reason: "denied" };
+        case RpcStatus.NOT_FOUND:
+          return { ok: false, reason: "not-found" };
+        case RpcStatus.INVALID_ARGUMENT:
+        case RpcStatus.OUT_OF_RANGE:
+          return { ok: false, reason: "invalid" };
+        case RpcStatus.ALREADY_EXISTS:
+        case RpcStatus.ABORTED:
+        case RpcStatus.FAILED_PRECONDITION:
+          return { ok: false, reason: "conflict" };
+      }
+    }
+    return { ok: false, reason: "unavailable" };
+  }
+});
+
+export const withScopedApi = createServerOnlyFn(async function withScopedApi<T>(
+  namespace: string | undefined,
+  endpoint: { role: Role; address?: string },
+  action: (api: AgentBoard) => Promise<T>,
+): Promise<{ session: Session; result: ApiResult<T> }> {
+  const auth = await authenticate();
+  if (auth.state !== "signed-in")
+    return { session: auth, result: { ok: false, reason: auth.state } };
+  const { token, ...session } = auth;
+  if (!namespace) return { session, result: { ok: false, reason: "namespace-required" } };
+  if (!session.user.namespaces.includes(namespace)) {
+    return { session, result: { ok: false, reason: "denied" } };
+  }
+  const result = await rpcResult(async () => {
+    const { address, local } = config();
+    if (endpoint.address) checkTransport(endpoint.address, local);
+    const api = new AgentBoard({
+      namespace,
+      address,
+      token,
+      tls: !local,
+      timeoutMs: 6000,
+      roles: endpoint.address ? { [endpoint.role]: { address: endpoint.address } } : undefined,
+    });
+    try {
+      return await action(api);
+    } finally {
+      api.close();
+    }
+  });
+  return { session, result };
 });

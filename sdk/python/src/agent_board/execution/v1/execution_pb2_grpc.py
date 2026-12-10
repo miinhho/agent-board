@@ -44,6 +44,11 @@ class ExecutionServiceStub:
                 request_serializer=agent__board_dot_execution_dot_v1_dot_execution__pb2.GetTaskRequest.SerializeToString,
                 response_deserializer=agent__board_dot_execution_dot_v1_dot_execution__pb2.GetTaskResponse.FromString,
                 _registered_method=True)
+        self.ListTasks = channel.unary_unary(
+                '/execution.v1.ExecutionService/ListTasks',
+                request_serializer=agent__board_dot_execution_dot_v1_dot_execution__pb2.ListTasksRequest.SerializeToString,
+                response_deserializer=agent__board_dot_execution_dot_v1_dot_execution__pb2.ListTasksResponse.FromString,
+                _registered_method=True)
         self.StartRun = channel.unary_unary(
                 '/execution.v1.ExecutionService/StartRun',
                 request_serializer=agent__board_dot_execution_dot_v1_dot_execution__pb2.StartRunRequest.SerializeToString,
@@ -53,6 +58,16 @@ class ExecutionServiceStub:
                 '/execution.v1.ExecutionService/GetRun',
                 request_serializer=agent__board_dot_execution_dot_v1_dot_execution__pb2.GetRunRequest.SerializeToString,
                 response_deserializer=agent__board_dot_execution_dot_v1_dot_execution__pb2.GetRunResponse.FromString,
+                _registered_method=True)
+        self.GetRunSummary = channel.unary_unary(
+                '/execution.v1.ExecutionService/GetRunSummary',
+                request_serializer=agent__board_dot_execution_dot_v1_dot_execution__pb2.GetRunSummaryRequest.SerializeToString,
+                response_deserializer=agent__board_dot_execution_dot_v1_dot_execution__pb2.GetRunSummaryResponse.FromString,
+                _registered_method=True)
+        self.ListRunSummaries = channel.unary_unary(
+                '/execution.v1.ExecutionService/ListRunSummaries',
+                request_serializer=agent__board_dot_execution_dot_v1_dot_execution__pb2.ListRunSummariesRequest.SerializeToString,
+                response_deserializer=agent__board_dot_execution_dot_v1_dot_execution__pb2.ListRunSummariesResponse.FromString,
                 _registered_method=True)
         self.ListRuns = channel.unary_unary(
                 '/execution.v1.ExecutionService/ListRuns',
@@ -111,6 +126,12 @@ class ExecutionServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def ListTasks(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def StartRun(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
@@ -118,6 +139,18 @@ class ExecutionServiceServicer:
         raise NotImplementedError('Method not implemented!')
 
     def GetRun(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetRunSummary(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ListRunSummaries(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -185,6 +218,11 @@ def add_ExecutionServiceServicer_to_server(servicer, server):
                     request_deserializer=agent__board_dot_execution_dot_v1_dot_execution__pb2.GetTaskRequest.FromString,
                     response_serializer=agent__board_dot_execution_dot_v1_dot_execution__pb2.GetTaskResponse.SerializeToString,
             ),
+            'ListTasks': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListTasks,
+                    request_deserializer=agent__board_dot_execution_dot_v1_dot_execution__pb2.ListTasksRequest.FromString,
+                    response_serializer=agent__board_dot_execution_dot_v1_dot_execution__pb2.ListTasksResponse.SerializeToString,
+            ),
             'StartRun': grpc.unary_unary_rpc_method_handler(
                     servicer.StartRun,
                     request_deserializer=agent__board_dot_execution_dot_v1_dot_execution__pb2.StartRunRequest.FromString,
@@ -194,6 +232,16 @@ def add_ExecutionServiceServicer_to_server(servicer, server):
                     servicer.GetRun,
                     request_deserializer=agent__board_dot_execution_dot_v1_dot_execution__pb2.GetRunRequest.FromString,
                     response_serializer=agent__board_dot_execution_dot_v1_dot_execution__pb2.GetRunResponse.SerializeToString,
+            ),
+            'GetRunSummary': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetRunSummary,
+                    request_deserializer=agent__board_dot_execution_dot_v1_dot_execution__pb2.GetRunSummaryRequest.FromString,
+                    response_serializer=agent__board_dot_execution_dot_v1_dot_execution__pb2.GetRunSummaryResponse.SerializeToString,
+            ),
+            'ListRunSummaries': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListRunSummaries,
+                    request_deserializer=agent__board_dot_execution_dot_v1_dot_execution__pb2.ListRunSummariesRequest.FromString,
+                    response_serializer=agent__board_dot_execution_dot_v1_dot_execution__pb2.ListRunSummariesResponse.SerializeToString,
             ),
             'ListRuns': grpc.unary_unary_rpc_method_handler(
                     servicer.ListRuns,
@@ -301,6 +349,33 @@ class ExecutionService:
             _registered_method=True)
 
     @staticmethod
+    def ListTasks(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/execution.v1.ExecutionService/ListTasks',
+            agent__board_dot_execution_dot_v1_dot_execution__pb2.ListTasksRequest.SerializeToString,
+            agent__board_dot_execution_dot_v1_dot_execution__pb2.ListTasksResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
     def StartRun(request,
             target,
             options=(),
@@ -344,6 +419,60 @@ class ExecutionService:
             '/execution.v1.ExecutionService/GetRun',
             agent__board_dot_execution_dot_v1_dot_execution__pb2.GetRunRequest.SerializeToString,
             agent__board_dot_execution_dot_v1_dot_execution__pb2.GetRunResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetRunSummary(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/execution.v1.ExecutionService/GetRunSummary',
+            agent__board_dot_execution_dot_v1_dot_execution__pb2.GetRunSummaryRequest.SerializeToString,
+            agent__board_dot_execution_dot_v1_dot_execution__pb2.GetRunSummaryResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListRunSummaries(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/execution.v1.ExecutionService/ListRunSummaries',
+            agent__board_dot_execution_dot_v1_dot_execution__pb2.ListRunSummariesRequest.SerializeToString,
+            agent__board_dot_execution_dot_v1_dot_execution__pb2.ListRunSummariesResponse.FromString,
             options,
             channel_credentials,
             insecure,

@@ -127,6 +127,47 @@ pub struct GetTaskResponse {
 }
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct TaskListItem {
+    #[prost(string, tag = "1")]
+    pub id: ::prost::alloc::string::String,
+    #[prost(string, tag = "2")]
+    pub workspace_id: ::prost::alloc::string::String,
+    /// A display preview of the executable name, not the full command.
+    #[prost(string, tag = "3")]
+    pub executable: ::prost::alloc::string::String,
+    #[prost(enumeration = "ScheduleKind", tag = "4")]
+    pub schedule_kind: i32,
+    #[prost(message, optional, tag = "5")]
+    pub created_at: ::core::option::Option<::prost_types::Timestamp>,
+    #[prost(bool, tag = "6")]
+    pub workspace_id_omitted: bool,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ListTasksRequest {
+    /// Use tokens only with the same filter and caller. Traversal is live.
+    #[prost(string, tag = "1")]
+    pub page_token: ::prost::alloc::string::String,
+    /// Zero selects the default (50); maximum 100.
+    #[prost(int32, tag = "2")]
+    pub page_size: i32,
+    /// Match an exact configured workspace reference, not current provider state.
+    #[prost(string, tag = "3")]
+    pub workspace_id: ::prost::alloc::string::String,
+    #[prost(string, tag = "100")]
+    pub namespace: ::prost::alloc::string::String,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct ListTasksResponse {
+    /// Newest first. A filtered page can be empty and still have a next token.
+    #[prost(message, repeated, tag = "1")]
+    pub tasks: ::prost::alloc::vec::Vec<TaskListItem>,
+    #[prost(string, tag = "2")]
+    pub next_page_token: ::prost::alloc::string::String,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct StartRunRequest {
     #[prost(string, tag = "1")]
     pub task_id: ::prost::alloc::string::String,
@@ -134,6 +175,9 @@ pub struct StartRunRequest {
     pub operation_id: ::prost::alloc::string::String,
     #[prost(bytes = "vec", tag = "3")]
     pub input: ::prost::alloc::vec::Vec<u8>,
+    /// Return summary instead of run, including when replaying an operation.
+    #[prost(bool, tag = "4")]
+    pub summary_only: bool,
     #[prost(string, tag = "100")]
     pub namespace: ::prost::alloc::string::String,
 }
@@ -142,6 +186,8 @@ pub struct StartRunRequest {
 pub struct StartRunResponse {
     #[prost(message, optional, tag = "1")]
     pub run: ::core::option::Option<Run>,
+    #[prost(message, optional, tag = "2")]
+    pub summary: ::core::option::Option<RunSummary>,
 }
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -156,6 +202,71 @@ pub struct GetRunRequest {
 pub struct GetRunResponse {
     #[prost(message, optional, tag = "1")]
     pub run: ::core::option::Option<Run>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RunSummary {
+    #[prost(string, tag = "1")]
+    pub id: ::prost::alloc::string::String,
+    #[prost(string, tag = "2")]
+    pub task_id: ::prost::alloc::string::String,
+    #[prost(string, tag = "3")]
+    pub state: ::prost::alloc::string::String,
+    #[prost(message, optional, tag = "4")]
+    pub created_at: ::core::option::Option<::prost_types::Timestamp>,
+    #[prost(message, optional, tag = "5")]
+    pub deadline: ::core::option::Option<::prost_types::Timestamp>,
+    #[prost(message, optional, tag = "6")]
+    pub finished_at: ::core::option::Option<::prost_types::Timestamp>,
+    #[prost(int32, optional, tag = "7")]
+    pub exit_code: ::core::option::Option<i32>,
+    /// Empty if no stop was recorded; otherwise pending, confirmed or unconfirmed.
+    #[prost(string, tag = "8")]
+    pub command_stop: ::prost::alloc::string::String,
+    #[prost(bool, tag = "9")]
+    pub has_checkpoint: bool,
+    #[prost(string, tag = "10")]
+    pub wait_key: ::prost::alloc::string::String,
+    #[prost(bool, tag = "11")]
+    pub wait_key_omitted: bool,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct GetRunSummaryRequest {
+    #[prost(string, tag = "1")]
+    pub run_id: ::prost::alloc::string::String,
+    #[prost(string, tag = "100")]
+    pub namespace: ::prost::alloc::string::String,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct GetRunSummaryResponse {
+    #[prost(message, optional, tag = "1")]
+    pub summary: ::core::option::Option<RunSummary>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ListRunSummariesRequest {
+    /// Omit to list Runs across the caller's Tasks in this namespace.
+    #[prost(string, tag = "1")]
+    pub task_id: ::prost::alloc::string::String,
+    /// Use tokens only with the same filter and caller. Traversal is live.
+    #[prost(string, tag = "2")]
+    pub page_token: ::prost::alloc::string::String,
+    /// Zero selects the default (50); maximum 100.
+    #[prost(int32, tag = "3")]
+    pub page_size: i32,
+    #[prost(string, tag = "100")]
+    pub namespace: ::prost::alloc::string::String,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct ListRunSummariesResponse {
+    /// Newest first; no payload bytes are included.
+    #[prost(message, repeated, tag = "1")]
+    pub runs: ::prost::alloc::vec::Vec<RunSummary>,
+    #[prost(string, tag = "2")]
+    pub next_page_token: ::prost::alloc::string::String,
 }
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -232,6 +343,9 @@ pub struct ListAttemptsResponse {
 pub struct CancelRunRequest {
     #[prost(string, tag = "1")]
     pub run_id: ::prost::alloc::string::String,
+    /// Return summary instead of run.
+    #[prost(bool, tag = "2")]
+    pub summary_only: bool,
     #[prost(string, tag = "100")]
     pub namespace: ::prost::alloc::string::String,
 }
@@ -240,6 +354,8 @@ pub struct CancelRunRequest {
 pub struct CancelRunResponse {
     #[prost(message, optional, tag = "1")]
     pub run: ::core::option::Option<Run>,
+    #[prost(message, optional, tag = "2")]
+    pub summary: ::core::option::Option<RunSummary>,
 }
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -500,6 +616,30 @@ pub mod execution_service_client {
                 .insert(GrpcMethod::new("execution.v1.ExecutionService", "GetTask"));
             self.inner.unary(req, path, codec).await
         }
+        pub async fn list_tasks(
+            &mut self,
+            request: impl tonic::IntoRequest<super::ListTasksRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::ListTasksResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/execution.v1.ExecutionService/ListTasks",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(GrpcMethod::new("execution.v1.ExecutionService", "ListTasks"));
+            self.inner.unary(req, path, codec).await
+        }
         pub async fn start_run(
             &mut self,
             request: impl tonic::IntoRequest<super::StartRunRequest>,
@@ -543,6 +683,58 @@ pub mod execution_service_client {
             let mut req = request.into_request();
             req.extensions_mut()
                 .insert(GrpcMethod::new("execution.v1.ExecutionService", "GetRun"));
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn get_run_summary(
+            &mut self,
+            request: impl tonic::IntoRequest<super::GetRunSummaryRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::GetRunSummaryResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/execution.v1.ExecutionService/GetRunSummary",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new("execution.v1.ExecutionService", "GetRunSummary"),
+                );
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn list_run_summaries(
+            &mut self,
+            request: impl tonic::IntoRequest<super::ListRunSummariesRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::ListRunSummariesResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/execution.v1.ExecutionService/ListRunSummaries",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new("execution.v1.ExecutionService", "ListRunSummaries"),
+                );
             self.inner.unary(req, path, codec).await
         }
         pub async fn list_runs(

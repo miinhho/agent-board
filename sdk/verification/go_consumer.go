@@ -211,13 +211,30 @@ func execution(ctx context.Context, execution *agentboard.Execution, workspaceID
 		slices.Equal(task.Spec.Argv, argv) && task.Spec.RunTimeout == timeout &&
 		task.Spec.Schedule.Kind == agentboard.ScheduleManual && task.InitialRunID == "",
 		"Execution returned incorrect manual task: create=%+v get=%+v", task, gotTask)
+	taskPage := must(execution.Tasks.List(ctx, workspaceID, "", 0))
+	require(len(taskPage.Tasks) == 1 && taskPage.Tasks[0].ID == task.ID &&
+		taskPage.Tasks[0].WorkspaceID == workspaceID && taskPage.Tasks[0].ScheduleKind == agentboard.ScheduleManual,
+		"wrong Tasks for Workspace %s: %+v", workspaceID, taskPage)
+	require(len(must(execution.Tasks.List(ctx, workspaceID+"-missing", "", 0)).Tasks) == 0,
+		"Task discovery ignored exact Workspace filter")
 	_, err := execution.Tasks.Get(ctx, "no-such-sdk-task")
 	require(status.Code(err) == codes.NotFound, "Execution unknown task status: %v", err)
 	start := must(execution.Runs.Start(ctx, task.ID, "go-run", []byte{0, 0xff, 0x80}))
 	get := must(execution.Runs.Get(ctx, start.ID))
 	require(get.ID == start.ID && get.TaskID == task.ID && bytes.Equal(get.Input, []byte{0, 0xff, 0x80}), "wrong run: %+v", get)
+	replay := must(execution.Runs.StartSummary(ctx, task.ID, "go-run", []byte{0, 0xff, 0x80}))
+	summary := must(execution.Runs.Summary(ctx, start.ID))
+	require(replay.ID == start.ID && summary.ID == start.ID && summary.TaskID == task.ID && !summary.CreatedAt.IsZero(),
+		"wrong replay or Run summary: replay=%+v summary=%+v", replay, summary)
+	runPage := must(execution.Runs.ListSummaries(ctx, task.ID, "", 0))
+	require(len(runPage.Runs) == 1 && runPage.Runs[0].ID == start.ID && runPage.Runs[0].TaskID == task.ID,
+		"wrong Run summaries for Task %s: %+v", task.ID, runPage)
 	runs := must(execution.Runs.List(ctx, task.ID))
 	require(len(runs) == 1 && runs[0].ID == start.ID, "wrong Run list: %+v", runs)
+	compact := must(execution.Runs.CancelSummary(ctx, start.ID))
+	require(compact.ID == start.ID && compact.State == "canceled" && !compact.FinishedAt.IsZero() &&
+		slices.Contains([]string{"", "pending", "confirmed", "unconfirmed"}, compact.CommandStop),
+		"wrong compact cancellation: %+v", compact)
 	canceled := must(execution.Runs.Cancel(ctx, start.ID))
 	require(canceled.ID == start.ID && canceled.State == "canceled" && !canceled.FinishedAt.IsZero(), "Execution did not record cancel: %+v", canceled)
 	log.Println("Execution: task policy, paginated Run IDs, binary stream and explicit cancel")

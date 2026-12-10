@@ -22,7 +22,10 @@ type Store interface {
 	// ReplayTask returns only an exact historical reservation; it never creates one.
 	ReplayTask(ctx context.Context, actor identity.Actor, key string, spec TaskSpec) (Task, error)
 	GetTask(ctx context.Context, actor identity.Actor, id string) (Task, error)
+	ListTasks(ctx context.Context, actor identity.Actor, workspaceID, afterID string, size int) ([]TaskListItem, string, error)
 	GetRun(ctx context.Context, actor identity.Actor, id string) (Run, error)
+	GetRunSummary(ctx context.Context, actor identity.Actor, id string) (RunSummary, error)
+	ListRunSummaries(ctx context.Context, actor identity.Actor, taskID, afterID string, size int) ([]RunSummary, string, error)
 	GetRunPayload(ctx context.Context, actor identity.Actor, id string, field RunPayload) ([]byte, error)
 	ListRunIDs(ctx context.Context, actor identity.Actor, taskID, after string, pageSize int) ([]string, string, error)
 	ListRuns(ctx context.Context, actor identity.Actor, taskID string) ([]Run, error)

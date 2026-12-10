@@ -49,6 +49,26 @@ func (r *executionRPC) GetTask(ctx context.Context, request *executionv1.GetTask
 	}
 	return &executionv1.GetTaskResponse{Task: asProtoTask(task)}, nil
 }
+
+func (r *executionRPC) ListTasks(ctx context.Context, request *executionv1.ListTasksRequest) (*executionv1.ListTasksResponse, error) {
+	actor, err := actorFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	tasks, next, err := r.svc.ListTasks(ctx, actor, request.GetWorkspaceId(), request.GetPageToken(), int(request.GetPageSize()))
+	if err != nil {
+		return nil, executionError(err)
+	}
+	out := make([]*executionv1.TaskListItem, len(tasks))
+	for i, task := range tasks {
+		out[i] = &executionv1.TaskListItem{
+			Id: task.ID, WorkspaceId: task.WorkspaceID, Executable: task.Executable, ScheduleKind: protoScheduleKind(task.ScheduleKind),
+			CreatedAt: optionalTime(task.CreatedAt), WorkspaceIdOmitted: task.WorkspaceIDOmitted,
+		}
+	}
+	return &executionv1.ListTasksResponse{Tasks: out, NextPageToken: next}, nil
+}
+
 func (r *executionRPC) StartRun(ctx context.Context, request *executionv1.StartRunRequest) (*executionv1.StartRunResponse, error) {
 	actor, err := actorFrom(ctx)
 	if err != nil {
@@ -57,6 +77,9 @@ func (r *executionRPC) StartRun(ctx context.Context, request *executionv1.StartR
 	run, err := r.svc.StartRun(ctx, actor, request.GetTaskId(), request.GetOperationId(), request.GetInput())
 	if err != nil {
 		return nil, executionError(err)
+	}
+	if request.GetSummaryOnly() {
+		return &executionv1.StartRunResponse{Summary: asProtoRunSummary(run.Summary())}, nil
 	}
 	return &executionv1.StartRunResponse{Run: asProtoRun(run)}, nil
 }
@@ -71,6 +94,35 @@ func (r *executionRPC) GetRun(ctx context.Context, request *executionv1.GetRunRe
 	}
 	return &executionv1.GetRunResponse{Run: asProtoRun(run)}, nil
 }
+
+func (r *executionRPC) GetRunSummary(ctx context.Context, request *executionv1.GetRunSummaryRequest) (*executionv1.GetRunSummaryResponse, error) {
+	actor, err := actorFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	run, err := r.svc.GetRunSummary(ctx, actor, request.GetRunId())
+	if err != nil {
+		return nil, executionError(err)
+	}
+	return &executionv1.GetRunSummaryResponse{Summary: asProtoRunSummary(run)}, nil
+}
+
+func (r *executionRPC) ListRunSummaries(ctx context.Context, request *executionv1.ListRunSummariesRequest) (*executionv1.ListRunSummariesResponse, error) {
+	actor, err := actorFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	runs, next, err := r.svc.ListRunSummaries(ctx, actor, request.GetTaskId(), request.GetPageToken(), int(request.GetPageSize()))
+	if err != nil {
+		return nil, executionError(err)
+	}
+	out := make([]*executionv1.RunSummary, len(runs))
+	for i, run := range runs {
+		out[i] = asProtoRunSummary(run)
+	}
+	return &executionv1.ListRunSummariesResponse{Runs: out, NextPageToken: next}, nil
+}
+
 func (r *executionRPC) ListRuns(ctx context.Context, request *executionv1.ListRunsRequest) (*executionv1.ListRunsResponse, error) {
 	actor, err := actorFrom(ctx)
 	if err != nil {
@@ -169,6 +221,9 @@ func (r *executionRPC) CancelRun(ctx context.Context, request *executionv1.Cance
 	if err != nil {
 		return nil, executionError(err)
 	}
+	if request.GetSummaryOnly() {
+		return &executionv1.CancelRunResponse{Summary: asProtoRunSummary(run.Summary())}, nil
+	}
 	return &executionv1.CancelRunResponse{Run: asProtoRun(run)}, nil
 }
 func (r *executionRPC) SaveCheckpoint(ctx context.Context, request *executionv1.SaveCheckpointRequest) (*executionv1.SaveCheckpointResponse, error) {
@@ -263,6 +318,15 @@ func asProtoRun(run execution.Run) *executionv1.Run {
 		ActiveAttemptId: run.ActiveAttemptID, Deadline: optionalTime(run.Deadline),
 		CommandStop: run.CommandStop,
 		FinishedAt:  optionalTime(run.FinishedAt), ExitCode: optionalExitCode(run.ExitCode),
+	}
+}
+
+func asProtoRunSummary(run execution.RunSummary) *executionv1.RunSummary {
+	return &executionv1.RunSummary{
+		Id: run.ID, TaskId: run.TaskID, State: string(run.Status),
+		CreatedAt: optionalTime(run.CreatedAt), Deadline: optionalTime(run.Deadline), FinishedAt: optionalTime(run.FinishedAt),
+		ExitCode: optionalExitCode(run.ExitCode), CommandStop: run.CommandStop, HasCheckpoint: run.HasCheckpoint,
+		WaitKey: run.WaitKey, WaitKeyOmitted: run.WaitKeyOmitted,
 	}
 }
 

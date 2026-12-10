@@ -124,15 +124,44 @@ export interface GetTaskResponse {
   task: Task | undefined;
 }
 
+export interface TaskListItem {
+  id: string;
+  workspaceId: string;
+  /** A display preview of the executable name, not the full command. */
+  executable: string;
+  scheduleKind: ScheduleKind;
+  createdAt: Timestamp | undefined;
+  workspaceIdOmitted: boolean;
+}
+
+export interface ListTasksRequest {
+  /** Use tokens only with the same filter and caller. Traversal is live. */
+  pageToken: string;
+  /** Zero selects the default (50); maximum 100. */
+  pageSize: number;
+  /** Match an exact configured workspace reference, not current provider state. */
+  workspaceId: string;
+  namespace: string;
+}
+
+export interface ListTasksResponse {
+  /** Newest first. A filtered page can be empty and still have a next token. */
+  tasks: TaskListItem[];
+  nextPageToken: string;
+}
+
 export interface StartRunRequest {
   taskId: string;
   operationId: string;
   input: Buffer;
+  /** Return summary instead of run, including when replaying an operation. */
+  summaryOnly: boolean;
   namespace: string;
 }
 
 export interface StartRunResponse {
   run: Run | undefined;
+  summary: RunSummary | undefined;
 }
 
 export interface GetRunRequest {
@@ -142,6 +171,48 @@ export interface GetRunRequest {
 
 export interface GetRunResponse {
   run: Run | undefined;
+}
+
+export interface RunSummary {
+  id: string;
+  taskId: string;
+  state: string;
+  createdAt: Timestamp | undefined;
+  deadline: Timestamp | undefined;
+  finishedAt: Timestamp | undefined;
+  exitCode?:
+    | number
+    | undefined;
+  /** Empty if no stop was recorded; otherwise pending, confirmed or unconfirmed. */
+  commandStop: string;
+  hasCheckpoint: boolean;
+  waitKey: string;
+  waitKeyOmitted: boolean;
+}
+
+export interface GetRunSummaryRequest {
+  runId: string;
+  namespace: string;
+}
+
+export interface GetRunSummaryResponse {
+  summary: RunSummary | undefined;
+}
+
+export interface ListRunSummariesRequest {
+  /** Omit to list Runs across the caller's Tasks in this namespace. */
+  taskId: string;
+  /** Use tokens only with the same filter and caller. Traversal is live. */
+  pageToken: string;
+  /** Zero selects the default (50); maximum 100. */
+  pageSize: number;
+  namespace: string;
+}
+
+export interface ListRunSummariesResponse {
+  /** Newest first; no payload bytes are included. */
+  runs: RunSummary[];
+  nextPageToken: string;
 }
 
 export interface ListRunsRequest {
@@ -194,11 +265,14 @@ export interface ListAttemptsResponse {
 
 export interface CancelRunRequest {
   runId: string;
+  /** Return summary instead of run. */
+  summaryOnly: boolean;
   namespace: string;
 }
 
 export interface CancelRunResponse {
   run: Run | undefined;
+  summary: RunSummary | undefined;
 }
 
 export interface SaveCheckpointRequest {
@@ -1208,8 +1282,283 @@ export const GetTaskResponse: MessageFns<GetTaskResponse> = {
   },
 };
 
+function createBaseTaskListItem(): TaskListItem {
+  return { id: "", workspaceId: "", executable: "", scheduleKind: 0, createdAt: undefined, workspaceIdOmitted: false };
+}
+
+export const TaskListItem: MessageFns<TaskListItem> = {
+  encode(message: TaskListItem, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.id !== "") {
+      writer.uint32(10).string(message.id);
+    }
+    if (message.workspaceId !== "") {
+      writer.uint32(18).string(message.workspaceId);
+    }
+    if (message.executable !== "") {
+      writer.uint32(26).string(message.executable);
+    }
+    if (message.scheduleKind !== 0) {
+      writer.uint32(32).int32(message.scheduleKind);
+    }
+    if (message.createdAt !== undefined) {
+      Timestamp.encode(message.createdAt, writer.uint32(42).fork()).join();
+    }
+    if (message.workspaceIdOmitted !== false) {
+      writer.uint32(48).bool(message.workspaceIdOmitted);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): TaskListItem {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseTaskListItem();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.id = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.workspaceId = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.executable = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 32) {
+              break;
+            }
+
+            message.scheduleKind = reader.int32() as any;
+            continue;
+          }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.createdAt = Timestamp.decode(reader, reader.uint32());
+            continue;
+          }
+          case 6: {
+            if (tag !== 48) {
+              break;
+            }
+
+            message.workspaceIdOmitted = reader.bool();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<TaskListItem>, I>>(base?: I): TaskListItem {
+    return TaskListItem.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<TaskListItem>, I>>(object: I): TaskListItem {
+    const message = createBaseTaskListItem();
+    message.id = object.id ?? "";
+    message.workspaceId = object.workspaceId ?? "";
+    message.executable = object.executable ?? "";
+    message.scheduleKind = object.scheduleKind ?? 0;
+    message.createdAt = (object.createdAt !== undefined && object.createdAt !== null)
+      ? Timestamp.fromPartial(object.createdAt)
+      : undefined;
+    message.workspaceIdOmitted = object.workspaceIdOmitted ?? false;
+    return message;
+  },
+};
+
+function createBaseListTasksRequest(): ListTasksRequest {
+  return { pageToken: "", pageSize: 0, workspaceId: "", namespace: "" };
+}
+
+export const ListTasksRequest: MessageFns<ListTasksRequest> = {
+  encode(message: ListTasksRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.pageToken !== "") {
+      writer.uint32(10).string(message.pageToken);
+    }
+    if (message.pageSize !== 0) {
+      writer.uint32(16).int32(message.pageSize);
+    }
+    if (message.workspaceId !== "") {
+      writer.uint32(26).string(message.workspaceId);
+    }
+    if (message.namespace !== "") {
+      writer.uint32(802).string(message.namespace);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ListTasksRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseListTasksRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.pageToken = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.pageSize = reader.int32();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.workspaceId = reader.string();
+            continue;
+          }
+          case 100: {
+            if (tag !== 802) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ListTasksRequest>, I>>(base?: I): ListTasksRequest {
+    return ListTasksRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ListTasksRequest>, I>>(object: I): ListTasksRequest {
+    const message = createBaseListTasksRequest();
+    message.pageToken = object.pageToken ?? "";
+    message.pageSize = object.pageSize ?? 0;
+    message.workspaceId = object.workspaceId ?? "";
+    message.namespace = object.namespace ?? "";
+    return message;
+  },
+};
+
+function createBaseListTasksResponse(): ListTasksResponse {
+  return { tasks: [], nextPageToken: "" };
+}
+
+export const ListTasksResponse: MessageFns<ListTasksResponse> = {
+  encode(message: ListTasksResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.tasks) {
+      TaskListItem.encode(v!, writer.uint32(10).fork()).join();
+    }
+    if (message.nextPageToken !== "") {
+      writer.uint32(18).string(message.nextPageToken);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ListTasksResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseListTasksResponse();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.tasks.push(TaskListItem.decode(reader, reader.uint32()));
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.nextPageToken = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ListTasksResponse>, I>>(base?: I): ListTasksResponse {
+    return ListTasksResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ListTasksResponse>, I>>(object: I): ListTasksResponse {
+    const message = createBaseListTasksResponse();
+    message.tasks = object.tasks?.map((e) => TaskListItem.fromPartial(e)) || [];
+    message.nextPageToken = object.nextPageToken ?? "";
+    return message;
+  },
+};
+
 function createBaseStartRunRequest(): StartRunRequest {
-  return { taskId: "", operationId: "", input: Buffer.alloc(0), namespace: "" };
+  return { taskId: "", operationId: "", input: Buffer.alloc(0), summaryOnly: false, namespace: "" };
 }
 
 export const StartRunRequest: MessageFns<StartRunRequest> = {
@@ -1222,6 +1571,9 @@ export const StartRunRequest: MessageFns<StartRunRequest> = {
     }
     if (message.input.length !== 0) {
       writer.uint32(26).bytes(message.input);
+    }
+    if (message.summaryOnly !== false) {
+      writer.uint32(32).bool(message.summaryOnly);
     }
     if (message.namespace !== "") {
       writer.uint32(802).string(message.namespace);
@@ -1266,6 +1618,14 @@ export const StartRunRequest: MessageFns<StartRunRequest> = {
             message.input = Buffer.from(reader.bytes());
             continue;
           }
+          case 4: {
+            if (tag !== 32) {
+              break;
+            }
+
+            message.summaryOnly = reader.bool();
+            continue;
+          }
           case 100: {
             if (tag !== 802) {
               break;
@@ -1294,19 +1654,23 @@ export const StartRunRequest: MessageFns<StartRunRequest> = {
     message.taskId = object.taskId ?? "";
     message.operationId = object.operationId ?? "";
     message.input = object.input ?? Buffer.alloc(0);
+    message.summaryOnly = object.summaryOnly ?? false;
     message.namespace = object.namespace ?? "";
     return message;
   },
 };
 
 function createBaseStartRunResponse(): StartRunResponse {
-  return { run: undefined };
+  return { run: undefined, summary: undefined };
 }
 
 export const StartRunResponse: MessageFns<StartRunResponse> = {
   encode(message: StartRunResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
     if (message.run !== undefined) {
       Run.encode(message.run, writer.uint32(10).fork()).join();
+    }
+    if (message.summary !== undefined) {
+      RunSummary.encode(message.summary, writer.uint32(18).fork()).join();
     }
     return writer;
   },
@@ -1332,6 +1696,14 @@ export const StartRunResponse: MessageFns<StartRunResponse> = {
             message.run = Run.decode(reader, reader.uint32());
             continue;
           }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.summary = RunSummary.decode(reader, reader.uint32());
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -1350,6 +1722,9 @@ export const StartRunResponse: MessageFns<StartRunResponse> = {
   fromPartial<I extends Exact<DeepPartial<StartRunResponse>, I>>(object: I): StartRunResponse {
     const message = createBaseStartRunResponse();
     message.run = (object.run !== undefined && object.run !== null) ? Run.fromPartial(object.run) : undefined;
+    message.summary = (object.summary !== undefined && object.summary !== null)
+      ? RunSummary.fromPartial(object.summary)
+      : undefined;
     return message;
   },
 };
@@ -1472,6 +1847,481 @@ export const GetRunResponse: MessageFns<GetRunResponse> = {
   fromPartial<I extends Exact<DeepPartial<GetRunResponse>, I>>(object: I): GetRunResponse {
     const message = createBaseGetRunResponse();
     message.run = (object.run !== undefined && object.run !== null) ? Run.fromPartial(object.run) : undefined;
+    return message;
+  },
+};
+
+function createBaseRunSummary(): RunSummary {
+  return {
+    id: "",
+    taskId: "",
+    state: "",
+    createdAt: undefined,
+    deadline: undefined,
+    finishedAt: undefined,
+    exitCode: undefined,
+    commandStop: "",
+    hasCheckpoint: false,
+    waitKey: "",
+    waitKeyOmitted: false,
+  };
+}
+
+export const RunSummary: MessageFns<RunSummary> = {
+  encode(message: RunSummary, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.id !== "") {
+      writer.uint32(10).string(message.id);
+    }
+    if (message.taskId !== "") {
+      writer.uint32(18).string(message.taskId);
+    }
+    if (message.state !== "") {
+      writer.uint32(26).string(message.state);
+    }
+    if (message.createdAt !== undefined) {
+      Timestamp.encode(message.createdAt, writer.uint32(34).fork()).join();
+    }
+    if (message.deadline !== undefined) {
+      Timestamp.encode(message.deadline, writer.uint32(42).fork()).join();
+    }
+    if (message.finishedAt !== undefined) {
+      Timestamp.encode(message.finishedAt, writer.uint32(50).fork()).join();
+    }
+    if (message.exitCode !== undefined) {
+      writer.uint32(56).int32(message.exitCode);
+    }
+    if (message.commandStop !== "") {
+      writer.uint32(66).string(message.commandStop);
+    }
+    if (message.hasCheckpoint !== false) {
+      writer.uint32(72).bool(message.hasCheckpoint);
+    }
+    if (message.waitKey !== "") {
+      writer.uint32(82).string(message.waitKey);
+    }
+    if (message.waitKeyOmitted !== false) {
+      writer.uint32(88).bool(message.waitKeyOmitted);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): RunSummary {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseRunSummary();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.id = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.taskId = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.state = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.createdAt = Timestamp.decode(reader, reader.uint32());
+            continue;
+          }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.deadline = Timestamp.decode(reader, reader.uint32());
+            continue;
+          }
+          case 6: {
+            if (tag !== 50) {
+              break;
+            }
+
+            message.finishedAt = Timestamp.decode(reader, reader.uint32());
+            continue;
+          }
+          case 7: {
+            if (tag !== 56) {
+              break;
+            }
+
+            message.exitCode = reader.int32();
+            continue;
+          }
+          case 8: {
+            if (tag !== 66) {
+              break;
+            }
+
+            message.commandStop = reader.string();
+            continue;
+          }
+          case 9: {
+            if (tag !== 72) {
+              break;
+            }
+
+            message.hasCheckpoint = reader.bool();
+            continue;
+          }
+          case 10: {
+            if (tag !== 82) {
+              break;
+            }
+
+            message.waitKey = reader.string();
+            continue;
+          }
+          case 11: {
+            if (tag !== 88) {
+              break;
+            }
+
+            message.waitKeyOmitted = reader.bool();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<RunSummary>, I>>(base?: I): RunSummary {
+    return RunSummary.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<RunSummary>, I>>(object: I): RunSummary {
+    const message = createBaseRunSummary();
+    message.id = object.id ?? "";
+    message.taskId = object.taskId ?? "";
+    message.state = object.state ?? "";
+    message.createdAt = (object.createdAt !== undefined && object.createdAt !== null)
+      ? Timestamp.fromPartial(object.createdAt)
+      : undefined;
+    message.deadline = (object.deadline !== undefined && object.deadline !== null)
+      ? Timestamp.fromPartial(object.deadline)
+      : undefined;
+    message.finishedAt = (object.finishedAt !== undefined && object.finishedAt !== null)
+      ? Timestamp.fromPartial(object.finishedAt)
+      : undefined;
+    message.exitCode = object.exitCode ?? undefined;
+    message.commandStop = object.commandStop ?? "";
+    message.hasCheckpoint = object.hasCheckpoint ?? false;
+    message.waitKey = object.waitKey ?? "";
+    message.waitKeyOmitted = object.waitKeyOmitted ?? false;
+    return message;
+  },
+};
+
+function createBaseGetRunSummaryRequest(): GetRunSummaryRequest {
+  return { runId: "", namespace: "" };
+}
+
+export const GetRunSummaryRequest: MessageFns<GetRunSummaryRequest> = {
+  encode(message: GetRunSummaryRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.runId !== "") {
+      writer.uint32(10).string(message.runId);
+    }
+    if (message.namespace !== "") {
+      writer.uint32(802).string(message.namespace);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GetRunSummaryRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseGetRunSummaryRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.runId = reader.string();
+            continue;
+          }
+          case 100: {
+            if (tag !== 802) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<GetRunSummaryRequest>, I>>(base?: I): GetRunSummaryRequest {
+    return GetRunSummaryRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GetRunSummaryRequest>, I>>(object: I): GetRunSummaryRequest {
+    const message = createBaseGetRunSummaryRequest();
+    message.runId = object.runId ?? "";
+    message.namespace = object.namespace ?? "";
+    return message;
+  },
+};
+
+function createBaseGetRunSummaryResponse(): GetRunSummaryResponse {
+  return { summary: undefined };
+}
+
+export const GetRunSummaryResponse: MessageFns<GetRunSummaryResponse> = {
+  encode(message: GetRunSummaryResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.summary !== undefined) {
+      RunSummary.encode(message.summary, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GetRunSummaryResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseGetRunSummaryResponse();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.summary = RunSummary.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<GetRunSummaryResponse>, I>>(base?: I): GetRunSummaryResponse {
+    return GetRunSummaryResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GetRunSummaryResponse>, I>>(object: I): GetRunSummaryResponse {
+    const message = createBaseGetRunSummaryResponse();
+    message.summary = (object.summary !== undefined && object.summary !== null)
+      ? RunSummary.fromPartial(object.summary)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseListRunSummariesRequest(): ListRunSummariesRequest {
+  return { taskId: "", pageToken: "", pageSize: 0, namespace: "" };
+}
+
+export const ListRunSummariesRequest: MessageFns<ListRunSummariesRequest> = {
+  encode(message: ListRunSummariesRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.taskId !== "") {
+      writer.uint32(10).string(message.taskId);
+    }
+    if (message.pageToken !== "") {
+      writer.uint32(18).string(message.pageToken);
+    }
+    if (message.pageSize !== 0) {
+      writer.uint32(24).int32(message.pageSize);
+    }
+    if (message.namespace !== "") {
+      writer.uint32(802).string(message.namespace);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ListRunSummariesRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseListRunSummariesRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.taskId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.pageToken = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.pageSize = reader.int32();
+            continue;
+          }
+          case 100: {
+            if (tag !== 802) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ListRunSummariesRequest>, I>>(base?: I): ListRunSummariesRequest {
+    return ListRunSummariesRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ListRunSummariesRequest>, I>>(object: I): ListRunSummariesRequest {
+    const message = createBaseListRunSummariesRequest();
+    message.taskId = object.taskId ?? "";
+    message.pageToken = object.pageToken ?? "";
+    message.pageSize = object.pageSize ?? 0;
+    message.namespace = object.namespace ?? "";
+    return message;
+  },
+};
+
+function createBaseListRunSummariesResponse(): ListRunSummariesResponse {
+  return { runs: [], nextPageToken: "" };
+}
+
+export const ListRunSummariesResponse: MessageFns<ListRunSummariesResponse> = {
+  encode(message: ListRunSummariesResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.runs) {
+      RunSummary.encode(v!, writer.uint32(10).fork()).join();
+    }
+    if (message.nextPageToken !== "") {
+      writer.uint32(18).string(message.nextPageToken);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ListRunSummariesResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseListRunSummariesResponse();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.runs.push(RunSummary.decode(reader, reader.uint32()));
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.nextPageToken = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ListRunSummariesResponse>, I>>(base?: I): ListRunSummariesResponse {
+    return ListRunSummariesResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ListRunSummariesResponse>, I>>(object: I): ListRunSummariesResponse {
+    const message = createBaseListRunSummariesResponse();
+    message.runs = object.runs?.map((e) => RunSummary.fromPartial(e)) || [];
+    message.nextPageToken = object.nextPageToken ?? "";
     return message;
   },
 };
@@ -2013,13 +2863,16 @@ export const ListAttemptsResponse: MessageFns<ListAttemptsResponse> = {
 };
 
 function createBaseCancelRunRequest(): CancelRunRequest {
-  return { runId: "", namespace: "" };
+  return { runId: "", summaryOnly: false, namespace: "" };
 }
 
 export const CancelRunRequest: MessageFns<CancelRunRequest> = {
   encode(message: CancelRunRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
     if (message.runId !== "") {
       writer.uint32(10).string(message.runId);
+    }
+    if (message.summaryOnly !== false) {
+      writer.uint32(16).bool(message.summaryOnly);
     }
     if (message.namespace !== "") {
       writer.uint32(802).string(message.namespace);
@@ -2048,6 +2901,14 @@ export const CancelRunRequest: MessageFns<CancelRunRequest> = {
             message.runId = reader.string();
             continue;
           }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.summaryOnly = reader.bool();
+            continue;
+          }
           case 100: {
             if (tag !== 802) {
               break;
@@ -2074,19 +2935,23 @@ export const CancelRunRequest: MessageFns<CancelRunRequest> = {
   fromPartial<I extends Exact<DeepPartial<CancelRunRequest>, I>>(object: I): CancelRunRequest {
     const message = createBaseCancelRunRequest();
     message.runId = object.runId ?? "";
+    message.summaryOnly = object.summaryOnly ?? false;
     message.namespace = object.namespace ?? "";
     return message;
   },
 };
 
 function createBaseCancelRunResponse(): CancelRunResponse {
-  return { run: undefined };
+  return { run: undefined, summary: undefined };
 }
 
 export const CancelRunResponse: MessageFns<CancelRunResponse> = {
   encode(message: CancelRunResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
     if (message.run !== undefined) {
       Run.encode(message.run, writer.uint32(10).fork()).join();
+    }
+    if (message.summary !== undefined) {
+      RunSummary.encode(message.summary, writer.uint32(18).fork()).join();
     }
     return writer;
   },
@@ -2112,6 +2977,14 @@ export const CancelRunResponse: MessageFns<CancelRunResponse> = {
             message.run = Run.decode(reader, reader.uint32());
             continue;
           }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.summary = RunSummary.decode(reader, reader.uint32());
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -2130,6 +3003,9 @@ export const CancelRunResponse: MessageFns<CancelRunResponse> = {
   fromPartial<I extends Exact<DeepPartial<CancelRunResponse>, I>>(object: I): CancelRunResponse {
     const message = createBaseCancelRunResponse();
     message.run = (object.run !== undefined && object.run !== null) ? Run.fromPartial(object.run) : undefined;
+    message.summary = (object.summary !== undefined && object.summary !== null)
+      ? RunSummary.fromPartial(object.summary)
+      : undefined;
     return message;
   },
 };
@@ -2556,6 +3432,15 @@ export const ExecutionServiceService = {
     responseSerialize: (value: GetTaskResponse): Buffer => Buffer.from(GetTaskResponse.encode(value).finish()),
     responseDeserialize: (value: Buffer): GetTaskResponse => GetTaskResponse.decode(value),
   },
+  listTasks: {
+    path: "/execution.v1.ExecutionService/ListTasks" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: ListTasksRequest): Buffer => Buffer.from(ListTasksRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): ListTasksRequest => ListTasksRequest.decode(value),
+    responseSerialize: (value: ListTasksResponse): Buffer => Buffer.from(ListTasksResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): ListTasksResponse => ListTasksResponse.decode(value),
+  },
   startRun: {
     path: "/execution.v1.ExecutionService/StartRun" as const,
     requestStream: false as const,
@@ -2573,6 +3458,27 @@ export const ExecutionServiceService = {
     requestDeserialize: (value: Buffer): GetRunRequest => GetRunRequest.decode(value),
     responseSerialize: (value: GetRunResponse): Buffer => Buffer.from(GetRunResponse.encode(value).finish()),
     responseDeserialize: (value: Buffer): GetRunResponse => GetRunResponse.decode(value),
+  },
+  getRunSummary: {
+    path: "/execution.v1.ExecutionService/GetRunSummary" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: GetRunSummaryRequest): Buffer => Buffer.from(GetRunSummaryRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): GetRunSummaryRequest => GetRunSummaryRequest.decode(value),
+    responseSerialize: (value: GetRunSummaryResponse): Buffer =>
+      Buffer.from(GetRunSummaryResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): GetRunSummaryResponse => GetRunSummaryResponse.decode(value),
+  },
+  listRunSummaries: {
+    path: "/execution.v1.ExecutionService/ListRunSummaries" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: ListRunSummariesRequest): Buffer =>
+      Buffer.from(ListRunSummariesRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): ListRunSummariesRequest => ListRunSummariesRequest.decode(value),
+    responseSerialize: (value: ListRunSummariesResponse): Buffer =>
+      Buffer.from(ListRunSummariesResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): ListRunSummariesResponse => ListRunSummariesResponse.decode(value),
   },
   listRuns: {
     path: "/execution.v1.ExecutionService/ListRuns" as const,
@@ -2655,8 +3561,11 @@ export const ExecutionServiceService = {
 export interface ExecutionServiceServer extends UntypedServiceImplementation {
   createTask: handleUnaryCall<CreateTaskRequest, CreateTaskResponse>;
   getTask: handleUnaryCall<GetTaskRequest, GetTaskResponse>;
+  listTasks: handleUnaryCall<ListTasksRequest, ListTasksResponse>;
   startRun: handleUnaryCall<StartRunRequest, StartRunResponse>;
   getRun: handleUnaryCall<GetRunRequest, GetRunResponse>;
+  getRunSummary: handleUnaryCall<GetRunSummaryRequest, GetRunSummaryResponse>;
+  listRunSummaries: handleUnaryCall<ListRunSummariesRequest, ListRunSummariesResponse>;
   listRuns: handleUnaryCall<ListRunsRequest, ListRunsResponse>;
   /** Bounded alternatives to the full unary GetRun and ListRuns replies. */
   readRun: handleServerStreamingCall<ReadRunRequest, ReadRunResponse>;
@@ -2699,6 +3608,21 @@ export interface ExecutionServiceClient extends Client {
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: GetTaskResponse) => void,
   ): ClientUnaryCall;
+  listTasks(
+    request: ListTasksRequest,
+    callback: (error: ServiceError | null, response: ListTasksResponse) => void,
+  ): ClientUnaryCall;
+  listTasks(
+    request: ListTasksRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: ListTasksResponse) => void,
+  ): ClientUnaryCall;
+  listTasks(
+    request: ListTasksRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: ListTasksResponse) => void,
+  ): ClientUnaryCall;
   startRun(
     request: StartRunRequest,
     callback: (error: ServiceError | null, response: StartRunResponse) => void,
@@ -2728,6 +3652,36 @@ export interface ExecutionServiceClient extends Client {
     metadata: Metadata,
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: GetRunResponse) => void,
+  ): ClientUnaryCall;
+  getRunSummary(
+    request: GetRunSummaryRequest,
+    callback: (error: ServiceError | null, response: GetRunSummaryResponse) => void,
+  ): ClientUnaryCall;
+  getRunSummary(
+    request: GetRunSummaryRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: GetRunSummaryResponse) => void,
+  ): ClientUnaryCall;
+  getRunSummary(
+    request: GetRunSummaryRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: GetRunSummaryResponse) => void,
+  ): ClientUnaryCall;
+  listRunSummaries(
+    request: ListRunSummariesRequest,
+    callback: (error: ServiceError | null, response: ListRunSummariesResponse) => void,
+  ): ClientUnaryCall;
+  listRunSummaries(
+    request: ListRunSummariesRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: ListRunSummariesResponse) => void,
+  ): ClientUnaryCall;
+  listRunSummaries(
+    request: ListRunSummariesRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: ListRunSummariesResponse) => void,
   ): ClientUnaryCall;
   listRuns(
     request: ListRunsRequest,
