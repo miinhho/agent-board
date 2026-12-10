@@ -1,9 +1,15 @@
 import type { AgentBoard, JsonObject } from "@agent-board/sdk";
 import { createServerOnlyFn } from "@tanstack/react-start";
 import { getRequest } from "@tanstack/react-start/server";
-import { rpcResult, withScopedApi } from "../../server/session.server";
+import { rpcResult, withScopedApi, type ApiResult } from "../../server/session.server";
 import type { GatewaySearch, ValidatedChange } from "./gateway-input";
-import type { GatewayResult, GatewayView, Invocation, LiveTool } from "./gateway-types";
+import type {
+  GatewayResult,
+  GatewayView,
+  Invocation,
+  LiveTool,
+  ManagedPublication,
+} from "./gateway-types";
 import { callMcpTool, listMcpTools } from "./mcp.server";
 import { payloadPreview } from "./payload-preview";
 
@@ -21,6 +27,19 @@ function scoped<T>(
     { role: "gateway", address: process.env.AGENT_BOARD_GATEWAY_ADDRESS || undefined },
     (api) => action(api.gateway, signal),
   );
+}
+
+async function loadPublication(
+  gateway: AgentBoard["gateway"],
+  publication: string,
+  signal: AbortSignal,
+): Promise<ApiResult<ManagedPublication>> {
+  const { admin } = gateway;
+  const [snapshot, targets] = await Promise.all([
+    rpcResult(() => admin.virtualServers.getManaged(publication, { signal })),
+    rpcResult(() => admin.capabilities.listManagedMcpTargets({ signal })),
+  ]);
+  return snapshot.ok ? { ok: true, value: { ...snapshot.value, targets } } : snapshot;
 }
 
 export const loadGateway = createServerOnlyFn(async (selection: GatewaySelection) => {
@@ -54,14 +73,13 @@ export const loadGateway = createServerOnlyFn(async (selection: GatewaySelection
       return { area, access: access.ok ? operatorAccess : access, tools };
     }
     if (area === "mcp") {
-      const [access, ids] = await Promise.all([
-        upstreams,
-        rpcResult(() => admin.virtualServers.list(options)),
-      ]);
-      let tools: GatewayResult<LiveTool[]> | undefined;
-      if (namespace && publication && ids.ok && ids.value.includes(publication)) {
-        const listed = await listMcpTools(namespace, publication);
-        tools = listed.ok
+      if (namespace && publication) {
+        // A mapped endpoint can exist and return an empty list after the last visible alias is removed.
+        const [access, listed] = await Promise.all([
+          upstreams,
+          listMcpTools(namespace, publication),
+        ]);
+        const tools: GatewayResult<LiveTool[]> = listed.ok
           ? {
               ok: true,
               value: listed.value.map(({ name, description, inputSchema }) => ({
@@ -71,8 +89,13 @@ export const loadGateway = createServerOnlyFn(async (selection: GatewaySelection
               })),
             }
           : listed;
+        return { area, access: access.ok ? operatorAccess : access, publication, tools };
       }
-      return { area, access: access.ok ? operatorAccess : access, ids, tools };
+      const [access, ids] = await Promise.all([
+        upstreams,
+        rpcResult(() => admin.virtualServers.list(options)),
+      ]);
+      return { area, access: access.ok ? operatorAccess : access, ids };
     }
     const access = await upstreams;
     if (!access.ok) return { area: "blocked", access };
@@ -87,10 +110,15 @@ export const loadGateway = createServerOnlyFn(async (selection: GatewaySelection
           grants: await rpcResult(() => admin.grants.list(options)),
         };
       case "publications":
-        if (publication && !create) {
-          const snapshot = await rpcResult(() =>
-            admin.virtualServers.getManaged(publication, options),
-          );
+        if (create) {
+          return {
+            area: "create-publication",
+            access: operatorAccess,
+            targets: await rpcResult(() => admin.capabilities.listManagedMcpTargets(options)),
+          };
+        }
+        if (publication) {
+          const snapshot = await loadPublication(gateway, publication, signal);
           return { area: "publication", access: operatorAccess, snapshot };
         }
         return {
@@ -103,10 +131,10 @@ export const loadGateway = createServerOnlyFn(async (selection: GatewaySelection
 });
 
 export const readPublication = createServerOnlyFn(async (namespace: string, id: string) => {
-  const { result } = await scoped(namespace, ({ admin }, signal) =>
-    admin.virtualServers.getManaged(id, { signal }),
+  const { result } = await scoped(namespace, (gateway, signal) =>
+    loadPublication(gateway, id, signal),
   );
-  return result;
+  return result.ok ? result.value : result;
 });
 
 export const invokeCapability = createServerOnlyFn(

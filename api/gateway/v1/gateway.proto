@@ -12,6 +12,7 @@ service GatewayService {
   rpc ListGrants(ListGrantsRequest) returns (ListGrantsResponse);
   rpc ListManagedVirtualServers(ListManagedVirtualServersRequest) returns (ListManagedVirtualServersResponse);
   rpc GetManagedVirtualServer(GetManagedVirtualServerRequest) returns (GetManagedVirtualServerResponse);
+  rpc ListManagedMcpTargets(ListManagedMcpTargetsRequest) returns (ListManagedMcpTargetsResponse);
   rpc CreateVirtualServer(CreateVirtualServerRequest) returns (CreateVirtualServerResponse);
   rpc ReplaceVirtualServer(ReplaceVirtualServerRequest) returns (ReplaceVirtualServerResponse);
   rpc ListUpstreams(ListUpstreamsRequest) returns (ListUpstreamsResponse);
@@ -106,6 +107,27 @@ message GetManagedVirtualServerResponse {
   VirtualServer virtual_server = 1;
   // Identifies the complete content, not its edit history.
   string content_tag = 2;
+}
+message ListManagedMcpTargetsRequest {
+  string namespace = 100;
+}
+message McpUpstreamTarget {
+  string upstream_id = 1;
+  string tool = 2;
+}
+message ManagedMcpTarget {
+  string capability_id = 1;
+  // Empty means the exact unversioned capability, not the latest revision.
+  string revision = 2;
+  oneof target {
+    McpUpstreamTarget mcp_upstream = 3;
+    CommandTarget command = 4;
+  }
+}
+message ListManagedMcpTargetsResponse {
+  // Configured targets are visible to namespace operators without an invocation grant.
+  // Their presence does not establish live eligibility.
+  repeated ManagedMcpTarget targets = 1;
 }
 message CreateVirtualServerRequest {
   string namespace = 100;

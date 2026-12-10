@@ -38,6 +38,15 @@ export interface CommandTarget {
 	id: string;
 	revision: string;
 }
+export interface ManagedMcpTarget {
+	capabilityId: string;
+	/** Empty for the exact unversioned capability. */
+	revision: string;
+	target:
+		| { kind: "mcpUpstream"; upstreamId: string; tool: string }
+		| ({ kind: "command" } & CommandTarget);
+}
+
 export interface Capability {
 	id: string;
 	revision: string;
@@ -295,6 +304,51 @@ export class GatewayCapabilityRegistry {
 					: undefined,
 			}),
 		);
+	}
+
+	/** Configured targets for namespace operators, without checking live eligibility. */
+	async listManagedMcpTargets(
+		options?: CallOptions,
+	): Promise<ManagedMcpTarget[]> {
+		const { targets } =
+			await this.#rpc.unary<wire.ListManagedMcpTargetsResponse>(
+				(c, m, o, cb) =>
+					c.listManagedMcpTargets(
+						{ namespace: this.#rpc.namespace },
+						m,
+						o,
+						cb,
+					),
+				options,
+			);
+		return targets.map(({ capabilityId, revision, target }) => {
+			if (target?.$case === "mcpUpstream") {
+				return {
+					capabilityId,
+					revision,
+					target: {
+						kind: "mcpUpstream",
+						upstreamId: target.value.upstreamId,
+						tool: target.value.tool,
+					},
+				};
+			}
+			if (target?.$case === "command") {
+				return {
+					capabilityId,
+					revision,
+					target: {
+						kind: "command",
+						id: target.value.id,
+						revision: target.value.revision,
+					},
+				};
+			}
+			throw new RpcError(
+				RpcStatus.DATA_LOSS,
+				"Managed MCP target is missing its target",
+			);
+		});
 	}
 }
 

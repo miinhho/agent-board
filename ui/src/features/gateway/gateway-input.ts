@@ -103,6 +103,9 @@ export const bindingInput = z.object({
   revision: registryId,
 });
 export const publicationInput = z.object({ id: registryId, tools: z.array(bindingInput) });
+export const replacementInput = publicationInput.extend({
+  tools: z.array(bindingInput.extend({ revision: z.union([registryId, z.literal("")]) })),
+});
 
 export const configureInput = z.discriminatedUnion("operation", [
   gatewayScope.extend({ operation: z.literal("upstream"), upstream: upstreamInput }),
@@ -114,7 +117,7 @@ export const configureInput = z.discriminatedUnion("operation", [
   }),
   gatewayScope.extend({
     operation: z.literal("replace-publication"),
-    publication: publicationInput,
+    publication: replacementInput,
     contentTag: z.string().min(1).max(256),
   }),
 ]);

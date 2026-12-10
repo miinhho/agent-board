@@ -92,6 +92,44 @@ pub struct CommandTarget {
     pub revision: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ManagedMcpTarget {
+    pub capability_id: String,
+    /// Empty identifies the exact unversioned capability, not the latest revision.
+    pub revision: String,
+    pub target: ManagedMcpTargetKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ManagedMcpTargetKind {
+    McpUpstream { upstream_id: String, tool: String },
+    Command(CommandTarget),
+}
+
+impl TryFrom<wire::ManagedMcpTarget> for ManagedMcpTarget {
+    type Error = Error;
+
+    fn try_from(item: wire::ManagedMcpTarget) -> Result<Self> {
+        use wire::managed_mcp_target::Target;
+
+        let target = match required(item.target, "missing managed MCP target kind")? {
+            Target::McpUpstream(target) => ManagedMcpTargetKind::McpUpstream {
+                upstream_id: target.upstream_id,
+                tool: target.tool,
+            },
+            Target::Command(target) => ManagedMcpTargetKind::Command(CommandTarget {
+                id: target.id,
+                revision: target.revision,
+            }),
+        };
+        Ok(Self {
+            capability_id: item.capability_id,
+            revision: item.revision,
+            target,
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Capability {
     pub id: String,
@@ -161,6 +199,25 @@ impl GatewayAdmin {
 
     pub fn grants(&self) -> Grants {
         Grants(self.0.clone())
+    }
+
+    /// Lists configured MCP targets in the bound namespace, not live eligibility.
+    pub async fn list_managed_mcp_targets(&self) -> Result<Vec<ManagedMcpTarget>> {
+        let reply = self
+            .0
+            .call(
+                None,
+                wire::ListManagedMcpTargetsRequest {
+                    namespace: self.0.namespace().to_owned(),
+                },
+                |channel, request| async move {
+                    GatewayServiceClient::new(channel)
+                        .list_managed_mcp_targets(request)
+                        .await
+                },
+            )
+            .await?;
+        reply.targets.into_iter().map(TryInto::try_into).collect()
     }
 }
 

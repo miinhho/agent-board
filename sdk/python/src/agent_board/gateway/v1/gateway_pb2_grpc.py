@@ -69,6 +69,11 @@ class GatewayServiceStub:
                 request_serializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.GetManagedVirtualServerRequest.SerializeToString,
                 response_deserializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.GetManagedVirtualServerResponse.FromString,
                 _registered_method=True)
+        self.ListManagedMcpTargets = channel.unary_unary(
+                '/gateway.v1.GatewayService/ListManagedMcpTargets',
+                request_serializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.ListManagedMcpTargetsRequest.SerializeToString,
+                response_deserializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.ListManagedMcpTargetsResponse.FromString,
+                _registered_method=True)
         self.CreateVirtualServer = channel.unary_unary(
                 '/gateway.v1.GatewayService/CreateVirtualServer',
                 request_serializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.CreateVirtualServerRequest.SerializeToString,
@@ -151,6 +156,12 @@ class GatewayServiceServicer:
         raise NotImplementedError('Method not implemented!')
 
     def GetManagedVirtualServer(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ListManagedMcpTargets(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -241,6 +252,11 @@ def add_GatewayServiceServicer_to_server(servicer, server):
                     servicer.GetManagedVirtualServer,
                     request_deserializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.GetManagedVirtualServerRequest.FromString,
                     response_serializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.GetManagedVirtualServerResponse.SerializeToString,
+            ),
+            'ListManagedMcpTargets': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListManagedMcpTargets,
+                    request_deserializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.ListManagedMcpTargetsRequest.FromString,
+                    response_serializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.ListManagedMcpTargetsResponse.SerializeToString,
             ),
             'CreateVirtualServer': grpc.unary_unary_rpc_method_handler(
                     servicer.CreateVirtualServer,
@@ -472,6 +488,33 @@ class GatewayService:
             '/gateway.v1.GatewayService/GetManagedVirtualServer',
             agent__board_dot_gateway_dot_v1_dot_gateway__pb2.GetManagedVirtualServerRequest.SerializeToString,
             agent__board_dot_gateway_dot_v1_dot_gateway__pb2.GetManagedVirtualServerResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListManagedMcpTargets(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/gateway.v1.GatewayService/ListManagedMcpTargets',
+            agent__board_dot_gateway_dot_v1_dot_gateway__pb2.ListManagedMcpTargetsRequest.SerializeToString,
+            agent__board_dot_gateway_dot_v1_dot_gateway__pb2.ListManagedMcpTargetsResponse.FromString,
             options,
             channel_credentials,
             insecure,

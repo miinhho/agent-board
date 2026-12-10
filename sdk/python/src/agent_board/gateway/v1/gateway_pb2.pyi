@@ -488,6 +488,104 @@ class GetManagedVirtualServerResponse(_message.Message):
 Global___GetManagedVirtualServerResponse: _TypeAlias = GetManagedVirtualServerResponse  # noqa: Y015
 
 @_typing.final
+class ListManagedMcpTargetsRequest(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    NAMESPACE_FIELD_NUMBER: _builtins.int
+    namespace: _builtins.str
+    def __init__(
+        self,
+        *,
+        namespace: _builtins.str = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["namespace", b"namespace"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___ListManagedMcpTargetsRequest: _TypeAlias = ListManagedMcpTargetsRequest  # noqa: Y015
+
+@_typing.final
+class McpUpstreamTarget(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    UPSTREAM_ID_FIELD_NUMBER: _builtins.int
+    TOOL_FIELD_NUMBER: _builtins.int
+    upstream_id: _builtins.str
+    tool: _builtins.str
+    def __init__(
+        self,
+        *,
+        upstream_id: _builtins.str = ...,
+        tool: _builtins.str = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["tool", b"tool", "upstream_id", b"upstream_id"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___McpUpstreamTarget: _TypeAlias = McpUpstreamTarget  # noqa: Y015
+
+@_typing.final
+class ManagedMcpTarget(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    CAPABILITY_ID_FIELD_NUMBER: _builtins.int
+    REVISION_FIELD_NUMBER: _builtins.int
+    MCP_UPSTREAM_FIELD_NUMBER: _builtins.int
+    COMMAND_FIELD_NUMBER: _builtins.int
+    capability_id: _builtins.str
+    revision: _builtins.str
+    """Empty means the exact unversioned capability, not the latest revision."""
+    @_builtins.property
+    def mcp_upstream(self) -> Global___McpUpstreamTarget: ...
+    @_builtins.property
+    def command(self) -> Global___CommandTarget: ...
+    def __init__(
+        self,
+        *,
+        capability_id: _builtins.str = ...,
+        revision: _builtins.str = ...,
+        mcp_upstream: Global___McpUpstreamTarget | None = ...,
+        command: Global___CommandTarget | None = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["command", b"command", "mcp_upstream", b"mcp_upstream", "target", b"target"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["capability_id", b"capability_id", "command", b"command", "mcp_upstream", b"mcp_upstream", "revision", b"revision", "target", b"target"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    _WhichOneofReturnType_target: _TypeAlias = _typing.Literal["mcp_upstream", "command"]  # noqa: Y015
+    _WhichOneofArgType_target: _TypeAlias = _typing.Literal["target", b"target"]  # noqa: Y015
+    def WhichOneof(self, oneof_group: _WhichOneofArgType_target) -> _WhichOneofReturnType_target | None: ...
+
+Global___ManagedMcpTarget: _TypeAlias = ManagedMcpTarget  # noqa: Y015
+
+@_typing.final
+class ListManagedMcpTargetsResponse(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    TARGETS_FIELD_NUMBER: _builtins.int
+    @_builtins.property
+    def targets(self) -> _containers.RepeatedCompositeFieldContainer[Global___ManagedMcpTarget]:
+        """Configured targets are visible to namespace operators without an invocation grant.
+        Their presence does not establish live eligibility.
+        """
+
+    def __init__(
+        self,
+        *,
+        targets: _abc.Iterable[Global___ManagedMcpTarget] | None = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["targets", b"targets"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___ListManagedMcpTargetsResponse: _TypeAlias = ListManagedMcpTargetsResponse  # noqa: Y015
+
+@_typing.final
 class CreateVirtualServerRequest(_message.Message):
     DESCRIPTOR: _descriptor.Descriptor
 

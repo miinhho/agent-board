@@ -74,6 +74,17 @@ type Capability struct {
 	InputSchema, OutputSchema                                       JSON
 }
 
+type McpUpstreamTarget struct{ UpstreamID, Tool string }
+
+// ManagedMcpTarget describes exactly one configured target, not its live eligibility.
+type ManagedMcpTarget struct {
+	CapabilityID string
+	// Revision is empty for the exact unversioned capability.
+	Revision    string
+	McpUpstream *McpUpstreamTarget
+	Command     *CommandTarget
+}
+
 type ToolBinding struct{ Alias, CapabilityID, Revision string }
 
 type VirtualServer struct {
@@ -240,6 +251,29 @@ func (g *CapabilityRegistry) List(ctx context.Context) ([]Capability, error) {
 		out[i] = c
 	}
 	return out, nil
+}
+
+// ListManagedMcpTargets lists configured MCP publication targets in the bound
+// namespace. It requires operator authority, not invocation grants.
+func (g *CapabilityRegistry) ListManagedMcpTargets(ctx context.Context) ([]ManagedMcpTarget, error) {
+	res, err := unary(ctx, *g.role, wire.NewGatewayServiceClient, wire.GatewayServiceClient.ListManagedMcpTargets, &wire.ListManagedMcpTargetsRequest{Namespace: g.role.namespace})
+	if err != nil {
+		return nil, err
+	}
+	items := res.GetTargets()
+	targets := make([]ManagedMcpTarget, len(items))
+	for i, item := range items {
+		target := ManagedMcpTarget{CapabilityID: item.GetCapabilityId(), Revision: item.GetRevision()}
+		if upstream := item.GetMcpUpstream(); upstream != nil {
+			target.McpUpstream = &McpUpstreamTarget{UpstreamID: upstream.GetUpstreamId(), Tool: upstream.GetTool()}
+		} else if command := item.GetCommand(); command != nil {
+			target.Command = &CommandTarget{ID: command.GetId(), Revision: command.GetRevision()}
+		} else {
+			return nil, status.Error(codes.DataLoss, "managed MCP target is missing its target")
+		}
+		targets[i] = target
+	}
+	return targets, nil
 }
 
 func (g *VirtualServers) Put(ctx context.Context, server VirtualServer) error {

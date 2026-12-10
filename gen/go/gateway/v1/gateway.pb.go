@@ -1114,6 +1114,247 @@ func (x *GetManagedVirtualServerResponse) GetContentTag() string {
 	return ""
 }
 
+type ListManagedMcpTargetsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Namespace     string                 `protobuf:"bytes,100,opt,name=namespace,proto3" json:"namespace,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListManagedMcpTargetsRequest) Reset() {
+	*x = ListManagedMcpTargetsRequest{}
+	mi := &file_gateway_v1_gateway_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListManagedMcpTargetsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListManagedMcpTargetsRequest) ProtoMessage() {}
+
+func (x *ListManagedMcpTargetsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_gateway_v1_gateway_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListManagedMcpTargetsRequest.ProtoReflect.Descriptor instead.
+func (*ListManagedMcpTargetsRequest) Descriptor() ([]byte, []int) {
+	return file_gateway_v1_gateway_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *ListManagedMcpTargetsRequest) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
+	}
+	return ""
+}
+
+type McpUpstreamTarget struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	UpstreamId    string                 `protobuf:"bytes,1,opt,name=upstream_id,json=upstreamId,proto3" json:"upstream_id,omitempty"`
+	Tool          string                 `protobuf:"bytes,2,opt,name=tool,proto3" json:"tool,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *McpUpstreamTarget) Reset() {
+	*x = McpUpstreamTarget{}
+	mi := &file_gateway_v1_gateway_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *McpUpstreamTarget) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*McpUpstreamTarget) ProtoMessage() {}
+
+func (x *McpUpstreamTarget) ProtoReflect() protoreflect.Message {
+	mi := &file_gateway_v1_gateway_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use McpUpstreamTarget.ProtoReflect.Descriptor instead.
+func (*McpUpstreamTarget) Descriptor() ([]byte, []int) {
+	return file_gateway_v1_gateway_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *McpUpstreamTarget) GetUpstreamId() string {
+	if x != nil {
+		return x.UpstreamId
+	}
+	return ""
+}
+
+func (x *McpUpstreamTarget) GetTool() string {
+	if x != nil {
+		return x.Tool
+	}
+	return ""
+}
+
+type ManagedMcpTarget struct {
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	CapabilityId string                 `protobuf:"bytes,1,opt,name=capability_id,json=capabilityId,proto3" json:"capability_id,omitempty"`
+	// Empty means the exact unversioned capability, not the latest revision.
+	Revision string `protobuf:"bytes,2,opt,name=revision,proto3" json:"revision,omitempty"`
+	// Types that are valid to be assigned to Target:
+	//
+	//	*ManagedMcpTarget_McpUpstream
+	//	*ManagedMcpTarget_Command
+	Target        isManagedMcpTarget_Target `protobuf_oneof:"target"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ManagedMcpTarget) Reset() {
+	*x = ManagedMcpTarget{}
+	mi := &file_gateway_v1_gateway_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ManagedMcpTarget) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ManagedMcpTarget) ProtoMessage() {}
+
+func (x *ManagedMcpTarget) ProtoReflect() protoreflect.Message {
+	mi := &file_gateway_v1_gateway_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ManagedMcpTarget.ProtoReflect.Descriptor instead.
+func (*ManagedMcpTarget) Descriptor() ([]byte, []int) {
+	return file_gateway_v1_gateway_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *ManagedMcpTarget) GetCapabilityId() string {
+	if x != nil {
+		return x.CapabilityId
+	}
+	return ""
+}
+
+func (x *ManagedMcpTarget) GetRevision() string {
+	if x != nil {
+		return x.Revision
+	}
+	return ""
+}
+
+func (x *ManagedMcpTarget) GetTarget() isManagedMcpTarget_Target {
+	if x != nil {
+		return x.Target
+	}
+	return nil
+}
+
+func (x *ManagedMcpTarget) GetMcpUpstream() *McpUpstreamTarget {
+	if x != nil {
+		if x, ok := x.Target.(*ManagedMcpTarget_McpUpstream); ok {
+			return x.McpUpstream
+		}
+	}
+	return nil
+}
+
+func (x *ManagedMcpTarget) GetCommand() *CommandTarget {
+	if x != nil {
+		if x, ok := x.Target.(*ManagedMcpTarget_Command); ok {
+			return x.Command
+		}
+	}
+	return nil
+}
+
+type isManagedMcpTarget_Target interface {
+	isManagedMcpTarget_Target()
+}
+
+type ManagedMcpTarget_McpUpstream struct {
+	McpUpstream *McpUpstreamTarget `protobuf:"bytes,3,opt,name=mcp_upstream,json=mcpUpstream,proto3,oneof"`
+}
+
+type ManagedMcpTarget_Command struct {
+	Command *CommandTarget `protobuf:"bytes,4,opt,name=command,proto3,oneof"`
+}
+
+func (*ManagedMcpTarget_McpUpstream) isManagedMcpTarget_Target() {}
+
+func (*ManagedMcpTarget_Command) isManagedMcpTarget_Target() {}
+
+type ListManagedMcpTargetsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Configured targets are visible to namespace operators without an invocation grant.
+	// Their presence does not establish live eligibility.
+	Targets       []*ManagedMcpTarget `protobuf:"bytes,1,rep,name=targets,proto3" json:"targets,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListManagedMcpTargetsResponse) Reset() {
+	*x = ListManagedMcpTargetsResponse{}
+	mi := &file_gateway_v1_gateway_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListManagedMcpTargetsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListManagedMcpTargetsResponse) ProtoMessage() {}
+
+func (x *ListManagedMcpTargetsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_gateway_v1_gateway_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListManagedMcpTargetsResponse.ProtoReflect.Descriptor instead.
+func (*ListManagedMcpTargetsResponse) Descriptor() ([]byte, []int) {
+	return file_gateway_v1_gateway_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *ListManagedMcpTargetsResponse) GetTargets() []*ManagedMcpTarget {
+	if x != nil {
+		return x.Targets
+	}
+	return nil
+}
+
 type CreateVirtualServerRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Namespace     string                 `protobuf:"bytes,100,opt,name=namespace,proto3" json:"namespace,omitempty"`
@@ -1124,7 +1365,7 @@ type CreateVirtualServerRequest struct {
 
 func (x *CreateVirtualServerRequest) Reset() {
 	*x = CreateVirtualServerRequest{}
-	mi := &file_gateway_v1_gateway_proto_msgTypes[20]
+	mi := &file_gateway_v1_gateway_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1136,7 +1377,7 @@ func (x *CreateVirtualServerRequest) String() string {
 func (*CreateVirtualServerRequest) ProtoMessage() {}
 
 func (x *CreateVirtualServerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_gateway_v1_gateway_proto_msgTypes[20]
+	mi := &file_gateway_v1_gateway_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1149,7 +1390,7 @@ func (x *CreateVirtualServerRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateVirtualServerRequest.ProtoReflect.Descriptor instead.
 func (*CreateVirtualServerRequest) Descriptor() ([]byte, []int) {
-	return file_gateway_v1_gateway_proto_rawDescGZIP(), []int{20}
+	return file_gateway_v1_gateway_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *CreateVirtualServerRequest) GetNamespace() string {
@@ -1174,7 +1415,7 @@ type CreateVirtualServerResponse struct {
 
 func (x *CreateVirtualServerResponse) Reset() {
 	*x = CreateVirtualServerResponse{}
-	mi := &file_gateway_v1_gateway_proto_msgTypes[21]
+	mi := &file_gateway_v1_gateway_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1186,7 +1427,7 @@ func (x *CreateVirtualServerResponse) String() string {
 func (*CreateVirtualServerResponse) ProtoMessage() {}
 
 func (x *CreateVirtualServerResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_gateway_v1_gateway_proto_msgTypes[21]
+	mi := &file_gateway_v1_gateway_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1199,7 +1440,7 @@ func (x *CreateVirtualServerResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateVirtualServerResponse.ProtoReflect.Descriptor instead.
 func (*CreateVirtualServerResponse) Descriptor() ([]byte, []int) {
-	return file_gateway_v1_gateway_proto_rawDescGZIP(), []int{21}
+	return file_gateway_v1_gateway_proto_rawDescGZIP(), []int{25}
 }
 
 type ReplaceVirtualServerRequest struct {
@@ -1214,7 +1455,7 @@ type ReplaceVirtualServerRequest struct {
 
 func (x *ReplaceVirtualServerRequest) Reset() {
 	*x = ReplaceVirtualServerRequest{}
-	mi := &file_gateway_v1_gateway_proto_msgTypes[22]
+	mi := &file_gateway_v1_gateway_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1226,7 +1467,7 @@ func (x *ReplaceVirtualServerRequest) String() string {
 func (*ReplaceVirtualServerRequest) ProtoMessage() {}
 
 func (x *ReplaceVirtualServerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_gateway_v1_gateway_proto_msgTypes[22]
+	mi := &file_gateway_v1_gateway_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1239,7 +1480,7 @@ func (x *ReplaceVirtualServerRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReplaceVirtualServerRequest.ProtoReflect.Descriptor instead.
 func (*ReplaceVirtualServerRequest) Descriptor() ([]byte, []int) {
-	return file_gateway_v1_gateway_proto_rawDescGZIP(), []int{22}
+	return file_gateway_v1_gateway_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *ReplaceVirtualServerRequest) GetNamespace() string {
@@ -1271,7 +1512,7 @@ type ReplaceVirtualServerResponse struct {
 
 func (x *ReplaceVirtualServerResponse) Reset() {
 	*x = ReplaceVirtualServerResponse{}
-	mi := &file_gateway_v1_gateway_proto_msgTypes[23]
+	mi := &file_gateway_v1_gateway_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1283,7 +1524,7 @@ func (x *ReplaceVirtualServerResponse) String() string {
 func (*ReplaceVirtualServerResponse) ProtoMessage() {}
 
 func (x *ReplaceVirtualServerResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_gateway_v1_gateway_proto_msgTypes[23]
+	mi := &file_gateway_v1_gateway_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1296,7 +1537,7 @@ func (x *ReplaceVirtualServerResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReplaceVirtualServerResponse.ProtoReflect.Descriptor instead.
 func (*ReplaceVirtualServerResponse) Descriptor() ([]byte, []int) {
-	return file_gateway_v1_gateway_proto_rawDescGZIP(), []int{23}
+	return file_gateway_v1_gateway_proto_rawDescGZIP(), []int{27}
 }
 
 type ListUpstreamsRequest struct {
@@ -1308,7 +1549,7 @@ type ListUpstreamsRequest struct {
 
 func (x *ListUpstreamsRequest) Reset() {
 	*x = ListUpstreamsRequest{}
-	mi := &file_gateway_v1_gateway_proto_msgTypes[24]
+	mi := &file_gateway_v1_gateway_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1320,7 +1561,7 @@ func (x *ListUpstreamsRequest) String() string {
 func (*ListUpstreamsRequest) ProtoMessage() {}
 
 func (x *ListUpstreamsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_gateway_v1_gateway_proto_msgTypes[24]
+	mi := &file_gateway_v1_gateway_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1333,7 +1574,7 @@ func (x *ListUpstreamsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListUpstreamsRequest.ProtoReflect.Descriptor instead.
 func (*ListUpstreamsRequest) Descriptor() ([]byte, []int) {
-	return file_gateway_v1_gateway_proto_rawDescGZIP(), []int{24}
+	return file_gateway_v1_gateway_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *ListUpstreamsRequest) GetNamespace() string {
@@ -1352,7 +1593,7 @@ type ListUpstreamsResponse struct {
 
 func (x *ListUpstreamsResponse) Reset() {
 	*x = ListUpstreamsResponse{}
-	mi := &file_gateway_v1_gateway_proto_msgTypes[25]
+	mi := &file_gateway_v1_gateway_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1364,7 +1605,7 @@ func (x *ListUpstreamsResponse) String() string {
 func (*ListUpstreamsResponse) ProtoMessage() {}
 
 func (x *ListUpstreamsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_gateway_v1_gateway_proto_msgTypes[25]
+	mi := &file_gateway_v1_gateway_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1377,7 +1618,7 @@ func (x *ListUpstreamsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListUpstreamsResponse.ProtoReflect.Descriptor instead.
 func (*ListUpstreamsResponse) Descriptor() ([]byte, []int) {
-	return file_gateway_v1_gateway_proto_rawDescGZIP(), []int{25}
+	return file_gateway_v1_gateway_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *ListUpstreamsResponse) GetUpstreams() []*Upstream {
@@ -1396,7 +1637,7 @@ type ListCapabilitiesRequest struct {
 
 func (x *ListCapabilitiesRequest) Reset() {
 	*x = ListCapabilitiesRequest{}
-	mi := &file_gateway_v1_gateway_proto_msgTypes[26]
+	mi := &file_gateway_v1_gateway_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1408,7 +1649,7 @@ func (x *ListCapabilitiesRequest) String() string {
 func (*ListCapabilitiesRequest) ProtoMessage() {}
 
 func (x *ListCapabilitiesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_gateway_v1_gateway_proto_msgTypes[26]
+	mi := &file_gateway_v1_gateway_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1421,7 +1662,7 @@ func (x *ListCapabilitiesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListCapabilitiesRequest.ProtoReflect.Descriptor instead.
 func (*ListCapabilitiesRequest) Descriptor() ([]byte, []int) {
-	return file_gateway_v1_gateway_proto_rawDescGZIP(), []int{26}
+	return file_gateway_v1_gateway_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *ListCapabilitiesRequest) GetNamespace() string {
@@ -1440,7 +1681,7 @@ type ListCapabilitiesResponse struct {
 
 func (x *ListCapabilitiesResponse) Reset() {
 	*x = ListCapabilitiesResponse{}
-	mi := &file_gateway_v1_gateway_proto_msgTypes[27]
+	mi := &file_gateway_v1_gateway_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1452,7 +1693,7 @@ func (x *ListCapabilitiesResponse) String() string {
 func (*ListCapabilitiesResponse) ProtoMessage() {}
 
 func (x *ListCapabilitiesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_gateway_v1_gateway_proto_msgTypes[27]
+	mi := &file_gateway_v1_gateway_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1465,7 +1706,7 @@ func (x *ListCapabilitiesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListCapabilitiesResponse.ProtoReflect.Descriptor instead.
 func (*ListCapabilitiesResponse) Descriptor() ([]byte, []int) {
-	return file_gateway_v1_gateway_proto_rawDescGZIP(), []int{27}
+	return file_gateway_v1_gateway_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *ListCapabilitiesResponse) GetCapabilities() []*Capability {
@@ -1484,7 +1725,7 @@ type ListVirtualServersRequest struct {
 
 func (x *ListVirtualServersRequest) Reset() {
 	*x = ListVirtualServersRequest{}
-	mi := &file_gateway_v1_gateway_proto_msgTypes[28]
+	mi := &file_gateway_v1_gateway_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1496,7 +1737,7 @@ func (x *ListVirtualServersRequest) String() string {
 func (*ListVirtualServersRequest) ProtoMessage() {}
 
 func (x *ListVirtualServersRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_gateway_v1_gateway_proto_msgTypes[28]
+	mi := &file_gateway_v1_gateway_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1509,7 +1750,7 @@ func (x *ListVirtualServersRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListVirtualServersRequest.ProtoReflect.Descriptor instead.
 func (*ListVirtualServersRequest) Descriptor() ([]byte, []int) {
-	return file_gateway_v1_gateway_proto_rawDescGZIP(), []int{28}
+	return file_gateway_v1_gateway_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *ListVirtualServersRequest) GetNamespace() string {
@@ -1528,7 +1769,7 @@ type ListVirtualServersResponse struct {
 
 func (x *ListVirtualServersResponse) Reset() {
 	*x = ListVirtualServersResponse{}
-	mi := &file_gateway_v1_gateway_proto_msgTypes[29]
+	mi := &file_gateway_v1_gateway_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1540,7 +1781,7 @@ func (x *ListVirtualServersResponse) String() string {
 func (*ListVirtualServersResponse) ProtoMessage() {}
 
 func (x *ListVirtualServersResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_gateway_v1_gateway_proto_msgTypes[29]
+	mi := &file_gateway_v1_gateway_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1553,7 +1794,7 @@ func (x *ListVirtualServersResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListVirtualServersResponse.ProtoReflect.Descriptor instead.
 func (*ListVirtualServersResponse) Descriptor() ([]byte, []int) {
-	return file_gateway_v1_gateway_proto_rawDescGZIP(), []int{29}
+	return file_gateway_v1_gateway_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *ListVirtualServersResponse) GetIds() []string {
@@ -1573,7 +1814,7 @@ type ListToolsRequest struct {
 
 func (x *ListToolsRequest) Reset() {
 	*x = ListToolsRequest{}
-	mi := &file_gateway_v1_gateway_proto_msgTypes[30]
+	mi := &file_gateway_v1_gateway_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1585,7 +1826,7 @@ func (x *ListToolsRequest) String() string {
 func (*ListToolsRequest) ProtoMessage() {}
 
 func (x *ListToolsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_gateway_v1_gateway_proto_msgTypes[30]
+	mi := &file_gateway_v1_gateway_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1598,7 +1839,7 @@ func (x *ListToolsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListToolsRequest.ProtoReflect.Descriptor instead.
 func (*ListToolsRequest) Descriptor() ([]byte, []int) {
-	return file_gateway_v1_gateway_proto_rawDescGZIP(), []int{30}
+	return file_gateway_v1_gateway_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *ListToolsRequest) GetNamespace() string {
@@ -1624,7 +1865,7 @@ type ListToolsResponse struct {
 
 func (x *ListToolsResponse) Reset() {
 	*x = ListToolsResponse{}
-	mi := &file_gateway_v1_gateway_proto_msgTypes[31]
+	mi := &file_gateway_v1_gateway_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1636,7 +1877,7 @@ func (x *ListToolsResponse) String() string {
 func (*ListToolsResponse) ProtoMessage() {}
 
 func (x *ListToolsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_gateway_v1_gateway_proto_msgTypes[31]
+	mi := &file_gateway_v1_gateway_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1649,7 +1890,7 @@ func (x *ListToolsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListToolsResponse.ProtoReflect.Descriptor instead.
 func (*ListToolsResponse) Descriptor() ([]byte, []int) {
-	return file_gateway_v1_gateway_proto_rawDescGZIP(), []int{31}
+	return file_gateway_v1_gateway_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *ListToolsResponse) GetTools() []*ToolBinding {
@@ -1671,7 +1912,7 @@ type CallToolRequest struct {
 
 func (x *CallToolRequest) Reset() {
 	*x = CallToolRequest{}
-	mi := &file_gateway_v1_gateway_proto_msgTypes[32]
+	mi := &file_gateway_v1_gateway_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1683,7 +1924,7 @@ func (x *CallToolRequest) String() string {
 func (*CallToolRequest) ProtoMessage() {}
 
 func (x *CallToolRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_gateway_v1_gateway_proto_msgTypes[32]
+	mi := &file_gateway_v1_gateway_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1696,7 +1937,7 @@ func (x *CallToolRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CallToolRequest.ProtoReflect.Descriptor instead.
 func (*CallToolRequest) Descriptor() ([]byte, []int) {
-	return file_gateway_v1_gateway_proto_rawDescGZIP(), []int{32}
+	return file_gateway_v1_gateway_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *CallToolRequest) GetNamespace() string {
@@ -1736,7 +1977,7 @@ type CallToolResponse struct {
 
 func (x *CallToolResponse) Reset() {
 	*x = CallToolResponse{}
-	mi := &file_gateway_v1_gateway_proto_msgTypes[33]
+	mi := &file_gateway_v1_gateway_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1748,7 +1989,7 @@ func (x *CallToolResponse) String() string {
 func (*CallToolResponse) ProtoMessage() {}
 
 func (x *CallToolResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_gateway_v1_gateway_proto_msgTypes[33]
+	mi := &file_gateway_v1_gateway_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1761,7 +2002,7 @@ func (x *CallToolResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CallToolResponse.ProtoReflect.Descriptor instead.
 func (*CallToolResponse) Descriptor() ([]byte, []int) {
-	return file_gateway_v1_gateway_proto_rawDescGZIP(), []int{33}
+	return file_gateway_v1_gateway_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *CallToolResponse) GetResultJson() []byte {
@@ -1783,7 +2024,7 @@ type InvokeCapabilityRequest struct {
 
 func (x *InvokeCapabilityRequest) Reset() {
 	*x = InvokeCapabilityRequest{}
-	mi := &file_gateway_v1_gateway_proto_msgTypes[34]
+	mi := &file_gateway_v1_gateway_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1795,7 +2036,7 @@ func (x *InvokeCapabilityRequest) String() string {
 func (*InvokeCapabilityRequest) ProtoMessage() {}
 
 func (x *InvokeCapabilityRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_gateway_v1_gateway_proto_msgTypes[34]
+	mi := &file_gateway_v1_gateway_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1808,7 +2049,7 @@ func (x *InvokeCapabilityRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InvokeCapabilityRequest.ProtoReflect.Descriptor instead.
 func (*InvokeCapabilityRequest) Descriptor() ([]byte, []int) {
-	return file_gateway_v1_gateway_proto_rawDescGZIP(), []int{34}
+	return file_gateway_v1_gateway_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *InvokeCapabilityRequest) GetNamespace() string {
@@ -1849,7 +2090,7 @@ type InvokeCapabilityResponse struct {
 
 func (x *InvokeCapabilityResponse) Reset() {
 	*x = InvokeCapabilityResponse{}
-	mi := &file_gateway_v1_gateway_proto_msgTypes[35]
+	mi := &file_gateway_v1_gateway_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1861,7 +2102,7 @@ func (x *InvokeCapabilityResponse) String() string {
 func (*InvokeCapabilityResponse) ProtoMessage() {}
 
 func (x *InvokeCapabilityResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_gateway_v1_gateway_proto_msgTypes[35]
+	mi := &file_gateway_v1_gateway_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1874,7 +2115,7 @@ func (x *InvokeCapabilityResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InvokeCapabilityResponse.ProtoReflect.Descriptor instead.
 func (*InvokeCapabilityResponse) Descriptor() ([]byte, []int) {
-	return file_gateway_v1_gateway_proto_rawDescGZIP(), []int{35}
+	return file_gateway_v1_gateway_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *InvokeCapabilityResponse) GetOutputJson() []byte {
@@ -1967,7 +2208,21 @@ const file_gateway_v1_gateway_proto_rawDesc = "" +
 	"\x1fGetManagedVirtualServerResponse\x12@\n" +
 	"\x0evirtual_server\x18\x01 \x01(\v2\x19.gateway.v1.VirtualServerR\rvirtualServer\x12\x1f\n" +
 	"\vcontent_tag\x18\x02 \x01(\tR\n" +
-	"contentTag\"|\n" +
+	"contentTag\"<\n" +
+	"\x1cListManagedMcpTargetsRequest\x12\x1c\n" +
+	"\tnamespace\x18d \x01(\tR\tnamespace\"H\n" +
+	"\x11McpUpstreamTarget\x12\x1f\n" +
+	"\vupstream_id\x18\x01 \x01(\tR\n" +
+	"upstreamId\x12\x12\n" +
+	"\x04tool\x18\x02 \x01(\tR\x04tool\"\xd8\x01\n" +
+	"\x10ManagedMcpTarget\x12#\n" +
+	"\rcapability_id\x18\x01 \x01(\tR\fcapabilityId\x12\x1a\n" +
+	"\brevision\x18\x02 \x01(\tR\brevision\x12B\n" +
+	"\fmcp_upstream\x18\x03 \x01(\v2\x1d.gateway.v1.McpUpstreamTargetH\x00R\vmcpUpstream\x125\n" +
+	"\acommand\x18\x04 \x01(\v2\x19.gateway.v1.CommandTargetH\x00R\acommandB\b\n" +
+	"\x06target\"W\n" +
+	"\x1dListManagedMcpTargetsResponse\x126\n" +
+	"\atargets\x18\x01 \x03(\v2\x1c.gateway.v1.ManagedMcpTargetR\atargets\"|\n" +
 	"\x1aCreateVirtualServerRequest\x12\x1c\n" +
 	"\tnamespace\x18d \x01(\tR\tnamespace\x12@\n" +
 	"\x0evirtual_server\x18\x01 \x01(\v2\x19.gateway.v1.VirtualServerR\rvirtualServer\"\x1d\n" +
@@ -2015,8 +2270,7 @@ const file_gateway_v1_gateway_proto_rawDesc = "" +
 	"\bProtocol\x12\x18\n" +
 	"\x14PROTOCOL_UNSPECIFIED\x10\x00\x12\x10\n" +
 	"\fPROTOCOL_MCP\x10\x01\x12\x10\n" +
-	"\fPROTOCOL_A2A\x10\x022\xf4\n" +
-	"\n" +
+	"\fPROTOCOL_A2A\x10\x022\xe2\v\n" +
 	"\x0eGatewayService\x12N\n" +
 	"\vPutUpstream\x12\x1e.gateway.v1.PutUpstreamRequest\x1a\x1f.gateway.v1.PutUpstreamResponse\x12T\n" +
 	"\rPutCapability\x12 .gateway.v1.PutCapabilityRequest\x1a!.gateway.v1.PutCapabilityResponse\x12E\n" +
@@ -2025,7 +2279,8 @@ const file_gateway_v1_gateway_proto_rawDesc = "" +
 	"\n" +
 	"ListGrants\x12\x1d.gateway.v1.ListGrantsRequest\x1a\x1e.gateway.v1.ListGrantsResponse\x12x\n" +
 	"\x19ListManagedVirtualServers\x12,.gateway.v1.ListManagedVirtualServersRequest\x1a-.gateway.v1.ListManagedVirtualServersResponse\x12r\n" +
-	"\x17GetManagedVirtualServer\x12*.gateway.v1.GetManagedVirtualServerRequest\x1a+.gateway.v1.GetManagedVirtualServerResponse\x12f\n" +
+	"\x17GetManagedVirtualServer\x12*.gateway.v1.GetManagedVirtualServerRequest\x1a+.gateway.v1.GetManagedVirtualServerResponse\x12l\n" +
+	"\x15ListManagedMcpTargets\x12(.gateway.v1.ListManagedMcpTargetsRequest\x1a).gateway.v1.ListManagedMcpTargetsResponse\x12f\n" +
 	"\x13CreateVirtualServer\x12&.gateway.v1.CreateVirtualServerRequest\x1a'.gateway.v1.CreateVirtualServerResponse\x12i\n" +
 	"\x14ReplaceVirtualServer\x12'.gateway.v1.ReplaceVirtualServerRequest\x1a(.gateway.v1.ReplaceVirtualServerResponse\x12T\n" +
 	"\rListUpstreams\x12 .gateway.v1.ListUpstreamsRequest\x1a!.gateway.v1.ListUpstreamsResponse\x12]\n" +
@@ -2048,7 +2303,7 @@ func file_gateway_v1_gateway_proto_rawDescGZIP() []byte {
 }
 
 var file_gateway_v1_gateway_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_gateway_v1_gateway_proto_msgTypes = make([]protoimpl.MessageInfo, 36)
+var file_gateway_v1_gateway_proto_msgTypes = make([]protoimpl.MessageInfo, 40)
 var file_gateway_v1_gateway_proto_goTypes = []any{
 	(Protocol)(0),                             // 0: gateway.v1.Protocol
 	(*Upstream)(nil),                          // 1: gateway.v1.Upstream
@@ -2071,22 +2326,26 @@ var file_gateway_v1_gateway_proto_goTypes = []any{
 	(*ListManagedVirtualServersResponse)(nil), // 18: gateway.v1.ListManagedVirtualServersResponse
 	(*GetManagedVirtualServerRequest)(nil),    // 19: gateway.v1.GetManagedVirtualServerRequest
 	(*GetManagedVirtualServerResponse)(nil),   // 20: gateway.v1.GetManagedVirtualServerResponse
-	(*CreateVirtualServerRequest)(nil),        // 21: gateway.v1.CreateVirtualServerRequest
-	(*CreateVirtualServerResponse)(nil),       // 22: gateway.v1.CreateVirtualServerResponse
-	(*ReplaceVirtualServerRequest)(nil),       // 23: gateway.v1.ReplaceVirtualServerRequest
-	(*ReplaceVirtualServerResponse)(nil),      // 24: gateway.v1.ReplaceVirtualServerResponse
-	(*ListUpstreamsRequest)(nil),              // 25: gateway.v1.ListUpstreamsRequest
-	(*ListUpstreamsResponse)(nil),             // 26: gateway.v1.ListUpstreamsResponse
-	(*ListCapabilitiesRequest)(nil),           // 27: gateway.v1.ListCapabilitiesRequest
-	(*ListCapabilitiesResponse)(nil),          // 28: gateway.v1.ListCapabilitiesResponse
-	(*ListVirtualServersRequest)(nil),         // 29: gateway.v1.ListVirtualServersRequest
-	(*ListVirtualServersResponse)(nil),        // 30: gateway.v1.ListVirtualServersResponse
-	(*ListToolsRequest)(nil),                  // 31: gateway.v1.ListToolsRequest
-	(*ListToolsResponse)(nil),                 // 32: gateway.v1.ListToolsResponse
-	(*CallToolRequest)(nil),                   // 33: gateway.v1.CallToolRequest
-	(*CallToolResponse)(nil),                  // 34: gateway.v1.CallToolResponse
-	(*InvokeCapabilityRequest)(nil),           // 35: gateway.v1.InvokeCapabilityRequest
-	(*InvokeCapabilityResponse)(nil),          // 36: gateway.v1.InvokeCapabilityResponse
+	(*ListManagedMcpTargetsRequest)(nil),      // 21: gateway.v1.ListManagedMcpTargetsRequest
+	(*McpUpstreamTarget)(nil),                 // 22: gateway.v1.McpUpstreamTarget
+	(*ManagedMcpTarget)(nil),                  // 23: gateway.v1.ManagedMcpTarget
+	(*ListManagedMcpTargetsResponse)(nil),     // 24: gateway.v1.ListManagedMcpTargetsResponse
+	(*CreateVirtualServerRequest)(nil),        // 25: gateway.v1.CreateVirtualServerRequest
+	(*CreateVirtualServerResponse)(nil),       // 26: gateway.v1.CreateVirtualServerResponse
+	(*ReplaceVirtualServerRequest)(nil),       // 27: gateway.v1.ReplaceVirtualServerRequest
+	(*ReplaceVirtualServerResponse)(nil),      // 28: gateway.v1.ReplaceVirtualServerResponse
+	(*ListUpstreamsRequest)(nil),              // 29: gateway.v1.ListUpstreamsRequest
+	(*ListUpstreamsResponse)(nil),             // 30: gateway.v1.ListUpstreamsResponse
+	(*ListCapabilitiesRequest)(nil),           // 31: gateway.v1.ListCapabilitiesRequest
+	(*ListCapabilitiesResponse)(nil),          // 32: gateway.v1.ListCapabilitiesResponse
+	(*ListVirtualServersRequest)(nil),         // 33: gateway.v1.ListVirtualServersRequest
+	(*ListVirtualServersResponse)(nil),        // 34: gateway.v1.ListVirtualServersResponse
+	(*ListToolsRequest)(nil),                  // 35: gateway.v1.ListToolsRequest
+	(*ListToolsResponse)(nil),                 // 36: gateway.v1.ListToolsResponse
+	(*CallToolRequest)(nil),                   // 37: gateway.v1.CallToolRequest
+	(*CallToolResponse)(nil),                  // 38: gateway.v1.CallToolResponse
+	(*InvokeCapabilityRequest)(nil),           // 39: gateway.v1.InvokeCapabilityRequest
+	(*InvokeCapabilityResponse)(nil),          // 40: gateway.v1.InvokeCapabilityResponse
 }
 var file_gateway_v1_gateway_proto_depIdxs = []int32{
 	0,  // 0: gateway.v1.Upstream.protocol:type_name -> gateway.v1.Protocol
@@ -2099,46 +2358,51 @@ var file_gateway_v1_gateway_proto_depIdxs = []int32{
 	5,  // 7: gateway.v1.PutVirtualServerRequest.virtual_server:type_name -> gateway.v1.VirtualServer
 	6,  // 8: gateway.v1.ListGrantsResponse.grants:type_name -> gateway.v1.Grant
 	5,  // 9: gateway.v1.GetManagedVirtualServerResponse.virtual_server:type_name -> gateway.v1.VirtualServer
-	5,  // 10: gateway.v1.CreateVirtualServerRequest.virtual_server:type_name -> gateway.v1.VirtualServer
-	5,  // 11: gateway.v1.ReplaceVirtualServerRequest.virtual_server:type_name -> gateway.v1.VirtualServer
-	1,  // 12: gateway.v1.ListUpstreamsResponse.upstreams:type_name -> gateway.v1.Upstream
-	3,  // 13: gateway.v1.ListCapabilitiesResponse.capabilities:type_name -> gateway.v1.Capability
-	4,  // 14: gateway.v1.ListToolsResponse.tools:type_name -> gateway.v1.ToolBinding
-	7,  // 15: gateway.v1.GatewayService.PutUpstream:input_type -> gateway.v1.PutUpstreamRequest
-	9,  // 16: gateway.v1.GatewayService.PutCapability:input_type -> gateway.v1.PutCapabilityRequest
-	11, // 17: gateway.v1.GatewayService.SetGrant:input_type -> gateway.v1.SetGrantRequest
-	13, // 18: gateway.v1.GatewayService.PutVirtualServer:input_type -> gateway.v1.PutVirtualServerRequest
-	15, // 19: gateway.v1.GatewayService.ListGrants:input_type -> gateway.v1.ListGrantsRequest
-	17, // 20: gateway.v1.GatewayService.ListManagedVirtualServers:input_type -> gateway.v1.ListManagedVirtualServersRequest
-	19, // 21: gateway.v1.GatewayService.GetManagedVirtualServer:input_type -> gateway.v1.GetManagedVirtualServerRequest
-	21, // 22: gateway.v1.GatewayService.CreateVirtualServer:input_type -> gateway.v1.CreateVirtualServerRequest
-	23, // 23: gateway.v1.GatewayService.ReplaceVirtualServer:input_type -> gateway.v1.ReplaceVirtualServerRequest
-	25, // 24: gateway.v1.GatewayService.ListUpstreams:input_type -> gateway.v1.ListUpstreamsRequest
-	27, // 25: gateway.v1.GatewayService.ListCapabilities:input_type -> gateway.v1.ListCapabilitiesRequest
-	29, // 26: gateway.v1.GatewayService.ListVirtualServers:input_type -> gateway.v1.ListVirtualServersRequest
-	31, // 27: gateway.v1.GatewayService.ListTools:input_type -> gateway.v1.ListToolsRequest
-	33, // 28: gateway.v1.GatewayService.CallTool:input_type -> gateway.v1.CallToolRequest
-	35, // 29: gateway.v1.GatewayService.InvokeCapability:input_type -> gateway.v1.InvokeCapabilityRequest
-	8,  // 30: gateway.v1.GatewayService.PutUpstream:output_type -> gateway.v1.PutUpstreamResponse
-	10, // 31: gateway.v1.GatewayService.PutCapability:output_type -> gateway.v1.PutCapabilityResponse
-	12, // 32: gateway.v1.GatewayService.SetGrant:output_type -> gateway.v1.SetGrantResponse
-	14, // 33: gateway.v1.GatewayService.PutVirtualServer:output_type -> gateway.v1.PutVirtualServerResponse
-	16, // 34: gateway.v1.GatewayService.ListGrants:output_type -> gateway.v1.ListGrantsResponse
-	18, // 35: gateway.v1.GatewayService.ListManagedVirtualServers:output_type -> gateway.v1.ListManagedVirtualServersResponse
-	20, // 36: gateway.v1.GatewayService.GetManagedVirtualServer:output_type -> gateway.v1.GetManagedVirtualServerResponse
-	22, // 37: gateway.v1.GatewayService.CreateVirtualServer:output_type -> gateway.v1.CreateVirtualServerResponse
-	24, // 38: gateway.v1.GatewayService.ReplaceVirtualServer:output_type -> gateway.v1.ReplaceVirtualServerResponse
-	26, // 39: gateway.v1.GatewayService.ListUpstreams:output_type -> gateway.v1.ListUpstreamsResponse
-	28, // 40: gateway.v1.GatewayService.ListCapabilities:output_type -> gateway.v1.ListCapabilitiesResponse
-	30, // 41: gateway.v1.GatewayService.ListVirtualServers:output_type -> gateway.v1.ListVirtualServersResponse
-	32, // 42: gateway.v1.GatewayService.ListTools:output_type -> gateway.v1.ListToolsResponse
-	34, // 43: gateway.v1.GatewayService.CallTool:output_type -> gateway.v1.CallToolResponse
-	36, // 44: gateway.v1.GatewayService.InvokeCapability:output_type -> gateway.v1.InvokeCapabilityResponse
-	30, // [30:45] is the sub-list for method output_type
-	15, // [15:30] is the sub-list for method input_type
-	15, // [15:15] is the sub-list for extension type_name
-	15, // [15:15] is the sub-list for extension extendee
-	0,  // [0:15] is the sub-list for field type_name
+	22, // 10: gateway.v1.ManagedMcpTarget.mcp_upstream:type_name -> gateway.v1.McpUpstreamTarget
+	2,  // 11: gateway.v1.ManagedMcpTarget.command:type_name -> gateway.v1.CommandTarget
+	23, // 12: gateway.v1.ListManagedMcpTargetsResponse.targets:type_name -> gateway.v1.ManagedMcpTarget
+	5,  // 13: gateway.v1.CreateVirtualServerRequest.virtual_server:type_name -> gateway.v1.VirtualServer
+	5,  // 14: gateway.v1.ReplaceVirtualServerRequest.virtual_server:type_name -> gateway.v1.VirtualServer
+	1,  // 15: gateway.v1.ListUpstreamsResponse.upstreams:type_name -> gateway.v1.Upstream
+	3,  // 16: gateway.v1.ListCapabilitiesResponse.capabilities:type_name -> gateway.v1.Capability
+	4,  // 17: gateway.v1.ListToolsResponse.tools:type_name -> gateway.v1.ToolBinding
+	7,  // 18: gateway.v1.GatewayService.PutUpstream:input_type -> gateway.v1.PutUpstreamRequest
+	9,  // 19: gateway.v1.GatewayService.PutCapability:input_type -> gateway.v1.PutCapabilityRequest
+	11, // 20: gateway.v1.GatewayService.SetGrant:input_type -> gateway.v1.SetGrantRequest
+	13, // 21: gateway.v1.GatewayService.PutVirtualServer:input_type -> gateway.v1.PutVirtualServerRequest
+	15, // 22: gateway.v1.GatewayService.ListGrants:input_type -> gateway.v1.ListGrantsRequest
+	17, // 23: gateway.v1.GatewayService.ListManagedVirtualServers:input_type -> gateway.v1.ListManagedVirtualServersRequest
+	19, // 24: gateway.v1.GatewayService.GetManagedVirtualServer:input_type -> gateway.v1.GetManagedVirtualServerRequest
+	21, // 25: gateway.v1.GatewayService.ListManagedMcpTargets:input_type -> gateway.v1.ListManagedMcpTargetsRequest
+	25, // 26: gateway.v1.GatewayService.CreateVirtualServer:input_type -> gateway.v1.CreateVirtualServerRequest
+	27, // 27: gateway.v1.GatewayService.ReplaceVirtualServer:input_type -> gateway.v1.ReplaceVirtualServerRequest
+	29, // 28: gateway.v1.GatewayService.ListUpstreams:input_type -> gateway.v1.ListUpstreamsRequest
+	31, // 29: gateway.v1.GatewayService.ListCapabilities:input_type -> gateway.v1.ListCapabilitiesRequest
+	33, // 30: gateway.v1.GatewayService.ListVirtualServers:input_type -> gateway.v1.ListVirtualServersRequest
+	35, // 31: gateway.v1.GatewayService.ListTools:input_type -> gateway.v1.ListToolsRequest
+	37, // 32: gateway.v1.GatewayService.CallTool:input_type -> gateway.v1.CallToolRequest
+	39, // 33: gateway.v1.GatewayService.InvokeCapability:input_type -> gateway.v1.InvokeCapabilityRequest
+	8,  // 34: gateway.v1.GatewayService.PutUpstream:output_type -> gateway.v1.PutUpstreamResponse
+	10, // 35: gateway.v1.GatewayService.PutCapability:output_type -> gateway.v1.PutCapabilityResponse
+	12, // 36: gateway.v1.GatewayService.SetGrant:output_type -> gateway.v1.SetGrantResponse
+	14, // 37: gateway.v1.GatewayService.PutVirtualServer:output_type -> gateway.v1.PutVirtualServerResponse
+	16, // 38: gateway.v1.GatewayService.ListGrants:output_type -> gateway.v1.ListGrantsResponse
+	18, // 39: gateway.v1.GatewayService.ListManagedVirtualServers:output_type -> gateway.v1.ListManagedVirtualServersResponse
+	20, // 40: gateway.v1.GatewayService.GetManagedVirtualServer:output_type -> gateway.v1.GetManagedVirtualServerResponse
+	24, // 41: gateway.v1.GatewayService.ListManagedMcpTargets:output_type -> gateway.v1.ListManagedMcpTargetsResponse
+	26, // 42: gateway.v1.GatewayService.CreateVirtualServer:output_type -> gateway.v1.CreateVirtualServerResponse
+	28, // 43: gateway.v1.GatewayService.ReplaceVirtualServer:output_type -> gateway.v1.ReplaceVirtualServerResponse
+	30, // 44: gateway.v1.GatewayService.ListUpstreams:output_type -> gateway.v1.ListUpstreamsResponse
+	32, // 45: gateway.v1.GatewayService.ListCapabilities:output_type -> gateway.v1.ListCapabilitiesResponse
+	34, // 46: gateway.v1.GatewayService.ListVirtualServers:output_type -> gateway.v1.ListVirtualServersResponse
+	36, // 47: gateway.v1.GatewayService.ListTools:output_type -> gateway.v1.ListToolsResponse
+	38, // 48: gateway.v1.GatewayService.CallTool:output_type -> gateway.v1.CallToolResponse
+	40, // 49: gateway.v1.GatewayService.InvokeCapability:output_type -> gateway.v1.InvokeCapabilityResponse
+	34, // [34:50] is the sub-list for method output_type
+	18, // [18:34] is the sub-list for method input_type
+	18, // [18:18] is the sub-list for extension type_name
+	18, // [18:18] is the sub-list for extension extendee
+	0,  // [0:18] is the sub-list for field type_name
 }
 
 func init() { file_gateway_v1_gateway_proto_init() }
@@ -2146,13 +2410,17 @@ func file_gateway_v1_gateway_proto_init() {
 	if File_gateway_v1_gateway_proto != nil {
 		return
 	}
+	file_gateway_v1_gateway_proto_msgTypes[22].OneofWrappers = []any{
+		(*ManagedMcpTarget_McpUpstream)(nil),
+		(*ManagedMcpTarget_Command)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_gateway_v1_gateway_proto_rawDesc), len(file_gateway_v1_gateway_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   36,
+			NumMessages:   40,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

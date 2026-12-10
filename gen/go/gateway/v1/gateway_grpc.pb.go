@@ -26,6 +26,7 @@ const (
 	GatewayService_ListGrants_FullMethodName                = "/gateway.v1.GatewayService/ListGrants"
 	GatewayService_ListManagedVirtualServers_FullMethodName = "/gateway.v1.GatewayService/ListManagedVirtualServers"
 	GatewayService_GetManagedVirtualServer_FullMethodName   = "/gateway.v1.GatewayService/GetManagedVirtualServer"
+	GatewayService_ListManagedMcpTargets_FullMethodName     = "/gateway.v1.GatewayService/ListManagedMcpTargets"
 	GatewayService_CreateVirtualServer_FullMethodName       = "/gateway.v1.GatewayService/CreateVirtualServer"
 	GatewayService_ReplaceVirtualServer_FullMethodName      = "/gateway.v1.GatewayService/ReplaceVirtualServer"
 	GatewayService_ListUpstreams_FullMethodName             = "/gateway.v1.GatewayService/ListUpstreams"
@@ -47,6 +48,7 @@ type GatewayServiceClient interface {
 	ListGrants(ctx context.Context, in *ListGrantsRequest, opts ...grpc.CallOption) (*ListGrantsResponse, error)
 	ListManagedVirtualServers(ctx context.Context, in *ListManagedVirtualServersRequest, opts ...grpc.CallOption) (*ListManagedVirtualServersResponse, error)
 	GetManagedVirtualServer(ctx context.Context, in *GetManagedVirtualServerRequest, opts ...grpc.CallOption) (*GetManagedVirtualServerResponse, error)
+	ListManagedMcpTargets(ctx context.Context, in *ListManagedMcpTargetsRequest, opts ...grpc.CallOption) (*ListManagedMcpTargetsResponse, error)
 	CreateVirtualServer(ctx context.Context, in *CreateVirtualServerRequest, opts ...grpc.CallOption) (*CreateVirtualServerResponse, error)
 	ReplaceVirtualServer(ctx context.Context, in *ReplaceVirtualServerRequest, opts ...grpc.CallOption) (*ReplaceVirtualServerResponse, error)
 	ListUpstreams(ctx context.Context, in *ListUpstreamsRequest, opts ...grpc.CallOption) (*ListUpstreamsResponse, error)
@@ -129,6 +131,16 @@ func (c *gatewayServiceClient) GetManagedVirtualServer(ctx context.Context, in *
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetManagedVirtualServerResponse)
 	err := c.cc.Invoke(ctx, GatewayService_GetManagedVirtualServer_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *gatewayServiceClient) ListManagedMcpTargets(ctx context.Context, in *ListManagedMcpTargetsRequest, opts ...grpc.CallOption) (*ListManagedMcpTargetsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListManagedMcpTargetsResponse)
+	err := c.cc.Invoke(ctx, GatewayService_ListManagedMcpTargets_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -226,6 +238,7 @@ type GatewayServiceServer interface {
 	ListGrants(context.Context, *ListGrantsRequest) (*ListGrantsResponse, error)
 	ListManagedVirtualServers(context.Context, *ListManagedVirtualServersRequest) (*ListManagedVirtualServersResponse, error)
 	GetManagedVirtualServer(context.Context, *GetManagedVirtualServerRequest) (*GetManagedVirtualServerResponse, error)
+	ListManagedMcpTargets(context.Context, *ListManagedMcpTargetsRequest) (*ListManagedMcpTargetsResponse, error)
 	CreateVirtualServer(context.Context, *CreateVirtualServerRequest) (*CreateVirtualServerResponse, error)
 	ReplaceVirtualServer(context.Context, *ReplaceVirtualServerRequest) (*ReplaceVirtualServerResponse, error)
 	ListUpstreams(context.Context, *ListUpstreamsRequest) (*ListUpstreamsResponse, error)
@@ -264,6 +277,9 @@ func (UnimplementedGatewayServiceServer) ListManagedVirtualServers(context.Conte
 }
 func (UnimplementedGatewayServiceServer) GetManagedVirtualServer(context.Context, *GetManagedVirtualServerRequest) (*GetManagedVirtualServerResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetManagedVirtualServer not implemented")
+}
+func (UnimplementedGatewayServiceServer) ListManagedMcpTargets(context.Context, *ListManagedMcpTargetsRequest) (*ListManagedMcpTargetsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListManagedMcpTargets not implemented")
 }
 func (UnimplementedGatewayServiceServer) CreateVirtualServer(context.Context, *CreateVirtualServerRequest) (*CreateVirtualServerResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CreateVirtualServer not implemented")
@@ -432,6 +448,24 @@ func _GatewayService_GetManagedVirtualServer_Handler(srv interface{}, ctx contex
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(GatewayServiceServer).GetManagedVirtualServer(ctx, req.(*GetManagedVirtualServerRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _GatewayService_ListManagedMcpTargets_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListManagedMcpTargetsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GatewayServiceServer).ListManagedMcpTargets(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: GatewayService_ListManagedMcpTargets_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GatewayServiceServer).ListManagedMcpTargets(ctx, req.(*ListManagedMcpTargetsRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -614,6 +648,10 @@ var GatewayService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetManagedVirtualServer",
 			Handler:    _GatewayService_GetManagedVirtualServer_Handler,
+		},
+		{
+			MethodName: "ListManagedMcpTargets",
+			Handler:    _GatewayService_ListManagedMcpTargets_Handler,
 		},
 		{
 			MethodName: "CreateVirtualServer",

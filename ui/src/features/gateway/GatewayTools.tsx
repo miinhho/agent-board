@@ -183,9 +183,8 @@ function McpCatalog({
   retry,
 }: ViewProps & { view: Extract<CallerView, { area: "mcp" }> }) {
   const base = { namespace, area: "mcp" as const };
-  if (!view.ids.ok) return <Problem reason={view.ids.reason} retry={retry} />;
-  const { publication, tool: selected } = search;
-  if (!publication) {
+  if ("ids" in view) {
+    if (!view.ids.ok) return <Problem reason={view.ids.reason} retry={retry} />;
     return (
       <section {...stylex.props(styles.stack)}>
         <Heading level={2}>Live MCP publications</Heading>
@@ -205,10 +204,10 @@ function McpCatalog({
     );
   }
 
-  const tools = view.tools;
+  const { publication, tools } = view;
+  const { tool: selected } = search;
   const publicationSearch = { ...base, publication };
-  const tool =
-    tools?.ok && selected ? tools.value.find(({ name }) => name === selected) : undefined;
+  const tool = tools.ok && selected ? tools.value.find(({ name }) => name === selected) : undefined;
   return (
     <section {...stylex.props(styles.stack)}>
       {selected ? (
@@ -219,48 +218,52 @@ function McpCatalog({
       <Heading level={2} wordBreak="break-word">
         {selected ?? publication}
       </Heading>
-      {!tools ? (
-        <Problem reason="not-found" retry={retry} />
-      ) : !tools.ok ? (
+      {view.access.ok && selected && (
+        <GatewayLink search={{ namespace, area: "publications", publication, tool: selected }}>
+          Open managed binding
+        </GatewayLink>
+      )}
+      {!tools.ok ? (
         <Problem
           reason={tools.reason}
           retry={tools.reason === "route-unconfigured" ? undefined : retry}
         />
-      ) : selected ? (
-        tool ? (
-          <>
-            <p {...stylex.props(styles.note)}>
-              Live MCP publication: <code>{publication}</code>
-            </p>
-            {tool.description && <p>{tool.description}</p>}
-            <InvokeForm
-              key={JSON.stringify([publication, selected])}
-              call={(argumentsJson) =>
-                runMcpTool({ data: { namespace, publication, tool: selected, argumentsJson } })
-              }
-            />
-            <RawPreview label="Input schema" preview={tool.inputSchema} />
-          </>
-        ) : (
-          <Problem reason="not-found" retry={retry} />
-        )
-      ) : tools.value.length === 0 ? (
-        <p>The live MCP endpoint returned no tools for this account.</p>
+      ) : tool ? (
+        <>
+          <p {...stylex.props(styles.note)}>
+            Live MCP publication: <code>{publication}</code>
+          </p>
+          {tool.description && <p>{tool.description}</p>}
+          <InvokeForm
+            key={JSON.stringify([publication, selected])}
+            call={(argumentsJson) =>
+              runMcpTool({ data: { namespace, publication, tool: tool.name, argumentsJson } })
+            }
+          />
+          <RawPreview label="Input schema" preview={tool.inputSchema} />
+        </>
       ) : (
-        <ul {...stylex.props(styles.list)}>
-          {tools.value.map((entry) => (
-            <li key={entry.name} {...stylex.props(styles.item)}>
-              <GatewayLink search={{ ...publicationSearch, tool: entry.name }}>
-                {entry.name}
-              </GatewayLink>
-              {entry.description && (
-                <Text as="p" color="secondary" maxLines={2} wordBreak="break-word">
-                  {entry.description}
-                </Text>
-              )}
-            </li>
-          ))}
-        </ul>
+        <>
+          {selected && <p>The live endpoint did not list this alias for this account.</p>}
+          {tools.value.length === 0 ? (
+            <p>The live MCP endpoint returned no tools for this account.</p>
+          ) : (
+            <ul {...stylex.props(styles.list)}>
+              {tools.value.map((entry) => (
+                <li key={entry.name} {...stylex.props(styles.item)}>
+                  <GatewayLink search={{ ...publicationSearch, tool: entry.name }}>
+                    {entry.name}
+                  </GatewayLink>
+                  {entry.description && (
+                    <Text as="p" color="secondary" maxLines={2} wordBreak="break-word">
+                      {entry.description}
+                    </Text>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
       )}
     </section>
   );
