@@ -34,11 +34,11 @@ type WorkloadAssignmentCutover struct {
 // must be stopped before cutover; they don't pin Task consumers. A completed
 // cutover never imports seeds or consults the old Inbox mapping again.
 func OpenSQLiteWithWorkloadAssignments(ctx context.Context, path string, cutover WorkloadAssignmentCutover) (*WorkloadAssignmentSQLiteStore, error) {
-	base, err := OpenSQLiteStore(ctx, path)
+	base, err := openSQLiteStore(ctx, path)
 	if err != nil {
 		return nil, err
 	}
-	store := &WorkloadAssignmentSQLiteStore{store: base.(*sqlStore)}
+	store := &WorkloadAssignmentSQLiteStore{store: base}
 	if err := store.upgrade(ctx, cutover); err != nil {
 		return nil, errors.Join(fmt.Errorf("upgrade Execution workload assignments: %w", err), store.Close())
 	}
@@ -178,8 +178,12 @@ func (s *WorkloadAssignmentSQLiteStore) TaskInboxConsumer(ctx context.Context, o
 }
 
 func (s *WorkloadAssignmentSQLiteStore) upgrade(ctx context.Context, cutover WorkloadAssignmentCutover) error {
-	if current, err := sqliteAssignmentCurrent(ctx, s.store.queries); current || err != nil {
+	current, err := sqliteAssignmentCurrent(ctx, s.store.queries)
+	if err != nil {
 		return err
+	}
+	if current {
+		return ensureTaskDiscoveryIndex(ctx, s.store.queries)
 	}
 	legacy, err := sqliteAssignmentSignalTasks(ctx, s.store.queries)
 	if err != nil {
@@ -201,6 +205,9 @@ func (s *WorkloadAssignmentSQLiteStore) upgrade(ctx context.Context, cutover Wor
 		}
 		if !slices.Equal(current, legacy) {
 			return fmt.Errorf("%w: legacy Inbox bindings changed during upgrade", ErrAssignmentCutover)
+		}
+		if err := ensureTaskDiscoveryIndex(ctx, q); err != nil {
+			return err
 		}
 		if _, err := q.ExecContext(ctx, sqliteAssignmentSchema); err != nil {
 			return err

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -250,6 +251,25 @@ func TestWorkloadAssignmentSQLiteCutover(t *testing.T) {
 	unbound := makeTask(t, legacy, "no-inbox", spec())
 	run, err := legacy.StartRun(ctx, testOwner, matching.ID, "existing", []byte("payload"))
 	check(t, err)
+	// Preserve the namespace-v1 marker and populated data, but start with the pre-discovery schema.
+	legacyStore := legacy.store.(*sqlStore)
+	_, err = legacyStore.ExecContext(ctx, `DROP INDEX `+taskDiscoveryIndex)
+	check(t, err)
+	schemaSnapshot := func() []string {
+		t.Helper()
+		rows, err := legacyStore.QueryContext(ctx, `SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY name`)
+		check(t, err)
+		defer func() { _ = rows.Close() }()
+		var schema []string
+		for rows.Next() {
+			var statement string
+			check(t, rows.Scan(&statement))
+			schema = append(schema, statement)
+		}
+		check(t, rows.Err())
+		return schema
+	}
+	legacySchema := schemaSnapshot()
 
 	seed := WorkloadAssignmentSeed{testOwner.Namespace, testOwner.SubjectID, "worker-a"}
 	admit := func(_ context.Context, namespace, owner, workload string) error {
@@ -280,6 +300,9 @@ func TestWorkloadAssignmentSQLiteCutover(t *testing.T) {
 		}
 		wantError(t, err, ErrAssignmentCutover)
 		wantError(t, err, cause)
+		if !slices.Equal(schemaSnapshot(), legacySchema) {
+			t.Fatal("refused cutover changed the legacy schema")
+		}
 	}
 	reject(WorkloadAssignmentCutover{LookupInboxConsumer: lookup}, ErrAssignmentCutover)
 	reject(WorkloadAssignmentCutover{Seeds: valid.Seeds, LookupInboxConsumer: lookup}, ErrAssignmentCutover)
@@ -309,6 +332,12 @@ func TestWorkloadAssignmentSQLiteCutover(t *testing.T) {
 	store, err := OpenSQLiteWithWorkloadAssignments(ctx, path, valid)
 	check(t, err)
 	t.Cleanup(func() { check(t, store.Close()) })
+	var indexed bool
+	check(t, store.store.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = ?)`,
+		taskDiscoveryIndex).Scan(&indexed))
+	if !indexed {
+		t.Fatal("validated cutover did not install the Task discovery index")
+	}
 	if len(lookedUp) != 3 || lookedUp["registered"] != 1 || lookedUp["not-registered"] != 1 || lookedUp["arrived-during-inspection"] != 1 {
 		t.Fatalf("did not independently verify every prior signal-enabled Task: %v", lookedUp)
 	}
