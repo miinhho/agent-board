@@ -13,6 +13,12 @@ import { SandboxLink, sandboxStyles as styles } from "../features/sandbox/sandbo
 import { getSandbox } from "../features/sandbox/sandbox.functions";
 import { privateHeaders } from "../server/private-response";
 
+declare module "@tanstack/history" {
+  interface HistoryState {
+    sandboxExactLookup?: boolean;
+  }
+}
+
 export const Route = createFileRoute("/sandbox")({
   validateSearch: sandboxSearch,
   loaderDeps: ({ search }) => search,
@@ -48,6 +54,9 @@ function Sandbox() {
   const navigate = Route.useNavigate();
   const router = useRouter();
   const origin = useRouterState({ select: (state) => state.location.href });
+  const fromExactLookup = useRouterState({
+    select: (state) => state.location.state.sandboxExactLookup,
+  });
   const active =
     session.state === "signed-in" && namespace && session.user.namespaces.includes(namespace)
       ? namespace
@@ -55,6 +64,7 @@ function Sandbox() {
   const subject = session.state === "signed-in" ? session.user.subject : "";
   const scopeKey = JSON.stringify([active, subject]);
   const [created, setCreated] = useState<{ scopeKey: string; id: string }>();
+  const [lastLookup, setLastLookup] = useState<{ scopeKey: string; id: string }>();
   const pane = useRef<HTMLElement>(null);
   const selection =
     data.mode === "create"
@@ -62,17 +72,19 @@ function Sandbox() {
       : data.mode === "detail"
         ? `sandbox-row-${workspace}`
         : "";
-  const previous = useRef(selection);
+  const exactLookup = data.mode === "detail" && fromExactLookup;
+  const previous = useRef({ selection, exactLookup, after });
 
   useEffect(() => {
     const prior = previous.current;
-    previous.current = selection;
-    if (selection === prior) return;
-    const target = !selection
-      ? (document.getElementById(prior) ?? document.getElementById("sandbox-exact-lookup"))
-      : null;
+    if (selection === prior.selection && after === prior.after) return;
+    previous.current = { selection, exactLookup, after };
+    const target = selection
+      ? null
+      : (document.getElementById(prior.exactLookup ? "sandbox-exact-lookup" : prior.selection) ??
+        document.getElementById("sandbox-inventory"));
     (target ?? pane.current)?.focus();
-  }, [selection]);
+  }, [after, exactLookup, selection]);
 
   function refresh() {
     if (router.latestLocation.href === origin) void router.invalidate();
@@ -120,7 +132,7 @@ function Sandbox() {
           tabIndex={-1}
           aria-label={data.mode === "detail" ? undefined : "Sandbox work area"}
           aria-labelledby={data.mode === "detail" ? "sandbox-detail" : undefined}
-          {...stylex.props(styles.stack, selection ? styles.detail : undefined)}
+          {...stylex.props(styles.stack)}
         >
           {selection && (
             <nav aria-label="Sandbox navigation">
@@ -132,7 +144,14 @@ function Sandbox() {
               key={scopeKey}
               result={data.result}
               search={inventory}
-              open={(id) => void navigate({ search: { ...inventory, workspace: id } })}
+              initialLookup={lastLookup?.scopeKey === scopeKey ? lastLookup.id : undefined}
+              open={(id) => {
+                setLastLookup({ scopeKey, id });
+                void navigate({
+                  search: { ...inventory, workspace: id },
+                  state: { sandboxExactLookup: true },
+                });
+              }}
               refresh={refresh}
             />
           )}
