@@ -9,7 +9,7 @@ import {
   gatewaySearch,
   gatewayScope,
   liveCall,
-  publicationScope,
+  managedPublicationScope,
 } from "./gateway-input";
 import {
   applyConfiguration,
@@ -27,8 +27,8 @@ export const getGateway = createServerFn({ method: "GET" })
 
 export const getManagedPublication = createServerFn({ method: "GET" })
   .middleware([privateResponse])
-  .validator(publicationScope)
-  .handler(({ data }) => readPublication(data.namespace, data.publication));
+  .validator(managedPublicationScope)
+  .handler(({ data }) => readPublication(data.namespace, data.publication, data.subject));
 
 export const runGatewayTool = createServerFn({ method: "POST" })
   .middleware([privateResponse])

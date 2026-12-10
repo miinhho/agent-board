@@ -3,15 +3,17 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { readFileSync } from "node:fs";
+import { connect, createServer, type AddressInfo, type Socket } from "node:net";
 import { createInterface } from "node:readline";
 import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { AgentBoard } from "@agent-board/sdk";
+import { AgentBoard, getCaller } from "@agent-board/sdk";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 
 export { expect };
 export const namespace = "sdk-smoke";
 export const foreignNamespace = "sdk-other";
+export const signOutOriginNamespace = "sdk-signout-origin";
 export const owner = "sdk-consumer";
 export const guest = "console-guest";
 export const fixtureImage = "sdk:fixture";
@@ -58,6 +60,7 @@ export async function withConsole(
   route: "execution" | "inbox" | "inbox-unavailable",
   provide: Use<string>,
   workspaceAddress?: string,
+  authenticationAddress?: string,
 ) {
   const roles = addresses();
   const server = spawn(process.execPath, [".output/server/index.mjs"], {
@@ -68,7 +71,8 @@ export async function withConsole(
           ([key]) => !/^(?:AGENT_BOARD_|NITRO_SSL_)|^TEST$/.test(key),
         ),
       ),
-      AGENT_BOARD_ADDRESS: roles.primary,
+      AGENT_BOARD_ADDRESS: authenticationAddress ?? roles.primary,
+      ...(authenticationAddress ? { AGENT_BOARD_GATEWAY_ADDRESS: roles.primary } : {}),
       AGENT_BOARD_EXECUTION_ADDRESS: route === "inbox" ? roles.inbox : roles.execution,
       AGENT_BOARD_INBOX_ADDRESS:
         route === "inbox-unavailable"
@@ -109,6 +113,61 @@ export async function withConsole(
   }
 }
 
+type ChangingAdmissionConsole = {
+  url: string;
+  admittedCaller: () => Promise<{ subjectId: string; namespaces: string[] }>;
+  removeOriginAdmission: () => void;
+};
+
+async function withChangingAdmission(provide: Use<ChangingAdmissionConsole>) {
+  const { primary, inbox } = addresses();
+  let endpoint = primary;
+  const connections = new Set<Socket>();
+  const relay = createServer((client) => {
+    const target = new URL(`https://${endpoint}`);
+    const upstream = connect(Number(target.port), "127.0.0.1");
+    connections.add(client);
+    client.on("error", () => upstream.destroy());
+    upstream.on("error", () => client.destroy());
+    client.on("close", () => {
+      connections.delete(client);
+      upstream.destroy();
+    });
+    upstream.on("close", () => client.destroy());
+    client.pipe(upstream).pipe(client);
+  });
+  relay.listen(0, "127.0.0.1");
+  await once(relay, "listening");
+  const { port } = relay.address() as AddressInfo;
+  const address = `localhost:${port}`;
+  const credentials = {
+    address,
+    token: fixtureValue("AGENT_BOARD_SDK_TOKEN"),
+    tls: readFileSync(fixtureValue("AGENT_BOARD_SDK_CA")),
+  };
+  try {
+    await withConsole(
+      "execution",
+      (url) =>
+        provide({
+          url,
+          admittedCaller: () => getCaller(credentials),
+          removeOriginAdmission() {
+            endpoint = inbox;
+            for (const client of connections) client.destroy();
+          },
+        }),
+      undefined,
+      address,
+    );
+  } finally {
+    for (const client of connections) client.destroy();
+    const closed = once(relay, "close");
+    relay.close();
+    await closed;
+  }
+}
+
 export const test = base.extend<
   {
     operator: AgentBoard;
@@ -116,6 +175,7 @@ export const test = base.extend<
     guestPage: Page;
     degradedURL: string;
     inboxUnavailableURL: string;
+    changingAdmissionConsole: ChangingAdmissionConsole;
   },
   { consoleURL: string }
 >({
@@ -125,6 +185,7 @@ export const test = base.extend<
   ],
   degradedURL: async ({}, provide) => withConsole("inbox", provide),
   inboxUnavailableURL: async ({}, provide) => withConsole("inbox-unavailable", provide),
+  changingAdmissionConsole: async ({}, provide) => withChangingAdmission(provide),
   operator: async ({}, provide) => {
     const client = sdk("operator");
     try {

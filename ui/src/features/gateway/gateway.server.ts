@@ -21,12 +21,14 @@ const operatorAccess = { ok: true, value: null } as const;
 function scoped<T>(
   namespace: string | undefined,
   action: (gateway: AgentBoard["gateway"], signal: AbortSignal) => Promise<T>,
+  expectedSubject?: string,
 ) {
   const signal = getRequest().signal;
   return withScopedApi(
     namespace,
     { role: "gateway", address: process.env.AGENT_BOARD_GATEWAY_ADDRESS || undefined },
     (api) => action(api.gateway, signal),
+    expectedSubject,
   );
 }
 
@@ -146,12 +148,16 @@ export const loadGateway = createServerOnlyFn(async (selection: GatewaySelection
   });
 });
 
-export const readPublication = createServerOnlyFn(async (namespace: string, id: string) => {
-  const { result } = await scoped(namespace, (gateway, signal) =>
-    loadPublication(gateway, id, signal),
-  );
-  return result.ok ? result.value : result;
-});
+export const readPublication = createServerOnlyFn(
+  async (namespace: string, id: string, subject: string) => {
+    const { result } = await scoped(
+      namespace,
+      (gateway, signal) => loadPublication(gateway, id, signal),
+      subject,
+    );
+    return result.ok ? result.value : result;
+  },
+);
 
 export const invokeCapability = createServerOnlyFn(
   async (namespace: string, id: string, revision: string, args: JsonObject) => {
@@ -187,7 +193,11 @@ export const registerA2ACard = createServerOnlyFn(async (namespace: string, upst
 });
 
 export const applyConfiguration = createServerOnlyFn(async (change: ValidatedChange) => {
-  const { result } = await scoped(change.namespace, async ({ admin }, signal) => {
+  const expectedSubject = "subject" in change ? change.subject : undefined;
+  const { result } = await scoped(change.namespace, apply, expectedSubject);
+  return result;
+
+  async function apply({ admin }: AgentBoard["gateway"], signal: AbortSignal) {
     const options = { signal };
     switch (change.operation) {
       case "upstream":
@@ -223,6 +233,5 @@ export const applyConfiguration = createServerOnlyFn(async (change: ValidatedCha
         break;
     }
     return null;
-  });
-  return result;
+  }
 });

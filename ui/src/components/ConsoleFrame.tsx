@@ -37,12 +37,18 @@ export function ConsoleFrame({
   user,
   namespace,
   onNamespaceChange,
+  confirmSignOut,
+  onSignOutUnconfirmed,
+  onSignOutFailure,
   children,
 }: {
   area: Area;
   user: { subject: string; namespaces: string[] };
   namespace: string | null;
   onNamespaceChange: (namespace: string | null) => void;
+  confirmSignOut?: () => boolean;
+  onSignOutUnconfirmed?: () => void;
+  onSignOutFailure?: () => void;
   children: ReactNode;
 }) {
   const router = useRouter();
@@ -61,17 +67,43 @@ export function ConsoleFrame({
     if (restoreOpener) mobileToggle.current?.focus();
   }
 
+  async function finishSignOut() {
+    clearInboxQueries();
+    router.startIntents.clear();
+    router.clearCache();
+    await navigate({
+      to: "/",
+      search: {},
+      replace: true,
+      ignoreBlocker: confirmSignOut !== undefined,
+    });
+  }
+
   async function leave() {
+    if (confirmSignOut && !confirmSignOut()) return;
     setSigningOut(true);
     setSignOutFailed(false);
+    let revoked = false;
     try {
       await signOut();
-      clearInboxQueries();
-      router.startIntents.clear();
-      router.clearCache();
-      await navigate({ to: "/", search: {}, replace: true });
+      revoked = true;
+      await finishSignOut();
       await router.invalidate();
     } catch {
+      if (!revoked) onSignOutUnconfirmed?.();
+      if (!revoked && onSignOutFailure) {
+        await router.invalidate({ sync: true });
+        const checked = router.state.matches.find((match) => match.routeId === area)?.loaderData
+          ?.session;
+        if (checked?.state === "signed-out") {
+          await finishSignOut();
+          return;
+        }
+        // The route decides whether the verified account can use its current scope.
+        if (checked?.state === "signed-in" && checked.user.subject === user.subject) {
+          onSignOutFailure();
+        }
+      }
       setSignOutFailed(true);
     } finally {
       setSigningOut(false);
