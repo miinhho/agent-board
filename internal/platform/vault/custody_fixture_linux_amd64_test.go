@@ -29,7 +29,11 @@ const (
 	fixtureIdentity  = "identity/key.txt"
 )
 
-var linuxFixtureActor = flag.Bool("vault-linux-fixture-actor", false, "internal test subprocess")
+var (
+	linuxFixtureActor     = flag.Bool("vault-linux-fixture-actor", false, "internal test subprocess")
+	linuxFixtureCloneRoot = flag.String("vault-linux-fixture-clone-root", "", "internal mount-namespace bootstrap")
+	linuxFixtureMountID   = flag.Uint64("vault-linux-fixture-mount-id", 0, "internal actor mount identity")
+)
 
 var fixtureCustody = LinuxCustody{
 	ProvisionerUID: fixtureOwner, CustodianUID: fixtureCustodian, DaemonUID: fixtureDaemonUID, DaemonGID: fixtureReaderGID,
@@ -173,13 +177,46 @@ func TestLinuxVaultRealFixture(t *testing.T) {
 	t.Run("ignore substituted ambient proc mount", func(t *testing.T) {
 		request := f.read()
 		request.Pause = true
+		observer, err := os.Readlink("/proc/self/ns/mnt")
+		fixtureOK(t, err)
+		actorNamespace := func(pid int) string {
+			t.Helper()
+			path := fmt.Sprintf("/proc/%d/ns/mnt", pid)
+			ns, err := os.Readlink(path)
+			fixtureOK(t, err)
+			if ns == observer {
+				t.Fatal("actor mount namespace is not private from the observer")
+			}
+			return path
+		}
+		want := linuxFixtureReply{Result: "ok", Generation: 17}
+		control, _ := f.run(t, fixtureDaemonUID, fixtureReaderGID, request, func(pid int) {
+			_ = actorNamespace(pid)
+		}, false)
+		if control != want {
+			t.Fatal("reader did not accept the repinned ext4 root before proc substitution")
+		}
 		result, trace := f.run(t, fixtureDaemonUID, fixtureReaderGID, request, func(pid int) {
 			// Only the actor's private mount namespace sees the substitute.
 			// The tracer remains able to observe the actor from outside it.
-			ns := fmt.Sprintf("/proc/%d/ns/mnt", pid)
+			ns := actorNamespace(pid)
 			fixtureCommand(t, "nsenter", "--mount="+ns, "--", "mount", "-t", "tmpfs", "-o", "nodev,nosuid,size=64k", "vault-fixture", "/proc")
+			info, err := os.ReadFile(fmt.Sprintf("/proc/%d/mountinfo", pid))
+			fixtureOK(t, err)
+			var substituted bool
+			for line := range strings.SplitSeq(string(info), "\n") {
+				mount, fs, _ := strings.Cut(line, " - ")
+				fields := strings.Fields(mount)
+				if len(fields) > 4 && fields[4] == "/proc" && strings.HasPrefix(fs, "tmpfs ") {
+					substituted = true
+					break
+				}
+			}
+			if !substituted {
+				t.Fatal("actor mount table did not contain the proc substitute")
+			}
 		}, true)
-		if result != (linuxFixtureReply{Result: "ok", Generation: 17}) || strings.Contains(trace, `"/proc`) {
+		if result != want || strings.Contains(trace, `"/proc`) {
 			t.Fatal("reader used the ambient proc mount instead of its trusted descriptor")
 		}
 	})
@@ -315,11 +352,10 @@ func (f *linuxRealFixture) expect(t *testing.T, uid, gid int, request linuxFixtu
 func (f *linuxRealFixture) run(t *testing.T, uid, gid int, request linuxFixtureRequest, afterReady func(int), trace bool) (linuxFixtureReply, string) {
 	t.Helper()
 	request.UID, request.GID, request.Mount = uid, gid, f.mount
-	args := []string{"setpriv", "--reuid=" + strconv.Itoa(uid), "--regid=" + strconv.Itoa(gid), "--clear-groups",
-		"--no-new-privs", "--bounding-set=-all", "--inh-caps=-all", "--ambient-caps=-all", f.binary,
-		"-test.run=^TestLinuxVaultFixtureActor$", "-vault-linux-fixture-actor"}
+	args := linuxFixtureActorArgs(f.binary, uid, gid)
 	if request.Pause {
-		args = append([]string{"unshare", "--mount", "--propagation", "private", "--"}, args...)
+		args = []string{"unshare", "--mount", "--propagation", "private", "--", f.binary,
+			"-test.run=^TestLinuxVaultFixtureMountBootstrap$", "-vault-linux-fixture-clone-root=" + f.dir}
 	}
 	tracePath := filepath.Join(f.scratch, "trace")
 	if trace {
@@ -380,6 +416,49 @@ func fixtureOK(t *testing.T, err error) {
 	}
 }
 
+func linuxFixtureActorArgs(binary string, uid, gid int) []string {
+	return []string{"setpriv", "--reuid=" + strconv.Itoa(uid), "--regid=" + strconv.Itoa(gid), "--clear-groups",
+		"--no-new-privs", "--bounding-set=-all", "--inh-caps=-all", "--ambient-caps=-all", binary,
+		"-test.run=^TestLinuxVaultFixtureActor$", "-vault-linux-fixture-actor"}
+}
+
+func TestLinuxVaultFixtureMountBootstrap(t *testing.T) {
+	if *linuxFixtureCloneRoot == "" {
+		t.Skip("subprocess of the ambient-proc fixture")
+	}
+	if os.Geteuid() != 0 {
+		t.Fatal("fixture mount handoff must precede privilege drop")
+	}
+	previous, err := statLinuxFD(3)
+	fixtureOK(t, err)
+	fd, err := unix.Open(*linuxFixtureCloneRoot, unix.O_PATH|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	fixtureOK(t, err)
+	defer closeLinuxFD(fd)
+	fresh, err := statLinuxFD(fd)
+	fixtureOK(t, err)
+	if fresh.Mnt_id == previous.Mnt_id || fresh.Dev_major != previous.Dev_major ||
+		fresh.Dev_minor != previous.Dev_minor || fresh.Ino != previous.Ino {
+		t.Fatal("cloned namespace did not expose the same ext4 root under a new mount ID")
+	}
+	proc, err := openLinuxProcSelf(4)
+	fixtureOK(t, err)
+	defer closeLinuxFD(proc)
+	info, err := readLinuxProcFile(proc, "mountinfo", maxMountInfo)
+	fixtureOK(t, err)
+	if !matchesLinuxMountInfo(info, LinuxVaultMount{ID: fresh.Mnt_id, Major: fresh.Dev_major, Minor: fresh.Dev_minor}) {
+		t.Fatal("cloned ext4 root is absent from the actor namespace mount table")
+	}
+
+	// Replace only this child's inherited root with the clone's handle. Keep
+	// detached procfs: the actor's active PID namespace has not changed.
+	fixtureOK(t, unix.Dup3(fd, 3, 0))
+	args := linuxFixtureActorArgs(os.Args[0], fixtureDaemonUID, fixtureReaderGID)
+	args = append(args, "-vault-linux-fixture-mount-id="+strconv.FormatUint(fresh.Mnt_id, 10))
+	setpriv, err := exec.LookPath(args[0])
+	fixtureOK(t, err)
+	fixtureOK(t, unix.Exec(setpriv, args, os.Environ()))
+}
+
 func TestLinuxVaultFixtureActor(t *testing.T) {
 	if !*linuxFixtureActor {
 		t.Skip("subprocess of TestLinuxVaultRealFixture")
@@ -389,6 +468,9 @@ func TestLinuxVaultFixtureActor(t *testing.T) {
 	dec, enc := json.NewDecoder(os.Stdin), json.NewEncoder(os.Stdout)
 	var request linuxFixtureRequest
 	fixtureOK(t, dec.Decode(&request))
+	if *linuxFixtureMountID != 0 {
+		request.Mount.ID = *linuxFixtureMountID
+	}
 	anchors := LinuxVaultAnchors{MountRootFD: 3, ProcRootFD: 4, Mount: request.Mount}
 	proc, err := openLinuxProcSelf(anchors.ProcRootFD)
 	fixtureOK(t, err)
