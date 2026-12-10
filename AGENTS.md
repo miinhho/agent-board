@@ -42,8 +42,8 @@ areas. Local guides add to these repository-wide rules.
 
 ## Documentation
 
-- Keep the root README an entry point. Put detailed documentation in `docs/`, not in the README.
-- Document decisions, rationale, operator procedures, and how to verify outcomes. Do not mirror implementation, control flow, or code-level reference material in prose.
+- Keep the root README an entry point. Reserve `docs/` for people who install, use, integrate with, or operate Agent Board. Document their tasks, relevant tradeoffs, and how to verify outcomes in their deployment.
+- Keep contributor setup and test commands in the relevant component README, standing agent instructions in the applicable `AGENTS.md`, and change-specific review plans and evidence in issues and pull requests. Do not put these in `docs/` or mirror implementation and control flow in prose.
 - Keep one authoritative source per fact. Link to the schema, configuration, code, or tests for exact contracts instead of copying fields, defaults, validation rules, or behavior into another layer.
 
 ## Verification and review

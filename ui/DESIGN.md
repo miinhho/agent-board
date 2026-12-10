@@ -25,4 +25,4 @@ Label observed states. An accepted cancel is not confirmed process termination. 
 
 ## Components
 
-Use Astryx controls first and StyleX for product composition. Keep definitions or raw payloads available on demand rather than making them the entire workspace. See [UX verification](../docs/console-ux-verification.md) for review criteria and scenario evidence.
+Use Astryx controls first and StyleX for product composition. Keep definitions or raw payloads available on demand rather than making them the entire workspace.

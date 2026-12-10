@@ -10,9 +10,10 @@ npx playwright install chromium
 npm run dev
 ```
 
-Run `npm run storybook` to open the component catalog. See the
-[console verification guide](../docs/console-ux-verification.md) for
-the browser review procedure.
+Run `npm run storybook` to visually review isolated component states. To check
+production routing and assets, open a direct URL against the built Nitro server
+and refresh it. To verify a service outcome, use the actual service and relevant
+user roles; a Storybook result does not establish either.
 
 ## Build and verify
 
