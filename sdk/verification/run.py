@@ -512,6 +512,9 @@ def main(command, *, console=False):
                 }, "inbox": {}}
                 config, inbox_config = directory / "config.json", directory / "inbox.json"
                 inbox_config.write_text(json.dumps({**base, "data_dir": str(directory / "inbox-data")}), encoding="utf-8")
+                if console:
+                    # The primary admits this scope; the Inbox endpoint's GetCaller does not.
+                    base["namespaces"]["sdk-signout-origin"] = {"members": [user], "operators": [user]}
                 workloads = {NAMESPACE: {USER: {"subject_id": WORKER, "token": worker_token}}}
                 delegation = secrets.token_hex(32)
                 mcp_paths = {
