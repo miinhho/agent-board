@@ -40,6 +40,20 @@ func Open(ctx context.Context, config Config) (*Service, error) {
 
 // OpenSQLiteStore opens or initializes the current Execution schema.
 func OpenSQLiteStore(ctx context.Context, path string) (Store, error) {
+	store, err := openSQLiteStore(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	if err := ensureTaskDiscoveryIndex(ctx, store.queries); err != nil {
+		return nil, errors.Join(fmt.Errorf("initialize execution Task discovery: %w", err), store.Close())
+	}
+	if err := ensureCommandStopDispatch(ctx, store.queries); err != nil {
+		return nil, errors.Join(fmt.Errorf("initialize execution command stop dispatch: %w", err), store.Close())
+	}
+	return store, nil
+}
+
+func openSQLiteStore(ctx context.Context, path string) (*sqlStore, error) {
 	if path == "" || path == ":memory:" {
 		return nil, ErrInvalid
 	}
@@ -47,14 +61,7 @@ func OpenSQLiteStore(ctx context.Context, path string) (Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	store := &sqlStore{queries: queries{conn: db}, db: db, now: time.Now}
-	if err := ensureTaskDiscoveryIndex(ctx, store.queries); err != nil {
-		return nil, errors.Join(fmt.Errorf("initialize execution Task discovery: %w", err), db.Close())
-	}
-	if err := ensureCommandStopDispatch(ctx, store.queries); err != nil {
-		return nil, errors.Join(fmt.Errorf("initialize execution command stop dispatch: %w", err), db.Close())
-	}
-	return store, nil
+	return &sqlStore{queries: queries{conn: db}, db: db, now: time.Now}, nil
 }
 
 func (s *sqlStore) Close() error { return s.db.Close() }

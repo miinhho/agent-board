@@ -35,6 +35,13 @@ COMMON = {
         "TestNamespaceWakeIsolation/{}",
         "TestExecutionRefusesLegacyServerSchema/{}",
         "TestServerLeaseClockRechecksLockedRows/{}",
+        "TestServerWorkloadAssignments/{}/restart_and_scope",
+        "TestServerWorkloadAssignments/{}/interleaved_writes",
+        "TestServerWorkloadAssignments/{}/namespace_gate",
+        "TestServerWorkloadAssignments/{}/populated_cutover/unverified_sources",
+        "TestServerWorkloadAssignments/{}/populated_cutover/source_recheck",
+        "TestServerWorkloadAssignments/{}/populated_cutover/failed_backfill",
+        "TestServerWorkloadAssignments/{}/populated_cutover/validated_restart",
     ],
     "gateway": ["TestServerRegistry/{}", "TestServerTaskAndPushRecovery/{}"],
     "gateway/a2ahttp": ["TestOpaqueLookupKeys/{}"],
@@ -74,6 +81,8 @@ def required(engine):
     cases = {(package, test.format(engine)) for package, tests in COMMON.items() for test in tests}
     if engine == "mysql":
         cases.add(("inbox", "TestInboxServerMySQLRepeatedHour"))
+        cases.add(("execution", "TestServerWorkloadAssignments/mysql/malformed_index/marker_absent"))
+        cases.add(("execution", "TestServerWorkloadAssignments/mysql/malformed_index/marker_published"))
         cases.add(("platform/schemainit", "TestMySQLResumesAfterFirstCoreDDL"))
         cases.add(("platform/schemainit", "TestMySQLCancellationReleasesSessionLock"))
         cases.add(("workspace", "TestManagedCreatePolicyMySQLResumesDDL"))
