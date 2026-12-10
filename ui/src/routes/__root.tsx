@@ -1,6 +1,7 @@
-import { HeadContent, Link, Scripts, createRootRoute } from "@tanstack/react-router";
+import { HeadContent, Link, Scripts, createRootRoute, useRouter } from "@tanstack/react-router";
 import { TanStackRouterDevtoolsPanel } from "@tanstack/react-router-devtools";
 import { TanStackDevtools } from "@tanstack/react-devtools";
+import { useEffect } from "react";
 
 import { ConsoleTheme } from "../components/ConsoleTheme";
 
@@ -24,6 +25,19 @@ export const Route = createRootRoute({
 });
 
 function RootDocument({ children }: { children: React.ReactNode }) {
+  const router = useRouter();
+  useEffect(
+    () =>
+      router.subscribe("onRendered", ({ fromLocation, pathChanged }) => {
+        if (fromLocation && pathChanged && document.activeElement === document.body) {
+          document.querySelector<HTMLElement>('[role="main"][tabindex]')?.focus({
+            preventScroll: true,
+          });
+        }
+      }),
+    [router],
+  );
+
   return (
     <html lang="en">
       <head>

@@ -18,7 +18,24 @@ test("Console shell: navigate areas by keyboard at narrow width without losing s
   await page.emulateMedia({ reducedMotion: "reduce" });
   await signIn(page, consoleURL);
   const toggle = button(page, "Open console navigation");
-  await toggle.press("Enter");
+  await toggle.focus();
+  const firstDrawerFocus = await page.evaluateHandle(() => {
+    const position = { inViewport: false };
+    document.addEventListener(
+      "focusin",
+      ({ target }) => {
+        if (!(target instanceof HTMLElement) || !target.closest("dialog")) return;
+        const { left, right } = target.getBoundingClientRect();
+        position.inViewport = left >= 0 && right <= window.innerWidth;
+      },
+      { once: true },
+    );
+    return position;
+  });
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog", { name: "Agent Board" })).toBeVisible();
+  expect(await firstDrawerFocus.jsonValue()).toEqual({ inViewport: true });
+  await firstDrawerFocus.dispose();
   await expect(link(page, "Execution")).toHaveAttribute("aria-current", "page");
   await page.keyboard.press("Escape");
   await expect(toggle).toBeFocused();
@@ -32,7 +49,7 @@ test("Console shell: navigate areas by keyboard at narrow width without losing s
     await destination.press("Enter");
     await expect(heading(page, title)).toBeVisible();
     await expect(page).toHaveURL(consolePath(consoleURL, path));
-    await expect(page.getByRole("main")).toHaveCount(1);
+    await expect(page.getByRole("main")).toBeFocused();
     await expect(destination).toBeHidden();
     await expect(toggle).toBeVisible();
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
