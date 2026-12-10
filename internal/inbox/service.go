@@ -56,22 +56,26 @@ type Delivery struct {
 // A claim may replace an expired lease, never a live one.
 type Store interface {
 	Publish(ctx context.Context, actor identity.Actor, req PublishRequest) error
-	Subscribe(ctx context.Context, actor identity.Actor, req SubscribeRequest) error
+	Subscribe(ctx context.Context, owner identity.Actor, req SubscribeRequest) error
 	Claim(ctx context.Context, actor identity.Actor, subscriptionID string, duration time.Duration) (Delivery, bool, error)
 	Ack(ctx context.Context, actor identity.Actor, lease Lease) error
 	Reject(ctx context.Context, actor identity.Actor, lease Lease, reason string) error
+	ListSubscriptions(ctx context.Context, namespace, after string, size int) ([]SubscriptionSummary, string, error)
+	ListDeliveries(ctx context.Context, namespace, subscriptionID, after string, size int) ([]DeliverySummary, string, error)
+	GetDelivery(ctx context.Context, namespace, subscriptionID, deliveryID string) (DeliveryView, error)
 }
 
 type Service struct {
 	store         Store
 	leaseDuration time.Duration
+	admission     identity.Namespaces
 }
 
-func NewService(store Store, leaseDuration time.Duration) (*Service, error) {
+func NewService(store Store, leaseDuration time.Duration, admission identity.Namespaces) (*Service, error) {
 	if store == nil || leaseDuration <= 0 {
 		return nil, ErrInvalidArgument
 	}
-	return &Service{store: store, leaseDuration: leaseDuration}, nil
+	return &Service{store: store, leaseDuration: leaseDuration, admission: admission}, nil
 }
 
 func (s *Service) Publish(ctx context.Context, actor identity.Actor, req PublishRequest) error {

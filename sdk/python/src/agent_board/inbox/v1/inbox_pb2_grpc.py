@@ -44,6 +44,26 @@ class InboxServiceStub:
                 request_serializer=agent__board_dot_inbox_dot_v1_dot_inbox__pb2.SubscribeRequest.SerializeToString,
                 response_deserializer=agent__board_dot_inbox_dot_v1_dot_inbox__pb2.SubscribeResponse.FromString,
                 _registered_method=True)
+        self.RegisterSubscription = channel.unary_unary(
+                '/inbox.v1.InboxService/RegisterSubscription',
+                request_serializer=agent__board_dot_inbox_dot_v1_dot_inbox__pb2.RegisterSubscriptionRequest.SerializeToString,
+                response_deserializer=agent__board_dot_inbox_dot_v1_dot_inbox__pb2.RegisterSubscriptionResponse.FromString,
+                _registered_method=True)
+        self.ListSubscriptions = channel.unary_unary(
+                '/inbox.v1.InboxService/ListSubscriptions',
+                request_serializer=agent__board_dot_inbox_dot_v1_dot_inbox__pb2.ListSubscriptionsRequest.SerializeToString,
+                response_deserializer=agent__board_dot_inbox_dot_v1_dot_inbox__pb2.ListSubscriptionsResponse.FromString,
+                _registered_method=True)
+        self.ListDeliveries = channel.unary_unary(
+                '/inbox.v1.InboxService/ListDeliveries',
+                request_serializer=agent__board_dot_inbox_dot_v1_dot_inbox__pb2.ListDeliveriesRequest.SerializeToString,
+                response_deserializer=agent__board_dot_inbox_dot_v1_dot_inbox__pb2.ListDeliveriesResponse.FromString,
+                _registered_method=True)
+        self.GetDelivery = channel.unary_unary(
+                '/inbox.v1.InboxService/GetDelivery',
+                request_serializer=agent__board_dot_inbox_dot_v1_dot_inbox__pb2.GetDeliveryRequest.SerializeToString,
+                response_deserializer=agent__board_dot_inbox_dot_v1_dot_inbox__pb2.GetDeliveryResponse.FromString,
+                _registered_method=True)
         self.Claim = channel.unary_unary(
                 '/inbox.v1.InboxService/Claim',
                 request_serializer=agent__board_dot_inbox_dot_v1_dot_inbox__pb2.ClaimRequest.SerializeToString,
@@ -71,6 +91,30 @@ class InboxServiceServicer:
         raise NotImplementedError('Method not implemented!')
 
     def Subscribe(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def RegisterSubscription(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ListSubscriptions(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ListDeliveries(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetDelivery(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -106,6 +150,26 @@ def add_InboxServiceServicer_to_server(servicer, server):
                     servicer.Subscribe,
                     request_deserializer=agent__board_dot_inbox_dot_v1_dot_inbox__pb2.SubscribeRequest.FromString,
                     response_serializer=agent__board_dot_inbox_dot_v1_dot_inbox__pb2.SubscribeResponse.SerializeToString,
+            ),
+            'RegisterSubscription': grpc.unary_unary_rpc_method_handler(
+                    servicer.RegisterSubscription,
+                    request_deserializer=agent__board_dot_inbox_dot_v1_dot_inbox__pb2.RegisterSubscriptionRequest.FromString,
+                    response_serializer=agent__board_dot_inbox_dot_v1_dot_inbox__pb2.RegisterSubscriptionResponse.SerializeToString,
+            ),
+            'ListSubscriptions': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListSubscriptions,
+                    request_deserializer=agent__board_dot_inbox_dot_v1_dot_inbox__pb2.ListSubscriptionsRequest.FromString,
+                    response_serializer=agent__board_dot_inbox_dot_v1_dot_inbox__pb2.ListSubscriptionsResponse.SerializeToString,
+            ),
+            'ListDeliveries': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListDeliveries,
+                    request_deserializer=agent__board_dot_inbox_dot_v1_dot_inbox__pb2.ListDeliveriesRequest.FromString,
+                    response_serializer=agent__board_dot_inbox_dot_v1_dot_inbox__pb2.ListDeliveriesResponse.SerializeToString,
+            ),
+            'GetDelivery': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetDelivery,
+                    request_deserializer=agent__board_dot_inbox_dot_v1_dot_inbox__pb2.GetDeliveryRequest.FromString,
+                    response_serializer=agent__board_dot_inbox_dot_v1_dot_inbox__pb2.GetDeliveryResponse.SerializeToString,
             ),
             'Claim': grpc.unary_unary_rpc_method_handler(
                     servicer.Claim,
@@ -177,6 +241,114 @@ class InboxService:
             '/inbox.v1.InboxService/Subscribe',
             agent__board_dot_inbox_dot_v1_dot_inbox__pb2.SubscribeRequest.SerializeToString,
             agent__board_dot_inbox_dot_v1_dot_inbox__pb2.SubscribeResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def RegisterSubscription(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/inbox.v1.InboxService/RegisterSubscription',
+            agent__board_dot_inbox_dot_v1_dot_inbox__pb2.RegisterSubscriptionRequest.SerializeToString,
+            agent__board_dot_inbox_dot_v1_dot_inbox__pb2.RegisterSubscriptionResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListSubscriptions(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/inbox.v1.InboxService/ListSubscriptions',
+            agent__board_dot_inbox_dot_v1_dot_inbox__pb2.ListSubscriptionsRequest.SerializeToString,
+            agent__board_dot_inbox_dot_v1_dot_inbox__pb2.ListSubscriptionsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListDeliveries(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/inbox.v1.InboxService/ListDeliveries',
+            agent__board_dot_inbox_dot_v1_dot_inbox__pb2.ListDeliveriesRequest.SerializeToString,
+            agent__board_dot_inbox_dot_v1_dot_inbox__pb2.ListDeliveriesResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetDelivery(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/inbox.v1.InboxService/GetDelivery',
+            agent__board_dot_inbox_dot_v1_dot_inbox__pb2.GetDeliveryRequest.SerializeToString,
+            agent__board_dot_inbox_dot_v1_dot_inbox__pb2.GetDeliveryResponse.FromString,
             options,
             channel_credentials,
             insecure,

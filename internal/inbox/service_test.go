@@ -294,7 +294,7 @@ func openTestInbox(t *testing.T, path string, duration time.Duration, clock func
 			t.Error(err)
 		}
 	})
-	s, err := NewService(store, duration)
+	s, err := NewService(store, duration, identity.Namespaces{})
 	if err != nil {
 		t.Fatal(err)
 	}

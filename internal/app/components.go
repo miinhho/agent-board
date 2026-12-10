@@ -311,7 +311,7 @@ func inboxModule(settings resolvedSettings) fx.Option {
 			if err != nil {
 				return nil, fmt.Errorf("open Inbox database: %w", err)
 			}
-			service, err := inbox.NewService(store, settings.inboxLease)
+			service, err := inbox.NewService(store, settings.inboxLease, settings.identity)
 			if err != nil {
 				return nil, errors.Join(err, store.Close())
 			}

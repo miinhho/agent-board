@@ -3,9 +3,11 @@
 isort:skip_file
 """
 
+from collections import abc as _abc
 from google.protobuf import descriptor as _descriptor
 from google.protobuf import message as _message
 from google.protobuf import timestamp_pb2 as _timestamp_pb2
+from google.protobuf.internal import containers as _containers
 import builtins as _builtins
 import sys
 import typing as _typing
@@ -99,6 +101,279 @@ class SubscribeResponse(_message.Message):
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 
 Global___SubscribeResponse: _TypeAlias = SubscribeResponse  # noqa: Y015
+
+@_typing.final
+class RegisterSubscriptionRequest(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    TOPIC_FIELD_NUMBER: _builtins.int
+    SUBSCRIPTION_ID_FIELD_NUMBER: _builtins.int
+    WORKLOAD_ID_FIELD_NUMBER: _builtins.int
+    NAMESPACE_FIELD_NUMBER: _builtins.int
+    topic: _builtins.str
+    subscription_id: _builtins.str
+    workload_id: _builtins.str
+    """An admitted workload in this namespace. Existing ownership is immutable."""
+    namespace: _builtins.str
+    def __init__(
+        self,
+        *,
+        topic: _builtins.str = ...,
+        subscription_id: _builtins.str = ...,
+        workload_id: _builtins.str = ...,
+        namespace: _builtins.str = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["namespace", b"namespace", "subscription_id", b"subscription_id", "topic", b"topic", "workload_id", b"workload_id"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___RegisterSubscriptionRequest: _TypeAlias = RegisterSubscriptionRequest  # noqa: Y015
+
+@_typing.final
+class RegisterSubscriptionResponse(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    def __init__(
+        self,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___RegisterSubscriptionResponse: _TypeAlias = RegisterSubscriptionResponse  # noqa: Y015
+
+@_typing.final
+class SubscriptionSummary(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    SUBSCRIPTION_ID_FIELD_NUMBER: _builtins.int
+    TOPIC_FIELD_NUMBER: _builtins.int
+    WORKLOAD_ID_FIELD_NUMBER: _builtins.int
+    TOPIC_OMITTED_FIELD_NUMBER: _builtins.int
+    WORKLOAD_ID_OMITTED_FIELD_NUMBER: _builtins.int
+    subscription_id: _builtins.str
+    topic: _builtins.str
+    workload_id: _builtins.str
+    topic_omitted: _builtins.bool
+    workload_id_omitted: _builtins.bool
+    def __init__(
+        self,
+        *,
+        subscription_id: _builtins.str = ...,
+        topic: _builtins.str = ...,
+        workload_id: _builtins.str = ...,
+        topic_omitted: _builtins.bool = ...,
+        workload_id_omitted: _builtins.bool = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["subscription_id", b"subscription_id", "topic", b"topic", "topic_omitted", b"topic_omitted", "workload_id", b"workload_id", "workload_id_omitted", b"workload_id_omitted"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___SubscriptionSummary: _TypeAlias = SubscriptionSummary  # noqa: Y015
+
+@_typing.final
+class ListSubscriptionsRequest(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    AFTER_SUBSCRIPTION_ID_FIELD_NUMBER: _builtins.int
+    PAGE_SIZE_FIELD_NUMBER: _builtins.int
+    NAMESPACE_FIELD_NUMBER: _builtins.int
+    after_subscription_id: _builtins.str
+    """Exclusive cursor from the preceding page in this namespace."""
+    page_size: _builtins.int
+    """Zero selects the default (50); maximum 100."""
+    namespace: _builtins.str
+    def __init__(
+        self,
+        *,
+        after_subscription_id: _builtins.str = ...,
+        page_size: _builtins.int = ...,
+        namespace: _builtins.str = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["after_subscription_id", b"after_subscription_id", "namespace", b"namespace", "page_size", b"page_size"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___ListSubscriptionsRequest: _TypeAlias = ListSubscriptionsRequest  # noqa: Y015
+
+@_typing.final
+class ListSubscriptionsResponse(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    SUBSCRIPTIONS_FIELD_NUMBER: _builtins.int
+    NEXT_AFTER_SUBSCRIPTION_ID_FIELD_NUMBER: _builtins.int
+    next_after_subscription_id: _builtins.str
+    @_builtins.property
+    def subscriptions(self) -> _containers.RepeatedCompositeFieldContainer[Global___SubscriptionSummary]: ...
+    def __init__(
+        self,
+        *,
+        subscriptions: _abc.Iterable[Global___SubscriptionSummary] | None = ...,
+        next_after_subscription_id: _builtins.str = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["next_after_subscription_id", b"next_after_subscription_id", "subscriptions", b"subscriptions"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___ListSubscriptionsResponse: _TypeAlias = ListSubscriptionsResponse  # noqa: Y015
+
+@_typing.final
+class DeliverySummary(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    DELIVERY_ID_FIELD_NUMBER: _builtins.int
+    MESSAGE_ID_FIELD_NUMBER: _builtins.int
+    PUBLISHER_SUBJECT_ID_FIELD_NUMBER: _builtins.int
+    PUBLISHER_KIND_FIELD_NUMBER: _builtins.int
+    STATE_FIELD_NUMBER: _builtins.int
+    MESSAGE_ID_OMITTED_FIELD_NUMBER: _builtins.int
+    PUBLISHER_SUBJECT_ID_OMITTED_FIELD_NUMBER: _builtins.int
+    delivery_id: _builtins.str
+    message_id: _builtins.str
+    publisher_subject_id: _builtins.str
+    publisher_kind: _builtins.str
+    state: _builtins.str
+    """The stored delivery outcome: pending, acked or rejected. Not lease history."""
+    message_id_omitted: _builtins.bool
+    publisher_subject_id_omitted: _builtins.bool
+    def __init__(
+        self,
+        *,
+        delivery_id: _builtins.str = ...,
+        message_id: _builtins.str = ...,
+        publisher_subject_id: _builtins.str = ...,
+        publisher_kind: _builtins.str = ...,
+        state: _builtins.str = ...,
+        message_id_omitted: _builtins.bool = ...,
+        publisher_subject_id_omitted: _builtins.bool = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["delivery_id", b"delivery_id", "message_id", b"message_id", "message_id_omitted", b"message_id_omitted", "publisher_kind", b"publisher_kind", "publisher_subject_id", b"publisher_subject_id", "publisher_subject_id_omitted", b"publisher_subject_id_omitted", "state", b"state"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___DeliverySummary: _TypeAlias = DeliverySummary  # noqa: Y015
+
+@_typing.final
+class ListDeliveriesRequest(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    SUBSCRIPTION_ID_FIELD_NUMBER: _builtins.int
+    AFTER_DELIVERY_ID_FIELD_NUMBER: _builtins.int
+    PAGE_SIZE_FIELD_NUMBER: _builtins.int
+    NAMESPACE_FIELD_NUMBER: _builtins.int
+    subscription_id: _builtins.str
+    after_delivery_id: _builtins.str
+    """Exclusive cursor from the preceding page of this subscription."""
+    page_size: _builtins.int
+    """Zero selects the default (50); maximum 100."""
+    namespace: _builtins.str
+    def __init__(
+        self,
+        *,
+        subscription_id: _builtins.str = ...,
+        after_delivery_id: _builtins.str = ...,
+        page_size: _builtins.int = ...,
+        namespace: _builtins.str = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["after_delivery_id", b"after_delivery_id", "namespace", b"namespace", "page_size", b"page_size", "subscription_id", b"subscription_id"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___ListDeliveriesRequest: _TypeAlias = ListDeliveriesRequest  # noqa: Y015
+
+@_typing.final
+class ListDeliveriesResponse(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    DELIVERIES_FIELD_NUMBER: _builtins.int
+    NEXT_AFTER_DELIVERY_ID_FIELD_NUMBER: _builtins.int
+    next_after_delivery_id: _builtins.str
+    @_builtins.property
+    def deliveries(self) -> _containers.RepeatedCompositeFieldContainer[Global___DeliverySummary]: ...
+    def __init__(
+        self,
+        *,
+        deliveries: _abc.Iterable[Global___DeliverySummary] | None = ...,
+        next_after_delivery_id: _builtins.str = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["deliveries", b"deliveries", "next_after_delivery_id", b"next_after_delivery_id"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___ListDeliveriesResponse: _TypeAlias = ListDeliveriesResponse  # noqa: Y015
+
+@_typing.final
+class GetDeliveryRequest(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    SUBSCRIPTION_ID_FIELD_NUMBER: _builtins.int
+    DELIVERY_ID_FIELD_NUMBER: _builtins.int
+    NAMESPACE_FIELD_NUMBER: _builtins.int
+    subscription_id: _builtins.str
+    delivery_id: _builtins.str
+    namespace: _builtins.str
+    def __init__(
+        self,
+        *,
+        subscription_id: _builtins.str = ...,
+        delivery_id: _builtins.str = ...,
+        namespace: _builtins.str = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["delivery_id", b"delivery_id", "namespace", b"namespace", "subscription_id", b"subscription_id"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___GetDeliveryRequest: _TypeAlias = GetDeliveryRequest  # noqa: Y015
+
+@_typing.final
+class GetDeliveryResponse(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    DELIVERY_FIELD_NUMBER: _builtins.int
+    PAYLOAD_PREVIEW_FIELD_NUMBER: _builtins.int
+    PAYLOAD_TRUNCATED_FIELD_NUMBER: _builtins.int
+    REJECTION_REASON_FIELD_NUMBER: _builtins.int
+    REJECTION_REASON_OMITTED_FIELD_NUMBER: _builtins.int
+    payload_preview: _builtins.bytes
+    payload_truncated: _builtins.bool
+    rejection_reason: _builtins.str
+    rejection_reason_omitted: _builtins.bool
+    @_builtins.property
+    def delivery(self) -> Global___DeliverySummary: ...
+    def __init__(
+        self,
+        *,
+        delivery: Global___DeliverySummary | None = ...,
+        payload_preview: _builtins.bytes = ...,
+        payload_truncated: _builtins.bool = ...,
+        rejection_reason: _builtins.str = ...,
+        rejection_reason_omitted: _builtins.bool = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["delivery", b"delivery"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["delivery", b"delivery", "payload_preview", b"payload_preview", "payload_truncated", b"payload_truncated", "rejection_reason", b"rejection_reason", "rejection_reason_omitted", b"rejection_reason_omitted"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___GetDeliveryResponse: _TypeAlias = GetDeliveryResponse  # noqa: Y015
 
 @_typing.final
 class ClaimRequest(_message.Message):

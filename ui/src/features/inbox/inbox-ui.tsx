@@ -1,0 +1,74 @@
+import { Button } from "@astryxdesign/core/Button";
+import { borderVars, colorVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
+import * as stylex from "@stylexjs/stylex";
+import { Link } from "@tanstack/react-router";
+import type { ReactNode } from "react";
+import type { ApiFailure } from "../../server/session.server";
+import type { InboxSearch } from "./inbox-input";
+
+export const inboxStyles = stylex.create({
+  page: { maxWidth: "78rem", marginInline: "auto", padding: spacingVars["--spacing-6"] },
+  stack: { display: "grid", gap: spacingVars["--spacing-4"], minWidth: 0, alignContent: "start" },
+  group: { display: "grid", gap: spacingVars["--spacing-2"], minWidth: 0 },
+  toolbar: {
+    display: "flex",
+    flexWrap: "wrap",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: spacingVars["--spacing-3"],
+  },
+  row: { display: "flex", flexWrap: "wrap", gap: spacingVars["--spacing-3"], alignItems: "center" },
+  link: { color: colorVars["--color-text-accent"], textDecoration: "underline" },
+  note: { margin: 0, color: colorVars["--color-text-secondary"] },
+  wrap: { overflowWrap: "anywhere" },
+  table: { width: "100%", tableLayout: "fixed", borderCollapse: "collapse" },
+  cell: {
+    padding: spacingVars["--spacing-2"],
+    textAlign: "start",
+    verticalAlign: "top",
+    borderBlockEndWidth: borderVars["--border-width"],
+    borderBlockEndStyle: "solid",
+    borderBlockEndColor: colorVars["--color-border"],
+    overflowWrap: "anywhere",
+  },
+  details: { display: "grid", gap: spacingVars["--spacing-3"], margin: 0 },
+  value: { margin: 0, overflowWrap: "anywhere" },
+  code: {
+    margin: 0,
+    padding: spacingVars["--spacing-3"],
+    backgroundColor: colorVars["--color-background-muted"],
+    whiteSpace: "pre-wrap",
+    overflowWrap: "anywhere",
+    maxBlockSize: "20rem",
+    overflow: "auto",
+  },
+  form: { display: "grid", gap: spacingVars["--spacing-3"], maxWidth: "32rem" },
+  summary: { cursor: "pointer", paddingBlock: spacingVars["--spacing-2"] },
+});
+
+const failures: Record<ApiFailure, string> = {
+  "signed-out": "Sign in to continue.",
+  "namespace-required": "Choose a namespace to open Inbox.",
+  denied: "This account does not have permission for this Inbox request.",
+  unavailable: "Inbox is unavailable. Try again.",
+  "not-found": "This Inbox item was not found in the selected namespace.",
+  invalid: "Inbox rejected the supplied values.",
+  conflict: "This ID is already used for a different request.",
+};
+
+export function InboxProblem({ reason, retry }: { reason: ApiFailure; retry?: () => void }) {
+  return (
+    <section {...stylex.props(inboxStyles.row)}>
+      <p role="alert">{failures[reason]}</p>
+      {reason === "unavailable" && retry && <Button label="Try again" onClick={retry} />}
+    </section>
+  );
+}
+
+export function InboxLink({ search, children }: { search: InboxSearch; children: ReactNode }) {
+  return (
+    <Link to="/inbox" search={search} preload={false} {...stylex.props(inboxStyles.link)}>
+      {children}
+    </Link>
+  );
+}

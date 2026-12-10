@@ -1,0 +1,262 @@
+import type { inbox } from "@agent-board/sdk";
+import { Heading } from "@astryxdesign/core/Heading";
+import * as stylex from "@stylexjs/stylex";
+import { Fragment, useEffect, useRef } from "react";
+import type { ReactNode } from "react";
+import type { ApiResult } from "../../server/session.server";
+import type { InboxSearch } from "./inbox-input";
+import type { DeliveryDetail, InboxPage } from "./inbox.server";
+import { InboxLink, InboxProblem, inboxStyles as styles } from "./inbox-ui";
+
+export function InboxInspection({
+  search,
+  result,
+  refresh,
+}: {
+  search: InboxSearch;
+  result: ApiResult<InboxPage>;
+  refresh: () => void;
+}) {
+  const { namespace, subscriptionId, deliveryId, afterSubscriptionId, afterDeliveryId } = search;
+  const subscriptionsPage = { namespace, afterSubscriptionId };
+  const deliveriesPage = { ...subscriptionsPage, subscriptionId, afterDeliveryId };
+  const view = result.ok ? result.value : undefined;
+  const pane = useRef<HTMLElement>(null);
+  const selection = JSON.stringify([
+    subscriptionId,
+    deliveryId,
+    afterSubscriptionId,
+    afterDeliveryId,
+  ]);
+  const previous = useRef({ namespace, selection });
+
+  useEffect(() => {
+    const prior = previous.current;
+    previous.current = { namespace, selection };
+    if (prior.namespace === namespace && prior.selection !== selection) pane.current?.focus();
+  }, [namespace, selection]);
+
+  return (
+    <section
+      ref={pane}
+      tabIndex={-1}
+      aria-labelledby="inbox-inspection"
+      {...stylex.props(styles.stack)}
+    >
+      {subscriptionId && (
+        <nav aria-label="Inbox inspection path" {...stylex.props(styles.row)}>
+          <InboxLink search={subscriptionsPage}>Back to subscriptions</InboxLink>
+          {deliveryId && <InboxLink search={deliveriesPage}>Back to deliveries</InboxLink>}
+        </nav>
+      )}
+      <Heading level={2} id="inbox-inspection">
+        {deliveryId && subscriptionId
+          ? "Delivery details"
+          : subscriptionId
+            ? "Deliveries"
+            : "Subscriptions"}
+      </Heading>
+      {subscriptionId && (
+        <p {...stylex.props(styles.note, styles.wrap)}>
+          Subscription: <code>{subscriptionId}</code>
+        </p>
+      )}
+      {!result.ok ? (
+        result.reason === "denied" ? (
+          <p role="alert">Inbox inspection requires operator access in this namespace.</p>
+        ) : (
+          <InboxProblem reason={result.reason} retry={refresh} />
+        )
+      ) : null}
+      {view?.view === "subscriptions" && (
+        <>
+          {view.subscriptions.length === 0 ? (
+            <p>
+              {afterSubscriptionId
+                ? "No more subscriptions."
+                : "No subscriptions in this namespace."}
+            </p>
+          ) : (
+            <InboxTable
+              label="Inbox subscriptions"
+              columns={["Subscription ID", "Topic", "Assigned workload"]}
+            >
+              {view.subscriptions.map((item) => (
+                <InboxRow
+                  key={item.subscriptionId}
+                  cells={[
+                    <InboxLink
+                      key="subscription"
+                      search={{ ...subscriptionsPage, subscriptionId: item.subscriptionId }}
+                    >
+                      {item.subscriptionId}
+                    </InboxLink>,
+                    item.topicOmitted ? "Topic omitted (too long)" : item.topic,
+                    item.workloadIdOmitted ? "Workload ID omitted (too long)" : item.workloadId,
+                  ]}
+                />
+              ))}
+            </InboxTable>
+          )}
+          {(afterSubscriptionId || view.nextAfterSubscriptionId) && (
+            <nav aria-label="Subscription pages" {...stylex.props(styles.row)}>
+              {afterSubscriptionId && (
+                <InboxLink search={{ namespace }}>First subscriptions page</InboxLink>
+              )}
+              {view.nextAfterSubscriptionId && (
+                <InboxLink
+                  search={{ namespace, afterSubscriptionId: view.nextAfterSubscriptionId }}
+                >
+                  Next subscriptions page
+                </InboxLink>
+              )}
+            </nav>
+          )}
+        </>
+      )}
+      {view?.view === "deliveries" && (
+        <>
+          <p {...stylex.props(styles.note)}>Viewing does not claim or settle a delivery.</p>
+          {view.deliveries.length === 0 ? (
+            <p>
+              {afterDeliveryId ? "No more deliveries." : "No deliveries for this subscription."}
+            </p>
+          ) : (
+            <InboxTable
+              label="Inbox deliveries"
+              columns={["Delivery ID", "Message ID", "Publisher", "State"]}
+            >
+              {view.deliveries.map((item) => (
+                <InboxRow
+                  key={item.deliveryId}
+                  cells={[
+                    <InboxLink
+                      key="delivery"
+                      search={{ ...deliveriesPage, deliveryId: item.deliveryId }}
+                    >
+                      {item.deliveryId}
+                    </InboxLink>,
+                    messageId(item),
+                    publisher(item),
+                    item.state,
+                  ]}
+                />
+              ))}
+            </InboxTable>
+          )}
+          {(afterDeliveryId || view.nextAfterDeliveryId) && (
+            <nav aria-label="Delivery pages" {...stylex.props(styles.row)}>
+              {afterDeliveryId && (
+                <InboxLink search={{ ...subscriptionsPage, subscriptionId }}>
+                  First deliveries page
+                </InboxLink>
+              )}
+              {view.nextAfterDeliveryId && (
+                <InboxLink
+                  search={{ ...deliveriesPage, afterDeliveryId: view.nextAfterDeliveryId }}
+                >
+                  Next deliveries page
+                </InboxLink>
+              )}
+            </nav>
+          )}
+        </>
+      )}
+      {view?.view === "detail" && <DeliveryInspection detail={view} />}
+    </section>
+  );
+}
+
+function messageId(item: inbox.DeliverySummary) {
+  return item.messageIdOmitted ? "Message ID omitted (too long)" : item.messageId;
+}
+
+function publisher(item: inbox.DeliverySummary) {
+  return item.publisherSubjectIdOmitted
+    ? `${item.publisherKind}: publisher ID omitted (too long)`
+    : `${item.publisherKind}: ${item.publisherSubjectId}`;
+}
+
+function InboxTable({
+  label,
+  columns,
+  children,
+}: {
+  label: string;
+  columns: string[];
+  children: ReactNode;
+}) {
+  return (
+    <table aria-label={label} {...stylex.props(styles.table)}>
+      <thead>
+        <tr>
+          {columns.map((column) => (
+            <th key={column} scope="col" {...stylex.props(styles.cell)}>
+              {column}
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>{children}</tbody>
+    </table>
+  );
+}
+
+function InboxRow({ cells }: { cells: ReactNode[] }) {
+  const [id, ...values] = cells;
+  return (
+    <tr>
+      <th scope="row" {...stylex.props(styles.cell)}>
+        {id}
+      </th>
+      {values.map((cell, index) => (
+        <td key={index} {...stylex.props(styles.cell)}>
+          {cell}
+        </td>
+      ))}
+    </tr>
+  );
+}
+
+function DeliveryInspection({ detail }: { detail: DeliveryDetail }) {
+  const { delivery, preview, payloadTruncated, rejectionReason, rejectionReasonOmitted } = detail;
+  const facts = [
+    ["Delivery ID", delivery.deliveryId],
+    ["Message ID", messageId(delivery)],
+    ["Publisher", publisher(delivery)],
+    ["State", delivery.state],
+  ];
+  if (rejectionReasonOmitted) facts.push(["Rejection reason", "Omitted (too long)"]);
+  else if (rejectionReason) facts.push(["Rejection reason", rejectionReason]);
+  return (
+    <>
+      <dl {...stylex.props(styles.details)}>
+        {facts.map(([label, value]) => (
+          <Fragment key={label}>
+            <dt>{label}</dt>
+            <dd {...stylex.props(styles.value)}>{value}</dd>
+          </Fragment>
+        ))}
+      </dl>
+      <section aria-labelledby="inbox-payload" {...stylex.props(styles.group)}>
+        <Heading level={3} id="inbox-payload">
+          Payload preview
+        </Heading>
+        {preview.bytes === 0 ? (
+          <p>Payload is empty.</p>
+        ) : (
+          <>
+            <p {...stylex.props(styles.note)}>
+              {preview.encoding} · {preview.bytes} bytes shown
+              {payloadTruncated ? " · Preview truncated" : ""}
+            </p>
+            {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- Scroll long previews by keyboard. */}
+            <pre tabIndex={0} aria-labelledby="inbox-payload" {...stylex.props(styles.code)}>
+              {preview.text}
+            </pre>
+          </>
+        )}
+      </section>
+    </>
+  );
+}

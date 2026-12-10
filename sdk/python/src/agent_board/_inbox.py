@@ -46,6 +46,59 @@ class Delivery:
         )
 
 
+@dataclass(frozen=True)
+class SubscriptionSummary:
+    subscription_id: str
+    topic: str
+    workload_id: str
+    topic_omitted: bool
+    workload_id_omitted: bool
+
+
+@dataclass(frozen=True)
+class SubscriptionPage:
+    subscriptions: tuple[SubscriptionSummary, ...]
+    next_after_subscription_id: str
+
+
+@dataclass(frozen=True)
+class DeliverySummary:
+    delivery_id: str
+    message_id: str
+    publisher_subject_id: str
+    publisher_kind: str
+    state: str
+    message_id_omitted: bool
+    publisher_subject_id_omitted: bool
+
+    @staticmethod
+    def _from_wire(value: wire.DeliverySummary) -> DeliverySummary:
+        return DeliverySummary(
+            value.delivery_id,
+            value.message_id,
+            value.publisher_subject_id,
+            value.publisher_kind,
+            value.state,
+            value.message_id_omitted,
+            value.publisher_subject_id_omitted,
+        )
+
+
+@dataclass(frozen=True)
+class DeliveryPage:
+    deliveries: tuple[DeliverySummary, ...]
+    next_after_delivery_id: str
+
+
+@dataclass(frozen=True)
+class DeliveryDetail:
+    delivery: DeliverySummary
+    payload_preview: bytes
+    payload_truncated: bool
+    rejection_reason: str
+    rejection_reason_omitted: bool
+
+
 class Inbox:
     def __init__(self, role: _Role[InboxServiceStub]) -> None:
         self._role = role
@@ -73,6 +126,88 @@ class Inbox:
             ),
             metadata=role.metadata,
             timeout=role.timeout,
+        )
+
+    def register_subscription(
+        self, topic: str, subscription_id: str, workload_id: str
+    ) -> None:
+        role = self._role
+        role.rpc.RegisterSubscription(
+            wire.RegisterSubscriptionRequest(
+                namespace=role.namespace,
+                topic=topic,
+                subscription_id=subscription_id,
+                workload_id=workload_id,
+            ),
+            metadata=role.metadata,
+            timeout=role.timeout,
+        )
+
+    def list_subscriptions(
+        self, *, after_subscription_id: str = "", page_size: int = 0
+    ) -> SubscriptionPage:
+        role = self._role
+        reply = role.rpc.ListSubscriptions(
+            wire.ListSubscriptionsRequest(
+                namespace=role.namespace,
+                after_subscription_id=after_subscription_id,
+                page_size=page_size,
+            ),
+            metadata=role.metadata,
+            timeout=role.timeout,
+        )
+        return SubscriptionPage(
+            tuple(
+                SubscriptionSummary(
+                    sub.subscription_id,
+                    sub.topic,
+                    sub.workload_id,
+                    sub.topic_omitted,
+                    sub.workload_id_omitted,
+                )
+                for sub in reply.subscriptions
+            ),
+            reply.next_after_subscription_id,
+        )
+
+    def list_deliveries(
+        self, subscription_id: str, *, after_delivery_id: str = "", page_size: int = 0
+    ) -> DeliveryPage:
+        role = self._role
+        reply = role.rpc.ListDeliveries(
+            wire.ListDeliveriesRequest(
+                namespace=role.namespace,
+                subscription_id=subscription_id,
+                after_delivery_id=after_delivery_id,
+                page_size=page_size,
+            ),
+            metadata=role.metadata,
+            timeout=role.timeout,
+        )
+        return DeliveryPage(
+            tuple(DeliverySummary._from_wire(item) for item in reply.deliveries),
+            reply.next_after_delivery_id,
+        )
+
+    def get_delivery(self, subscription_id: str, delivery_id: str) -> DeliveryDetail:
+        role = self._role
+        reply = role.rpc.GetDelivery(
+            wire.GetDeliveryRequest(
+                namespace=role.namespace,
+                subscription_id=subscription_id,
+                delivery_id=delivery_id,
+            ),
+            metadata=role.metadata,
+            timeout=role.timeout,
+        )
+        if not reply.HasField("delivery"):
+            raise RuntimeError("Inbox response omitted the delivery summary")
+        return DeliveryDetail(
+            DeliverySummary._from_wire(reply.delivery),
+            reply.payload_preview,
+            reply.payload_truncated,
+            reply.rejection_reason,
+            reply.rejection_reason_omitted,
         )
 
     def claim(self, subscription_id: str) -> Delivery | None:

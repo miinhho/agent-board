@@ -229,20 +229,68 @@ async fn verify_gateway(gateway: Gateway, config: &ConnectionOptions) -> Check {
 
 async fn verify_inbox(sender: Inbox, consumer: Inbox) -> Check {
     let (topic, subscription) = ("rust-topic", "rust-subscription");
-    consumer.subscribe(topic, subscription).await?;
+    const PREVIEW_LIMIT: usize = 16 * 1024;
+    let mut payload = PAYLOAD.repeat(PREVIEW_LIMIT / PAYLOAD.len() + 1);
+    payload[PREVIEW_LIMIT] = b'B';
+    sender
+        .register_subscription(topic, subscription, "sdk-worker")
+        .await?;
+    consumer
+        .subscribe("rust-topic-legacy", "rust-subscription-legacy")
+        .await?;
+    let subs = sender.list_subscriptions(None, 1).await?;
+    let [sub] = subs.subscriptions.as_slice() else {
+        panic!("expected one subscription, got {subs:?}");
+    };
+    assert_eq!(sub.subscription_id, subscription);
+    assert_eq!(sub.topic, topic);
+    assert_eq!(sub.workload_id, "sdk-worker");
+    assert!(!sub.topic_omitted && !sub.workload_id_omitted);
+    assert_eq!(
+        subs.next_after_subscription_id.as_deref(),
+        Some(subscription)
+    );
+    let tail = sender
+        .list_subscriptions(subs.next_after_subscription_id.as_deref(), 1)
+        .await?;
+    assert_eq!(tail.subscriptions.len(), 1);
+    assert_eq!(
+        tail.subscriptions[0].subscription_id,
+        "rust-subscription-legacy"
+    );
+    assert!(tail.next_after_subscription_id.is_none());
     assert!(consumer.claim(subscription).await?.is_none());
-    sender.publish(topic, "rust-ack", PAYLOAD.to_vec()).await?;
+    sender.publish(topic, "rust-ack", payload.clone()).await?;
+    let page = sender.list_deliveries(subscription, None, 1).await?;
+    let [pending] = page.deliveries.as_slice() else {
+        panic!("expected one pending delivery, got {page:?}");
+    };
+    assert!(page.next_after_delivery_id.is_none());
+    assert!(!pending.delivery_id.is_empty());
+    assert_eq!(pending.message_id, "rust-ack");
+    assert_eq!(pending.publisher_subject_id, "sdk-consumer");
+    assert_eq!(pending.publisher_kind, "user");
+    assert_eq!(pending.state, "pending");
+    assert!(!pending.message_id_omitted && !pending.publisher_subject_id_omitted);
+    let detail = sender
+        .get_delivery(subscription, &pending.delivery_id)
+        .await?;
+    assert_eq!(&detail.delivery, pending);
+    assert_eq!(detail.payload_preview, payload[..PREVIEW_LIMIT]);
+    assert!(detail.payload_truncated);
+    assert!(detail.rejection_reason.is_empty() && !detail.rejection_reason_omitted);
     let delivery = consumer
         .claim(subscription)
         .await?
         .expect("missing published delivery");
     assert_eq!(delivery.message_id, "rust-ack");
-    assert_eq!(delivery.payload, PAYLOAD);
+    assert_eq!(delivery.payload, payload);
     assert_eq!(delivery.namespace(), "sdk-smoke");
     assert_eq!(delivery.publisher.subject_id, "sdk-consumer");
     assert_eq!(delivery.publisher.kind, "user");
     assert_eq!(delivery.subscription_id(), subscription);
-    assert!(!delivery.delivery_id().is_empty() && delivery.expires_at().is_some());
+    assert_eq!(delivery.delivery_id(), pending.delivery_id);
+    assert!(delivery.expires_at().is_some());
     delivery.ack().await?;
     assert_eq!(
         delivery.ack().await.unwrap_err().code(),
@@ -257,6 +305,27 @@ async fn verify_inbox(sender: Inbox, consumer: Inbox) -> Check {
         .expect("missing delivery to reject");
     assert_eq!(delivery.message_id, "rust-reject");
     delivery.reject("intentionally rejected").await?;
+    let rejected = sender
+        .get_delivery(subscription, delivery.delivery_id())
+        .await?;
+    assert_eq!(rejected.delivery.state, "rejected");
+    assert_eq!(rejected.rejection_reason, "intentionally rejected");
+    assert!(!rejected.rejection_reason_omitted);
+    let page = sender.list_deliveries(subscription, None, 1).await?;
+    assert_eq!(page.deliveries.len(), 1);
+    let first = &page.deliveries[0];
+    assert_eq!(
+        page.next_after_delivery_id.as_deref(),
+        Some(first.delivery_id.as_str())
+    );
+    let tail = sender
+        .list_deliveries(subscription, page.next_after_delivery_id.as_deref(), 1)
+        .await?;
+    assert_eq!(tail.deliveries.len(), 1);
+    assert!(tail.next_after_delivery_id.is_none());
+    let mut states = [first.state.as_str(), tail.deliveries[0].state.as_str()];
+    states.sort_unstable();
+    assert_eq!(states, ["acked", "rejected"]);
     assert_eq!(
         delivery
             .reject("second rejection")
@@ -267,7 +336,7 @@ async fn verify_inbox(sender: Inbox, consumer: Inbox) -> Check {
     );
     assert!(consumer.claim(subscription).await?.is_none());
     println!(
-        "Inbox: binary delivery, verified publisher, acknowledgment, rejection, and stale lease"
+        "Inbox: operator registration, paged inspection, binary preview, and exact lease settlement"
     );
     Ok(())
 }

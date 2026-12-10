@@ -22,7 +22,7 @@ type inboxRPC struct {
 
 const (
 	maxInboxClaimBytes          = 4 << 20 // gRPC default receive limit
-	maxInboxSubscriptionIDBytes = 1024
+	maxInboxSubscriptionIDBytes = inbox.MaxSubscriptionIDBytes
 	wantInboxTraceparent        = "agent-board-want-publisher-traceparent"
 	inboxPublisherTraceparent   = "agent-board-publisher-traceparent"
 )
@@ -55,6 +55,75 @@ func (r *inboxRPC) Subscribe(ctx context.Context, request *inboxv1.SubscribeRequ
 	}
 	err = r.svc.Subscribe(ctx, actor, inbox.SubscribeRequest{Topic: request.GetTopic(), SubscriptionID: request.GetSubscriptionId()})
 	return &inboxv1.SubscribeResponse{}, inboxError(err)
+}
+
+func (r *inboxRPC) RegisterSubscription(ctx context.Context, request *inboxv1.RegisterSubscriptionRequest) (*inboxv1.RegisterSubscriptionResponse, error) {
+	actor, err := actorFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	err = r.svc.RegisterSubscription(ctx, actor, inbox.SubscribeRequest{
+		Topic: request.GetTopic(), SubscriptionID: request.GetSubscriptionId(),
+	}, request.GetWorkloadId())
+	return &inboxv1.RegisterSubscriptionResponse{}, inboxError(err)
+}
+
+func (r *inboxRPC) ListSubscriptions(ctx context.Context, request *inboxv1.ListSubscriptionsRequest) (*inboxv1.ListSubscriptionsResponse, error) {
+	actor, err := actorFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	items, next, err := r.svc.ListSubscriptions(ctx, actor, request.GetAfterSubscriptionId(), int(request.GetPageSize()))
+	if err != nil {
+		return nil, inboxError(err)
+	}
+	subscriptions := make([]*inboxv1.SubscriptionSummary, len(items))
+	for i, item := range items {
+		subscriptions[i] = &inboxv1.SubscriptionSummary{
+			SubscriptionId: item.ID, Topic: item.Topic, WorkloadId: item.WorkloadID,
+			TopicOmitted: item.TopicOmitted, WorkloadIdOmitted: item.WorkloadIDOmitted,
+		}
+	}
+	return &inboxv1.ListSubscriptionsResponse{Subscriptions: subscriptions, NextAfterSubscriptionId: next}, nil
+}
+
+func (r *inboxRPC) ListDeliveries(ctx context.Context, request *inboxv1.ListDeliveriesRequest) (*inboxv1.ListDeliveriesResponse, error) {
+	actor, err := actorFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	items, next, err := r.svc.ListDeliveries(ctx, actor, request.GetSubscriptionId(), request.GetAfterDeliveryId(), int(request.GetPageSize()))
+	if err != nil {
+		return nil, inboxError(err)
+	}
+	deliveries := make([]*inboxv1.DeliverySummary, len(items))
+	for i, item := range items {
+		deliveries[i] = protoDeliverySummary(item)
+	}
+	return &inboxv1.ListDeliveriesResponse{Deliveries: deliveries, NextAfterDeliveryId: next}, nil
+}
+
+func (r *inboxRPC) GetDelivery(ctx context.Context, request *inboxv1.GetDeliveryRequest) (*inboxv1.GetDeliveryResponse, error) {
+	actor, err := actorFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	item, err := r.svc.GetDelivery(ctx, actor, request.GetSubscriptionId(), request.GetDeliveryId())
+	if err != nil {
+		return nil, inboxError(err)
+	}
+	return &inboxv1.GetDeliveryResponse{
+		Delivery: protoDeliverySummary(item.DeliverySummary), PayloadPreview: item.PayloadPreview, PayloadTruncated: item.PayloadTruncated,
+		RejectionReason: item.RejectionReason, RejectionReasonOmitted: item.RejectionReasonOmitted,
+	}, nil
+}
+
+func protoDeliverySummary(value inbox.DeliverySummary) *inboxv1.DeliverySummary {
+	return &inboxv1.DeliverySummary{
+		DeliveryId: value.ID, MessageId: value.MessageID, State: value.State,
+		PublisherSubjectId: value.Publisher.SubjectID, PublisherKind: string(value.Publisher.Kind),
+		MessageIdOmitted: value.MessageIDOmitted, PublisherSubjectIdOmitted: value.PublisherIDOmitted,
+	}
 }
 
 func (r *inboxRPC) Claim(ctx context.Context, request *inboxv1.ClaimRequest) (*inboxv1.ClaimResponse, error) {

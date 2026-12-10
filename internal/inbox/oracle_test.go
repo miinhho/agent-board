@@ -96,7 +96,7 @@ func newInboxOracle(t *rapid.T, root string) (*inboxOracle, *Service) {
 		settled:     make(map[oracleSlot]bool),
 	}
 	store.now = func() time.Time { return oracleEpoch.Add(time.Duration(m.tick) * time.Nanosecond) }
-	s, err := NewService(store, oracleLeaseTicks*time.Nanosecond)
+	s, err := NewService(store, oracleLeaseTicks*time.Nanosecond, identity.Namespaces{})
 	if err != nil {
 		t.Logf("create Inbox service: %v", err)
 		t.Fatal("could not create history service")

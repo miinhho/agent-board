@@ -21,7 +21,10 @@ pub use gateway_api::{
     Grants, Invocation, JsonObject, ManagedVirtualServer, Protocol, ToolBinding, ToolResult, Tools,
     Upstream, Upstreams, VirtualServer, VirtualServers,
 };
-pub use inbox_api::{Delivery, Inbox, Publisher};
+pub use inbox_api::{
+    Delivery, DeliveryDetail, DeliveryPage, DeliverySummary, Inbox, Publisher, SubscriptionPage,
+    SubscriptionSummary,
+};
 pub use transport::{
     AgentBoardOptions, ConnectionOptions, Credential, RoleOptions, TlsIdentity, TlsOptions, Trust,
 };
