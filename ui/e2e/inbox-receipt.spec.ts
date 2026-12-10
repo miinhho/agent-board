@@ -21,7 +21,7 @@ function requestBody(request: Request, messageId: string) {
 
 async function compose(page: Page, topic: string, messageId: string, payload: string) {
   const publishing = page.getByRole("region", { name: "Publishing", exact: true });
-  await text(publishing, "Compose a message").click();
+  await text(publishing, "Compose a message").press("Enter");
   const form = publishing.getByRole("form", { name: "Publish message" });
   await form.getByRole("textbox", { name: /^Topic/ }).fill(topic);
   await form.getByRole("textbox", { name: /^Message ID/ }).fill(messageId);
@@ -77,6 +77,7 @@ test("Inbox receipt: replays a dropped publication exactly and retries only veri
   for (const id of subscriptions)
     await operator.inbox.registerSubscription(topic, id, "sdk-worker");
 
+  await page.setViewportSize({ width: 390, height: 844 });
   await signIn(page, consoleURL);
   await page.goto(consolePath(consoleURL, "/inbox"));
   const topicFilter = page
@@ -112,7 +113,9 @@ test("Inbox receipt: replays a dropped publication exactly and retries only veri
     }
     return route.continue();
   });
-  await button(form, "Publish message").press("Enter");
+  await page.keyboard.press("Tab");
+  await expect(button(form, "Publish message")).toBeFocused();
+  await page.keyboard.press("Enter");
   await expect(button(form, "Retry same publication")).toBeEnabled();
   await expect(form.getByRole("textbox", { name: /^Message ID/ })).toBeDisabled();
   await expect(link(form, "Inspect observed deliveries")).toHaveCount(0);
@@ -126,13 +129,35 @@ test("Inbox receipt: replays a dropped publication exactly and retries only veri
   );
   await operator.inbox.registerSubscription(topic, unique("late-recipient"), "sdk-worker");
 
-  await page.setViewportSize({ width: 390, height: 844 });
   const receipt = form.locator("output").filter({ hasText: `Publication accepted: ${messageId}.` });
   const verifyAgain = button(form, "Retry delivery verification");
   await button(form, "Retry same publication").press("Enter");
-  await expect(receipt).toBeFocused();
-  await expect(receipt).toBeInViewport({ ratio: 0.9 });
   await expect(text(form, "Could not verify observed deliveries.")).toBeVisible();
+  await expect(receipt).toBeFocused();
+  const measureReceipt = () =>
+    receipt.evaluate((element) => {
+      const { outlineWidth, outlineOffset, outlineStyle } = getComputedStyle(element);
+      const { top, right, bottom, left } = element.getBoundingClientRect();
+      const ring = Math.max(0, parseFloat(outlineWidth) + parseFloat(outlineOffset));
+      return {
+        top,
+        right,
+        bottom,
+        left,
+        ring,
+        viewport: { width: innerWidth, height: innerHeight },
+        focusedRing: element.matches(":focus-visible") && outlineStyle !== "none" && ring > 0,
+        viewportContainsRing:
+          top >= ring && bottom + ring <= innerHeight && left >= ring && right + ring <= innerWidth,
+      };
+    });
+  await expect
+    .poll(measureReceipt)
+    .toMatchObject({ focusedRing: true, viewportContainsRing: true });
+  await test.info().attach("accepted receipt focus bounds", {
+    body: JSON.stringify(await measureReceipt()),
+    contentType: "application/json",
+  });
   await expect(link(form, "Inspect observed deliveries")).toHaveCount(0);
   expect(writes).toEqual([writes[0], writes[0]]);
   expect(verificationReads).toBe(1);

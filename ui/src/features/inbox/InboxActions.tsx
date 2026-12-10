@@ -226,10 +226,27 @@ function SubmissionFeedback({
       : submission.state === "published"
         ? submission.receipt.messageId
         : undefined;
+  const verification = submission.state === "published" ? submission.verification.state : undefined;
 
   useEffect(() => {
-    if (accepted) output.current?.focus();
+    if (accepted) output.current?.focus({ preventScroll: true });
   }, [accepted]);
+
+  useEffect(() => {
+    if (!accepted) return;
+    // Inspection can finish after the write's route refresh and settle a different layout.
+    const frame = requestAnimationFrame(() => {
+      const receipt = output.current;
+      if (!receipt || document.activeElement !== receipt) return;
+      const { top, bottom } = receipt.getBoundingClientRect();
+      const { outlineWidth, outlineOffset } = getComputedStyle(receipt);
+      const ring = Math.max(0, parseFloat(outlineWidth) + parseFloat(outlineOffset));
+      if (top < ring || bottom + ring > window.innerHeight) {
+        receipt.scrollIntoView({ block: "center", inline: "nearest" });
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [accepted, verification]);
 
   return (
     <>
@@ -264,7 +281,7 @@ function SubmissionFeedback({
         <PublicationVerification
           verification={submission.verification}
           retry={() => {
-            output.current?.focus();
+            output.current?.focus({ preventScroll: true });
             void verifyReceipt(submission.receipt);
           }}
         />
