@@ -1,5 +1,16 @@
 import type { Page } from "@playwright/test";
-import { button, consolePath, expect, heading, owner, signIn, test, text, unique } from "./console";
+import {
+  button,
+  consolePath,
+  expect,
+  heading,
+  link,
+  owner,
+  signIn,
+  test,
+  text,
+  unique,
+} from "./console";
 
 const mcpFixture = {
   type: "fixture limit",
@@ -14,19 +25,57 @@ async function prepareInvocation(page: Page, base: string, capability: string, i
 }
 
 async function expectResult(page: Page, outcome: string, payload: string) {
-  await expect(text(page, outcome)).toBeVisible();
-  await text(page, "Raw result").click();
-  await expect(page.locator('pre[aria-label="Raw result"]')).toContainText(payload);
+  const result = page.getByRole("region", { name: "Invocation result" });
+  await expect(text(result, outcome)).toBeVisible();
+  await text(result, "Raw result").click();
+  await expect(result.locator('pre[aria-label="Raw result"]')).toContainText(payload);
 }
 
 test(
-  "Gateway: invoke a revision and show its tool result",
+  "Gateway: find echo by name, inspect its target, and invoke it on a narrow screen",
   { annotation: mcpFixture },
   async ({ page, consoleURL }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await signIn(page, consoleURL);
+    await page.goto(consolePath(consoleURL, "/gateway"));
+    const catalog = page.getByRole("region", { name: "Tool catalog" });
+    const filter = catalog.getByRole("searchbox", { name: "Find a tool" });
+    const echo = link(page, "echo Revision r1");
+    const fail = link(catalog, "fail Revision r1");
+    const target = "Execution target: MCP upstream sdk-upstream, tool echo";
+    await expect(fail).toBeVisible();
+    await filter.fill("ECHO");
+    await expect(fail).toHaveCount(0);
+    const echoRow = catalog.getByRole("listitem").filter({ has: echo });
+    await expect(text(echoRow, target)).toBeVisible();
+    await page.keyboard.press("Tab");
+    await expect(echo).toBeFocused();
+    await page.keyboard.press("Enter");
+
+    const revision = page.getByRole("region", { name: "echo", exact: true });
+    const back = link(revision, "Back to tool catalog");
+    const args = revision.getByRole("textbox", { name: /^Arguments/ });
+    await expect(revision).toBeFocused();
+    await expect(text(revision, "Revision r1")).toBeVisible();
+    await expect(text(revision, target)).toBeVisible();
+    await expect(revision.locator('pre[aria-label="Input schema"]')).toBeHidden();
+    await page.keyboard.press("Tab");
+    await expect(back).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(args).toBeFocused();
     const payload = unique("echo");
-    await prepareInvocation(page, consoleURL, "echo", payload);
-    await button(page, "Invoke tool").click();
+    await args.fill(JSON.stringify({ text: payload }));
+    await page.keyboard.press("Tab");
+    await expect(button(revision, "Invoke tool")).toBeFocused();
+    await page.keyboard.press("Enter");
     await expectResult(page, "Tool completed", payload);
+    await text(revision, "Input schema").press("Enter");
+    await expect(revision.locator('pre[aria-label="Input schema"]')).toContainText(
+      '"type":"object"',
+    );
+    await back.press("Enter");
+    await expect(catalog).toBeFocused();
+    await expect(filter).toHaveValue("ECHO");
   },
 );
 
@@ -47,6 +96,9 @@ test(
   async ({ page, consoleURL, operator }) => {
     const grant = { principalKind: "user", subjectId: owner, permission: "fixture-revocable" };
     await prepareInvocation(page, consoleURL, "revocable-echo", "revoked input");
+    await expect(
+      text(page, "Execution target: MCP upstream sdk-upstream, tool echo"),
+    ).toBeVisible();
     try {
       await operator.gateway.admin.grants.revoke(grant);
       await button(page, "Invoke tool").click();

@@ -68,8 +68,10 @@ function Sandbox() {
     const prior = previous.current;
     previous.current = selection;
     if (selection === prior) return;
-    const target = (!selection && prior ? document.getElementById(prior) : null) ?? pane.current;
-    target?.focus({ preventScroll: true });
+    const target = !selection
+      ? (document.getElementById(prior) ?? document.getElementById("sandbox-exact-lookup"))
+      : null;
+    (target ?? pane.current)?.focus();
   }, [selection]);
 
   function refresh() {
@@ -109,7 +111,8 @@ function Sandbox() {
         <section
           ref={pane}
           tabIndex={-1}
-          aria-label="Sandbox work area"
+          aria-label={data.mode === "detail" ? undefined : "Sandbox work area"}
+          aria-labelledby={data.mode === "detail" ? "sandbox-detail" : undefined}
           {...stylex.props(styles.stack, selection ? styles.detail : undefined)}
         >
           {selection && (

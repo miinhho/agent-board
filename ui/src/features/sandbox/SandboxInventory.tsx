@@ -46,31 +46,8 @@ export function SandboxInventory({
         </nav>
       </header>
       <p {...stylex.props(styles.note)}>
-        This list shows recorded bindings. Open a sandbox to check its provider state.
+        Open a recorded sandbox to check its live provider state and review deletion.
       </p>
-      <form
-        aria-label="Open a sandbox by ID"
-        onSubmit={inspect}
-        {...stylex.props(styles.form, styles.group)}
-      >
-        <TextInput
-          label="Workspace ID"
-          value={lookup}
-          onChange={(value) => {
-            setLookup(value);
-            setInvalidId(false);
-          }}
-          hasSpellCheck={false}
-          status={
-            invalidId
-              ? { type: "error", message: "Enter a workspace ID of up to 255 bytes." }
-              : undefined
-          }
-        />
-        <p {...stylex.props(styles.marginless)}>
-          <Button type="submit" label="Open sandbox" />
-        </p>
-      </form>
       {!result.ok ? (
         <p role="alert">Sandbox inventory could not be loaded. {sandboxFailures[result.reason]}</p>
       ) : result.value.workspaces.length === 0 ? (
@@ -97,11 +74,11 @@ export function SandboxInventory({
           <tbody>
             {result.value.workspaces.map(({ id, image, recordedExpiresAt }) => (
               <tr key={id}>
-                <td {...stylex.props(styles.cell)}>
+                <th scope="row" {...stylex.props(styles.cell)}>
                   <SandboxLink id={`sandbox-row-${id}`} search={{ ...search, workspace: id }}>
                     {id}
                   </SandboxLink>
-                </td>
+                </th>
                 <td {...stylex.props(styles.cell)}>{image}</td>
                 <td {...stylex.props(styles.cell)}>
                   <Time value={recordedExpiresAt} />
@@ -125,6 +102,34 @@ export function SandboxInventory({
           )}
         </nav>
       )}
+      <details>
+        <summary id="sandbox-exact-lookup" {...stylex.props(styles.disclosure)}>
+          Open by exact Workspace ID
+        </summary>
+        <form
+          aria-label="Open a sandbox by ID"
+          onSubmit={inspect}
+          {...stylex.props(styles.form, styles.group)}
+        >
+          <TextInput
+            label="Workspace ID"
+            value={lookup}
+            onChange={(value) => {
+              setLookup(value);
+              setInvalidId(false);
+            }}
+            hasSpellCheck={false}
+            status={
+              invalidId
+                ? { type: "error", message: "Enter a workspace ID of up to 255 bytes." }
+                : undefined
+            }
+          />
+          <p {...stylex.props(styles.marginless)}>
+            <Button type="submit" label="Open sandbox" />
+          </p>
+        </form>
+      </details>
     </section>
   );
 }

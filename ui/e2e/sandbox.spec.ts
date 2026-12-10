@@ -78,9 +78,37 @@ test(
       operationId: unique("delete"),
       image: fixtureImage,
     });
+    // Start just before this binding so the target is on the page even in a populated fixture.
+    const after = id.slice(0, -1);
     await signIn(page, consoleURL);
-    await page.goto(consolePath(consoleURL, "/sandbox", { workspace: id }));
-    await expect(text(page, "No configured Task references found for this sandbox.")).toBeVisible();
+    await page.goto(consolePath(consoleURL, "/sandbox", { after }));
+    const inventory = page.getByRole("table", { name: "Recorded sandboxes" });
+    const rowLink = link(inventory, id);
+    const lookup = page.getByRole("textbox", { name: "Workspace ID", exact: true });
+    await expect(rowLink).toBeVisible();
+    await expect(lookup).toBeHidden();
+    await rowLink.press("Enter");
+
+    const detail = sandboxDetails(page);
+    await expect(detail.getByRole("heading", { name: id, exact: true })).toBeVisible();
+    const binding = detail.getByRole("region", { name: "Recorded binding" });
+    await expect(text(binding, "Recorded expiry")).toBeVisible();
+    await expect(text(binding, fixtureImage)).toBeVisible();
+    await expect(binding.locator("time")).toBeVisible();
+    const observation = detail.getByRole("region", { name: "Live provider observation" });
+    await expect(text(observation, "Running")).toBeVisible();
+    await expect(observation.locator("time")).toBeVisible();
+    const references = detail.getByRole("region", { name: "Task reference scan" });
+    await expect(
+      text(references, "No configured Task references found for this sandbox."),
+    ).toBeVisible();
+
+    await link(page, "Back to sandbox inventory").press("Enter");
+    await expect(rowLink).toBeFocused();
+    await expect(page).toHaveURL((url) => url.searchParams.get("after") === after);
+    await rowLink.press("Enter");
+    const deletion = detail.getByRole("region", { name: "Delete sandbox", exact: true });
+    await expect(button(deletion, "Delete sandbox")).toBeDisabled();
     const reviewed = reviewReferences(page);
     await reviewed.check();
     const reference = await operator.execution.tasks.create(unique("reference"), {
@@ -89,18 +117,19 @@ test(
       schedule: { kind: "manual" },
     });
 
-    await button(page, "Delete sandbox").click();
+    await button(deletion, "Delete sandbox").click();
     await expect(
-      page.getByRole("alert").filter({ hasText: /Task references changed/ }),
+      deletion.getByRole("alert").filter({ hasText: /Task references changed/ }),
     ).toBeVisible();
     await expect(link(page, reference.id)).toBeVisible();
+    await expect(button(deletion, "Delete sandbox")).toBeDisabled();
     await expect(reviewed).not.toBeChecked();
     expect((await operator.workspaces.get(id)).id).toBe(id);
 
     await reviewed.check();
-    await button(page, "Delete sandbox").click();
+    await button(deletion, "Delete sandbox").click();
     await expect(
-      page.getByText(/Delete acknowledged.*does not confirm process exit/),
+      deletion.getByText(/Delete acknowledged.*does not confirm provider termination/),
     ).toBeVisible();
     expect(
       (await operator.workspaces.list()).workspaces.map((workspace) => workspace.id),
@@ -121,16 +150,23 @@ test(
   async ({ page, degradedURL }) => {
     const workspace = fixtureValue("AGENT_BOARD_SDK_WORKSPACE");
     await signIn(page, degradedURL);
-    await page.goto(consolePath(degradedURL, "/sandbox", { workspace }));
+    await link(page, "Sandbox").click();
+    const lookup = page.getByRole("textbox", { name: "Workspace ID", exact: true });
+    await expect(lookup).toBeHidden();
+    await text(page, "Open by exact Workspace ID").press("Enter");
+    await lookup.fill(workspace);
+    await lookup.press("Enter");
     const detail = sandboxDetails(page);
     await expect(text(detail, workspace)).toBeVisible();
     await expect(text(detail, "Running")).toBeVisible();
     await expect(
-      detail
-        .getByRole("alert")
-        .filter({ hasText: /Task reference scan incomplete\. Delete is blocked/ }),
+      detail.getByRole("alert").filter({ hasText: /Task reference scan incomplete/ }),
+    ).toBeVisible();
+    const deletion = detail.getByRole("region", { name: "Delete sandbox", exact: true });
+    await expect(
+      deletion.getByText(/Delete is blocked until the Task reference scan completes/),
     ).toBeVisible();
     await expect(reviewReferences(page)).toBeDisabled();
-    await expect(button(page, "Delete sandbox")).toBeDisabled();
+    await expect(button(deletion, "Delete sandbox")).toBeDisabled();
   },
 );

@@ -117,22 +117,26 @@ function Gateway() {
         active &&
         view && (
           <>
-            <nav aria-label="Gateway views" {...stylex.props(styles.row, styles.nav)}>
-              <GatewayLink search={{ namespace: active }} selected={area === "tools"}>
-                Tool revisions
-              </GatewayLink>
-              <GatewayLink search={{ namespace: active, area: "mcp" }} selected={area === "mcp"}>
-                Live MCP
-              </GatewayLink>
-              {canConfigure && (
-                <GatewayLink
-                  search={{ namespace: active, area: "upstreams" }}
-                  selected={configurationActive}
-                >
-                  Configuration
+            <header {...stylex.props(styles.toolbar, styles.nav)}>
+              <nav aria-label="Gateway views" {...stylex.props(styles.row)}>
+                <GatewayLink search={{ namespace: active }} selected={area === "tools"}>
+                  Tool catalog
                 </GatewayLink>
+                <GatewayLink search={{ namespace: active, area: "mcp" }} selected={area === "mcp"}>
+                  Live MCP
+                </GatewayLink>
+              </nav>
+              {canConfigure && (
+                <nav aria-label="Gateway administration">
+                  <GatewayLink
+                    search={{ namespace: active, area: "upstreams" }}
+                    selected={configurationActive}
+                  >
+                    Configuration
+                  </GatewayLink>
+                </nav>
               )}
-            </nav>
+            </header>
             {configurationActive && canConfigure && (
               <nav aria-label="Gateway configuration" {...stylex.props(styles.row)}>
                 {configuration.map(([key, label]) => (
@@ -145,12 +149,6 @@ function Gateway() {
                   </GatewayLink>
                 ))}
               </nav>
-            )}
-            {!configurationActive && !view.access.ok && view.access.reason !== "denied" && (
-              <section {...stylex.props(styles.row)}>
-                <p {...stylex.props(styles.note)}>Could not verify configuration access.</p>
-                <Button label="Check access again" onClick={refresh} />
-              </section>
             )}
             <GatewayContent
               key={JSON.stringify([
@@ -171,6 +169,12 @@ function Gateway() {
                 }
               }}
             />
+            {!configurationActive && !view.access.ok && view.access.reason !== "denied" && (
+              <section {...stylex.props(styles.row)}>
+                <p {...stylex.props(styles.note)}>Could not verify configuration access.</p>
+                <Button label="Check access again" onClick={refresh} />
+              </section>
+            )}
           </>
         )
       )}

@@ -31,6 +31,13 @@ export const sandboxStyles = stylex.create({
     overflowWrap: "anywhere",
   },
   form: { maxWidth: "32rem" },
+  disclosure: { cursor: "pointer", marginBlockEnd: spacingVars["--spacing-2"] },
+  review: {
+    borderBlockStartWidth: borderVars["--border-width"],
+    borderBlockStartStyle: "solid",
+    borderBlockStartColor: colorVars["--color-border"],
+    paddingBlockStart: spacingVars["--spacing-4"],
+  },
   marginless: { margin: 0 },
   references: { margin: 0, paddingInlineStart: spacingVars["--spacing-5"] },
   check: { display: "flex", alignItems: "baseline", gap: spacingVars["--spacing-2"] },

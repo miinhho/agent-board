@@ -10,7 +10,7 @@ import {
   text,
 } from "./console";
 
-test("Console shell: open another area at narrow width without losing scope", async ({
+test("Console shell: navigate areas by keyboard at narrow width without losing scope", async ({
   page,
   consoleURL,
 }) => {
@@ -22,13 +22,27 @@ test("Console shell: open another area at narrow width without losing scope", as
   await expect(link(page, "Execution")).toHaveAttribute("aria-current", "page");
   await page.keyboard.press("Escape");
   await expect(toggle).toBeFocused();
+  for (const [title, path] of [
+    ["Gateway", "/gateway"],
+    ["Inbox", "/inbox"],
+    ["Sandbox", "/sandbox"],
+  ] as const) {
+    await toggle.press("Enter");
+    const destination = link(page, title);
+    await destination.press("Enter");
+    await expect(heading(page, title)).toBeVisible();
+    await expect(page).toHaveURL(consolePath(consoleURL, path));
+    await expect(page.getByRole("main")).toHaveCount(1);
+    await expect(destination).toBeHidden();
+    await expect(toggle).toBeVisible();
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  }
+  await page.goBack();
+  await expect(page).toHaveURL(consolePath(consoleURL, "/inbox"));
+  await page.reload();
+  await expect(heading(page, "Inbox")).toBeVisible();
   await toggle.press("Enter");
-  await link(page, "Gateway").press("Enter");
-  await expect(heading(page, "Gateway")).toBeVisible();
-  await expect(page).toHaveURL(consolePath(consoleURL, "/gateway"));
-  await expect(page.getByRole("main")).toHaveCount(1);
-  await expect(toggle).toBeVisible();
-  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  await expect(link(page, "Inbox")).toHaveAttribute("aria-current", "page");
 });
 
 test("Console shell: a late refresh cannot replace the next namespace's results", async ({

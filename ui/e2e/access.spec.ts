@@ -21,16 +21,16 @@ test("Access: deny a member of another namespace the same existing Sandbox deep 
   const detail = consolePath(consoleURL, "/sandbox", { namespace: foreignNamespace, workspace });
   await signIn(page, consoleURL);
   await page.goto(detail);
-  await expect(heading(page, "Sandbox details")).toBeVisible();
-  await expect(text(page, workspace)).toBeVisible();
-  await expect(text(page, "Running")).toBeVisible();
+  const allowed = page.getByRole("region", { name: "Sandbox details", exact: true });
+  await expect(heading(allowed, workspace)).toBeVisible();
+  await expect(text(allowed, "Running")).toBeVisible();
 
   await signIn(guestPage, consoleURL, guest);
   await guestPage.goto(detail);
   await expect(
     guestPage.getByRole("alert").filter({ hasText: /do not have access to this namespace/i }),
   ).toBeVisible();
-  await expect(heading(guestPage, "Sandbox details")).toHaveCount(0);
+  await expect(guestPage.getByRole("region", { name: "Sandbox details" })).toHaveCount(0);
   await expect(text(guestPage, workspace)).toHaveCount(0);
 });
 
@@ -48,6 +48,6 @@ test("Access: signing out removes access to a previously opened protected deep l
 
   await page.goto(detail);
   await expect(link(page, "Sign in to Agent Board")).toBeVisible();
-  await expect(heading(page, "Sandbox details")).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Sandbox details" })).toHaveCount(0);
   await expect(text(page, workspace)).toHaveCount(0);
 });

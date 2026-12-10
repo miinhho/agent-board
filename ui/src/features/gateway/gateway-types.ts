@@ -1,4 +1,4 @@
-import type { Grant, Upstream, VirtualServer } from "@agent-board/sdk";
+import type { Capability, Grant, Upstream, VirtualServer } from "@agent-board/sdk";
 import type { ApiFailure, ApiResult } from "../../server/session.server";
 import type { PayloadPreview } from "./payload-preview";
 
@@ -7,10 +7,10 @@ export type GatewayResult<T> = { ok: true; value: T } | { ok: false; reason: Gat
 export type Invocation = { failed: boolean; output: PayloadPreview };
 export type ManagedPublication = { virtualServer: VirtualServer; contentTag: string };
 
-export type VisibleRevision = {
-  id: string;
-  revision: string;
-  description?: string;
+export type VisibleRevision = Pick<
+  Capability,
+  "id" | "revision" | "description" | "command" | "upstreamId" | "upstreamTool"
+> & {
   inputSchema?: PayloadPreview;
   outputSchema?: PayloadPreview;
 };
