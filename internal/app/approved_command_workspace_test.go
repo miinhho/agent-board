@@ -21,6 +21,7 @@ import (
 )
 
 func TestWorkspaceApprovedCommandLocal(t *testing.T) {
+	t.Setenv("OPEN_SANDBOX_API_KEY", "ambient-provider-key-must-not-be-used")
 	checkWorkspaceApprovedCommand(t, "")
 }
 
@@ -43,8 +44,21 @@ func checkWorkspaceApprovedCommand(t *testing.T, tlsDir string) {
 	const input = `{"n":9007199254740993}`
 	const output = `{"result":9007199254740995}`
 	const image = "registry.test/command@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+	const execdToken = "fixture-private-execd-token"
+	checkControl := func(r *http.Request) {
+		if len(r.Header.Values("OPEN-SANDBOX-API-KEY")) != 0 {
+			t.Errorf("%s %s: empty Workspace API key acquired an ambient credential", r.Method, r.URL.Path)
+		}
+	}
+	checkExecd := func(r *http.Request) {
+		checkControl(r)
+		if r.Header.Get("X-Execd-Access-Token") != execdToken {
+			t.Errorf("%s %s: missing endpoint credential", r.Method, r.URL.Path)
+		}
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/sandboxes", func(w http.ResponseWriter, r *http.Request) {
+		checkControl(r)
 		creates.Add(1)
 		var create struct{ Image struct{ URI string } }
 		if err := json.NewDecoder(r.Body).Decode(&create); err != nil || create.Image.URI != image {
@@ -57,13 +71,21 @@ func checkWorkspaceApprovedCommand(t *testing.T, tlsDir string) {
 		}
 	})
 	mux.HandleFunc("GET /v1/sandboxes/private/endpoints/44772", func(w http.ResponseWriter, r *http.Request) {
+		checkControl(r)
 		w.Header().Set("Content-Type", "application/json")
-		if err := json.NewEncoder(w).Encode(map[string]string{"endpoint": "http://" + r.Host + "/execd"}); err != nil {
+		if err := json.NewEncoder(w).Encode(map[string]any{
+			"endpoint": "http://" + r.Host + "/execd",
+			"headers":  map[string]string{"X-Execd-Access-Token": execdToken},
+		}); err != nil {
 			t.Error(err)
 		}
 	})
-	mux.HandleFunc("GET /execd/ping", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	mux.HandleFunc("GET /execd/ping", func(w http.ResponseWriter, r *http.Request) {
+		checkExecd(r)
+		w.WriteHeader(http.StatusOK)
+	})
 	mux.HandleFunc("POST /execd/command", func(w http.ResponseWriter, r *http.Request) {
+		checkExecd(r)
 		var command struct{ Argv []string }
 		if err := json.NewDecoder(r.Body).Decode(&command); err != nil || len(command.Argv) != 2 || command.Argv[0] != "/usr/bin/approved" || command.Argv[1] != input {
 			t.Errorf("provider lost literal args: %+v, %v", command, err)
@@ -77,7 +99,8 @@ func checkWorkspaceApprovedCommand(t *testing.T, tlsDir string) {
 			t.Error(err)
 		}
 	})
-	mux.HandleFunc("DELETE /v1/sandboxes/private", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("DELETE /v1/sandboxes/private", func(w http.ResponseWriter, r *http.Request) {
+		checkControl(r)
 		deletes.Add(1)
 		w.WriteHeader(http.StatusNoContent)
 	})

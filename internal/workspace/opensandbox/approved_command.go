@@ -66,12 +66,17 @@ func (p *Provider) approvedExecd(ctx context.Context, providerID string, transpo
 }
 
 func (p *Provider) commandClient(ctx context.Context, providerID string, transport http.RoundTripper) (*sdk.ExecdClient, error) {
+	ctx, cancel := context.WithTimeout(ctx, sdk.DefaultReadyTimeoutSeconds*time.Second)
+	defer cancel()
 	useProxy := false
 	var endpoint *sdk.Endpoint
 	for {
 		var err error
 		endpoint, err = p.lifecycle.GetEndpoint(ctx, providerID, sdk.DefaultExecdPort, &useProxy)
 		if err == nil {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			break
 		}
 		var apiErr *sdk.APIError
@@ -87,13 +92,14 @@ func (p *Provider) commandClient(ctx context.Context, providerID string, transpo
 	}
 	address := p.connection.RewriteEndpointURL(endpoint.Endpoint)
 	if !strings.Contains(address, "://") {
-		address = p.connection.GetProtocol() + "://" + address
+		address = p.connection.Protocol + "://" + address
 	}
 	base, err := url.Parse(address)
 	if err != nil || (base.Scheme != "http" && base.Scheme != "https") || base.Hostname() == "" ||
 		base.User != nil || base.RawQuery != "" || base.ForceQuery || base.Fragment != "" {
 		return nil, errors.New("invalid OpenSandbox execd endpoint")
 	}
+	// The lifecycle key is only for the control plane, not direct execd.
 	for name := range endpoint.Headers {
 		if strings.EqualFold(name, "OPEN-SANDBOX-API-KEY") {
 			delete(endpoint.Headers, name)
@@ -101,9 +107,10 @@ func (p *Provider) commandClient(ctx context.Context, providerID string, transpo
 	}
 	httpClient := *p.connection.HTTPClient
 	httpClient.Transport = transport
-	wakeRetry := false // A fresh private sandbox is never a suspended sandbox.
+	wakeRetry := false // Direct execd must not replay a command on a gateway wake response.
 	return sdk.NewExecdClient(strings.TrimRight(address, "/"), "", sdk.WithHTTPClient(&httpClient),
-		sdk.WithHeaders(endpoint.Headers), sdk.WithRetry(sdk.RetryConfig{WakeRetryEnabled: &wakeRetry})), nil
+		sdk.WithTimeout(sdk.DefaultRequestTimeout), sdk.WithHeaders(endpoint.Headers),
+		sdk.WithRetry(sdk.RetryConfig{WakeRetryEnabled: &wakeRetry})), nil
 }
 
 func waitForCommandClient(ctx context.Context, client *sdk.ExecdClient) (*sdk.ExecdClient, error) {
@@ -223,9 +230,10 @@ func (c *commandCapture) output(text string, stdout bool) error {
 	return nil
 }
 
-// commandTransport bounds the decoded HTTP body before it gets to the SDK's
-// unbounded SSE Scanner. Limits are private to this command, including any
-// non-SSE HTTP error body. The readiness ping has its own small byte limit.
+// Bound frames before the SDK's scanner can accumulate them. Approved commands
+// also cap total wire output; ordinary commands discard output as it arrives.
+var errCommandResponseLimit = errors.New("OpenSandbox command response exceeds its byte limit")
+
 type commandTransport struct {
 	base        http.RoundTripper
 	frameLimit  int
@@ -234,18 +242,15 @@ type commandTransport struct {
 }
 
 func (t *commandTransport) RoundTrip(request *http.Request) (*http.Response, error) {
-	stream := request.Method == http.MethodPost
-	if stream {
-		singleUse := *request
-		singleUse.Close = true
-		request = &singleUse
-	}
+	stream := request.Header.Get("Accept") == "text/event-stream"
 	response, err := t.base.RoundTrip(request)
 	if err == nil {
 		body := &commandBody{ReadCloser: response.Body, remaining: 64 * 1024}
 		if stream {
-			body.remaining = t.streamLimit
-			body.frameLimit = t.frameLimit
+			if response.StatusCode < http.StatusBadRequest {
+				body.remaining = t.streamLimit
+				body.frameLimit = t.frameLimit
+			}
 			body.overflow = &t.overflow
 		}
 		response.Body = body
@@ -268,18 +273,23 @@ type commandBody struct {
 
 func (b *commandBody) Read(p []byte) (int, error) {
 	if b.failed {
-		return 0, workspace.ErrCommandOutputOverflow
+		return 0, errCommandResponseLimit
 	}
-	n, err := b.ReadCloser.Read(p[:min(len(p), b.remaining+1)])
-	if n <= b.remaining && b.withinFrame(p[:n]) {
-		b.remaining -= n
+	if b.remaining >= 0 {
+		p = p[:min(len(p), b.remaining+1)]
+	}
+	n, err := b.ReadCloser.Read(p)
+	if (b.remaining < 0 || n <= b.remaining) && b.withinFrame(p[:n]) {
+		if b.remaining >= 0 {
+			b.remaining -= n
+		}
 		return n, err
 	}
 	b.failed = true
 	if b.overflow != nil {
 		*b.overflow = true
 	}
-	return 0, workspace.ErrCommandOutputOverflow
+	return 0, errCommandResponseLimit
 }
 
 func (b *commandBody) withinFrame(p []byte) bool {
