@@ -1,4 +1,5 @@
 import type { Grant, Upstream } from "@agent-board/sdk";
+import { useImperativeAlertDialog } from "@astryxdesign/core/AlertDialog";
 import { Button } from "@astryxdesign/core/Button";
 import { Heading } from "@astryxdesign/core/Heading";
 import { Selector } from "@astryxdesign/core/Selector";
@@ -187,6 +188,8 @@ export function GrantConfiguration({
   const [principalKind, setKind] = useState<"user" | "workload">("user");
   const [revoking, setRevoking] = useState<string>();
   const action = useGatewayAction<null>();
+  const confirmation = useImperativeAlertDialog();
+  const confirmationDialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
 
   async function revoke(grant: Grant) {
@@ -205,9 +208,27 @@ export function GrantConfiguration({
     );
     setRevoking(undefined);
     if (result?.ok) {
-      heading.current?.focus();
+      const dialog = confirmationDialog.current;
+      const focusHeading = () => heading.current?.focus();
+      if (dialog?.open) dialog.addEventListener("close", focusHeading, { once: true });
+      else focusHeading();
       refresh();
     }
+  }
+
+  function confirmRevoke(grant: Grant) {
+    const { principalKind, subjectId, permission } = grant;
+    confirmation.show({
+      ref: confirmationDialog,
+      title: "Revoke grant?",
+      description: `This removes the “${permission}” permission from ${principalKind} “${subjectId}”.`,
+      actionLabel: "Revoke grant",
+      xstyle: styles.wrap,
+      onAction: () => {
+        confirmation.hide();
+        void revoke(grant);
+      },
+    });
   }
 
   return (
@@ -237,7 +258,8 @@ export function GrantConfiguration({
                   variant="ghost"
                   isDisabled={action.pending && revoking !== grantKey(grant)}
                   isLoading={action.pending && revoking === grantKey(grant)}
-                  onClick={() => void revoke(grant)}
+                  aria-haspopup="dialog"
+                  onClick={() => confirmRevoke(grant)}
                 >
                   Revoke
                 </Button>,
@@ -246,6 +268,7 @@ export function GrantConfiguration({
           ))}
         </ConfigTable>
       )}
+      {confirmation.element}
       {action.result?.ok && <output>Grant revoked.</output>}
       {action.result && !action.result.ok && <Problem reason={action.result.reason} />}
       <Heading level={3}>Allow a grant</Heading>

@@ -1,4 +1,5 @@
 import type { inbox } from "@agent-board/sdk";
+import { Button } from "@astryxdesign/core/Button";
 import { Heading } from "@astryxdesign/core/Heading";
 import * as stylex from "@stylexjs/stylex";
 import { Fragment, useEffect, useRef } from "react";
@@ -49,13 +50,16 @@ export function InboxInspection({
           {deliveryId && <InboxLink search={deliveriesPage}>Back to deliveries</InboxLink>}
         </nav>
       )}
-      <Heading level={2} id="inbox-inspection">
-        {deliveryId && subscriptionId
-          ? "Delivery details"
-          : subscriptionId
-            ? "Deliveries"
-            : "Subscriptions"}
-      </Heading>
+      <header {...stylex.props(styles.toolbar)}>
+        <Heading level={2} id="inbox-inspection">
+          {deliveryId && subscriptionId
+            ? "Delivery details"
+            : subscriptionId
+              ? "Deliveries"
+              : "Subscriptions"}
+        </Heading>
+        {result.ok && <Button label="Refresh inspection" size="sm" onClick={refresh} />}
+      </header>
       {subscriptionId && (
         <p {...stylex.props(styles.note, styles.wrap)}>
           Subscription: <code>{subscriptionId}</code>

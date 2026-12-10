@@ -4,6 +4,7 @@ import { Selector } from "@astryxdesign/core/Selector";
 import * as stylex from "@stylexjs/stylex";
 import { Link, createFileRoute, useRouter, useRouterState } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
+import { useRouteRetry } from "../components/use-route-retry";
 import { SandboxCreate } from "../features/sandbox/SandboxCreate";
 import { SandboxDetails } from "../features/sandbox/SandboxDetails";
 import { SandboxInventory } from "../features/sandbox/SandboxInventory";
@@ -24,15 +25,20 @@ export const Route = createFileRoute("/sandbox")({
       <output>Loading Sandbox…</output>
     </main>
   ),
-  errorComponent: ({ reset }) => (
+  errorComponent: SandboxLoadError,
+  component: Sandbox,
+});
+
+function SandboxLoadError() {
+  const retry = useRouteRetry();
+  return (
     <main {...stylex.props(styles.page, styles.stack)}>
       <Heading level={1}>Sandbox</Heading>
       <p role="alert">Sandbox is unavailable.</p>
-      <Button label="Try again" onClick={reset} />
+      <Button label="Try again" onClick={retry} />
     </main>
-  ),
-  component: Sandbox,
-});
+  );
+}
 
 function Sandbox() {
   const data = Route.useLoaderData();
