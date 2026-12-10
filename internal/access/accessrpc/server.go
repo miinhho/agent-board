@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"net"
 	"strings"
 
 	accessv1 "github.com/miinhho/agent-board/gen/go/access/v1"
@@ -13,6 +14,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 )
 
@@ -24,9 +26,17 @@ type server struct {
 	store *access.Store
 }
 
+// Receiver exposes the TLS listener lifecycle without exposing gRPC registration
+// or another serving path.
+type Receiver struct{ rpc *grpc.Server }
+
+func (r *Receiver) Serve(lis net.Listener) error { return r.rpc.Serve(lis) }
+func (r *Receiver) Stop()                        { r.rpc.Stop() }
+func (r *Receiver) GracefulStop()                { r.rpc.GracefulStop() }
+
 // NewServer owns Access RPC registration. The caller owns the listener, store,
 // and lifecycle; this server never registers management on a domain endpoint.
-func NewServer(store *access.Store, config *tls.Config) (*grpc.Server, error) {
+func NewServer(store *access.Store, config *tls.Config) (*Receiver, error) {
 	if store == nil || config == nil || (len(config.Certificates) == 0 && config.GetCertificate == nil && config.GetConfigForClient == nil) {
 		return nil, errors.New("access RPC requires a store and server TLS certificate")
 	}
@@ -34,13 +44,21 @@ func NewServer(store *access.Store, config *tls.Config) (*grpc.Server, error) {
 	s := &server{store: store}
 	accessv1.RegisterAccessServiceServer(rpc, s)
 	accessv1.RegisterAccessManagementServiceServer(rpc, s)
-	return rpc, nil
+	return &Receiver{rpc: rpc}, nil
 }
 
 type bearerKey struct{}
 
 func requireAuthority(authorityID string) grpc.UnaryServerInterceptor {
 	return func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, next grpc.UnaryHandler) (any, error) {
+		p, ok := peer.FromContext(ctx)
+		if !ok {
+			return nil, errUnavailable
+		}
+		tlsPeer, ok := p.AuthInfo.(credentials.TLSInfo)
+		if !ok || !tlsPeer.State.HandshakeComplete {
+			return nil, errUnavailable
+		}
 		pins := metadata.ValueFromIncomingContext(ctx, AuthorityIDHeader)
 		if len(pins) != 1 || pins[0] != authorityID {
 			return nil, errAuthorityMismatch

@@ -28,7 +28,7 @@ func TestManagementReceiptSurvivesLostIssuanceResponse(t *testing.T) {
 		_, err := s.CreatePrincipal(ctx, bearer, "create-"+p.SubjectID, p)
 		mustOK(t, err)
 	}
-	_, err := s.SetAdmin(ctx, bearer, "make-admin", other, true)
+	_, err := s.SetAdmin(ctx, bearer, "make-admin", other, new(true))
 	mustOK(t, err)
 	otherBearer := issue(t, s, bearer, "other-token", other, CredentialSpec{Label: "other"}).Bearer
 	spec := CredentialSpec{Label: "lost response", ExpiresAt: time.Now().Add(time.Hour)}
@@ -38,7 +38,7 @@ func TestManagementReceiptSurvivesLostIssuanceResponse(t *testing.T) {
 	mustOK(t, s.Close())
 	s = openStore(t, path)
 	key := ReceiptKey{"issue-once", OpIssueCredential, Target{Principal: alice}}
-	found, err := s.GetManagementReceipt(ctx, otherBearer, key)
+	found, err := s.GetManagementReceipt(ctx, otherBearer, decoded(key))
 	mustOK(t, err)
 	if !reflect.DeepEqual(found, original.Receipt) || found.Event.Actor != admin {
 		t.Fatalf("metadata did not reconcile the exact request: %+v", found)
@@ -48,7 +48,7 @@ func TestManagementReceiptSurvivesLostIssuanceResponse(t *testing.T) {
 		{"issue-once", OpIssueCredential, Target{Principal: other}},
 		{"issue-once", OpDisablePrincipal, Target{Principal: alice}},
 	} {
-		_, err := s.GetManagementReceipt(ctx, bearer, key)
+		_, err := s.GetManagementReceipt(ctx, bearer, decoded(key))
 		wantError(t, err, ErrNotFound)
 	}
 	for _, attempt := range []struct {
@@ -61,12 +61,12 @@ func TestManagementReceiptSurvivesLostIssuanceResponse(t *testing.T) {
 		{bearer, alice, CredentialSpec{Label: "changed", ExpiresAt: spec.ExpiresAt}},
 		{bearer, alice, CredentialSpec{Label: spec.Label, ExpiresAt: spec.ExpiresAt.Add(time.Hour)}},
 	} {
-		_, err := s.IssueCredential(ctx, attempt.bearer, key.RequestID, attempt.p, attempt.spec)
+		_, err := s.IssueCredential(ctx, attempt.bearer, key.RequestID, attempt.p, decoded(attempt.spec))
 		wantError(t, err, ErrConflict)
 	}
 	_, err = s.DisablePrincipal(ctx, bearer, key.RequestID, alice)
 	wantError(t, err, ErrConflict)
-	replay, err := s.IssueCredential(ctx, bearer, key.RequestID, alice, spec)
+	replay, err := s.IssueCredential(ctx, bearer, key.RequestID, alice, decoded(spec))
 	mustOK(t, err)
 	if replay.Bearer != "" || !reflect.DeepEqual(replay.Receipt, found) {
 		t.Fatal("issuance replay changed the result or exposed bearer material")
@@ -122,7 +122,7 @@ WHEN NEW.request_id = 'downgrade' BEGIN SELECT RAISE(ABORT, 'interrupt audit'); 
 		t.Fatal("mutation committed even though its audit event failed")
 	}
 	key := ReceiptKey{"downgrade", OpSetAssignment, Target{Principal: admin, Namespace: "red"}}
-	_, err = s.GetManagementReceipt(ctx, bearer, key)
+	_, err = s.GetManagementReceipt(ctx, bearer, decoded(key))
 	wantError(t, err, ErrNotFound)
 	_, err = s.db.ExecContext(ctx, `DROP TRIGGER interrupt_audit`)
 	mustOK(t, err)
@@ -152,14 +152,14 @@ func TestConcurrentRevocationCannotRemoveLastNonexpiringAdmin(t *testing.T) {
 	second := issue(t, s, bearer, "second-durable", admin, CredentialSpec{Label: "second durable"})
 	_, err := s.CreatePrincipal(ctx, bearer, "create-manager", manager)
 	mustOK(t, err)
-	_, err = s.SetAdmin(ctx, bearer, "grant-manager", manager, true)
+	_, err = s.SetAdmin(ctx, bearer, "grant-manager", manager, new(true))
 	mustOK(t, err)
 	operator := issue(t, s, bearer, "expiring-manager", manager, CredentialSpec{Label: "temporary", ExpiresAt: time.Now().Add(time.Hour)})
-	_, err = s.SetAdmin(ctx, operator.Bearer, "grant-manager", manager, false)
+	_, err = s.SetAdmin(ctx, operator.Bearer, "grant-manager", manager, new(false))
 	wantError(t, err, ErrConflict)
 	_, err = s.DisablePrincipal(ctx, operator.Bearer, "disable-last", admin)
 	wantError(t, err, ErrLastAdmin)
-	_, err = s.SetAdmin(ctx, operator.Bearer, "demote-last", admin, false)
+	_, err = s.SetAdmin(ctx, operator.Bearer, "demote-last", admin, new(false))
 	wantError(t, err, ErrLastAdmin)
 
 	type result struct {
@@ -197,7 +197,7 @@ func TestConcurrentRevocationCannotRemoveLastNonexpiringAdmin(t *testing.T) {
 	}
 	for _, r := range []result{won, lost} {
 		key := ReceiptKey{keys[r.i], OpRevokeCredential, Target{Principal: admin, CredentialID: ids[r.i]}}
-		receipt, err := s.GetManagementReceipt(ctx, bearers[lost.i], key)
+		receipt, err := s.GetManagementReceipt(ctx, bearers[lost.i], decoded(key))
 		if r.i == lost.i {
 			wantError(t, err, ErrNotFound)
 			continue

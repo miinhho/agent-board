@@ -13,7 +13,7 @@ import (
 
 type change struct {
 	role       Role
-	admin      bool
+	admin      *bool
 	credential CredentialSpec
 }
 
@@ -37,13 +37,18 @@ func (s *Store) RemoveAssignment(ctx context.Context, bearer, requestID string, 
 	return s.writeReceipt(ctx, bearer, ReceiptKey{requestID, OpRemoveAssignment, Target{Principal: p, Namespace: namespace}}, change{})
 }
 
-func (s *Store) SetAdmin(ctx context.Context, bearer, requestID string, p identity.Principal, admin bool) (Receipt, error) {
+func (s *Store) SetAdmin(ctx context.Context, bearer, requestID string, p identity.Principal, admin *bool) (Receipt, error) {
 	return s.writeReceipt(ctx, bearer, ReceiptKey{requestID, OpSetAdmin, Target{Principal: p}}, change{admin: admin})
 }
 
-func (s *Store) IssueCredential(ctx context.Context, bearer, requestID string, p identity.Principal, spec CredentialSpec) (Issuance, error) {
+// IssueCredential decodes the credential specification only after authorizing
+// the caller under the write lock. Decode must not perform I/O.
+func (s *Store) IssueCredential(ctx context.Context, bearer, requestID string, p identity.Principal, decode func() (CredentialSpec, error)) (Issuance, error) {
 	key := ReceiptKey{requestID, OpIssueCredential, Target{Principal: p}}
-	return s.mutate(ctx, bearer, key, change{credential: spec})
+	return s.mutate(ctx, bearer, key, func() (change, error) {
+		spec, err := decode()
+		return change{credential: spec}, err
+	})
 }
 
 func (s *Store) RevokeCredential(ctx context.Context, bearer, requestID string, p identity.Principal, credentialID string) (Receipt, error) {
@@ -51,11 +56,11 @@ func (s *Store) RevokeCredential(ctx context.Context, bearer, requestID string, 
 }
 
 func (s *Store) writeReceipt(ctx context.Context, bearer string, key ReceiptKey, c change) (Receipt, error) {
-	out, err := s.mutate(ctx, bearer, key, c)
+	out, err := s.mutate(ctx, bearer, key, func() (change, error) { return c, nil })
 	return out.Receipt, err
 }
 
-func (s *Store) mutate(ctx context.Context, bearer string, key ReceiptKey, c change) (Issuance, error) {
+func (s *Store) mutate(ctx context.Context, bearer string, key ReceiptKey, decode func() (change, error)) (Issuance, error) {
 	digest, ok := bearerDigest(bearer)
 	if !ok {
 		return Issuance{}, ErrUnauthenticated
@@ -73,6 +78,10 @@ func (s *Store) mutate(ctx context.Context, bearer string, key ReceiptKey, c cha
 	}
 	if !caller.AccessAdmin {
 		return Issuance{}, ErrPermissionDenied
+	}
+	c, err := decode()
+	if err != nil {
+		return Issuance{}, err
 	}
 	if !key.valid() || !c.valid(key.Operation) {
 		return Issuance{}, ErrInvalidArgument
@@ -94,7 +103,7 @@ func (s *Store) mutate(ctx context.Context, bearer string, key ReceiptKey, c cha
 	if err != nil {
 		return Issuance{}, err
 	}
-	if key.Operation == OpDisablePrincipal || key.Operation == OpRevokeCredential || (key.Operation == OpSetAdmin && !c.admin) {
+	if key.Operation == OpDisablePrincipal || key.Operation == OpRevokeCredential || (key.Operation == OpSetAdmin && !*c.admin) {
 		if err := requireLastAdmin(ctx, tx); err != nil {
 			return Issuance{}, err
 		}
@@ -113,6 +122,8 @@ func (c change) valid(op Operation) bool {
 	switch op {
 	case OpSetAssignment:
 		return c.role == Member || c.role == Operator
+	case OpSetAdmin:
+		return c.admin != nil
 	case OpIssueCredential:
 		return validText(c.credential.Label, 128) && validExpiry(c.credential.ExpiresAt)
 	default:
@@ -125,7 +136,7 @@ func (c change) matches(event AuditEvent) bool {
 	case OpSetAssignment:
 		return event.Result.Role == c.role
 	case OpSetAdmin:
-		return event.Result.AccessAdmin == c.admin
+		return event.Result.AccessAdmin == *c.admin
 	case OpIssueCredential:
 		spec := event.Result.Credential
 		return spec != nil && spec.Label == c.credential.Label && spec.ExpiresAt.Equal(c.credential.ExpiresAt)
@@ -154,8 +165,8 @@ ON CONFLICT (namespace, kind, subject_id) DO UPDATE SET role = excluded.role`, c
 	case OpRemoveAssignment:
 		err = affect(ctx, tx, ErrNotFound, `DELETE FROM access_assignments WHERE namespace = ? AND kind = ? AND subject_id = ?`, namespace, p.Kind, p.SubjectID)
 	case OpSetAdmin:
-		err = affect(ctx, tx, ErrNotFound, `UPDATE access_principals SET access_admin = ? WHERE kind = ? AND subject_id = ?`, c.admin, p.Kind, p.SubjectID)
-		result.AccessAdmin = c.admin
+		err = affect(ctx, tx, ErrNotFound, `UPDATE access_principals SET access_admin = ? WHERE kind = ? AND subject_id = ?`, *c.admin, p.Kind, p.SubjectID)
+		result.AccessAdmin = *c.admin
 	case OpIssueCredential:
 		return issueCredential(ctx, tx, p, c.credential, at)
 	case OpRevokeCredential:

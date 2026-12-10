@@ -50,10 +50,7 @@ func (s *server) RemoveAssignment(ctx context.Context, in *accessv1.RemoveAssign
 }
 
 func (s *server) SetAdmin(ctx context.Context, in *accessv1.SetAdminRequest) (*accessv1.SetAdminResponse, error) {
-	if in.AccessAdmin == nil {
-		return nil, errInvalidArgument
-	}
-	r, err := s.store.SetAdmin(ctx, credential(ctx), in.GetRequestId(), decodePrincipal(in.GetPrincipal()), in.GetAccessAdmin())
+	r, err := s.store.SetAdmin(ctx, credential(ctx), in.GetRequestId(), decodePrincipal(in.GetPrincipal()), in.AccessAdmin)
 	if err != nil {
 		return nil, wireError(err)
 	}
@@ -61,17 +58,19 @@ func (s *server) SetAdmin(ctx context.Context, in *accessv1.SetAdminRequest) (*a
 }
 
 func (s *server) IssueCredential(ctx context.Context, in *accessv1.IssueCredentialRequest) (*accessv1.IssueCredentialResponse, error) {
-	spec := access.CredentialSpec{Label: in.GetLabel()}
-	if t := in.GetExpiresAt(); t != nil {
-		if err := t.CheckValid(); err != nil {
-			return nil, errInvalidArgument
+	out, err := s.store.IssueCredential(ctx, credential(ctx), in.GetRequestId(), decodePrincipal(in.GetPrincipal()), func() (access.CredentialSpec, error) {
+		spec := access.CredentialSpec{Label: in.GetLabel()}
+		if t := in.GetExpiresAt(); t != nil {
+			if err := t.CheckValid(); err != nil {
+				return access.CredentialSpec{}, access.ErrInvalidArgument
+			}
+			spec.ExpiresAt = t.AsTime()
+			if spec.ExpiresAt.IsZero() {
+				return access.CredentialSpec{}, access.ErrInvalidArgument
+			}
 		}
-		spec.ExpiresAt = t.AsTime()
-		if spec.ExpiresAt.IsZero() {
-			return nil, errInvalidArgument
-		}
-	}
-	out, err := s.store.IssueCredential(ctx, credential(ctx), in.GetRequestId(), decodePrincipal(in.GetPrincipal()), spec)
+		return spec, nil
+	})
 	if err != nil {
 		return nil, wireError(err)
 	}
@@ -147,11 +146,9 @@ func (s *server) ListAudit(ctx context.Context, in *accessv1.ListAuditRequest) (
 }
 
 func (s *server) GetManagementReceipt(ctx context.Context, in *accessv1.GetManagementReceiptRequest) (*accessv1.GetManagementReceiptResponse, error) {
-	key, err := decodeReceiptKey(in.GetKey())
-	if err != nil {
-		return nil, err
-	}
-	out, err := s.store.GetManagementReceipt(ctx, credential(ctx), key)
+	out, err := s.store.GetManagementReceipt(ctx, credential(ctx), func() (access.ReceiptKey, error) {
+		return decodeReceiptKey(in.GetKey())
+	})
 	if errors.Is(err, access.ErrNotFound) {
 		return nil, errReceiptUnknown
 	}

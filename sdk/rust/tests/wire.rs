@@ -1,10 +1,12 @@
 use std::{
+    collections::HashMap,
     task::{Context, Poll},
     time::Duration,
 };
 
 use agent_board_sdk::{
     AgentBoard, AgentBoardOptions, ConnectionOptions, Credential, Error, Timestamp, TlsOptions,
+    access::v1::{GetCallerResponse, NamespaceAdmission, NamespaceRole},
     inbox::v1::{AckRequest, AckResponse, ClaimRequest, ClaimResponse, Delivery, Lease},
 };
 use futures_util::FutureExt;
@@ -20,6 +22,26 @@ use tonic::{
 
 const PAYLOAD: &[u8] = &[0, 255, 128, 10];
 const SECONDS: i64 = 9_007_199_254_740_993;
+
+#[test]
+fn caller_response_remains_a_hash_key() {
+    let member = GetCallerResponse {
+        subject_id: "alice".into(),
+        principal_kind: "user".into(),
+        namespaces: vec!["red".into()],
+        authority_id: "test-authority".into(),
+        admissions: vec![NamespaceAdmission {
+            namespace: "red".into(),
+            role: NamespaceRole::Member.into(),
+        }],
+        access_admin: false,
+    };
+    let cached = HashMap::from([(member.clone(), "member-view")]);
+    assert_eq!(cached.get(&member), Some(&"member-view"));
+    let mut operator = member;
+    operator.admissions[0].role = NamespaceRole::Operator.into();
+    assert!(!cached.contains_key(&operator));
+}
 
 #[derive(Clone)]
 struct InboxPeer;

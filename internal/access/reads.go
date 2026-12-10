@@ -89,8 +89,13 @@ WHERE namespace = ? AND (kind, subject_id) > (?, ?) ORDER BY kind, subject_id LI
 
 // GetManagementReceipt returns ErrNotFound for an unmatched key. Neither that
 // absence nor a read failure resolves whether an interrupted operation failed.
-func (s *Store) GetManagementReceipt(ctx context.Context, bearer string, key ReceiptKey) (Receipt, error) {
+// Decode runs in the authorized read snapshot and must not perform I/O.
+func (s *Store) GetManagementReceipt(ctx context.Context, bearer string, decode func() (ReceiptKey, error)) (Receipt, error) {
 	return adminRead(ctx, s, bearer, func(tx *sql.Tx) (Receipt, error) {
+		key, err := decode()
+		if err != nil {
+			return Receipt{}, err
+		}
 		if !key.valid() {
 			return Receipt{}, ErrInvalidArgument
 		}

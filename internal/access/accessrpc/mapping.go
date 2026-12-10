@@ -74,7 +74,7 @@ var operations = [...]access.Operation{
 func decodeReceiptKey(in *accessv1.ManagementReceiptKey) (access.ReceiptKey, error) {
 	wireOp := in.GetOperation()
 	if wireOp <= 0 || int(wireOp) >= len(operations) {
-		return access.ReceiptKey{}, errInvalidArgument
+		return access.ReceiptKey{}, access.ErrInvalidArgument
 	}
 	key := access.ReceiptKey{RequestID: in.GetRequestId(), Operation: operations[wireOp]}
 	switch target := in.GetTarget().GetTarget().(type) {
@@ -102,7 +102,7 @@ func decodeReceiptKey(in *accessv1.ManagementReceiptKey) (access.ReceiptKey, err
 			return key, nil
 		}
 	}
-	return access.ReceiptKey{}, errInvalidArgument
+	return access.ReceiptKey{}, access.ErrInvalidArgument
 }
 
 func encodeReceiptKey(in access.ReceiptKey) *accessv1.ManagementReceiptKey {

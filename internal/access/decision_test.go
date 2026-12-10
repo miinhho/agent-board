@@ -11,12 +11,16 @@ import (
 
 func issue(t *testing.T, s *Store, bearer, request string, p identity.Principal, spec CredentialSpec) Issuance {
 	t.Helper()
-	out, err := s.IssueCredential(t.Context(), bearer, request, p, spec)
+	out, err := s.IssueCredential(t.Context(), bearer, request, p, decoded(spec))
 	mustOK(t, err)
 	if out.Bearer == "" || out.Receipt.Event.Result.Credential == nil || out.Receipt.Event.Result.Credential.ID == "" {
 		t.Fatal("original issuance did not return a bearer and its metadata")
 	}
 	return out
+}
+
+func decoded[T any](value T) func() (T, error) {
+	return func() (T, error) { return value, nil }
 }
 
 func TestAdmissionTracksCredentialAndExactNamespaceAcrossReopen(t *testing.T) {
@@ -49,7 +53,7 @@ func TestAdmissionTracksCredentialAndExactNamespaceAcrossReopen(t *testing.T) {
 	wantError(t, err, ErrPermissionDenied)
 	_, err = s.Admit(ctx, first.Bearer, "Red")
 	wantError(t, err, ErrInvalidArgument)
-	_, err = s.SetAdmin(ctx, bearer, "worker-admin", worker, true)
+	_, err = s.SetAdmin(ctx, bearer, "worker-admin", worker, new(true))
 	wantError(t, err, ErrInvalidArgument)
 
 	snapshot, err := s.GetCaller(ctx, first.Bearer)

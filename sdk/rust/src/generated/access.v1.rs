@@ -3,6 +3,7 @@
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct GetCallerRequest {}
 #[allow(clippy::all)]
+#[derive(Eq, Hash)]
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct GetCallerResponse {
     #[prost(string, tag = "1")]

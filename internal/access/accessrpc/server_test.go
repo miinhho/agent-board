@@ -112,8 +112,6 @@ func TestAccessManagementTLSUsesCurrentAuthorityAfterRestart(t *testing.T) {
 	_, err = manage.CreateNamespace(aliceCtx, &accessv1.CreateNamespaceRequest{RequestId: "operator-write", Namespace: "forbidden"})
 	wantStatus(t, err, codes.PermissionDenied, "")
 
-	_, err = manage.SetAdmin(admin, &accessv1.SetAdminRequest{RequestId: "missing-admin-bool", Principal: alice})
-	wantStatus(t, err, codes.InvalidArgument, "")
 	_, err = manage.SetAdmin(admin, &accessv1.SetAdminRequest{RequestId: "grant-admin", Principal: alice, AccessAdmin: new(true)})
 	check(t, err)
 	_, err = manage.GetManagementReceipt(aliceCtx, firstReceiptReq)
@@ -126,6 +124,8 @@ func TestAccessManagementTLSUsesCurrentAuthorityAfterRestart(t *testing.T) {
 	}
 	_, err = manage.GetPrincipal(aliceCtx, detailReq)
 	wantStatus(t, err, codes.PermissionDenied, "")
+	checkMalformedManagement(t, manage, admin, alice, codes.InvalidArgument)
+	checkMalformedManagement(t, manage, aliceCtx, alice, codes.PermissionDenied)
 	_, err = manage.RevokeCredential(admin, &accessv1.RevokeCredentialRequest{RequestId: "revoke-last", Principal: adminKey, CredentialId: "bootstrap-credential"})
 	wantStatus(t, err, codes.FailedPrecondition, "LAST_ADMIN", adminBearer)
 
@@ -181,6 +181,7 @@ func TestAccessManagementTLSUsesCurrentAuthorityAfterRestart(t *testing.T) {
 	caller, manage = accessv1.NewAccessServiceClient(conn), accessv1.NewAccessManagementServiceClient(conn)
 	_, err = caller.GetCaller(aliceCtx, &accessv1.GetCallerRequest{})
 	wantStatus(t, err, codes.Unauthenticated, "", first.GetBearer())
+	checkMalformedManagement(t, manage, aliceCtx, alice, codes.Unauthenticated)
 	secondCtx := outgoing(ctx, authority, second.GetBearer())
 	two, err := caller.GetCaller(secondCtx, &accessv1.GetCallerRequest{})
 	check(t, err)
@@ -321,7 +322,22 @@ func serve(t *testing.T, s *access.Store, tlsConfig *tls.Config) (string, func()
 			t.Errorf("serve: %v", err)
 		}
 	})
-	return lis.Addr().String(), server.Stop
+	return lis.Addr().String(), server.GracefulStop
+}
+
+func checkMalformedManagement(t *testing.T, manage accessv1.AccessManagementServiceClient, ctx context.Context, principal *accessv1.PrincipalKey, code codes.Code) {
+	t.Helper()
+	_, err := manage.SetAdmin(ctx, &accessv1.SetAdminRequest{RequestId: "missing-admin-bool", Principal: principal})
+	wantStatus(t, err, code, "")
+	_, err = manage.IssueCredential(ctx, &accessv1.IssueCredentialRequest{
+		RequestId: "invalid-expiry", Principal: principal, Label: "invalid expiry", ExpiresAt: &timestamppb.Timestamp{Nanos: 1_000_000_000},
+	})
+	wantStatus(t, err, code, "")
+	_, err = manage.GetManagementReceipt(ctx, &accessv1.GetManagementReceiptRequest{Key: &accessv1.ManagementReceiptKey{
+		RequestId: "wrong-target-kind", Operation: accessv1.ManagementOperation_MANAGEMENT_OPERATION_ISSUE_CREDENTIAL,
+		Target: &accessv1.ManagementTarget{Target: &accessv1.ManagementTarget_Namespace{Namespace: "red"}},
+	}})
+	wantStatus(t, err, code, "")
 }
 
 func dial(t *testing.T, addr string, cred credentials.TransportCredentials, options ...grpc.DialOption) *grpc.ClientConn {
