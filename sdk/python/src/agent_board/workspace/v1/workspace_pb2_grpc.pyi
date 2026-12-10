@@ -33,6 +33,7 @@ class WorkspaceServiceStub:
     def __new__(cls, channel: _aio.Channel) -> WorkspaceServiceAsyncStub: ...
     CreateWorkspace: _grpc.UnaryUnaryMultiCallable[_workspace_pb2.CreateWorkspaceRequest, _workspace_pb2.CreateWorkspaceResponse]
     GetWorkspace: _grpc.UnaryUnaryMultiCallable[_workspace_pb2.GetWorkspaceRequest, _workspace_pb2.GetWorkspaceResponse]
+    ListWorkspaces: _grpc.UnaryUnaryMultiCallable[_workspace_pb2.ListWorkspacesRequest, _workspace_pb2.ListWorkspacesResponse]
     DeleteWorkspace: _grpc.UnaryUnaryMultiCallable[_workspace_pb2.DeleteWorkspaceRequest, _workspace_pb2.DeleteWorkspaceResponse]
     RunCommand: _grpc.UnaryUnaryMultiCallable[_workspace_pb2.RunCommandRequest, _workspace_pb2.RunCommandResponse]
     StopAttemptCommand: _grpc.UnaryUnaryMultiCallable[_workspace_pb2.StopAttemptCommandRequest, _workspace_pb2.StopAttemptCommandResponse]
@@ -42,6 +43,7 @@ class WorkspaceServiceAsyncStub(WorkspaceServiceStub):
     def __init__(self, channel: _aio.Channel) -> None: ...
     CreateWorkspace: _aio.UnaryUnaryMultiCallable[_workspace_pb2.CreateWorkspaceRequest, _workspace_pb2.CreateWorkspaceResponse]  # type: ignore[assignment]
     GetWorkspace: _aio.UnaryUnaryMultiCallable[_workspace_pb2.GetWorkspaceRequest, _workspace_pb2.GetWorkspaceResponse]  # type: ignore[assignment]
+    ListWorkspaces: _aio.UnaryUnaryMultiCallable[_workspace_pb2.ListWorkspacesRequest, _workspace_pb2.ListWorkspacesResponse]  # type: ignore[assignment]
     DeleteWorkspace: _aio.UnaryUnaryMultiCallable[_workspace_pb2.DeleteWorkspaceRequest, _workspace_pb2.DeleteWorkspaceResponse]  # type: ignore[assignment]
     RunCommand: _aio.UnaryUnaryMultiCallable[_workspace_pb2.RunCommandRequest, _workspace_pb2.RunCommandResponse]  # type: ignore[assignment]
     StopAttemptCommand: _aio.UnaryUnaryMultiCallable[_workspace_pb2.StopAttemptCommandRequest, _workspace_pb2.StopAttemptCommandResponse]  # type: ignore[assignment]
@@ -60,6 +62,13 @@ class WorkspaceServiceServicer(metaclass=_abc_1.ABCMeta):
         request: _workspace_pb2.GetWorkspaceRequest,
         context: _ServicerContext,
     ) -> _typing.Union[_workspace_pb2.GetWorkspaceResponse, _abc.Awaitable[_workspace_pb2.GetWorkspaceResponse]]: ...
+
+    @_abc_1.abstractmethod
+    def ListWorkspaces(
+        self,
+        request: _workspace_pb2.ListWorkspacesRequest,
+        context: _ServicerContext,
+    ) -> _typing.Union[_workspace_pb2.ListWorkspacesResponse, _abc.Awaitable[_workspace_pb2.ListWorkspacesResponse]]: ...
 
     @_abc_1.abstractmethod
     def DeleteWorkspace(

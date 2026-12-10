@@ -52,6 +52,7 @@ COMMON = {
         "TestServerStoreConcurrentOpenAndProviderSelection/{}",
         "TestWorkspaceOpaqueBindings/{}",
         "TestWorkspaceNamespaceIsolation/{}",
+        "TestWorkspaceDiscovery/{}",
     ],
 }
 MODELS = {

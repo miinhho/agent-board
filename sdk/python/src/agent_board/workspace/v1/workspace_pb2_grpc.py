@@ -44,6 +44,11 @@ class WorkspaceServiceStub:
                 request_serializer=agent__board_dot_workspace_dot_v1_dot_workspace__pb2.GetWorkspaceRequest.SerializeToString,
                 response_deserializer=agent__board_dot_workspace_dot_v1_dot_workspace__pb2.GetWorkspaceResponse.FromString,
                 _registered_method=True)
+        self.ListWorkspaces = channel.unary_unary(
+                '/workspace.v1.WorkspaceService/ListWorkspaces',
+                request_serializer=agent__board_dot_workspace_dot_v1_dot_workspace__pb2.ListWorkspacesRequest.SerializeToString,
+                response_deserializer=agent__board_dot_workspace_dot_v1_dot_workspace__pb2.ListWorkspacesResponse.FromString,
+                _registered_method=True)
         self.DeleteWorkspace = channel.unary_unary(
                 '/workspace.v1.WorkspaceService/DeleteWorkspace',
                 request_serializer=agent__board_dot_workspace_dot_v1_dot_workspace__pb2.DeleteWorkspaceRequest.SerializeToString,
@@ -71,6 +76,12 @@ class WorkspaceServiceServicer:
         raise NotImplementedError('Method not implemented!')
 
     def GetWorkspace(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ListWorkspaces(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -106,6 +117,11 @@ def add_WorkspaceServiceServicer_to_server(servicer, server):
                     servicer.GetWorkspace,
                     request_deserializer=agent__board_dot_workspace_dot_v1_dot_workspace__pb2.GetWorkspaceRequest.FromString,
                     response_serializer=agent__board_dot_workspace_dot_v1_dot_workspace__pb2.GetWorkspaceResponse.SerializeToString,
+            ),
+            'ListWorkspaces': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListWorkspaces,
+                    request_deserializer=agent__board_dot_workspace_dot_v1_dot_workspace__pb2.ListWorkspacesRequest.FromString,
+                    response_serializer=agent__board_dot_workspace_dot_v1_dot_workspace__pb2.ListWorkspacesResponse.SerializeToString,
             ),
             'DeleteWorkspace': grpc.unary_unary_rpc_method_handler(
                     servicer.DeleteWorkspace,
@@ -177,6 +193,33 @@ class WorkspaceService:
             '/workspace.v1.WorkspaceService/GetWorkspace',
             agent__board_dot_workspace_dot_v1_dot_workspace__pb2.GetWorkspaceRequest.SerializeToString,
             agent__board_dot_workspace_dot_v1_dot_workspace__pb2.GetWorkspaceResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListWorkspaces(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/workspace.v1.WorkspaceService/ListWorkspaces',
+            agent__board_dot_workspace_dot_v1_dot_workspace__pb2.ListWorkspacesRequest.SerializeToString,
+            agent__board_dot_workspace_dot_v1_dot_workspace__pb2.ListWorkspacesResponse.FromString,
             options,
             channel_credentials,
             insecure,

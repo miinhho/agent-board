@@ -29,4 +29,6 @@ pub use transport::{
     AgentBoardOptions, ConnectionOptions, Credential, RoleOptions, TlsIdentity, TlsOptions, Trust,
 };
 pub use types::Timestamp;
-pub use workspaces::{TemporaryError, Workspace, Workspaces};
+pub use workspaces::{
+    TemporaryError, Workspace, WorkspaceListOptions, WorkspacePage, WorkspaceSummary, Workspaces,
+};

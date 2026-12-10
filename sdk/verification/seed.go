@@ -60,7 +60,12 @@ func main() {
 	}
 	must(registry.PutVirtualServer(ctx, &gw.PutVirtualServerRequest{Namespace: namespace, VirtualServer: server}))
 	must(registry.SetGrant(ctx, &gw.SetGrantRequest{Namespace: namespace, Grant: &gw.Grant{PrincipalKind: "user", SubjectId: "sdk-consumer", Permission: "echo"}, Allowed: true}))
-	space := must(ws.NewWorkspaceServiceClient(conn).CreateWorkspace(ctx, &ws.CreateWorkspaceRequest{Namespace: namespace, OperationId: "fixture-space"})).GetWorkspace().GetId()
+	workspaces := ws.NewWorkspaceServiceClient(conn)
+	space := must(workspaces.CreateWorkspace(ctx, &ws.CreateWorkspaceRequest{Namespace: namespace, OperationId: "fixture-space"})).GetWorkspace().GetId()
+	foreignSpace := must(workspaces.CreateWorkspace(ctx, &ws.CreateWorkspaceRequest{Namespace: "sdk-other", OperationId: "fixture-space"})).GetWorkspace().GetId()
+	if foreignSpace == "" || foreignSpace == space {
+		log.Fatalf("fixture must create distinct Workspace bindings in both namespaces: %q, %q", space, foreignSpace)
+	}
 	executionConn := conn
 	if address := os.Getenv("AGENT_BOARD_SDK_EXECUTION_ENDPOINT"); address != "" {
 		executionConn = must(grpc.NewClient(address, grpc.WithTransportCredentials(transport)))
@@ -68,7 +73,7 @@ func main() {
 	}
 	execution := ex.NewExecutionServiceClient(executionConn)
 	task := must(execution.CreateTask(ctx, &ex.CreateTaskRequest{Namespace: namespace, OperationId: "fixture-task", Spec: &ex.TaskSpec{WorkspaceId: space, Argv: []string{"sdk-finish"}, Schedule: &ex.Schedule{Kind: ex.ScheduleKind_SCHEDULE_KIND_MANUAL}}})).GetTask().GetId()
-	vars := map[string]string{"AGENT_BOARD_SDK_TASK": task}
+	vars := map[string]string{"AGENT_BOARD_SDK_TASK": task, "AGENT_BOARD_SDK_WORKSPACE": space}
 	for _, op := range []string{"FIRST", "SECOND"} {
 		vars["AGENT_BOARD_SDK_"+op] = must(execution.StartRun(ctx, &ex.StartRunRequest{Namespace: namespace, TaskId: task, OperationId: op, Input: bytes.Repeat([]byte{0, 255, 128, 65}, 65537)})).GetRun().GetId()
 	}

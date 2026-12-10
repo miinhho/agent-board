@@ -31,14 +31,20 @@ role in the deployment. Sign in with an existing **user** token; workload
 tokens cannot sign in. Namespace membership comes from the deployment's
 admission policy.
 
-In a split deployment, set `AGENT_BOARD_EXECUTION_ADDRESS` and
-`AGENT_BOARD_INBOX_ADDRESS` to the addresses of the corresponding roles.
+In a split deployment, set `AGENT_BOARD_EXECUTION_ADDRESS`,
+`AGENT_BOARD_INBOX_ADDRESS`, and `AGENT_BOARD_WORKSPACE_ADDRESS` to the
+addresses of the corresponding roles.
 An unset override falls back to `AGENT_BOARD_ADDRESS`. In loopback mode,
 all configured gRPC addresses must be literal loopback addresses.
 
 In Inbox, namespace operators can register subscriptions for admitted
 workloads and inspect deliveries without claiming or settling them. Any
 admitted user can publish in their namespace using their own identity.
+
+Sandbox discovery shows recorded Workspace bindings separately from
+provider observations. Deletion requires a complete check of configured
+Task references in Execution; this does not prove that no process is
+running or that the provider completed cleanup.
 
 Deploy Nitro's `.output/` as a single Node server behind HTTPS. The console
 keeps credentials in process memory; restarting the process signs users out.

@@ -53,7 +53,14 @@ from ._inbox import (
     SubscriptionSummary,
 )
 from ._transport import Instant, RoleOptions
-from ._workspaces import Command, Workspace, WorkspaceCleanupError, Workspaces
+from ._workspaces import (
+    Command,
+    Workspace,
+    WorkspaceCleanupError,
+    WorkspacePage,
+    Workspaces,
+    WorkspaceSummary,
+)
 
 __all__ = [
     "AdminCapabilities",
@@ -107,5 +114,7 @@ __all__ = [
     "Worker",
     "Workspace",
     "WorkspaceCleanupError",
+    "WorkspacePage",
     "Workspaces",
+    "WorkspaceSummary",
 ]

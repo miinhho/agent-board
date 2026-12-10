@@ -21,6 +21,22 @@ type Workspace struct {
 	ExpiresAt        time.Time
 }
 
+// WorkspaceSummary describes a recorded binding, not live provider state.
+type WorkspaceSummary struct {
+	ID, Image         string
+	RecordedExpiresAt time.Time
+}
+
+type WorkspaceListOptions struct {
+	AfterWorkspaceID string
+	PageSize         int32
+}
+
+type WorkspacePage struct {
+	Workspaces           []WorkspaceSummary
+	NextAfterWorkspaceID string
+}
+
 type WorkspaceOptions struct {
 	Image string
 	TTL   time.Duration
@@ -43,6 +59,21 @@ func (w *Workspaces) Get(ctx context.Context, id string) (*Workspace, error) {
 		return nil, err
 	}
 	return workspaceValue(res.GetWorkspace())
+}
+
+// List fetches a page of recorded Workspace bindings in the configured namespace.
+func (w *Workspaces) List(ctx context.Context, options WorkspaceListOptions) (WorkspacePage, error) {
+	res, err := unary(ctx, w.role, wire.NewWorkspaceServiceClient, wire.WorkspaceServiceClient.ListWorkspaces, &wire.ListWorkspacesRequest{
+		Namespace: w.role.namespace, AfterWorkspaceId: options.AfterWorkspaceID, PageSize: options.PageSize,
+	})
+	if err != nil {
+		return WorkspacePage{}, err
+	}
+	spaces := make([]WorkspaceSummary, len(res.GetWorkspaces()))
+	for i, space := range res.GetWorkspaces() {
+		spaces[i] = WorkspaceSummary{ID: space.GetId(), Image: space.GetImage(), RecordedExpiresAt: timestamp(space.GetRecordedExpiresAt())}
+	}
+	return WorkspacePage{Workspaces: spaces, NextAfterWorkspaceID: res.GetNextAfterWorkspaceId()}, nil
 }
 
 func (w *Workspaces) Run(ctx context.Context, id string, argv []string, env map[string]string) (int32, error) {

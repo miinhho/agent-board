@@ -54,6 +54,10 @@ export interface CreateWorkspaceResponse {
   workspace: Workspace | undefined;
 }
 
+/** Status detail for a create without a known outcome. Retry the same request. */
+export interface CreateWorkspaceOutcomeUnknown {
+}
+
 export interface GetWorkspaceRequest {
   workspaceId: string;
   namespace: string;
@@ -61,6 +65,24 @@ export interface GetWorkspaceRequest {
 
 export interface GetWorkspaceResponse {
   workspace: Workspace | undefined;
+}
+
+/** A recorded binding, not a provider health or liveness observation. */
+export interface WorkspaceSummary {
+  id: string;
+  image: string;
+  recordedExpiresAt: Timestamp | undefined;
+}
+
+export interface ListWorkspacesRequest {
+  afterWorkspaceId: string;
+  pageSize: number;
+  namespace: string;
+}
+
+export interface ListWorkspacesResponse {
+  workspaces: WorkspaceSummary[];
+  nextAfterWorkspaceId: string;
 }
 
 export interface DeleteWorkspaceRequest {
@@ -488,6 +510,49 @@ export const CreateWorkspaceResponse: MessageFns<CreateWorkspaceResponse> = {
   },
 };
 
+function createBaseCreateWorkspaceOutcomeUnknown(): CreateWorkspaceOutcomeUnknown {
+  return {};
+}
+
+export const CreateWorkspaceOutcomeUnknown: MessageFns<CreateWorkspaceOutcomeUnknown> = {
+  encode(_: CreateWorkspaceOutcomeUnknown, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): CreateWorkspaceOutcomeUnknown {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseCreateWorkspaceOutcomeUnknown();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<CreateWorkspaceOutcomeUnknown>, I>>(base?: I): CreateWorkspaceOutcomeUnknown {
+    return CreateWorkspaceOutcomeUnknown.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<CreateWorkspaceOutcomeUnknown>, I>>(_: I): CreateWorkspaceOutcomeUnknown {
+    const message = createBaseCreateWorkspaceOutcomeUnknown();
+    return message;
+  },
+};
+
 function createBaseGetWorkspaceRequest(): GetWorkspaceRequest {
   return { workspaceId: "", namespace: "" };
 }
@@ -608,6 +673,233 @@ export const GetWorkspaceResponse: MessageFns<GetWorkspaceResponse> = {
     message.workspace = (object.workspace !== undefined && object.workspace !== null)
       ? Workspace.fromPartial(object.workspace)
       : undefined;
+    return message;
+  },
+};
+
+function createBaseWorkspaceSummary(): WorkspaceSummary {
+  return { id: "", image: "", recordedExpiresAt: undefined };
+}
+
+export const WorkspaceSummary: MessageFns<WorkspaceSummary> = {
+  encode(message: WorkspaceSummary, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.id !== "") {
+      writer.uint32(10).string(message.id);
+    }
+    if (message.image !== "") {
+      writer.uint32(18).string(message.image);
+    }
+    if (message.recordedExpiresAt !== undefined) {
+      Timestamp.encode(message.recordedExpiresAt, writer.uint32(26).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): WorkspaceSummary {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseWorkspaceSummary();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.id = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.image = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.recordedExpiresAt = Timestamp.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<WorkspaceSummary>, I>>(base?: I): WorkspaceSummary {
+    return WorkspaceSummary.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<WorkspaceSummary>, I>>(object: I): WorkspaceSummary {
+    const message = createBaseWorkspaceSummary();
+    message.id = object.id ?? "";
+    message.image = object.image ?? "";
+    message.recordedExpiresAt = (object.recordedExpiresAt !== undefined && object.recordedExpiresAt !== null)
+      ? Timestamp.fromPartial(object.recordedExpiresAt)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseListWorkspacesRequest(): ListWorkspacesRequest {
+  return { afterWorkspaceId: "", pageSize: 0, namespace: "" };
+}
+
+export const ListWorkspacesRequest: MessageFns<ListWorkspacesRequest> = {
+  encode(message: ListWorkspacesRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.afterWorkspaceId !== "") {
+      writer.uint32(10).string(message.afterWorkspaceId);
+    }
+    if (message.pageSize !== 0) {
+      writer.uint32(16).int32(message.pageSize);
+    }
+    if (message.namespace !== "") {
+      writer.uint32(802).string(message.namespace);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ListWorkspacesRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseListWorkspacesRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.afterWorkspaceId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.pageSize = reader.int32();
+            continue;
+          }
+          case 100: {
+            if (tag !== 802) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ListWorkspacesRequest>, I>>(base?: I): ListWorkspacesRequest {
+    return ListWorkspacesRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ListWorkspacesRequest>, I>>(object: I): ListWorkspacesRequest {
+    const message = createBaseListWorkspacesRequest();
+    message.afterWorkspaceId = object.afterWorkspaceId ?? "";
+    message.pageSize = object.pageSize ?? 0;
+    message.namespace = object.namespace ?? "";
+    return message;
+  },
+};
+
+function createBaseListWorkspacesResponse(): ListWorkspacesResponse {
+  return { workspaces: [], nextAfterWorkspaceId: "" };
+}
+
+export const ListWorkspacesResponse: MessageFns<ListWorkspacesResponse> = {
+  encode(message: ListWorkspacesResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.workspaces) {
+      WorkspaceSummary.encode(v!, writer.uint32(10).fork()).join();
+    }
+    if (message.nextAfterWorkspaceId !== "") {
+      writer.uint32(18).string(message.nextAfterWorkspaceId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ListWorkspacesResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseListWorkspacesResponse();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.workspaces.push(WorkspaceSummary.decode(reader, reader.uint32()));
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.nextAfterWorkspaceId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ListWorkspacesResponse>, I>>(base?: I): ListWorkspacesResponse {
+    return ListWorkspacesResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ListWorkspacesResponse>, I>>(object: I): ListWorkspacesResponse {
+    const message = createBaseListWorkspacesResponse();
+    message.workspaces = object.workspaces?.map((e) => WorkspaceSummary.fromPartial(e)) || [];
+    message.nextAfterWorkspaceId = object.nextAfterWorkspaceId ?? "";
     return message;
   },
 };
@@ -1115,6 +1407,17 @@ export const WorkspaceServiceService = {
       Buffer.from(GetWorkspaceResponse.encode(value).finish()),
     responseDeserialize: (value: Buffer): GetWorkspaceResponse => GetWorkspaceResponse.decode(value),
   },
+  listWorkspaces: {
+    path: "/workspace.v1.WorkspaceService/ListWorkspaces" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: ListWorkspacesRequest): Buffer =>
+      Buffer.from(ListWorkspacesRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): ListWorkspacesRequest => ListWorkspacesRequest.decode(value),
+    responseSerialize: (value: ListWorkspacesResponse): Buffer =>
+      Buffer.from(ListWorkspacesResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): ListWorkspacesResponse => ListWorkspacesResponse.decode(value),
+  },
   deleteWorkspace: {
     path: "/workspace.v1.WorkspaceService/DeleteWorkspace" as const,
     requestStream: false as const,
@@ -1151,6 +1454,7 @@ export const WorkspaceServiceService = {
 export interface WorkspaceServiceServer extends UntypedServiceImplementation {
   createWorkspace: handleUnaryCall<CreateWorkspaceRequest, CreateWorkspaceResponse>;
   getWorkspace: handleUnaryCall<GetWorkspaceRequest, GetWorkspaceResponse>;
+  listWorkspaces: handleUnaryCall<ListWorkspacesRequest, ListWorkspacesResponse>;
   deleteWorkspace: handleUnaryCall<DeleteWorkspaceRequest, DeleteWorkspaceResponse>;
   runCommand: handleUnaryCall<RunCommandRequest, RunCommandResponse>;
   stopAttemptCommand: handleUnaryCall<StopAttemptCommandRequest, StopAttemptCommandResponse>;
@@ -1186,6 +1490,21 @@ export interface WorkspaceServiceClient extends Client {
     metadata: Metadata,
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: GetWorkspaceResponse) => void,
+  ): ClientUnaryCall;
+  listWorkspaces(
+    request: ListWorkspacesRequest,
+    callback: (error: ServiceError | null, response: ListWorkspacesResponse) => void,
+  ): ClientUnaryCall;
+  listWorkspaces(
+    request: ListWorkspacesRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: ListWorkspacesResponse) => void,
+  ): ClientUnaryCall;
+  listWorkspaces(
+    request: ListWorkspacesRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: ListWorkspacesResponse) => void,
   ): ClientUnaryCall;
   deleteWorkspace(
     request: DeleteWorkspaceRequest,
