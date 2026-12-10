@@ -13,23 +13,31 @@ import (
 	"github.com/miinhho/agent-board/internal/platform/identity"
 )
 
+type inspectionTestStore interface {
+	Store
+	Close() error
+	inspection(string) inspectionReader
+}
+
+func openInspectionTestStore(t *testing.T, backend string) inspectionTestStore {
+	t.Helper()
+	var store inspectionTestStore
+	var err error
+	if backend == "sqlite" {
+		store, err = OpenSQLite(t.Context(), filepath.Join(t.TempDir(), "inspection.sqlite"))
+	} else {
+		store, err = OpenServerStore(t.Context(), backend, dbtest.DSN(t, backend))
+	}
+	requireInboxError(t, err, nil)
+	t.Cleanup(func() { requireInboxError(t, store.Close(), nil) })
+	return store
+}
+
 func TestInboxInspectionPreservesLeases(t *testing.T) {
 	for _, backend := range []string{"sqlite", "mysql", "postgres"} {
 		t.Run(backend, func(t *testing.T) {
 			ctx := t.Context()
-			var store interface {
-				Store
-				Close() error
-				inspection(string) inspectionReader
-			}
-			var err error
-			if backend == "sqlite" {
-				store, err = OpenSQLite(ctx, filepath.Join(t.TempDir(), "inspection.sqlite"))
-			} else {
-				store, err = OpenServerStore(ctx, backend, dbtest.DSN(t, backend))
-			}
-			requireInboxError(t, err, nil)
-			t.Cleanup(func() { requireInboxError(t, store.Close(), nil) })
+			store := openInspectionTestStore(t, backend)
 			op := identity.Actor{Namespace: "ns", Principal: identity.Principal{Kind: identity.User, SubjectID: "operator"}}
 			worker := identity.Actor{Namespace: op.Namespace, Principal: identity.Principal{Kind: identity.Workload, SubjectID: "worker"}}
 			policy, err := identity.NewNamespaces(map[string]identity.Membership{
@@ -123,6 +131,16 @@ func TestInboxInspectionPreservesLeases(t *testing.T) {
 			}
 			_, _, err = svc.ListDeliveries(ctx, op, sub, "", 0)
 			requireInboxError(t, err, nil)
+			pending, _, err := svc.SearchDeliveries(ctx, op, sub, "", 0, DeliveryFilter{State: "pending"})
+			requireInboxError(t, err, nil)
+			if len(pending) != 3 || pending[0].ID != leased.DeliveryID || pending[1].ID != expired.DeliveryID || pending[2].MessageID != "untouched" {
+				t.Fatalf("search did not return stored pending deliveries independently of leases: %+v", pending)
+			}
+			oversized, _, err := svc.SearchDeliveries(ctx, op, sub, "", 1, DeliveryFilter{MessageID: oversizedID, State: "pending"})
+			requireInboxError(t, err, nil)
+			if len(oversized) != 1 || oversized[0].ID != expired.DeliveryID || !oversized[0].MessageIDOmitted {
+				t.Fatalf("search failed to match the stored message ID behind an omitted field: %+v", oversized)
+			}
 			for id, original := range before {
 				if got := observe(ctx, id); got != original {
 					t.Fatalf("inspection changed delivery %q: %+v → %+v", id, original, got)

@@ -4,13 +4,19 @@ const namespace = z.string().min(1).max(63);
 const identity = z.string().min(1).max(1024);
 const subscriptionId = identity.refine((value) => new TextEncoder().encode(value).length <= 1024);
 const searchId = identity.optional().catch(undefined);
+const exactText = z.string().min(1).optional().catch(undefined);
+export const deliveryOutcomes = ["pending", "acked", "rejected"] as const;
 
 export const inboxSearch = z.object({
   namespace: namespace.optional().catch(undefined),
   subscriptionId: subscriptionId.optional().catch(undefined),
   deliveryId: searchId,
-  afterSubscriptionId: subscriptionId.optional().catch(undefined),
-  afterDeliveryId: searchId,
+  afterSubscriptionId: exactText,
+  afterDeliveryId: exactText,
+  filterSubscriptionId: subscriptionId.optional().catch(undefined),
+  topic: exactText,
+  messageId: exactText,
+  state: z.enum(deliveryOutcomes).optional().catch(undefined),
 });
 
 export type InboxSearch = z.infer<typeof inboxSearch>;

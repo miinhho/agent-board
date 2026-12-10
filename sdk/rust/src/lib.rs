@@ -22,8 +22,8 @@ pub use gateway_api::{
     Protocol, ToolBinding, ToolResult, Tools, Upstream, Upstreams, VirtualServer, VirtualServers,
 };
 pub use inbox_api::{
-    Delivery, DeliveryDetail, DeliveryPage, DeliverySummary, Inbox, Publisher, SubscriptionPage,
-    SubscriptionSummary,
+    Delivery, DeliveryDetail, DeliveryPage, DeliveryState, DeliverySummary, Inbox, Publisher,
+    SearchDeliveriesOptions, SearchSubscriptionsOptions, SubscriptionPage, SubscriptionSummary,
 };
 pub use transport::{
     AgentBoardOptions, ConnectionOptions, Credential, RoleOptions, TlsIdentity, TlsOptions, Trust,

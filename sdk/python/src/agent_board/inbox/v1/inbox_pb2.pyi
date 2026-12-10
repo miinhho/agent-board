@@ -228,6 +228,63 @@ class ListSubscriptionsResponse(_message.Message):
 Global___ListSubscriptionsResponse: _TypeAlias = ListSubscriptionsResponse  # noqa: Y015
 
 @_typing.final
+class SearchSubscriptionsRequest(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    AFTER_SUBSCRIPTION_ID_FIELD_NUMBER: _builtins.int
+    PAGE_SIZE_FIELD_NUMBER: _builtins.int
+    SUBSCRIPTION_ID_FIELD_NUMBER: _builtins.int
+    TOPIC_FIELD_NUMBER: _builtins.int
+    NAMESPACE_FIELD_NUMBER: _builtins.int
+    after_subscription_id: _builtins.str
+    """Exclusive cursor resolved in this namespace, whether or not it matches the filters."""
+    page_size: _builtins.int
+    """Zero selects the default (50); maximum 100."""
+    subscription_id: _builtins.str
+    """Nonempty filters match stored values exactly (case-sensitive) and are combined with AND before paging."""
+    topic: _builtins.str
+    namespace: _builtins.str
+    def __init__(
+        self,
+        *,
+        after_subscription_id: _builtins.str = ...,
+        page_size: _builtins.int = ...,
+        subscription_id: _builtins.str = ...,
+        topic: _builtins.str = ...,
+        namespace: _builtins.str = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["after_subscription_id", b"after_subscription_id", "namespace", b"namespace", "page_size", b"page_size", "subscription_id", b"subscription_id", "topic", b"topic"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___SearchSubscriptionsRequest: _TypeAlias = SearchSubscriptionsRequest  # noqa: Y015
+
+@_typing.final
+class SearchSubscriptionsResponse(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    SUBSCRIPTIONS_FIELD_NUMBER: _builtins.int
+    NEXT_AFTER_SUBSCRIPTION_ID_FIELD_NUMBER: _builtins.int
+    next_after_subscription_id: _builtins.str
+    @_builtins.property
+    def subscriptions(self) -> _containers.RepeatedCompositeFieldContainer[Global___SubscriptionSummary]: ...
+    def __init__(
+        self,
+        *,
+        subscriptions: _abc.Iterable[Global___SubscriptionSummary] | None = ...,
+        next_after_subscription_id: _builtins.str = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["next_after_subscription_id", b"next_after_subscription_id", "subscriptions", b"subscriptions"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___SearchSubscriptionsResponse: _TypeAlias = SearchSubscriptionsResponse  # noqa: Y015
+
+@_typing.final
 class DeliverySummary(_message.Message):
     DESCRIPTOR: _descriptor.Descriptor
 
@@ -317,6 +374,69 @@ class ListDeliveriesResponse(_message.Message):
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 
 Global___ListDeliveriesResponse: _TypeAlias = ListDeliveriesResponse  # noqa: Y015
+
+@_typing.final
+class SearchDeliveriesRequest(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    SUBSCRIPTION_ID_FIELD_NUMBER: _builtins.int
+    AFTER_DELIVERY_ID_FIELD_NUMBER: _builtins.int
+    PAGE_SIZE_FIELD_NUMBER: _builtins.int
+    MESSAGE_ID_FIELD_NUMBER: _builtins.int
+    STATE_FIELD_NUMBER: _builtins.int
+    NAMESPACE_FIELD_NUMBER: _builtins.int
+    subscription_id: _builtins.str
+    after_delivery_id: _builtins.str
+    """Exclusive cursor resolved in this subscription even if the delivery's outcome has changed.
+    Pages reflect current data, not a snapshot.
+    """
+    page_size: _builtins.int
+    """Zero selects the default (50); maximum 100."""
+    message_id: _builtins.str
+    """Nonempty filters match stored values exactly (case-sensitive) and are combined with AND before paging."""
+    state: _builtins.str
+    """Stored outcome: pending, acked or rejected. Pending does not mean currently claimable."""
+    namespace: _builtins.str
+    def __init__(
+        self,
+        *,
+        subscription_id: _builtins.str = ...,
+        after_delivery_id: _builtins.str = ...,
+        page_size: _builtins.int = ...,
+        message_id: _builtins.str = ...,
+        state: _builtins.str = ...,
+        namespace: _builtins.str = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["after_delivery_id", b"after_delivery_id", "message_id", b"message_id", "namespace", b"namespace", "page_size", b"page_size", "state", b"state", "subscription_id", b"subscription_id"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___SearchDeliveriesRequest: _TypeAlias = SearchDeliveriesRequest  # noqa: Y015
+
+@_typing.final
+class SearchDeliveriesResponse(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    DELIVERIES_FIELD_NUMBER: _builtins.int
+    NEXT_AFTER_DELIVERY_ID_FIELD_NUMBER: _builtins.int
+    next_after_delivery_id: _builtins.str
+    @_builtins.property
+    def deliveries(self) -> _containers.RepeatedCompositeFieldContainer[Global___DeliverySummary]: ...
+    def __init__(
+        self,
+        *,
+        deliveries: _abc.Iterable[Global___DeliverySummary] | None = ...,
+        next_after_delivery_id: _builtins.str = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["deliveries", b"deliveries", "next_after_delivery_id", b"next_after_delivery_id"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___SearchDeliveriesResponse: _TypeAlias = SearchDeliveriesResponse  # noqa: Y015
 
 @_typing.final
 class GetDeliveryRequest(_message.Message):

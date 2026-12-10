@@ -79,6 +79,31 @@ pub struct ListSubscriptionsResponse {
 }
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SearchSubscriptionsRequest {
+    /// Exclusive cursor resolved in this namespace, whether or not it matches the filters.
+    #[prost(string, tag = "1")]
+    pub after_subscription_id: ::prost::alloc::string::String,
+    /// Zero selects the default (50); maximum 100.
+    #[prost(int32, tag = "2")]
+    pub page_size: i32,
+    /// Nonempty filters match stored values exactly (case-sensitive) and are combined with AND before paging.
+    #[prost(string, tag = "3")]
+    pub subscription_id: ::prost::alloc::string::String,
+    #[prost(string, tag = "4")]
+    pub topic: ::prost::alloc::string::String,
+    #[prost(string, tag = "100")]
+    pub namespace: ::prost::alloc::string::String,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct SearchSubscriptionsResponse {
+    #[prost(message, repeated, tag = "1")]
+    pub subscriptions: ::prost::alloc::vec::Vec<SubscriptionSummary>,
+    #[prost(string, tag = "2")]
+    pub next_after_subscription_id: ::prost::alloc::string::String,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct DeliverySummary {
     #[prost(string, tag = "1")]
     pub delivery_id: ::prost::alloc::string::String,
@@ -113,6 +138,35 @@ pub struct ListDeliveriesRequest {
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ListDeliveriesResponse {
+    #[prost(message, repeated, tag = "1")]
+    pub deliveries: ::prost::alloc::vec::Vec<DeliverySummary>,
+    #[prost(string, tag = "2")]
+    pub next_after_delivery_id: ::prost::alloc::string::String,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SearchDeliveriesRequest {
+    #[prost(string, tag = "1")]
+    pub subscription_id: ::prost::alloc::string::String,
+    /// Exclusive cursor resolved in this subscription even if the delivery's outcome has changed.
+    /// Pages reflect current data, not a snapshot.
+    #[prost(string, tag = "2")]
+    pub after_delivery_id: ::prost::alloc::string::String,
+    /// Zero selects the default (50); maximum 100.
+    #[prost(int32, tag = "3")]
+    pub page_size: i32,
+    /// Nonempty filters match stored values exactly (case-sensitive) and are combined with AND before paging.
+    #[prost(string, tag = "4")]
+    pub message_id: ::prost::alloc::string::String,
+    /// Stored outcome: pending, acked or rejected. Pending does not mean currently claimable.
+    #[prost(string, tag = "5")]
+    pub state: ::prost::alloc::string::String,
+    #[prost(string, tag = "100")]
+    pub namespace: ::prost::alloc::string::String,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct SearchDeliveriesResponse {
     #[prost(message, repeated, tag = "1")]
     pub deliveries: ::prost::alloc::vec::Vec<DeliverySummary>,
     #[prost(string, tag = "2")]
@@ -397,6 +451,30 @@ pub mod inbox_service_client {
                 .insert(GrpcMethod::new("inbox.v1.InboxService", "ListSubscriptions"));
             self.inner.unary(req, path, codec).await
         }
+        pub async fn search_subscriptions(
+            &mut self,
+            request: impl tonic::IntoRequest<super::SearchSubscriptionsRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::SearchSubscriptionsResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/inbox.v1.InboxService/SearchSubscriptions",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(GrpcMethod::new("inbox.v1.InboxService", "SearchSubscriptions"));
+            self.inner.unary(req, path, codec).await
+        }
         pub async fn list_deliveries(
             &mut self,
             request: impl tonic::IntoRequest<super::ListDeliveriesRequest>,
@@ -419,6 +497,30 @@ pub mod inbox_service_client {
             let mut req = request.into_request();
             req.extensions_mut()
                 .insert(GrpcMethod::new("inbox.v1.InboxService", "ListDeliveries"));
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn search_deliveries(
+            &mut self,
+            request: impl tonic::IntoRequest<super::SearchDeliveriesRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::SearchDeliveriesResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/inbox.v1.InboxService/SearchDeliveries",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(GrpcMethod::new("inbox.v1.InboxService", "SearchDeliveries"));
             self.inner.unary(req, path, codec).await
         }
         pub async fn get_delivery(

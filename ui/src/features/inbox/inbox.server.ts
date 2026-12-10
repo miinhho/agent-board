@@ -46,13 +46,34 @@ function formatPreview(payload: Buffer): DeliveryDetail["preview"] {
 
 export const loadInbox = createServerOnlyFn((search: InboxSearch) =>
   scoped(search.namespace, async (client, signal): Promise<InboxPage> => {
-    const { subscriptionId, deliveryId, afterSubscriptionId, afterDeliveryId } = search;
+    const {
+      subscriptionId,
+      deliveryId,
+      afterSubscriptionId,
+      afterDeliveryId,
+      filterSubscriptionId,
+      topic,
+      messageId,
+      state,
+    } = search;
     if (!subscriptionId) {
-      const page = await client.listSubscriptions({ afterSubscriptionId, signal });
+      const options = { afterSubscriptionId, signal };
+      const page =
+        filterSubscriptionId || topic
+          ? await client.searchSubscriptions({
+              ...options,
+              subscriptionId: filterSubscriptionId,
+              topic,
+            })
+          : await client.listSubscriptions(options);
       return { view: "subscriptions", ...page };
     }
     if (!deliveryId) {
-      const page = await client.listDeliveries(subscriptionId, { afterDeliveryId, signal });
+      const options = { afterDeliveryId, signal };
+      const page =
+        messageId || state
+          ? await client.searchDeliveries(subscriptionId, { ...options, messageId, state })
+          : await client.listDeliveries(subscriptionId, options);
       return { view: "deliveries", ...page };
     }
     const { delivery, payloadPreview, payloadTruncated, rejectionReason, rejectionReasonOmitted } =

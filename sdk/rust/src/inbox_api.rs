@@ -27,6 +27,15 @@ pub struct SubscriptionPage {
     pub next_after_subscription_id: Option<String>,
 }
 
+/// Nonempty filters are matched exactly before pagination.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SearchSubscriptionsOptions<'a> {
+    pub subscription_id: Option<&'a str>,
+    pub topic: Option<&'a str>,
+    pub after_subscription_id: Option<&'a str>,
+    pub page_size: i32,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeliverySummary {
     pub delivery_id: String,
@@ -56,6 +65,33 @@ impl From<wire::DeliverySummary> for DeliverySummary {
 pub struct DeliveryPage {
     pub deliveries: Vec<DeliverySummary>,
     pub next_after_delivery_id: Option<String>,
+}
+
+/// The stored outcome, not the delivery's lease status.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeliveryState {
+    Pending,
+    Acked,
+    Rejected,
+}
+
+impl DeliveryState {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Acked => "acked",
+            Self::Rejected => "rejected",
+        }
+    }
+}
+
+/// Nonempty filters are matched exactly within the selected subscription before pagination.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SearchDeliveriesOptions<'a> {
+    pub message_id: Option<&'a str>,
+    pub state: Option<DeliveryState>,
+    pub after_delivery_id: Option<&'a str>,
+    pub page_size: i32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -203,9 +239,43 @@ impl Inbox {
                 },
             )
             .await?;
-        Ok(SubscriptionPage {
-            subscriptions: reply
-                .subscriptions
+        Ok(Self::subscription_page(
+            reply.subscriptions,
+            reply.next_after_subscription_id,
+        ))
+    }
+
+    pub async fn search_subscriptions(
+        &self,
+        options: SearchSubscriptionsOptions<'_>,
+    ) -> Result<SubscriptionPage> {
+        let reply = self
+            .0
+            .call(
+                None,
+                wire::SearchSubscriptionsRequest {
+                    namespace: self.0.namespace().to_owned(),
+                    after_subscription_id: options.after_subscription_id.unwrap_or_default().into(),
+                    page_size: options.page_size,
+                    subscription_id: options.subscription_id.unwrap_or_default().into(),
+                    topic: options.topic.unwrap_or_default().into(),
+                },
+                |channel, request| async move {
+                    InboxServiceClient::new(channel)
+                        .search_subscriptions(request)
+                        .await
+                },
+            )
+            .await?;
+        Ok(Self::subscription_page(
+            reply.subscriptions,
+            reply.next_after_subscription_id,
+        ))
+    }
+
+    fn subscription_page(items: Vec<wire::SubscriptionSummary>, next: String) -> SubscriptionPage {
+        SubscriptionPage {
+            subscriptions: items
                 .into_iter()
                 .map(|sub| SubscriptionSummary {
                     subscription_id: sub.subscription_id,
@@ -215,9 +285,8 @@ impl Inbox {
                     workload_id_omitted: sub.workload_id_omitted,
                 })
                 .collect(),
-            next_after_subscription_id: (!reply.next_after_subscription_id.is_empty())
-                .then_some(reply.next_after_subscription_id),
-        })
+            next_after_subscription_id: (!next.is_empty()).then_some(next),
+        }
     }
 
     pub async fn list_deliveries(
@@ -243,11 +312,51 @@ impl Inbox {
                 },
             )
             .await?;
-        Ok(DeliveryPage {
-            deliveries: reply.deliveries.into_iter().map(Into::into).collect(),
-            next_after_delivery_id: (!reply.next_after_delivery_id.is_empty())
-                .then_some(reply.next_after_delivery_id),
-        })
+        Ok(Self::delivery_page(
+            reply.deliveries,
+            reply.next_after_delivery_id,
+        ))
+    }
+
+    pub async fn search_deliveries(
+        &self,
+        subscription_id: &str,
+        options: SearchDeliveriesOptions<'_>,
+    ) -> Result<DeliveryPage> {
+        let reply = self
+            .0
+            .call(
+                None,
+                wire::SearchDeliveriesRequest {
+                    namespace: self.0.namespace().to_owned(),
+                    subscription_id: subscription_id.into(),
+                    after_delivery_id: options.after_delivery_id.unwrap_or_default().into(),
+                    page_size: options.page_size,
+                    message_id: options.message_id.unwrap_or_default().into(),
+                    state: options
+                        .state
+                        .map(DeliveryState::as_str)
+                        .unwrap_or_default()
+                        .into(),
+                },
+                |channel, request| async move {
+                    InboxServiceClient::new(channel)
+                        .search_deliveries(request)
+                        .await
+                },
+            )
+            .await?;
+        Ok(Self::delivery_page(
+            reply.deliveries,
+            reply.next_after_delivery_id,
+        ))
+    }
+
+    fn delivery_page(items: Vec<wire::DeliverySummary>, next: String) -> DeliveryPage {
+        DeliveryPage {
+            deliveries: items.into_iter().map(Into::into).collect(),
+            next_after_delivery_id: (!next.is_empty()).then_some(next),
+        }
     }
 
     pub async fn get_delivery(

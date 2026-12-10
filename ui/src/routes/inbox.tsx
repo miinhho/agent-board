@@ -147,6 +147,7 @@ function Inbox() {
           <InboxInspection
             search={search}
             result={result}
+            onSearch={(next) => void navigate({ search: next })}
             refresh={refresh}
             assignment={
               <RegisterSubscription

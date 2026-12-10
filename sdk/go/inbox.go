@@ -78,14 +78,35 @@ func (i *Inbox) ListSubscriptions(ctx context.Context, afterSubscriptionID strin
 	if err != nil {
 		return SubscriptionPage{}, err
 	}
-	subscriptions := make([]SubscriptionSummary, len(reply.GetSubscriptions()))
-	for n, sub := range reply.GetSubscriptions() {
+	return subscriptionPage(reply.GetSubscriptions(), reply.GetNextAfterSubscriptionId()), nil
+}
+
+// SearchSubscriptionsOptions selects exact, case-sensitive matches before pagination.
+type SearchSubscriptionsOptions struct {
+	SubscriptionID, Topic, AfterSubscriptionID string
+	PageSize                                   int32
+}
+
+func (i *Inbox) SearchSubscriptions(ctx context.Context, opts SearchSubscriptionsOptions) (SubscriptionPage, error) {
+	reply, err := unary(ctx, i.role, wire.NewInboxServiceClient, wire.InboxServiceClient.SearchSubscriptions, &wire.SearchSubscriptionsRequest{
+		Namespace: i.role.namespace, AfterSubscriptionId: opts.AfterSubscriptionID, PageSize: opts.PageSize,
+		SubscriptionId: opts.SubscriptionID, Topic: opts.Topic,
+	})
+	if err != nil {
+		return SubscriptionPage{}, err
+	}
+	return subscriptionPage(reply.GetSubscriptions(), reply.GetNextAfterSubscriptionId()), nil
+}
+
+func subscriptionPage(items []*wire.SubscriptionSummary, next string) SubscriptionPage {
+	subscriptions := make([]SubscriptionSummary, len(items))
+	for n, sub := range items {
 		subscriptions[n] = SubscriptionSummary{
 			SubscriptionID: sub.GetSubscriptionId(), Topic: sub.GetTopic(), WorkloadID: sub.GetWorkloadId(),
 			TopicOmitted: sub.GetTopicOmitted(), WorkloadIDOmitted: sub.GetWorkloadIdOmitted(),
 		}
 	}
-	return SubscriptionPage{Subscriptions: subscriptions, NextAfterSubscriptionID: reply.GetNextAfterSubscriptionId()}, nil
+	return SubscriptionPage{Subscriptions: subscriptions, NextAfterSubscriptionID: next}
 }
 
 func (i *Inbox) ListDeliveries(ctx context.Context, subscriptionID, afterDeliveryID string, pageSize int32) (DeliveryPage, error) {
@@ -95,11 +116,42 @@ func (i *Inbox) ListDeliveries(ctx context.Context, subscriptionID, afterDeliver
 	if err != nil {
 		return DeliveryPage{}, err
 	}
-	deliveries := make([]DeliverySummary, len(reply.GetDeliveries()))
-	for n, d := range reply.GetDeliveries() {
+	return deliveryPage(reply.GetDeliveries(), reply.GetNextAfterDeliveryId()), nil
+}
+
+// DeliveryState is the stored outcome, not a delivery's lease status.
+type DeliveryState string
+
+const (
+	DeliveryPending  DeliveryState = "pending"
+	DeliveryAcked    DeliveryState = "acked"
+	DeliveryRejected DeliveryState = "rejected"
+)
+
+// SearchDeliveriesOptions selects exact matches within a subscription before pagination.
+type SearchDeliveriesOptions struct {
+	MessageID, AfterDeliveryID string
+	State                      DeliveryState
+	PageSize                   int32
+}
+
+func (i *Inbox) SearchDeliveries(ctx context.Context, subscriptionID string, opts SearchDeliveriesOptions) (DeliveryPage, error) {
+	reply, err := unary(ctx, i.role, wire.NewInboxServiceClient, wire.InboxServiceClient.SearchDeliveries, &wire.SearchDeliveriesRequest{
+		Namespace: i.role.namespace, SubscriptionId: subscriptionID, AfterDeliveryId: opts.AfterDeliveryID, PageSize: opts.PageSize,
+		MessageId: opts.MessageID, State: string(opts.State),
+	})
+	if err != nil {
+		return DeliveryPage{}, err
+	}
+	return deliveryPage(reply.GetDeliveries(), reply.GetNextAfterDeliveryId()), nil
+}
+
+func deliveryPage(items []*wire.DeliverySummary, next string) DeliveryPage {
+	deliveries := make([]DeliverySummary, len(items))
+	for n, d := range items {
 		deliveries[n] = deliverySummary(d)
 	}
-	return DeliveryPage{Deliveries: deliveries, NextAfterDeliveryID: reply.GetNextAfterDeliveryId()}, nil
+	return DeliveryPage{Deliveries: deliveries, NextAfterDeliveryID: next}
 }
 
 func (i *Inbox) GetDelivery(ctx context.Context, subscriptionID, deliveryID string) (*DeliveryDetail, error) {

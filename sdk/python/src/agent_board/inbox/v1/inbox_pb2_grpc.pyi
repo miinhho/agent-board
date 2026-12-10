@@ -35,7 +35,9 @@ class InboxServiceStub:
     Subscribe: _grpc.UnaryUnaryMultiCallable[_inbox_pb2.SubscribeRequest, _inbox_pb2.SubscribeResponse]
     RegisterSubscription: _grpc.UnaryUnaryMultiCallable[_inbox_pb2.RegisterSubscriptionRequest, _inbox_pb2.RegisterSubscriptionResponse]
     ListSubscriptions: _grpc.UnaryUnaryMultiCallable[_inbox_pb2.ListSubscriptionsRequest, _inbox_pb2.ListSubscriptionsResponse]
+    SearchSubscriptions: _grpc.UnaryUnaryMultiCallable[_inbox_pb2.SearchSubscriptionsRequest, _inbox_pb2.SearchSubscriptionsResponse]
     ListDeliveries: _grpc.UnaryUnaryMultiCallable[_inbox_pb2.ListDeliveriesRequest, _inbox_pb2.ListDeliveriesResponse]
+    SearchDeliveries: _grpc.UnaryUnaryMultiCallable[_inbox_pb2.SearchDeliveriesRequest, _inbox_pb2.SearchDeliveriesResponse]
     GetDelivery: _grpc.UnaryUnaryMultiCallable[_inbox_pb2.GetDeliveryRequest, _inbox_pb2.GetDeliveryResponse]
     Claim: _grpc.UnaryUnaryMultiCallable[_inbox_pb2.ClaimRequest, _inbox_pb2.ClaimResponse]
     Ack: _grpc.UnaryUnaryMultiCallable[_inbox_pb2.AckRequest, _inbox_pb2.AckResponse]
@@ -48,7 +50,9 @@ class InboxServiceAsyncStub(InboxServiceStub):
     Subscribe: _aio.UnaryUnaryMultiCallable[_inbox_pb2.SubscribeRequest, _inbox_pb2.SubscribeResponse]  # type: ignore[assignment]
     RegisterSubscription: _aio.UnaryUnaryMultiCallable[_inbox_pb2.RegisterSubscriptionRequest, _inbox_pb2.RegisterSubscriptionResponse]  # type: ignore[assignment]
     ListSubscriptions: _aio.UnaryUnaryMultiCallable[_inbox_pb2.ListSubscriptionsRequest, _inbox_pb2.ListSubscriptionsResponse]  # type: ignore[assignment]
+    SearchSubscriptions: _aio.UnaryUnaryMultiCallable[_inbox_pb2.SearchSubscriptionsRequest, _inbox_pb2.SearchSubscriptionsResponse]  # type: ignore[assignment]
     ListDeliveries: _aio.UnaryUnaryMultiCallable[_inbox_pb2.ListDeliveriesRequest, _inbox_pb2.ListDeliveriesResponse]  # type: ignore[assignment]
+    SearchDeliveries: _aio.UnaryUnaryMultiCallable[_inbox_pb2.SearchDeliveriesRequest, _inbox_pb2.SearchDeliveriesResponse]  # type: ignore[assignment]
     GetDelivery: _aio.UnaryUnaryMultiCallable[_inbox_pb2.GetDeliveryRequest, _inbox_pb2.GetDeliveryResponse]  # type: ignore[assignment]
     Claim: _aio.UnaryUnaryMultiCallable[_inbox_pb2.ClaimRequest, _inbox_pb2.ClaimResponse]  # type: ignore[assignment]
     Ack: _aio.UnaryUnaryMultiCallable[_inbox_pb2.AckRequest, _inbox_pb2.AckResponse]  # type: ignore[assignment]
@@ -84,11 +88,25 @@ class InboxServiceServicer(metaclass=_abc_1.ABCMeta):
     ) -> _typing.Union[_inbox_pb2.ListSubscriptionsResponse, _abc.Awaitable[_inbox_pb2.ListSubscriptionsResponse]]: ...
 
     @_abc_1.abstractmethod
+    def SearchSubscriptions(
+        self,
+        request: _inbox_pb2.SearchSubscriptionsRequest,
+        context: _ServicerContext,
+    ) -> _typing.Union[_inbox_pb2.SearchSubscriptionsResponse, _abc.Awaitable[_inbox_pb2.SearchSubscriptionsResponse]]: ...
+
+    @_abc_1.abstractmethod
     def ListDeliveries(
         self,
         request: _inbox_pb2.ListDeliveriesRequest,
         context: _ServicerContext,
     ) -> _typing.Union[_inbox_pb2.ListDeliveriesResponse, _abc.Awaitable[_inbox_pb2.ListDeliveriesResponse]]: ...
+
+    @_abc_1.abstractmethod
+    def SearchDeliveries(
+        self,
+        request: _inbox_pb2.SearchDeliveriesRequest,
+        context: _ServicerContext,
+    ) -> _typing.Union[_inbox_pb2.SearchDeliveriesResponse, _abc.Awaitable[_inbox_pb2.SearchDeliveriesResponse]]: ...
 
     @_abc_1.abstractmethod
     def GetDelivery(

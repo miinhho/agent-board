@@ -75,6 +75,22 @@ export interface ListSubscriptionsResponse {
   nextAfterSubscriptionId: string;
 }
 
+export interface SearchSubscriptionsRequest {
+  /** Exclusive cursor resolved in this namespace, whether or not it matches the filters. */
+  afterSubscriptionId: string;
+  /** Zero selects the default (50); maximum 100. */
+  pageSize: number;
+  /** Nonempty filters match stored values exactly (case-sensitive) and are combined with AND before paging. */
+  subscriptionId: string;
+  topic: string;
+  namespace: string;
+}
+
+export interface SearchSubscriptionsResponse {
+  subscriptions: SubscriptionSummary[];
+  nextAfterSubscriptionId: string;
+}
+
 export interface DeliverySummary {
   deliveryId: string;
   messageId: string;
@@ -96,6 +112,27 @@ export interface ListDeliveriesRequest {
 }
 
 export interface ListDeliveriesResponse {
+  deliveries: DeliverySummary[];
+  nextAfterDeliveryId: string;
+}
+
+export interface SearchDeliveriesRequest {
+  subscriptionId: string;
+  /**
+   * Exclusive cursor resolved in this subscription even if the delivery's outcome has changed.
+   * Pages reflect current data, not a snapshot.
+   */
+  afterDeliveryId: string;
+  /** Zero selects the default (50); maximum 100. */
+  pageSize: number;
+  /** Nonempty filters match stored values exactly (case-sensitive) and are combined with AND before paging. */
+  messageId: string;
+  /** Stored outcome: pending, acked or rejected. Pending does not mean currently claimable. */
+  state: string;
+  namespace: string;
+}
+
+export interface SearchDeliveriesResponse {
   deliveries: DeliverySummary[];
   nextAfterDeliveryId: string;
 }
@@ -795,6 +832,176 @@ export const ListSubscriptionsResponse: MessageFns<ListSubscriptionsResponse> = 
   },
 };
 
+function createBaseSearchSubscriptionsRequest(): SearchSubscriptionsRequest {
+  return { afterSubscriptionId: "", pageSize: 0, subscriptionId: "", topic: "", namespace: "" };
+}
+
+export const SearchSubscriptionsRequest: MessageFns<SearchSubscriptionsRequest> = {
+  encode(message: SearchSubscriptionsRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.afterSubscriptionId !== "") {
+      writer.uint32(10).string(message.afterSubscriptionId);
+    }
+    if (message.pageSize !== 0) {
+      writer.uint32(16).int32(message.pageSize);
+    }
+    if (message.subscriptionId !== "") {
+      writer.uint32(26).string(message.subscriptionId);
+    }
+    if (message.topic !== "") {
+      writer.uint32(34).string(message.topic);
+    }
+    if (message.namespace !== "") {
+      writer.uint32(802).string(message.namespace);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SearchSubscriptionsRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseSearchSubscriptionsRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.afterSubscriptionId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.pageSize = reader.int32();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.subscriptionId = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.topic = reader.string();
+            continue;
+          }
+          case 100: {
+            if (tag !== 802) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<SearchSubscriptionsRequest>, I>>(base?: I): SearchSubscriptionsRequest {
+    return SearchSubscriptionsRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SearchSubscriptionsRequest>, I>>(object: I): SearchSubscriptionsRequest {
+    const message = createBaseSearchSubscriptionsRequest();
+    message.afterSubscriptionId = object.afterSubscriptionId ?? "";
+    message.pageSize = object.pageSize ?? 0;
+    message.subscriptionId = object.subscriptionId ?? "";
+    message.topic = object.topic ?? "";
+    message.namespace = object.namespace ?? "";
+    return message;
+  },
+};
+
+function createBaseSearchSubscriptionsResponse(): SearchSubscriptionsResponse {
+  return { subscriptions: [], nextAfterSubscriptionId: "" };
+}
+
+export const SearchSubscriptionsResponse: MessageFns<SearchSubscriptionsResponse> = {
+  encode(message: SearchSubscriptionsResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.subscriptions) {
+      SubscriptionSummary.encode(v!, writer.uint32(10).fork()).join();
+    }
+    if (message.nextAfterSubscriptionId !== "") {
+      writer.uint32(18).string(message.nextAfterSubscriptionId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SearchSubscriptionsResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseSearchSubscriptionsResponse();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.subscriptions.push(SubscriptionSummary.decode(reader, reader.uint32()));
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.nextAfterSubscriptionId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<SearchSubscriptionsResponse>, I>>(base?: I): SearchSubscriptionsResponse {
+    return SearchSubscriptionsResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SearchSubscriptionsResponse>, I>>(object: I): SearchSubscriptionsResponse {
+    const message = createBaseSearchSubscriptionsResponse();
+    message.subscriptions = object.subscriptions?.map((e) => SubscriptionSummary.fromPartial(e)) || [];
+    message.nextAfterSubscriptionId = object.nextAfterSubscriptionId ?? "";
+    return message;
+  },
+};
+
 function createBaseDeliverySummary(): DeliverySummary {
   return {
     deliveryId: "",
@@ -1082,6 +1289,188 @@ export const ListDeliveriesResponse: MessageFns<ListDeliveriesResponse> = {
   },
   fromPartial<I extends Exact<DeepPartial<ListDeliveriesResponse>, I>>(object: I): ListDeliveriesResponse {
     const message = createBaseListDeliveriesResponse();
+    message.deliveries = object.deliveries?.map((e) => DeliverySummary.fromPartial(e)) || [];
+    message.nextAfterDeliveryId = object.nextAfterDeliveryId ?? "";
+    return message;
+  },
+};
+
+function createBaseSearchDeliveriesRequest(): SearchDeliveriesRequest {
+  return { subscriptionId: "", afterDeliveryId: "", pageSize: 0, messageId: "", state: "", namespace: "" };
+}
+
+export const SearchDeliveriesRequest: MessageFns<SearchDeliveriesRequest> = {
+  encode(message: SearchDeliveriesRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.subscriptionId !== "") {
+      writer.uint32(10).string(message.subscriptionId);
+    }
+    if (message.afterDeliveryId !== "") {
+      writer.uint32(18).string(message.afterDeliveryId);
+    }
+    if (message.pageSize !== 0) {
+      writer.uint32(24).int32(message.pageSize);
+    }
+    if (message.messageId !== "") {
+      writer.uint32(34).string(message.messageId);
+    }
+    if (message.state !== "") {
+      writer.uint32(42).string(message.state);
+    }
+    if (message.namespace !== "") {
+      writer.uint32(802).string(message.namespace);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SearchDeliveriesRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseSearchDeliveriesRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.subscriptionId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.afterDeliveryId = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.pageSize = reader.int32();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.messageId = reader.string();
+            continue;
+          }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.state = reader.string();
+            continue;
+          }
+          case 100: {
+            if (tag !== 802) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<SearchDeliveriesRequest>, I>>(base?: I): SearchDeliveriesRequest {
+    return SearchDeliveriesRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SearchDeliveriesRequest>, I>>(object: I): SearchDeliveriesRequest {
+    const message = createBaseSearchDeliveriesRequest();
+    message.subscriptionId = object.subscriptionId ?? "";
+    message.afterDeliveryId = object.afterDeliveryId ?? "";
+    message.pageSize = object.pageSize ?? 0;
+    message.messageId = object.messageId ?? "";
+    message.state = object.state ?? "";
+    message.namespace = object.namespace ?? "";
+    return message;
+  },
+};
+
+function createBaseSearchDeliveriesResponse(): SearchDeliveriesResponse {
+  return { deliveries: [], nextAfterDeliveryId: "" };
+}
+
+export const SearchDeliveriesResponse: MessageFns<SearchDeliveriesResponse> = {
+  encode(message: SearchDeliveriesResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.deliveries) {
+      DeliverySummary.encode(v!, writer.uint32(10).fork()).join();
+    }
+    if (message.nextAfterDeliveryId !== "") {
+      writer.uint32(18).string(message.nextAfterDeliveryId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SearchDeliveriesResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseSearchDeliveriesResponse();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.deliveries.push(DeliverySummary.decode(reader, reader.uint32()));
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.nextAfterDeliveryId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<SearchDeliveriesResponse>, I>>(base?: I): SearchDeliveriesResponse {
+    return SearchDeliveriesResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SearchDeliveriesResponse>, I>>(object: I): SearchDeliveriesResponse {
+    const message = createBaseSearchDeliveriesResponse();
     message.deliveries = object.deliveries?.map((e) => DeliverySummary.fromPartial(e)) || [];
     message.nextAfterDeliveryId = object.nextAfterDeliveryId ?? "";
     return message;
@@ -1884,6 +2273,17 @@ export const InboxServiceService = {
       Buffer.from(ListSubscriptionsResponse.encode(value).finish()),
     responseDeserialize: (value: Buffer): ListSubscriptionsResponse => ListSubscriptionsResponse.decode(value),
   },
+  searchSubscriptions: {
+    path: "/inbox.v1.InboxService/SearchSubscriptions" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: SearchSubscriptionsRequest): Buffer =>
+      Buffer.from(SearchSubscriptionsRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): SearchSubscriptionsRequest => SearchSubscriptionsRequest.decode(value),
+    responseSerialize: (value: SearchSubscriptionsResponse): Buffer =>
+      Buffer.from(SearchSubscriptionsResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): SearchSubscriptionsResponse => SearchSubscriptionsResponse.decode(value),
+  },
   listDeliveries: {
     path: "/inbox.v1.InboxService/ListDeliveries" as const,
     requestStream: false as const,
@@ -1894,6 +2294,17 @@ export const InboxServiceService = {
     responseSerialize: (value: ListDeliveriesResponse): Buffer =>
       Buffer.from(ListDeliveriesResponse.encode(value).finish()),
     responseDeserialize: (value: Buffer): ListDeliveriesResponse => ListDeliveriesResponse.decode(value),
+  },
+  searchDeliveries: {
+    path: "/inbox.v1.InboxService/SearchDeliveries" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: SearchDeliveriesRequest): Buffer =>
+      Buffer.from(SearchDeliveriesRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): SearchDeliveriesRequest => SearchDeliveriesRequest.decode(value),
+    responseSerialize: (value: SearchDeliveriesResponse): Buffer =>
+      Buffer.from(SearchDeliveriesResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): SearchDeliveriesResponse => SearchDeliveriesResponse.decode(value),
   },
   getDelivery: {
     path: "/inbox.v1.InboxService/GetDelivery" as const,
@@ -1938,7 +2349,9 @@ export interface InboxServiceServer extends UntypedServiceImplementation {
   subscribe: handleUnaryCall<SubscribeRequest, SubscribeResponse>;
   registerSubscription: handleUnaryCall<RegisterSubscriptionRequest, RegisterSubscriptionResponse>;
   listSubscriptions: handleUnaryCall<ListSubscriptionsRequest, ListSubscriptionsResponse>;
+  searchSubscriptions: handleUnaryCall<SearchSubscriptionsRequest, SearchSubscriptionsResponse>;
   listDeliveries: handleUnaryCall<ListDeliveriesRequest, ListDeliveriesResponse>;
+  searchDeliveries: handleUnaryCall<SearchDeliveriesRequest, SearchDeliveriesResponse>;
   getDelivery: handleUnaryCall<GetDeliveryRequest, GetDeliveryResponse>;
   claim: handleUnaryCall<ClaimRequest, ClaimResponse>;
   ack: handleUnaryCall<AckRequest, AckResponse>;
@@ -2006,6 +2419,21 @@ export interface InboxServiceClient extends Client {
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: ListSubscriptionsResponse) => void,
   ): ClientUnaryCall;
+  searchSubscriptions(
+    request: SearchSubscriptionsRequest,
+    callback: (error: ServiceError | null, response: SearchSubscriptionsResponse) => void,
+  ): ClientUnaryCall;
+  searchSubscriptions(
+    request: SearchSubscriptionsRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: SearchSubscriptionsResponse) => void,
+  ): ClientUnaryCall;
+  searchSubscriptions(
+    request: SearchSubscriptionsRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: SearchSubscriptionsResponse) => void,
+  ): ClientUnaryCall;
   listDeliveries(
     request: ListDeliveriesRequest,
     callback: (error: ServiceError | null, response: ListDeliveriesResponse) => void,
@@ -2020,6 +2448,21 @@ export interface InboxServiceClient extends Client {
     metadata: Metadata,
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: ListDeliveriesResponse) => void,
+  ): ClientUnaryCall;
+  searchDeliveries(
+    request: SearchDeliveriesRequest,
+    callback: (error: ServiceError | null, response: SearchDeliveriesResponse) => void,
+  ): ClientUnaryCall;
+  searchDeliveries(
+    request: SearchDeliveriesRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: SearchDeliveriesResponse) => void,
+  ): ClientUnaryCall;
+  searchDeliveries(
+    request: SearchDeliveriesRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: SearchDeliveriesResponse) => void,
   ): ClientUnaryCall;
   getDelivery(
     request: GetDeliveryRequest,

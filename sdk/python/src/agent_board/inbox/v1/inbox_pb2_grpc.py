@@ -54,10 +54,20 @@ class InboxServiceStub:
                 request_serializer=agent__board_dot_inbox_dot_v1_dot_inbox__pb2.ListSubscriptionsRequest.SerializeToString,
                 response_deserializer=agent__board_dot_inbox_dot_v1_dot_inbox__pb2.ListSubscriptionsResponse.FromString,
                 _registered_method=True)
+        self.SearchSubscriptions = channel.unary_unary(
+                '/inbox.v1.InboxService/SearchSubscriptions',
+                request_serializer=agent__board_dot_inbox_dot_v1_dot_inbox__pb2.SearchSubscriptionsRequest.SerializeToString,
+                response_deserializer=agent__board_dot_inbox_dot_v1_dot_inbox__pb2.SearchSubscriptionsResponse.FromString,
+                _registered_method=True)
         self.ListDeliveries = channel.unary_unary(
                 '/inbox.v1.InboxService/ListDeliveries',
                 request_serializer=agent__board_dot_inbox_dot_v1_dot_inbox__pb2.ListDeliveriesRequest.SerializeToString,
                 response_deserializer=agent__board_dot_inbox_dot_v1_dot_inbox__pb2.ListDeliveriesResponse.FromString,
+                _registered_method=True)
+        self.SearchDeliveries = channel.unary_unary(
+                '/inbox.v1.InboxService/SearchDeliveries',
+                request_serializer=agent__board_dot_inbox_dot_v1_dot_inbox__pb2.SearchDeliveriesRequest.SerializeToString,
+                response_deserializer=agent__board_dot_inbox_dot_v1_dot_inbox__pb2.SearchDeliveriesResponse.FromString,
                 _registered_method=True)
         self.GetDelivery = channel.unary_unary(
                 '/inbox.v1.InboxService/GetDelivery',
@@ -108,7 +118,19 @@ class InboxServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def SearchSubscriptions(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def ListDeliveries(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def SearchDeliveries(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -161,10 +183,20 @@ def add_InboxServiceServicer_to_server(servicer, server):
                     request_deserializer=agent__board_dot_inbox_dot_v1_dot_inbox__pb2.ListSubscriptionsRequest.FromString,
                     response_serializer=agent__board_dot_inbox_dot_v1_dot_inbox__pb2.ListSubscriptionsResponse.SerializeToString,
             ),
+            'SearchSubscriptions': grpc.unary_unary_rpc_method_handler(
+                    servicer.SearchSubscriptions,
+                    request_deserializer=agent__board_dot_inbox_dot_v1_dot_inbox__pb2.SearchSubscriptionsRequest.FromString,
+                    response_serializer=agent__board_dot_inbox_dot_v1_dot_inbox__pb2.SearchSubscriptionsResponse.SerializeToString,
+            ),
             'ListDeliveries': grpc.unary_unary_rpc_method_handler(
                     servicer.ListDeliveries,
                     request_deserializer=agent__board_dot_inbox_dot_v1_dot_inbox__pb2.ListDeliveriesRequest.FromString,
                     response_serializer=agent__board_dot_inbox_dot_v1_dot_inbox__pb2.ListDeliveriesResponse.SerializeToString,
+            ),
+            'SearchDeliveries': grpc.unary_unary_rpc_method_handler(
+                    servicer.SearchDeliveries,
+                    request_deserializer=agent__board_dot_inbox_dot_v1_dot_inbox__pb2.SearchDeliveriesRequest.FromString,
+                    response_serializer=agent__board_dot_inbox_dot_v1_dot_inbox__pb2.SearchDeliveriesResponse.SerializeToString,
             ),
             'GetDelivery': grpc.unary_unary_rpc_method_handler(
                     servicer.GetDelivery,
@@ -306,6 +338,33 @@ class InboxService:
             _registered_method=True)
 
     @staticmethod
+    def SearchSubscriptions(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/inbox.v1.InboxService/SearchSubscriptions',
+            agent__board_dot_inbox_dot_v1_dot_inbox__pb2.SearchSubscriptionsRequest.SerializeToString,
+            agent__board_dot_inbox_dot_v1_dot_inbox__pb2.SearchSubscriptionsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
     def ListDeliveries(request,
             target,
             options=(),
@@ -322,6 +381,33 @@ class InboxService:
             '/inbox.v1.InboxService/ListDeliveries',
             agent__board_dot_inbox_dot_v1_dot_inbox__pb2.ListDeliveriesRequest.SerializeToString,
             agent__board_dot_inbox_dot_v1_dot_inbox__pb2.ListDeliveriesResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def SearchDeliveries(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/inbox.v1.InboxService/SearchDeliveries',
+            agent__board_dot_inbox_dot_v1_dot_inbox__pb2.SearchDeliveriesRequest.SerializeToString,
+            agent__board_dot_inbox_dot_v1_dot_inbox__pb2.SearchDeliveriesResponse.FromString,
             options,
             channel_credentials,
             insecure,
