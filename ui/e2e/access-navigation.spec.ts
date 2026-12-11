@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import { AccessAuthority } from "@agent-board/sdk";
 import {
@@ -266,19 +267,31 @@ test("Access navigation separates outage from a cross-tab Access revocation", as
     await expect(button(page, "Admin")).toBeFocused();
 
     const confirming = await context.newPage();
+    const hold = new AbortController();
     try {
       await confirming.goto(fixture.url + person);
       await expect(heading(confirming, "Person: alice")).toBeFocused();
       await button(confirming, "Downgrade to member in red").press("Enter");
       await expect(confirming.getByRole("alertdialog")).toBeVisible();
+      await confirming.route("**/_serverFn/**", async (route) => {
+        if (route.request().method() !== "GET") return route.fallback();
+        const response = await route.fetch();
+        if (!hold.signal.aborted) await once(hold.signal, "abort");
+        await route.fulfill({ response });
+      });
       await sibling.goto(fixture.url + person);
       await expect(heading(sibling, "Person: alice")).toBeVisible();
       await button(sibling, "Sign out of Access").click();
       await expect(sibling.getByLabel("Access user token")).toBeVisible();
+      await expect(confirming.getByText("Refreshing Access…")).toBeVisible();
+      await expect(confirming.getByText("Enabled", { exact: true })).toHaveCount(0);
+      await expect(confirming.getByRole("alertdialog")).toHaveCount(0);
+      hold.abort();
       await expect(confirming.getByLabel("Access user token")).toBeVisible();
       await expect(confirming.getByRole("alertdialog")).toHaveCount(0);
       await expect(heading(confirming, "Access")).toBeFocused();
     } finally {
+      hold.abort();
       await confirming.close();
     }
     await expect(button(page, "Admin")).toHaveCount(0);
