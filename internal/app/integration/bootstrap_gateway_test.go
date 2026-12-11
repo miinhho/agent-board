@@ -55,6 +55,8 @@ func testInstalledGateway(t *testing.T, split bool) {
 		return out
 	}
 	issued, spare := issue("operator-live"), issue("operator-spare")
+	member := addInstalledPrincipal(t, ctx, store, admin, "gateway-member", identity.User, ns, access.Member)
+	memberToken := issueA2AFixtureCredential(t, ctx, store, admin, member)
 	authority := store.AuthorityID()
 	mustWork(t, store.Close())
 	var dispatches atomic.Int32
@@ -184,8 +186,9 @@ func testInstalledGateway(t *testing.T, split bool) {
 	httpAddress := gatewayHTTP.GRPC
 	gatewayFields := installedFields{
 		"database": installedDatabase("gateway"), "http": gatewayHTTP, "upstream_ca": upstreamCA,
-		"a2a_paths": map[string]a2ahttp.Route{"/agent": {Namespace: ns, CapabilityID: "agent"}},
-		"mcp_paths": map[string]mcphttp.Route{"/mcp": {Namespace: ns, VirtualServerID: "mcp-tools"}},
+		"inventory_path": "/inventory",
+		"a2a_paths":      map[string]a2ahttp.Route{"/agent": {Namespace: ns, CapabilityID: "agent"}},
+		"mcp_paths":      map[string]mcphttp.Route{"/mcp": {Namespace: ns, VirtualServerID: "mcp-tools"}},
 		"a2a_card_targets": gatewaydomain.CardTargets{ns: {"provider": {
 			CardURL: upstream.URL + "/card", ApprovedEndpoints: []string{upstream.URL + "/a2a"}, RequireStreaming: true,
 		}}},
@@ -231,6 +234,43 @@ func testInstalledGateway(t *testing.T, split bool) {
 	transport := &http.Transport{TLSClientConfig: clientTLS.Clone()}
 	t.Cleanup(transport.CloseIdleConnections)
 	web := &http.Client{Transport: transport}
+	inventory := func(method, query, token string, want int, expected ...string) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, method, "https://"+httpAddress+"/inventory?"+query, nil)
+		mustWork(t, err)
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		resp, err := web.Do(req)
+		mustWork(t, err)
+		body, err := io.ReadAll(resp.Body)
+		mustWork(t, err)
+		mustWork(t, resp.Body.Close())
+		if resp.StatusCode != want || resp.Header.Get("Cache-Control") != "no-store" {
+			t.Fatalf("inventory %s: status=%d body=%s", query, resp.StatusCode, body)
+		}
+		if want == http.StatusOK && (resp.Header.Get("Content-Type") != "application/json" || strings.Contains(string(body), upstream.URL)) {
+			t.Fatalf("unexpected inventory response: %s", body)
+		}
+		for _, fragment := range expected {
+			if !strings.Contains(string(body), fragment) {
+				t.Fatalf("missing %q in inventory: %s", fragment, body)
+			}
+		}
+	}
+	const upstreams = "namespace=red&view=upstreams"
+	inventory(http.MethodGet, upstreams, issued.Bearer, http.StatusOK, `"id":"mcp"`, `"protocol":"mcp"`, `"id":"provider"`)
+	inventory(http.MethodGet, "namespace=red&view=servers", issued.Bearer, http.StatusOK, `"id":"mcp-tools"`)
+	inventory(http.MethodGet, "namespace=red&view=tools&server=mcp-tools", issued.Bearer, http.StatusOK, `"alias":"echo"`, `"capability_id":"echo"`)
+	inventory(http.MethodGet, "namespace=red&view=tools&server=missing", issued.Bearer, http.StatusNotFound)
+	inventory(http.MethodGet, "namespace=red&namespace=blue&view=upstreams", issued.Bearer, http.StatusBadRequest)
+	inventory(http.MethodGet, "namespace=blue&view=upstreams", issued.Bearer, http.StatusForbidden)
+	inventory(http.MethodGet, upstreams, memberToken, http.StatusForbidden)
+	inventory(http.MethodGet, upstreams, "", http.StatusUnauthorized)
+	inventory(http.MethodPost, upstreams, issued.Bearer, http.StatusMethodNotAllowed)
+	if dispatches.Load() != 0 || mcpRequests.Load() != 0 {
+		t.Fatal("inventory dispatched an upstream request")
+	}
 	invoke := func(token string, count int32, code int) {
 		t.Helper()
 		body := `{"jsonrpc":"2.0","id":"public-1","method":"SendMessage","params":{"message":{"messageId":"source","role":"ROLE_USER","parts":[{"text":"request"}]}}}`
@@ -319,6 +359,7 @@ func testInstalledGateway(t *testing.T, split bool) {
 	rejectMCP(mcpSession, mcpClient, http.StatusUnauthorized)
 	call(upstream.URL, user, codes.Unauthenticated)
 	invoke(issued.Bearer, 1, http.StatusUnauthorized)
+	inventory(http.MethodGet, upstreams, issued.Bearer, http.StatusUnauthorized)
 	if split {
 		invoke(spare.Bearer, 2, http.StatusOK)
 		spareSession, spareClient := openMCP(spare.Bearer)
@@ -327,6 +368,7 @@ func testInstalledGateway(t *testing.T, split bool) {
 		call(upstream.URL, spareCtx, codes.Unavailable)
 		invoke(spare.Bearer, 2, http.StatusServiceUnavailable)
 		rejectMCP(spareSession, spareClient, http.StatusServiceUnavailable)
+		inventory(http.MethodGet, upstreams, spare.Bearer, http.StatusServiceUnavailable)
 	}
 	stopGateway()
 	if !tracesHTTP.Load() || !tracesGRPC.Load() || !metricsHTTP.Load() {

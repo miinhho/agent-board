@@ -90,5 +90,6 @@ func gatewayProtocolsWithTransport(t *telemetry, upstream http.RoundTripper) (ht
 func newGatewayIngress(routes *config.GatewayRoutes, admission httptransport.GatewayAccess, svc *gateway.Service, commands gateway.CommandProvider, protocols httptransport.GatewayProtocols, relay *a2ahttp.PushRelay) (http.Handler, error) {
 	return protocols.NewHandler(svc, commands, httptransport.GatewayMounts{
 		MCP: routes.MCP, A2A: routes.A2A, A2AOperator: routes.A2AOperator,
+		InventoryPath: routes.InventoryPath,
 	}, admission, relay)
 }

@@ -1,0 +1,55 @@
+{
+  "uid": "agent-board-metrics",
+  "title": "Agent Board Metrics",
+  "description": "Gateway HTTP traffic and Execution resume signals. Empty panels mean no samples, not zero errors or healthy services.",
+  "schemaVersion": 39,
+  "tags": ["agent-board"],
+  "timezone": "browser",
+  "time": {"from": "now-30m", "to": "now"},
+  "refresh": "30s",
+  "templating": {
+    "list": [{"name": "metrics", "label": "Metrics source", "type": "datasource", "query": "prometheus", "refresh": 1}]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Gateway HTTP requests",
+      "description": "Requests observed by Gateway HTTP handlers, grouped by protocol. Includes refusals; not a successful invocation count.",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 0, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "${metrics}"},
+      "fieldConfig": {"defaults": {"unit": "reqps"}, "overrides": []},
+      "targets": [{"refId": "A", "expr": "sum by (agent_board_gateway_protocol) (rate(agent_board_gateway_request_duration_seconds_count[$__rate_interval]))", "legendFormat": "{{agent_board_gateway_protocol}}"}]
+    },
+    {
+      "id": 2,
+      "title": "Gateway HTTP mean duration",
+      "description": "Elapsed time inside the inbound HTTP handler, including any upstream wait.",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 0, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "${metrics}"},
+      "fieldConfig": {"defaults": {"unit": "s"}, "overrides": []},
+      "targets": [{"refId": "A", "expr": "sum by (agent_board_gateway_protocol) (rate(agent_board_gateway_request_duration_seconds_sum[$__rate_interval])) / (sum by (agent_board_gateway_protocol) (rate(agent_board_gateway_request_duration_seconds_count[$__rate_interval])) > 0)", "legendFormat": "{{agent_board_gateway_protocol}}"}]
+    },
+    {
+      "id": 3,
+      "title": "Gateway upstream mean duration",
+      "description": "Time to upstream HTTP response headers or transport failure; excludes response streaming time.",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 8, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "${metrics}"},
+      "fieldConfig": {"defaults": {"unit": "s"}, "overrides": []},
+      "targets": [{"refId": "A", "expr": "sum by (agent_board_gateway_protocol) (rate(agent_board_gateway_upstream_duration_seconds_sum[$__rate_interval])) / (sum by (agent_board_gateway_protocol) (rate(agent_board_gateway_upstream_duration_seconds_count[$__rate_interval])) > 0)", "legendFormat": "{{agent_board_gateway_protocol}}"}]
+    },
+    {
+      "id": 4,
+      "title": "Execution resume signals accepted",
+      "description": "Accepted resume signals by outcome. This is not a count of Runs that started, ended or succeeded.",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 8, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "${metrics}"},
+      "fieldConfig": {"defaults": {"unit": "ops"}, "overrides": []},
+      "targets": [{"refId": "A", "expr": "sum by (agent_board_signal_outcome) (rate(agent_board_execution_signal_accepted_total[$__rate_interval]))", "legendFormat": "{{agent_board_signal_outcome}}"}]
+    }
+  ]
+}
