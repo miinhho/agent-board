@@ -1,0 +1,120 @@
+name: Native Mounted Custody Qualification
+
+on:
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: read
+
+jobs:
+  mounted_native_kernel_qualification:
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.action == 'labeled' &&
+      github.event.label.name == 'mounted-native-root-approved' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'qualification/mounted-native-kernel' &&
+      github.event.pull_request.base.ref == 'main' &&
+      format('{0}', github.event.pull_request.user.id) == github.repository_owner_id &&
+      format('{0}', github.event.sender.id) == github.repository_owner_id &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      vars.MOUNTED_NATIVE_SOURCE_SHA != '' &&
+      vars.MOUNTED_NATIVE_GATE_SHA != '' &&
+      github.event.pull_request.head.sha == vars.MOUNTED_NATIVE_GATE_SHA
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GOTOOLCHAIN: local
+      CGO_ENABLED: '0'
+      GOENV: 'off'
+      GOWORK: 'off'
+      GOFLAGS: ''
+      GOPROXY: https://proxy.golang.org
+      GOSUMDB: sum.golang.org
+      GOPRIVATE: ''
+      GONOSUMDB: ''
+      GONOPROXY: ''
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Assert reviewed pins and native prerequisites
+        shell: bash
+        env:
+          APPROVED_GATE: ${{ vars.MOUNTED_NATIVE_GATE_SHA }}
+          APPROVED_SOURCE: ${{ vars.MOUNTED_NATIVE_SOURCE_SHA }}
+        run: |
+          set -euo pipefail
+          [[ "$APPROVED_GATE" =~ ^[0-9a-f]{40}$ ]]
+          test "$APPROVED_SOURCE" = bff3e9493e1c47afa05e8eb4bf951b52e9e12b05
+          test "$(git rev-parse HEAD)" = "$APPROVED_GATE"
+          test "$(git show -s --format=%P HEAD)" = "$APPROVED_SOURCE"
+          test "$(git diff --name-only "$APPROVED_SOURCE" "$APPROVED_GATE")" = '.github/workflows/mounted-native-qualification.yml'
+          test "$(uname -m)" = x86_64
+          kernel=$(uname -r)
+          IFS=. read -r major minor _ <<< "$kernel"
+          (( major > 5 || (major == 5 && minor >= 8) ))
+          test "$(findmnt -T "$RUNNER_TEMP" -n -o FSTYPE)" = ext4
+          printf 'runner image=%s revision=%s kernel=%s\n' "${ImageOS:-unknown}" "${ImageVersion:-unknown}" "$kernel"
+          for tool in bash curl jq sudo timeout unshare; do
+            command -v "$tool"
+          done
+      - name: Build and run only the reviewed mounted custody fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          scratch=$(mktemp -d "$RUNNER_TEMP/mounted-native.XXXXXXXX")
+          trap 'rm -rf -- "$scratch"' EXIT
+          archive="$scratch/go1.26.10.linux-amd64.tar.gz"
+          curl --fail --silent --show-error --location --proto '=https' \
+            https://go.dev/dl/go1.26.10.linux-amd64.tar.gz --output "$archive"
+          printf '%s  %s\n' ccfe7ae822d2c2f41f4fe7c956199967a4dac22d0ee0d2b2bfdb440aab3b20c5 "$archive" | sha256sum --check
+          tar -xzf "$archive" -C "$scratch"
+          export GOROOT="$scratch/go" GOMODCACHE="$scratch/mod" GOCACHE="$scratch/build"
+          mkdir -m 0700 "$GOMODCACHE" "$GOCACHE" "$scratch/native"
+          binary="$scratch/mounted-native.fixture"
+          report="$scratch/mounted-native.jsonl"
+          "$GOROOT/bin/go" test -mod=readonly -c -tags mountedfile_linux_fixture -o "$binary" ./internal/platform/mountedfile
+          git diff --exit-code -- go.mod go.sum
+          "$GOROOT/bin/go" tool test2json -t -p ./internal/platform/mountedfile \
+            sudo -n /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C \
+              TMPDIR="$scratch/native" AGENT_BOARD_PROTECTED_MOUNT_FIXTURE=1 \
+              timeout --signal=KILL 95s unshare --pid --fork --kill-child --mount --net --propagation private -- \
+              /bin/sh -eu -c '
+                test "$$" -eq 1
+                # Keep the inherited procfs so foreign_proc gets a genuine ancestor view.
+                for ns in pid mnt net; do
+                  self=$(readlink "/proc/self/ns/$ns")
+                  host=$(readlink "/proc/1/ns/$ns")
+                  test "$self" != "$host"
+                  printf "fixture %s=%s runner init %s=%s\n" "$ns" "$self" "$ns" "$host"
+                done
+                # Keep a command after the supervisor so sh cannot tail-exec it.
+                # PID 1 exits after reaping it; unshare also kills PID 1 on timeout.
+                status=0
+                "$@" || status=$?
+                exit "$status"
+              ' mounted-native "$binary" -test.run '^TestMountedNativeKernelFixture$' \
+                -test.v=test2json -test.timeout=75s \
+            | tee "$report"
+          jq -es '
+            "TestMountedNativeKernelFixture" as $root |
+            {private_readonly: "opened", writable_bind: "custody", shared_bind: "custody",
+             wrong_parent: "custody", foreign_proc: "custody", access_acl: "custody",
+             extra_group: "custody"} as $leaves |
+            . as $events |
+            ([$root] + [$leaves | keys[] | $root + "/" + .] | sort) as $expected |
+            all($events[]; .Action != "skip" and .Action != "fail") and
+            ([$events[] | select(.Action == "pass" and .Test == null)] | length) == 1 and
+            ([$events[] | select(.Action == "run") | .Test] | sort) == $expected and
+            ([$events[] | select(.Action == "pass" and .Test != null) | .Test] | sort) == $expected and
+            ([$events[] | select(.Action == "output" and (.Output | contains("mounted-native-kernel/")))] | length) == ($leaves | length) and
+            all($leaves | to_entries[]; .key as $leaf | .value as $result |
+              ([$events[] | select(.Action == "output" and .Test == ($root + "/" + $leaf) and
+                (.Output | endswith("mounted-native-kernel/" + $leaf + "=" + $result + "\n")))] | length) == 1)
+          ' "$report"
