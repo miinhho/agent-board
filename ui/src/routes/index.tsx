@@ -11,6 +11,7 @@ import { AgentBoardShell } from "../components/AgentBoardShell";
 import { useRouteRetry } from "../components/use-route-retry";
 import { AccessEntryLink } from "../features/access/AccessNavigation";
 import { signIn } from "../features/auth/session.functions";
+import { notifyWorkbenchSessionChanged } from "../features/auth/workbench-session-events";
 import { ExecutionConsole } from "../features/execution/ExecutionConsole";
 import { getExecution } from "../features/execution/execution.functions";
 import { executionSearch } from "../features/execution/execution-search";
@@ -146,8 +147,10 @@ function SignIn({ onSignedIn }: { onSignedIn: () => Promise<void> }) {
     setToken("");
     try {
       const result = await signIn({ data: token });
-      if (result.ok) await onSignedIn();
-      else {
+      if (result.ok) {
+        notifyWorkbenchSessionChanged();
+        await onSignedIn();
+      } else {
         setError(
           result.reason === "credential"
             ? "Enter a valid user token."
