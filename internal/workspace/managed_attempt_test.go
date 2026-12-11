@@ -7,14 +7,15 @@ import (
 
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/miinhho/agent-board/internal/workspace"
+	workspacestorage "github.com/miinhho/agent-board/internal/workspace/storage"
 )
 
 const managedConnector = "provider-installation"
 
-func openManagedAttempts(t *testing.T, ctx context.Context, base durableStore) *workspace.ManagedAttemptStore {
+func openManagedAttempts(t *testing.T, ctx context.Context, base durableStore) workspace.ManagedAttemptStore {
 	t.Helper()
 	store, err := base.(interface {
-		OpenManagedAttempts(context.Context) (*workspace.ManagedAttemptStore, error)
+		OpenManagedAttempts(context.Context) (*workspacestorage.ManagedAttemptStore, error)
 	}).OpenManagedAttempts(ctx)
 	requireError(t, err, nil)
 	return store

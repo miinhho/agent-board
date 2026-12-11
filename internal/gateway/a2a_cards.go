@@ -6,53 +6,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/netip"
-	"net/url"
 	"strings"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/miinhho/agent-board/internal/gateway/internal/upstreamhttp"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 )
-
-const a2aSchema = `
-CREATE TABLE IF NOT EXISTS gateway_a2a_cards (
-    namespace TEXT NOT NULL, upstream_id TEXT NOT NULL,
-    streaming INTEGER NOT NULL, push INTEGER NOT NULL,
-    PRIMARY KEY (namespace,upstream_id),
-    FOREIGN KEY (namespace,upstream_id) REFERENCES gateway_upstreams(namespace,id)
-);
-CREATE TRIGGER IF NOT EXISTS clear_a2a_card AFTER UPDATE ON gateway_upstreams
-WHEN NEW.protocol = 'a2a'
-BEGIN DELETE FROM gateway_a2a_cards WHERE namespace=NEW.namespace AND upstream_id=NEW.id; END;
-CREATE TABLE IF NOT EXISTS gateway_a2a_push (
-    task_id TEXT NOT NULL REFERENCES gateway_a2a_tasks(id),
-    id TEXT NOT NULL,
-    remote_id TEXT NOT NULL UNIQUE,
-    credential_hash BLOB NOT NULL UNIQUE,
-    destination TEXT NOT NULL,
-    notification_token TEXT NOT NULL,
-    PRIMARY KEY (task_id, id)
-);
-CREATE TABLE IF NOT EXISTS gateway_a2a_push_pending (
-    task_id TEXT NOT NULL REFERENCES gateway_a2a_tasks(id),
-    id TEXT NOT NULL,
-    remote_id TEXT NOT NULL UNIQUE,
-    credential TEXT NOT NULL,
-    destination TEXT NOT NULL,
-    notification_token TEXT NOT NULL,
-    generated_id INTEGER NOT NULL,
-    PRIMARY KEY (task_id, id)
-);
-CREATE TABLE IF NOT EXISTS gateway_a2a_push_generated (
-    remote_id TEXT PRIMARY KEY REFERENCES gateway_a2a_push(remote_id) ON DELETE CASCADE
-);
-CREATE TABLE IF NOT EXISTS gateway_a2a_push_attempts (
-    remote_id TEXT PRIMARY KEY REFERENCES gateway_a2a_push_pending(remote_id) ON DELETE CASCADE,
-    owner TEXT NOT NULL,
-    expires INTEGER NOT NULL
-);
-`
 
 // CardTarget pins discovery and the interfaces it may register.
 type CardTarget struct {
@@ -92,22 +51,6 @@ func NewCardRegistrar(service *Service, targets CardTargets, transport *http.Tra
 	return &CardRegistrar{service: service, targets: targets, client: upstreamhttp.NewClient(transport)}
 }
 
-// ValidateA2AHTTPS requires TLS except for literal loopback test/development addresses.
-func ValidateA2AHTTPS(raw string) error {
-	if err := validateEndpoint(raw); err != nil {
-		return err
-	}
-	u, _ := url.Parse(raw)
-	if u.Scheme == "https" {
-		return nil
-	}
-	ip, err := netip.ParseAddr(u.Hostname())
-	if err != nil || !ip.IsLoopback() {
-		return errInvalidEndpoint
-	}
-	return nil
-}
-
 func (r *CardRegistrar) RegisterA2ACard(ctx context.Context, actor identity.Actor, id string) (A2ACardReceipt, error) {
 	if err := r.service.authorizeOperator(ctx, actor); err != nil {
 		return A2ACardReceipt{}, err
@@ -119,6 +62,7 @@ func (r *CardRegistrar) RegisterA2ACard(ctx context.Context, actor identity.Acto
 	if !ok {
 		return A2ACardReceipt{}, ErrNotFound
 	}
+	check := DispatchAdmissionFrom(ctx)
 	ctx, cancel := upstreamhttp.Context(ctx)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.CardURL, nil)
@@ -126,6 +70,11 @@ func (r *CardRegistrar) RegisterA2ACard(ctx context.Context, actor identity.Acto
 		return A2ACardReceipt{}, err
 	}
 	req.Header.Set("Accept", "application/json")
+	if check != nil {
+		if err := check(ctx, true); err != nil {
+			return A2ACardReceipt{}, err
+		}
+	}
 	resp, err := r.client.Do(req)
 	if err != nil {
 		return A2ACardReceipt{}, fmt.Errorf("%w: Agent Card request failed", ErrUpstream)
@@ -192,22 +141,6 @@ func compatibleVersion(v a2a.ProtocolVersion) bool {
 	}
 	patch, ok := strings.CutPrefix(string(v), string(a2a.Version)+".")
 	return ok && patch != "" && strings.Trim(patch, "0123456789") == ""
-}
-
-func (s *SQLiteStore) RegisterA2AInterface(ctx context.Context, namespace, id, endpoint string, streaming, push bool) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	res, err := tx.ExecContext(ctx, putUpstreamSQL, namespace, id, A2A, endpoint)
-	if err = requireChange(res, err, ErrConflict); err != nil {
-		return err
-	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO gateway_a2a_cards(namespace,upstream_id,streaming,push) VALUES(?,?,?,?)`, namespace, id, streaming, push); err != nil {
-		return err
-	}
-	return tx.Commit()
 }
 
 // A2AFeatures returns the optional operations the registered card supports.

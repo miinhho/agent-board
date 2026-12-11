@@ -1,0 +1,182 @@
+version: "2"
+sql:
+  - engine: sqlite
+    schema: internal/access/storage/sql/sqlite/schema.sql
+    queries: internal/access/storage/sql/sqlite/queries.sql
+    gen:
+      go:
+        package: sqlitegen
+        out: internal/access/storage/internal/sqlitegen
+        sql_package: database/sql
+        omit_unused_structs: true
+        query_parameter_limit: 0
+        overrides:
+          - column: access_principals.enabled
+            go_type: int16
+          - column: access_principals.access_admin
+            go_type: int16
+  - engine: mysql
+    schema: internal/access/storage/sql/mysql/schema.sql
+    queries: internal/access/storage/sql/mysql/queries.sql
+    gen:
+      go:
+        package: mysqlgen
+        out: internal/access/storage/internal/mysqlgen
+        sql_package: database/sql
+        omit_unused_structs: true
+        query_parameter_limit: 0
+  - engine: postgresql
+    schema: internal/access/storage/sql/postgres/schema.sql
+    queries: internal/access/storage/sql/postgres/queries.sql
+    gen:
+      go:
+        package: postgresgen
+        out: internal/access/storage/internal/postgresgen
+        sql_package: database/sql
+        omit_unused_structs: true
+        query_parameter_limit: 0
+  - engine: sqlite
+    schema: internal/execution/storage/sql/sqlite/schema
+    queries: internal/execution/storage/sql/sqlite/queries.sql
+    gen:
+      go:
+        package: sqlitegen
+        out: internal/execution/storage/internal/sqlitegen
+        sql_package: database/sql
+        omit_unused_structs: true
+        emit_exported_queries: true
+  - engine: mysql
+    schema: internal/execution/storage/sql/mysql/schema
+    queries: internal/execution/storage/sql/mysql/queries.sql
+    gen:
+      go:
+        package: mysqlgen
+        out: internal/execution/storage/internal/mysqlgen
+        sql_package: database/sql
+        omit_unused_structs: true
+        emit_exported_queries: true
+        overrides:
+          - column: execution_runs.input
+            go_type:
+              type: byte
+              slice: true
+  - engine: postgresql
+    schema: internal/execution/storage/sql/postgres/schema
+    queries: internal/execution/storage/sql/postgres/queries.sql
+    gen:
+      go:
+        package: postgresgen
+        out: internal/execution/storage/internal/postgresgen
+        sql_package: database/sql
+        omit_unused_structs: true
+        emit_exported_queries: true
+  - engine: sqlite
+    schema:
+      - internal/gateway/storage/sql/sqlite/schema.sql
+      - internal/gateway/storage/sql/grant_page_index.sql
+      - internal/gateway/storage/sql/sqlite/published_revision_index.sql
+    queries: internal/gateway/storage/sql/sqlite/queries.sql
+    gen:
+      go:
+        package: sqlitegen
+        out: internal/gateway/storage/internal/sqlitegen
+        sql_package: database/sql
+        omit_unused_structs: true
+  - engine: mysql
+    schema:
+      - internal/gateway/storage/sql/mysql/schema.sql
+      - internal/gateway/storage/sql/grant_page_index.sql
+    queries: internal/gateway/storage/sql/mysql/queries.sql
+    gen:
+      go:
+        package: mysqlgen
+        out: internal/gateway/storage/internal/mysqlgen
+        sql_package: database/sql
+        omit_unused_structs: true
+        overrides:
+          - db_type: varbinary
+            go_type: string
+          - db_type: longblob
+            go_type: string
+          - db_type: varbinary
+            nullable: true
+            go_type: database/sql.NullString
+          - db_type: binary
+            nullable: true
+            go_type:
+              type: byte
+              slice: true
+  - engine: postgresql
+    schema:
+      - internal/gateway/storage/sql/postgres/schema.sql
+      - internal/gateway/storage/sql/grant_page_index.sql
+    queries: internal/gateway/storage/sql/postgres/queries.sql
+    gen:
+      go:
+        package: postgresgen
+        out: internal/gateway/storage/internal/postgresgen
+        sql_package: database/sql
+        omit_unused_structs: true
+  - engine: sqlite
+    schema: internal/inbox/storage/sql/sqlite/schema.sql
+    queries: internal/inbox/storage/sql/sqlite/queries.sql
+    gen:
+      go:
+        package: sqlitegen
+        out: internal/inbox/storage/internal/sqlitegen
+        sql_package: database/sql
+        omit_unused_structs: true
+  - engine: mysql
+    schema: internal/inbox/storage/sql/mysql/schema.sql
+    queries: internal/inbox/storage/sql/mysql/queries.sql
+    gen:
+      go:
+        package: mysqlgen
+        out: internal/inbox/storage/internal/mysqlgen
+        sql_package: database/sql
+        omit_unused_structs: true
+  - engine: postgresql
+    schema: internal/inbox/storage/sql/postgres/schema.sql
+    queries: internal/inbox/storage/sql/postgres/queries.sql
+    gen:
+      go:
+        package: postgresgen
+        out: internal/inbox/storage/internal/postgresgen
+        sql_package: database/sql
+        omit_unused_structs: true
+  - engine: sqlite
+    schema: internal/workspace/storage/sql/sqlite/schema
+    queries: internal/workspace/storage/sql/sqlite/queries.sql
+    gen:
+      go:
+        package: sqlitegen
+        out: internal/workspace/storage/internal/sqlitegen
+        sql_package: database/sql
+        omit_unused_structs: true
+  - engine: mysql
+    schema: internal/workspace/storage/sql/mysql/schema
+    queries: internal/workspace/storage/sql/mysql/queries.sql
+    gen:
+      go:
+        package: mysqlgen
+        out: internal/workspace/storage/internal/mysqlgen
+        sql_package: database/sql
+        omit_unused_structs: true
+        overrides:
+          - column: workspace_create_policies.policy
+            go_type:
+              type: byte
+              slice: true
+          - column: workspace_managed_attempts_v1.handle
+            go_type:
+              type: byte
+              slice: true
+  - engine: postgresql
+    schema: internal/workspace/storage/sql/postgres/schema
+    queries: internal/workspace/storage/sql/postgres/queries.sql
+    gen:
+      go:
+        package: postgresgen
+        out: internal/workspace/storage/internal/postgresgen
+        sql_package: database/sql
+        omit_unused_structs: true

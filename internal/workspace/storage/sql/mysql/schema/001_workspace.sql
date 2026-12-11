@@ -1,0 +1,25 @@
+CREATE TABLE IF NOT EXISTS workspaces (
+	id VARBINARY(255) PRIMARY KEY,
+	operation_key BINARY(32) NOT NULL UNIQUE,
+	namespace LONGBLOB NOT NULL,
+	owner_id LONGBLOB NOT NULL,
+	operation_id LONGBLOB NOT NULL,
+	requested_image LONGBLOB NOT NULL,
+	requested_ttl BIGINT NOT NULL,
+	image LONGBLOB NOT NULL,
+	provider_id LONGBLOB NOT NULL,
+	expires_at VARCHAR(40) NOT NULL DEFAULT '',
+	deleted BOOLEAN NOT NULL DEFAULT FALSE
+) ENGINE=InnoDB;
+CREATE TABLE IF NOT EXISTS workspace_attempt_commands (
+	workspace_id VARBINARY(255) NOT NULL,
+	attempt_key BINARY(32) NOT NULL,
+	handle LONGBLOB NOT NULL,
+	stopping BOOLEAN NOT NULL DEFAULT FALSE,
+	exited BOOLEAN NOT NULL DEFAULT FALSE,
+	PRIMARY KEY (workspace_id, attempt_key)
+) ENGINE=InnoDB;
+CREATE TABLE IF NOT EXISTS workspace_provider (
+	slot SMALLINT PRIMARY KEY CHECK (slot = 1),
+	name VARCHAR(64) NOT NULL
+) ENGINE=InnoDB;

@@ -3,10 +3,8 @@ package gateway
 import (
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/binary"
 	"encoding/hex"
-	"errors"
 	"io"
 	"slices"
 	"strings"
@@ -58,65 +56,10 @@ func (s *Service) ListManagedMcpTargets(ctx context.Context, actor identity.Acto
 	return s.store.ListManagedMcpTargets(ctx, actor.Namespace)
 }
 
-func (s *registryReader) ListGrants(ctx context.Context, namespace string) ([]Grant, error) {
-	return queryMany(ctx, s.query, func(row *sql.Rows, out *Grant) error {
-		return row.Scan(&out.Kind, &out.SubjectID, &out.Permission)
-	}, `SELECT kind,subject,permission FROM gateway_grants WHERE namespace=? ORDER BY kind,subject,permission`, namespace)
-}
-
-func (s *registryReader) ListManagedVirtualServers(ctx context.Context, namespace string) ([]string, error) {
-	return queryMany(ctx, s.query, func(row *sql.Rows, out *string) error { return row.Scan(out) },
-		`SELECT id FROM gateway_virtual_servers WHERE namespace=? ORDER BY id`, namespace)
-}
-
-func (s *registryReader) GetManagedVirtualServer(ctx context.Context, namespace, id string) (Publication, error) {
-	return readPublication(ctx, s.query, namespace, id)
-}
-
-func (s *registryReader) ListManagedMcpTargets(ctx context.Context, namespace string) ([]ManagedMcpTarget, error) {
-	return queryMany(ctx, s.query, func(row *sql.Rows, out *ManagedMcpTarget) error {
-		var upstreamID sql.NullString
-		var command CommandTarget
-		if err := row.Scan(&out.CapabilityID, &out.Revision, &upstreamID, &out.UpstreamTool, &command.ID, &command.Revision); err != nil {
-			return err
-		}
-		out.UpstreamID = upstreamID.String
-		if command.ID != "" {
-			out.Command = &command
-		}
-		return nil
-	}, `SELECT id,public_revision,upstream_id,upstream_tool,command_id,command_revision
-		FROM gateway_tool_revisions WHERE namespace=? ORDER BY id,public_revision`, namespace)
-}
-
-func readPublication(ctx context.Context, query func(context.Context, string, ...any) (*sql.Rows, error), namespace, id string) (Publication, error) {
-	rows, err := query(ctx, `SELECT b.alias,b.capability_id,b.public_revision
-		FROM gateway_virtual_servers v LEFT JOIN gateway_publications b ON b.namespace=v.namespace AND b.server_id=v.id
-		WHERE v.namespace=? AND v.id=?`, namespace, id)
-	if err != nil {
-		return Publication{}, err
-	}
-	defer func() { _ = rows.Close() }()
-	server := VirtualServer{ID: id}
-	found := false
-	for rows.Next() {
-		found = true
-		var alias, capability, revision sql.NullString
-		if err := rows.Scan(&alias, &capability, &revision); err != nil {
-			return Publication{}, err
-		}
-		if alias.Valid {
-			server.Tools = append(server.Tools, ToolBinding{Alias: alias.String, CapabilityID: capability.String, Revision: revision.String})
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return Publication{}, err
-	}
-	if !found {
-		return Publication{}, ErrNotFound
-	}
+// NewPublication sorts an owned binding slice and tags the complete publication.
+func NewPublication(namespace string, server VirtualServer) Publication {
 	slices.SortFunc(server.Tools, func(a, b ToolBinding) int { return strings.Compare(a.Alias, b.Alias) })
-	return Publication{Server: server, ContentTag: publicationTag(namespace, server)}, nil
+	return Publication{Server: server, ContentTag: publicationTag(namespace, server)}
 }
 
 func publicationTag(namespace string, server VirtualServer) string {
@@ -143,12 +86,4 @@ func validContentTag(tag string) bool {
 	}
 	_, err := hex.Decode(digest[:], []byte(tag))
 	return err == nil
-}
-
-func matchPublication(ctx context.Context, query func(context.Context, string, ...any) (*sql.Rows, error), namespace, id, tag string) error {
-	current, err := readPublication(ctx, query, namespace, id)
-	if errors.Is(err, ErrNotFound) || (err == nil && tag != current.ContentTag) {
-		return ErrStalePublication
-	}
-	return err
 }

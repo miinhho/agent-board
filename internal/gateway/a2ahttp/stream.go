@@ -15,31 +15,12 @@ import (
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/gateway/internal/ingress"
 	"github.com/miinhho/agent-board/internal/gateway/internal/upstreamhttp"
+	"github.com/miinhho/agent-board/internal/platform/identity"
 )
 
-type streamAdmissionKey struct{}
-type streamAdmission func(context.Context) error
-
-// WithStreamAdmission installs the ingress admission check for provider dispatch
-// and subsequent events. It does not replace Gateway's grant or task checks.
-func WithStreamAdmission(ctx context.Context, check func(context.Context) error) context.Context {
-	return context.WithValue(ctx, streamAdmissionKey{}, streamAdmission(check))
-}
-
-func (check streamAdmission) authorize(ctx context.Context) error {
-	if check == nil {
-		return nil
-	}
-	err := check(ctx)
-	switch {
-	case errors.Is(err, gateway.ErrForbidden):
-		return a2a.ErrTaskNotFound
-	case err != nil:
-		return a2a.NewError(a2a.ErrInternalError, "Access admission unavailable").
-			WithErrorInfoMeta(map[string]string{"agentBoardAccess": "unavailable"})
-	default:
-		return nil
-	}
+func admissionUnavailable() error {
+	return a2a.NewError(a2a.ErrInternalError, "Access admission unavailable").
+		WithErrorInfoMeta(map[string]string{"agentBoardAccess": "unavailable"})
 }
 
 // Use the unary wire types here too: SDK decoding would round structured numbers.
@@ -123,40 +104,63 @@ func (h *messageEndpoint) SubscribeToTask(ctx context.Context, req *a2a.Subscrib
 	}
 }
 
-// currentStreamSelection rejects changes to the selected route instead of
-// redirecting an already-prepared request or event to a new provider.
-func (h *messageEndpoint) currentStreamSelection(ctx context.Context, scope taskScope) error {
+// dispatchCheck captures only the authority check and exact local selection.
+// The HTTP request itself receives a sanitized context.
+func (h *messageEndpoint) dispatchCheck(ctx context.Context, scope taskScope) func(context.Context) error {
+	admit := gateway.DispatchAdmissionFrom(ctx)
+	if admit == nil {
+		return nil
+	}
 	p := ingress.Principal(ctx)
+	fence, _ := ctx.Value(verificationKey{}).(verificationFence)
+	return func(ctx context.Context) error {
+		if err := authorizeDispatch(ctx, admit, fence.v != nil); err != nil {
+			return err
+		}
+		return h.currentSelection(ctx, p, scope, fence)
+	}
+}
+
+func authorizeDispatch(ctx context.Context, admit gateway.DispatchAdmission, requireOperator bool) error {
+	err := admit(ctx, requireOperator)
+	if errors.Is(err, gateway.ErrForbidden) {
+		return gateway.ErrNotFound
+	}
+	return err
+}
+
+// currentSelection rejects changes instead of redirecting a prepared
+// request or an event to a different provider or task.
+func (h *messageEndpoint) currentSelection(ctx context.Context, p identity.Actor, scope taskScope, fence verificationFence) error {
 	var current gateway.A2ATaskRoute
 	if scope.id == "" {
 		target, err := h.service.ResolveA2A(ctx, p, h.capabilityID)
 		if err != nil {
-			return publicError(err)
+			return err
 		}
 		current.Endpoint, current.RegistryUpstreamID = target.Endpoint, target.UpstreamID
 	} else {
 		var err error
 		current, err = h.service.ResolveA2ATask(ctx, p, h.capabilityID, string(scope.id))
 		if err != nil {
-			return publicError(err)
+			return err
 		}
 	}
-	if err := checkVerification(ctx, current); err != nil {
+	if err := fence.check(current); err != nil {
 		return err
 	}
 	if current != scope.route {
-		return a2a.ErrTaskNotFound
+		return gateway.ErrNotFound
 	}
 	return nil
 }
 
 func (h *messageEndpoint) stream(ctx context.Context, s taskScope, method string, params any, yield func(a2a.Event, error) bool) {
-	check, _ := ctx.Value(streamAdmissionKey{}).(streamAdmission)
-	if err := check.authorize(ctx); err != nil {
-		yield(nil, err)
-		return
-	}
-	supported, _, err := h.service.A2AFeatures(ctx, ingress.Principal(ctx), h.capabilityID, s.route.Endpoint)
+	admit := gateway.DispatchAdmissionFrom(ctx)
+	beforeSend := h.dispatchCheck(ctx, s)
+	p := ingress.Principal(ctx)
+	fence, _ := ctx.Value(verificationKey{}).(verificationFence)
+	supported, _, err := h.service.A2AFeatures(ctx, p, h.capabilityID, s.route.Endpoint)
 	if err != nil {
 		yield(nil, publicError(err))
 		return
@@ -165,20 +169,27 @@ func (h *messageEndpoint) stream(ctx context.Context, s taskScope, method string
 		yield(nil, a2a.ErrUnsupportedOperation)
 		return
 	}
-	if check != nil {
-		if err := h.currentStreamSelection(ctx, s); err != nil {
-			yield(nil, err)
-			return
-		}
-	}
 	upstream, cancel := context.WithCancel(upstreamhttp.StreamContext(ctx))
 	defer cancel()
 	client := *h.upstream
 	timeout := client.Timeout
 	client.Timeout = 0
-	startup := time.AfterFunc(timeout, cancel)
-	defer startup.Stop()
-	resp, id, err := requestRPC(upstream, &client, s.route.Endpoint, method, params, "text/event-stream")
+	var startup *time.Timer
+	start := func(ctx context.Context) error {
+		if beforeSend != nil {
+			ctx, cancel := context.WithTimeout(ctx, timeout)
+			defer cancel()
+			if err := beforeSend(ctx); err != nil {
+				return err
+			}
+		}
+		startup = time.AfterFunc(timeout, cancel)
+		return nil
+	}
+	resp, id, err := requestRPC(upstream, &client, s.route.Endpoint, method, params, "text/event-stream", start)
+	if startup != nil {
+		defer startup.Stop()
+	}
 	if err != nil {
 		yield(nil, publicError(err))
 		return
@@ -205,10 +216,12 @@ func (h *messageEndpoint) stream(ctx context.Context, s taskScope, method string
 			yield(nil, a2a.ErrInternalError)
 			return
 		}
-		if err := check.authorize(ctx); err != nil {
-			cancel()
-			yield(nil, err)
-			return
+		if admit != nil {
+			if err := authorizeDispatch(ctx, admit, fence.v != nil); err != nil {
+				cancel()
+				yield(nil, publicError(err))
+				return
+			}
 		}
 		w, err := decodeReply[wireEvent](data, id, resp.StatusCode)
 		if err != nil {
@@ -220,10 +233,10 @@ func (h *messageEndpoint) stream(ctx context.Context, s taskScope, method string
 			yield(nil, a2a.ErrInternalError)
 			return
 		}
-		if check != nil {
-			if err := h.currentStreamSelection(ctx, s); err != nil {
+		if admit != nil {
+			if err := h.currentSelection(ctx, p, s, fence); err != nil {
 				cancel()
-				yield(nil, err)
+				yield(nil, publicError(err))
 				return
 			}
 		} else if s.id != "" {

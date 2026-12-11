@@ -13,6 +13,7 @@ import (
 	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/gateway/a2ahttp"
+	"github.com/miinhho/agent-board/internal/gateway/storage"
 	"github.com/miinhho/agent-board/internal/platform/dbtest"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 )
@@ -25,7 +26,7 @@ func TestOpaqueLookupKeys(t *testing.T) {
 			if driver == "sqlite" {
 				s = registry(t)
 			} else {
-				store, err := gateway.OpenServerStore(ctx, driver, dbtest.DSN(t, driver))
+				store, err := storage.OpenServerStore(ctx, driver, dbtest.DSN(t, driver))
 				must(t, err)
 				t.Cleanup(func() { must(t, store.Close()) })
 				s = gateway.NewService(store, func(_ context.Context, p identity.Actor) bool { return p == admin(alice.Namespace) })
@@ -44,13 +45,13 @@ func TestOpaqueLookupKeys(t *testing.T) {
 			}
 			relay, err := a2ahttp.NewPushRelay(s, a2ahttp.PushPolicy{
 				RelayURL:     "https://relay.example/push",
-				Destinations: []a2ahttp.PushDestination{{Namespace: alice.Namespace, Capability: "agent", Upstream: endpoint, URL: destination, Bearer: "test-bearer"}},
+				Destinations: []a2ahttp.PushDestination{{PushScope: a2ahttp.PushScope{Namespace: alice.Namespace, Capability: "agent", Upstream: endpoint, URL: destination}, Bearer: "test-bearer"}},
 			}, roundTripFunc(func(*http.Request) (*http.Response, error) {
 				t.Error("configuration reads and unknown handles must not reach the provider")
 				return nil, errors.New("unexpected provider request")
 			}), func(owner identity.Actor) bool { return owner == alice })
 			must(t, err)
-			h, err := relay.Handler("agent", principal(alice))
+			h, err := relay.Handler("agent", principal(alice), nil)
 			must(t, err)
 			web := httptest.NewServer(h)
 			t.Cleanup(web.Close)

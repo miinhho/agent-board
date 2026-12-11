@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"github.com/miinhho/agent-board/internal/platform/rpcauth"
 	"net"
 	"os"
 	"os/exec"
@@ -100,7 +101,7 @@ func TestLiveOpenSandboxWaitpointAcrossRestart(t *testing.T) {
 			}
 			inbox, space := inboxv1.NewInboxServiceClient(inboxConn), workspacev1.NewWorkspaceServiceClient(spaceConn)
 			execution := executionv1.NewExecutionServiceClient(conn)
-			ownerCtx, workerCtx := outgoingCredential(ctx, ownerToken), outgoingCredential(ctx, workerToken)
+			ownerCtx, workerCtx := rpcauth.Outgoing(ctx, ownerToken), rpcauth.Outgoing(ctx, workerToken)
 
 			const subscription, auditSubscription = "sandbox-wait", "sandbox-wait-audit"
 			for _, id := range []string{subscription, auditSubscription} {
@@ -116,7 +117,7 @@ func TestLiveOpenSandboxWaitpointAcrossRestart(t *testing.T) {
 			t.Cleanup(func() {
 				cleanup, stop := context.WithTimeout(context.Background(), 5*time.Second)
 				defer stop()
-				_, err := space.DeleteWorkspace(outgoingCredential(cleanup, ownerToken), &workspacev1.DeleteWorkspaceRequest{Namespace: owner.Namespace, WorkspaceId: workspaceID})
+				_, err := space.DeleteWorkspace(rpcauth.Outgoing(cleanup, ownerToken), &workspacev1.DeleteWorkspaceRequest{Namespace: owner.Namespace, WorkspaceId: workspaceID})
 				if err != nil {
 					t.Error(err)
 				}

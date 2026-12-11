@@ -13,7 +13,6 @@ var (
 	ErrAssignmentDenied      = errors.New("workload assignments require a user namespace operator")
 	ErrAssignmentRevision    = errors.New("workload assignment revision changed")
 	ErrAssignmentUnavailable = errors.New("workload assignment target is not usable")
-	ErrAssignmentCutover     = errors.New("workload assignment cutover cannot be verified")
 )
 
 type AssignmentRevision int64
@@ -47,16 +46,16 @@ type WorkloadAssignmentReceipt struct {
 	Assignment       WorkloadAssignment
 }
 
-type assignmentIntent struct {
-	requestID, ownerID, workloadID string
-	expected                       AssignmentRevision
-	action                         WorkloadAssignmentAction
+type AssignmentIntent struct {
+	RequestID, OwnerID, WorkloadID string
+	Expected                       AssignmentRevision
+	Action                         WorkloadAssignmentAction
 }
 
-type assignmentStore interface {
-	readWorkloadAssignment(context.Context, string, string) (WorkloadAssignment, error)
-	prepareWorkloadAssignment(context.Context, identity.Actor, assignmentIntent) (WorkloadAssignmentReceipt, bool, error)
-	writeWorkloadAssignment(context.Context, identity.Actor, assignmentIntent, error) (WorkloadAssignmentReceipt, error)
+type AssignmentStore interface {
+	ReadWorkloadAssignment(context.Context, string, string) (WorkloadAssignment, error)
+	PrepareWorkloadAssignment(context.Context, identity.Actor, AssignmentIntent) (WorkloadAssignmentReceipt, bool, error)
+	WriteWorkloadAssignment(context.Context, identity.Actor, AssignmentIntent, error) (WorkloadAssignmentReceipt, error)
 }
 
 // WorkloadAssignmentAdmission checks the owner and target workload in the same namespace,
@@ -64,12 +63,12 @@ type assignmentStore interface {
 type WorkloadAssignmentAdmission func(ctx context.Context, namespace, ownerID, workloadID string) error
 
 type WorkloadAssignmentService struct {
-	store    assignmentStore
+	store    AssignmentStore
 	operator func(context.Context, identity.Actor) (bool, error)
 	admit    WorkloadAssignmentAdmission
 }
 
-func NewWorkloadAssignmentService(store assignmentStore, operator func(context.Context, identity.Actor) (bool, error), admit WorkloadAssignmentAdmission) (*WorkloadAssignmentService, error) {
+func NewWorkloadAssignmentService(store AssignmentStore, operator func(context.Context, identity.Actor) (bool, error), admit WorkloadAssignmentAdmission) (*WorkloadAssignmentService, error) {
 	if store == nil || operator == nil || admit == nil {
 		return nil, ErrInvalid
 	}
@@ -80,10 +79,10 @@ func (s *WorkloadAssignmentService) GetWorkloadAssignment(ctx context.Context, a
 	if err := s.authorize(ctx, actor); err != nil {
 		return WorkloadAssignment{}, err
 	}
-	if !validAssignmentID(ownerID) {
+	if !ValidAssignmentID(ownerID) {
 		return WorkloadAssignment{}, ErrInvalid
 	}
-	return s.store.readWorkloadAssignment(ctx, actor.Namespace, ownerID)
+	return s.store.ReadWorkloadAssignment(ctx, actor.Namespace, ownerID)
 }
 
 func (s *WorkloadAssignmentService) SetWorkloadAssignment(ctx context.Context, actor identity.Actor, req SetWorkloadAssignmentRequest) (WorkloadAssignmentReceipt, error) {
@@ -93,15 +92,15 @@ func (s *WorkloadAssignmentService) SetWorkloadAssignment(ctx context.Context, a
 	if !validAssignmentRequest(req.RequestID, req.ExpectedRevision) {
 		return WorkloadAssignmentReceipt{}, ErrInvalid
 	}
-	intent := assignmentIntent{req.RequestID, req.OwnerID, req.WorkloadID, *req.ExpectedRevision, WorkloadAssignmentSet}
-	receipt, replayed, err := s.store.prepareWorkloadAssignment(ctx, actor, intent)
+	intent := AssignmentIntent{req.RequestID, req.OwnerID, req.WorkloadID, *req.ExpectedRevision, WorkloadAssignmentSet}
+	receipt, replayed, err := s.store.PrepareWorkloadAssignment(ctx, actor, intent)
 	if replayed || err != nil {
 		return receipt, err
 	}
 	err = s.admit(ctx, actor.Namespace, req.OwnerID, req.WorkloadID)
 	// Even a denied lookup can race a successful exact request. The write
 	// fence checks the receipt again before using this result.
-	return s.store.writeWorkloadAssignment(ctx, actor, intent, err)
+	return s.store.WriteWorkloadAssignment(ctx, actor, intent, err)
 }
 
 func (s *WorkloadAssignmentService) ClearWorkloadAssignment(ctx context.Context, actor identity.Actor, req ClearWorkloadAssignmentRequest) (WorkloadAssignmentReceipt, error) {
@@ -111,12 +110,12 @@ func (s *WorkloadAssignmentService) ClearWorkloadAssignment(ctx context.Context,
 	if !validAssignmentRequest(req.RequestID, req.ExpectedRevision) {
 		return WorkloadAssignmentReceipt{}, ErrInvalid
 	}
-	intent := assignmentIntent{requestID: req.RequestID, ownerID: req.OwnerID, expected: *req.ExpectedRevision, action: WorkloadAssignmentClear}
-	return s.store.writeWorkloadAssignment(ctx, actor, intent, nil)
+	intent := AssignmentIntent{RequestID: req.RequestID, OwnerID: req.OwnerID, Expected: *req.ExpectedRevision, Action: WorkloadAssignmentClear}
+	return s.store.WriteWorkloadAssignment(ctx, actor, intent, nil)
 }
 
 func (s *WorkloadAssignmentService) authorize(ctx context.Context, actor identity.Actor) error {
-	if actor.Kind != identity.User || !validAssignmentID(actor.SubjectID) {
+	if actor.Kind != identity.User || !ValidAssignmentID(actor.SubjectID) {
 		return ErrAssignmentDenied
 	}
 	if !identity.ValidNamespace(actor.Namespace) {
@@ -133,9 +132,9 @@ func (s *WorkloadAssignmentService) authorize(ctx context.Context, actor identit
 }
 
 func validAssignmentRequest(requestID string, expected *AssignmentRevision) bool {
-	return validAssignmentID(requestID) && expected != nil && *expected >= 0
+	return ValidAssignmentID(requestID) && expected != nil && *expected >= 0
 }
 
-func validAssignmentID(value string) bool {
+func ValidAssignmentID(value string) bool {
 	return value != "" && utf8.ValidString(value) && strings.IndexByte(value, 0) == -1
 }

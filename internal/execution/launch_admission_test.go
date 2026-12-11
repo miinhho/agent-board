@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -115,7 +116,7 @@ func TestLaunchAdmissionDeferralDoesNotExtendRunDeadline(t *testing.T) {
 	s := testOpen(t, "")
 	now := fixedClock(s)
 	spec := spec()
-	spec.RunTimeout = launchAdmissionCooldown / 2
+	spec.RunTimeout = 500 * time.Millisecond
 	run := makeRun(t, s, makeTask(t, s, "task", spec), "run", nil)
 	in := claimRun(t, s, run.ID)
 	check(t, s.finishProgram(ctx, in, Outcome{}, notSubmitted(in, AttemptAdmissionDenied)))

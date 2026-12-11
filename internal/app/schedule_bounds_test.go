@@ -1,6 +1,7 @@
 package app
 
 import (
+	"github.com/miinhho/agent-board/internal/platform/rpcauth"
 	"strings"
 	"testing"
 	"time"
@@ -22,7 +23,7 @@ func TestScheduleAdmissionBounds(t *testing.T) {
 	}, []fixtureCredential{{Token: token, Principal: owner}})
 	fixtureExecutionWorkload(&cfg, owner, workload{SubjectID: "worker"})
 	server := startRole(t, All, cfg)
-	ctx := outgoingCredential(t.Context(), token)
+	ctx := rpcauth.Outgoing(t.Context(), token)
 	client := executionv1.NewExecutionServiceClient(testConnection(t, server))
 	create := func(key string, schedule *executionv1.Schedule, timeout time.Duration) (*executionv1.CreateTaskResponse, error) {
 		return client.CreateTask(ctx, &executionv1.CreateTaskRequest{Namespace: owner.Namespace, OperationId: key, Spec: &executionv1.TaskSpec{

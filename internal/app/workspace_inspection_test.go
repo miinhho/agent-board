@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"github.com/miinhho/agent-board/internal/platform/rpcauth"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -148,7 +149,7 @@ func testWorkspaceInspection(t *testing.T, database *databaseSettings) {
 		client := workspacev1.NewWorkspaceServiceClient(conn)
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 		defer cancel()
-		ownerCtx := outgoingCredential(ctx, owner.Token)
+		ownerCtx := rpcauth.Outgoing(ctx, owner.Token)
 
 		inspect(t, client, ownerCtx, false, false, notQueried)
 		page, err := client.ListWorkspaces(ownerCtx, &workspacev1.ListWorkspacesRequest{Namespace: namespace})
@@ -171,7 +172,7 @@ func testWorkspaceInspection(t *testing.T, database *databaseSettings) {
 		} {
 			callCtx := ctx
 			if tc.token != "" {
-				callCtx = outgoingCredential(ctx, tc.token)
+				callCtx = rpcauth.Outgoing(ctx, tc.token)
 			}
 			_, err := client.InspectWorkspace(callCtx, &workspacev1.InspectWorkspaceRequest{Namespace: tc.namespace, WorkspaceId: tc.id, ObserveProvider: true})
 			if status.Code(err) != tc.code {
@@ -214,7 +215,7 @@ func testWorkspaceInspection(t *testing.T, database *databaseSettings) {
 		client := workspacev1.NewWorkspaceServiceClient(testConnection(t, startRole(t, Workspace, cfg)))
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 		defer cancel()
-		ownerCtx := outgoingCredential(ctx, owner.Token)
+		ownerCtx := rpcauth.Outgoing(ctx, owner.Token)
 		inspect(t, client, ownerCtx, false, true, notQueried)
 		assertCalls(t, 4, 1)
 

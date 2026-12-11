@@ -8,11 +8,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/miinhho/agent-board/internal/platform/rpcauth"
+	"github.com/miinhho/agent-board/internal/platform/rpcwire"
+
 	workspacev1 "github.com/miinhho/agent-board/gen/go/workspace/v1"
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/platform/auth"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/miinhho/agent-board/internal/toolruntime"
+	grpctransport "github.com/miinhho/agent-board/internal/transport/grpc"
 	"github.com/miinhho/agent-board/internal/workspace"
 	jsonschema "github.com/santhosh-tekuri/jsonschema/v6"
 	"go.uber.org/fx"
@@ -23,9 +27,8 @@ import (
 )
 
 const (
-	maxCommandInput         = 64 << 10
-	maxCommandOutput        = 256 << 10 // Text and structured MCP results both JSON-escape this output.
-	commandDelegationHeader = "agent-board-command-delegation"
+	maxCommandInput  = 64 << 10
+	maxCommandOutput = 256 << 10 // Text and structured MCP results both JSON-escape this output.
 )
 
 type approvedCommandPolicy struct {
@@ -160,12 +163,12 @@ func (r *workspaceCommands) invoke(ctx context.Context, actor identity.Actor, ta
 }
 
 func (r *workspaceCommands) InvokeApprovedCommand(ctx context.Context, req *workspacev1.InvokeApprovedCommandRequest) (*workspacev1.InvokeApprovedCommandResponse, error) {
-	actor, err := actorFrom(ctx)
+	actor, err := rpcauth.Actor(ctx)
 	if err != nil {
 		return nil, err
 	}
 	id, revision := req.GetCommandId(), req.GetRevision()
-	tokens := metadata.ValueFromIncomingContext(ctx, commandDelegationHeader)
+	tokens := metadata.ValueFromIncomingContext(ctx, grpctransport.WorkspaceCommandDelegationHeader)
 	if r.delegation == nil || len(tokens) != 1 {
 		return nil, status.Error(codes.PermissionDenied, "approved command delegation required")
 	}
@@ -178,11 +181,11 @@ func (r *workspaceCommands) InvokeApprovedCommand(ctx context.Context, req *work
 	}
 	result, err := r.invoke(ctx, owner, gateway.CommandTarget{ID: id, Revision: revision}, req.GetArgumentsJson())
 	if err != nil {
-		return nil, publicError(err,
-			errorCode{gateway.ErrNotFound, codes.NotFound}, errorCode{gateway.ErrInvalid, codes.InvalidArgument},
-			errorCode{workspace.ErrInvalidCommandInput, codes.InvalidArgument}, errorCode{workspace.ErrCommandOutputOverflow, codes.ResourceExhausted},
-			errorCode{workspace.ErrCommandNonzeroExit, codes.Aborted}, errorCode{workspace.ErrCommandDeadline, codes.DeadlineExceeded},
-			errorCode{workspace.ErrInvalidCommandOutput, codes.DataLoss}, errorCode{workspace.ErrCommandUnavailable, codes.Unavailable})
+		return nil, rpcwire.PublicError(err,
+			rpcwire.ErrorCode{Err: gateway.ErrNotFound, Code: codes.NotFound}, rpcwire.ErrorCode{Err: gateway.ErrInvalid, Code: codes.InvalidArgument},
+			rpcwire.ErrorCode{Err: workspace.ErrInvalidCommandInput, Code: codes.InvalidArgument}, rpcwire.ErrorCode{Err: workspace.ErrCommandOutputOverflow, Code: codes.ResourceExhausted},
+			rpcwire.ErrorCode{Err: workspace.ErrCommandNonzeroExit, Code: codes.Aborted}, rpcwire.ErrorCode{Err: workspace.ErrCommandDeadline, Code: codes.DeadlineExceeded},
+			rpcwire.ErrorCode{Err: workspace.ErrInvalidCommandOutput, Code: codes.DataLoss}, rpcwire.ErrorCode{Err: workspace.ErrCommandUnavailable, Code: codes.Unavailable})
 	}
 	return &workspacev1.InvokeApprovedCommandResponse{ResultJson: result}, nil
 }
@@ -241,6 +244,9 @@ func newCommandRouter(in commandRouterInputs, settings resolvedSettings, program
 }
 
 func (r *commandRouter) find(target gateway.CommandTarget) (commandBackend, bool) {
+	if r == nil {
+		return commandBackend{}, false
+	}
 	if r.local != nil {
 		if command, ok := r.local.commands[target]; ok {
 			return commandBackend{commandPolicy: command.commandPolicy}, true
@@ -261,7 +267,7 @@ func (r *commandRouter) allowed(command commandBackend, actor identity.Actor, bi
 	return err == nil
 }
 
-func (r *commandRouter) permits(actor identity.Actor, binding gateway.CommandBinding) bool {
+func (r *commandRouter) Permits(actor identity.Actor, binding gateway.CommandBinding) bool {
 	command, ok := r.find(binding.Target)
 	return ok && r.allowed(command, actor, binding)
 }
@@ -323,7 +329,7 @@ func (r *commandRouter) Invoke(ctx context.Context, actor identity.Actor, bindin
 		if tokenErr != nil {
 			return nil, gateway.ErrNotFound
 		}
-		ctx = metadata.AppendToOutgoingContext(outgoingCredential(ctx, worker.Token), commandDelegationHeader, token)
+		ctx = metadata.AppendToOutgoingContext(rpcauth.Outgoing(ctx, worker.Token), grpctransport.WorkspaceCommandDelegationHeader, token)
 		res, callErr := command.client.InvokeApprovedCommand(ctx, &workspacev1.InvokeApprovedCommandRequest{
 			Namespace: actor.Namespace, CommandId: target.ID, Revision: target.Revision, ArgumentsJson: input,
 		}, grpc.MaxCallRecvMsgSize(maxCommandOutput+32))

@@ -1,0 +1,60 @@
+syntax = "proto3";
+
+package agentboard.internal.access.inboxdecision.v1;
+
+option go_package = "github.com/miinhho/agent-board/internal/transport/grpc/wire/inboxdecisionv1";
+
+service InboxAdmission {
+  rpc AdmitNamespace(AdmitNamespaceRequest) returns (AdmitNamespaceResponse);
+  rpc GetInboxCaller(GetInboxCallerRequest) returns (GetInboxCallerResponse);
+  rpc ListWorkloads(ListWorkloadsRequest) returns (ListWorkloadsResponse);
+  rpc AdmitRegistration(AdmitRegistrationRequest) returns (AdmitRegistrationResponse);
+}
+
+message ListWorkloadsRequest {
+  string namespace = 1;
+  string page_token = 2;
+  int32 page_size = 3;
+}
+
+message ListWorkloadsResponse {
+  repeated string workload_ids = 1;
+  string next_page_token = 2;
+}
+
+message AdmitRegistrationRequest {
+  string namespace = 1;
+  string workload_id = 2;
+}
+
+message AdmitRegistrationResponse {
+  string namespace = 1;
+  string workload_id = 2;
+}
+
+message AdmitNamespaceRequest {
+  string namespace = 1;
+}
+
+enum NamespaceRole {
+  NAMESPACE_ROLE_UNSPECIFIED = 0;
+  NAMESPACE_ROLE_MEMBER = 1;
+  NAMESPACE_ROLE_OPERATOR = 2;
+}
+
+message AdmitNamespaceResponse {
+  string authority_id = 1;
+  string namespace = 2;
+  string principal_kind = 3;
+  string subject_id = 4;
+  NamespaceRole role = 5;
+}
+
+message GetInboxCallerRequest {}
+
+message GetInboxCallerResponse {
+  string authority_id = 1;
+  string principal_kind = 2;
+  string subject_id = 3;
+  repeated string namespaces = 4;
+}

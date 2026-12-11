@@ -13,6 +13,7 @@ import (
 	"github.com/miinhho/agent-board/internal/platform/auth"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/miinhho/agent-board/internal/toolruntime"
+	grpctransport "github.com/miinhho/agent-board/internal/transport/grpc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
@@ -160,9 +161,10 @@ func loopback(address string) bool {
 }
 
 func configuredGRPC(tlsConfig *tls.Config, secured *auth.Credentials, policy identity.Namespaces, telemetryOptions ...grpc.ServerOption) *grpc.Server {
+	unary, stream := grpctransport.ConfiguredNamespace(policy)
 	return roleGRPC(tlsConfig, append(telemetryOptions,
-		grpc.ChainUnaryInterceptor(secured.Unary(), namespaceUnary(policy)),
-		grpc.ChainStreamInterceptor(secured.Stream(), namespaceStream(policy)),
+		grpc.ChainUnaryInterceptor(secured.Unary(), unary),
+		grpc.ChainStreamInterceptor(secured.Stream(), stream),
 	)...)
 }
 

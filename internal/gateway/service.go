@@ -126,14 +126,27 @@ type Store interface {
 	ResolveA2ATask(ctx context.Context, actor identity.Actor, capabilityID, id string) (A2ATaskRoute, error)
 }
 
+// DirectStore supports atomic publication restricted to upstream-backed tools.
+type DirectStore interface {
+	Store
+	WriteDirectPublication(context.Context, string, VirtualServer, *string) error
+}
+
 type Service struct {
-	store      Store
-	isOperator OperatorPolicy
-	schemas    sync.Map // immutable registered schema text -> compiled schema
+	store                  Store
+	isOperator             OperatorPolicy
+	writeDirectPublication func(context.Context, string, VirtualServer, *string) error
+	schemas                sync.Map // immutable registered schema text -> compiled schema
 }
 
 func NewService(store Store, isOperator OperatorPolicy) *Service {
 	return &Service{store: store, isOperator: isOperator}
+}
+
+// NewDirectService selects the installed, HTTPS-upstream-only Gateway profile.
+// Existing command registry rows remain durable but cannot be republished here.
+func NewDirectService(store DirectStore, isOperator OperatorPolicy) *Service {
+	return &Service{store: store, isOperator: isOperator, writeDirectPublication: store.WriteDirectPublication}
 }
 
 // ValidateID checks canonical, case-sensitive registry IDs (not subjects).
@@ -184,8 +197,11 @@ func (s *Service) PutUpstream(ctx context.Context, p identity.Actor, upstream Up
 	if upstream.Protocol != MCP && upstream.Protocol != A2A {
 		return fmt.Errorf("%w: unsupported upstream protocol", ErrInvalid)
 	}
-	if err := validateEndpoint(upstream.Endpoint); err != nil {
+	if _, err := parseEndpoint(upstream.Endpoint); err != nil {
 		return err
+	}
+	if s.writeDirectPublication != nil && !strings.HasPrefix(upstream.Endpoint, "https://") {
+		return fmt.Errorf("%w: direct Gateway requires an HTTPS upstream", ErrInvalid)
 	}
 	return s.store.PutUpstream(ctx, p.Namespace, upstream)
 }
@@ -193,6 +209,9 @@ func (s *Service) PutUpstream(ctx context.Context, p identity.Actor, upstream Up
 func (s *Service) PutCapability(ctx context.Context, p identity.Actor, capability Capability) error {
 	if err := s.authorizeOperator(ctx, p); err != nil {
 		return err
+	}
+	if s.writeDirectPublication != nil && capability.Command != nil {
+		return fmt.Errorf("%w: direct Gateway does not publish command capabilities", ErrInvalid)
 	}
 	if !registryID.MatchString(capability.ID) || !registryID.MatchString(capability.Permission) {
 		return fmt.Errorf("%w: malformed capability or permission ID", ErrInvalid)
@@ -283,6 +302,9 @@ func (s *Service) writeVirtualServer(ctx context.Context, p identity.Actor, serv
 			return fmt.Errorf("%w: duplicate virtual tool alias %q", ErrInvalid, binding.Alias)
 		}
 		aliases[binding.Alias] = struct{}{}
+	}
+	if s.writeDirectPublication != nil {
+		return s.writeDirectPublication(ctx, p.Namespace, server, expectedTag)
 	}
 	return s.store.WriteVirtualServer(ctx, p.Namespace, server, expectedTag)
 }

@@ -9,11 +9,17 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/miinhho/agent-board/internal/access"
+	accessstorage "github.com/miinhho/agent-board/internal/access/storage"
 	"github.com/miinhho/agent-board/internal/execution"
+	executionstorage "github.com/miinhho/agent-board/internal/execution/storage"
 	"github.com/miinhho/agent-board/internal/gateway"
+	gatewaystorage "github.com/miinhho/agent-board/internal/gateway/storage"
 	"github.com/miinhho/agent-board/internal/inbox"
+	inboxstorage "github.com/miinhho/agent-board/internal/inbox/storage"
 	"github.com/miinhho/agent-board/internal/platform/serverdb"
 	"github.com/miinhho/agent-board/internal/workspace"
+	workspacestorage "github.com/miinhho/agent-board/internal/workspace/storage"
 )
 
 // Each role gets one budget for opening, migrating, and binding its store
@@ -63,9 +69,9 @@ func (s resolvedSettings) openGatewayStore(ctx context.Context) (gatewayStore, e
 		return nil, err
 	}
 	if driver == "sqlite" {
-		return gateway.OpenSQLite(ctx, address)
+		return gatewaystorage.OpenSQLite(ctx, address)
 	}
-	return gateway.OpenServerStore(ctx, driver, address)
+	return gatewaystorage.OpenServerStore(ctx, driver, address)
 }
 
 type workspaceStore interface {
@@ -80,9 +86,9 @@ func (s resolvedSettings) openWorkspaceStore(ctx context.Context) (workspaceStor
 		return nil, err
 	}
 	if driver == "sqlite" {
-		return workspace.OpenSQLite(ctx, address)
+		return workspacestorage.OpenSQLite(ctx, address)
 	}
-	return workspace.OpenServerStore(ctx, driver, address)
+	return workspacestorage.OpenServerStore(ctx, driver, address)
 }
 
 type inboxStore interface {
@@ -96,9 +102,9 @@ func (s resolvedSettings) openInboxStore(ctx context.Context) (inboxStore, error
 		return nil, err
 	}
 	if driver == "sqlite" {
-		return inbox.OpenSQLite(ctx, address)
+		return inboxstorage.OpenSQLite(ctx, address)
 	}
-	return inbox.OpenServerStore(ctx, driver, address)
+	return inboxstorage.OpenServerStore(ctx, driver, address)
 }
 
 func (s resolvedSettings) openExecutionService(ctx context.Context, cfg execution.Config) (*execution.Service, error) {
@@ -106,11 +112,12 @@ func (s resolvedSettings) openExecutionService(ctx context.Context, cfg executio
 	if err != nil {
 		return nil, err
 	}
+	var store execution.Store
 	if driver == "sqlite" {
-		cfg.Path = address
-		return execution.Open(ctx, cfg)
+		store, err = executionstorage.OpenSQLiteStore(ctx, address)
+	} else {
+		store, err = executionstorage.OpenServerStore(ctx, driver, address)
 	}
-	store, err := execution.OpenServerStore(ctx, driver, address)
 	if err != nil {
 		return nil, err
 	}
@@ -129,4 +136,66 @@ func (s resolvedSettings) target(role Role) (string, string, error) {
 		}
 	}
 	return target.driver, target.address, nil
+}
+
+func openInstalledAccess(ctx context.Context, db bootstrapDatabaseReady, authority string) (*access.Store, error) {
+	if db.server != nil {
+		return accessstorage.OpenInstalledServer(ctx, *db.server, authority)
+	}
+	return accessstorage.OpenInstalledSQLite(ctx, db.sqlite, authority)
+}
+
+// TransferAccess copies a stopped SQLite authority into the fresh server
+// database selected by a validated deployment manifest.
+func TransferAccess(ctx context.Context, source, manifest string) string {
+	ready, err := prepareDeployment(manifest)
+	if err != nil {
+		return bootstrapFailureCategory(err)
+	}
+	target := ready.databases[bootstrapAccessRole].server
+	if target == nil {
+		return "access-server-database-required"
+	}
+	if err := accessstorage.TransferSQLite(ctx, source, ready.access.authorityID, *target); err != nil {
+		return "authority-transfer-failed"
+	}
+	return ""
+}
+
+func openInstalledInbox(ctx context.Context, db bootstrapDatabaseReady) (inboxStore, error) {
+	if db.server != nil {
+		return inboxstorage.OpenInstalledServer(ctx, *db.server)
+	}
+	return inboxstorage.OpenSQLite(ctx, db.sqlite)
+}
+
+type installedWorkspaceStore interface {
+	workspace.PolicyStore
+	workspaceStore
+}
+
+func openInstalledWorkspace(ctx context.Context, db bootstrapDatabaseReady) (installedWorkspaceStore, error) {
+	if db.server != nil {
+		return workspacestorage.OpenInstalledServer(ctx, *db.server)
+	}
+	return workspacestorage.OpenSQLiteWithCreatePolicy(ctx, db.sqlite)
+}
+
+func openInstalledExecution(ctx context.Context, db bootstrapDatabaseReady) (*executionstorage.WorkloadAssignmentStore, error) {
+	if db.server != nil {
+		return executionstorage.OpenInstalledServer(ctx, *db.server)
+	}
+	return executionstorage.OpenInstalledSQLite(ctx, db.sqlite)
+}
+
+type installedGatewayStore interface {
+	gateway.DirectStore
+	io.Closer
+}
+
+func openInstalledGateway(ctx context.Context, db bootstrapDatabaseReady) (installedGatewayStore, error) {
+	if db.server != nil {
+		return gatewaystorage.OpenInstalledServer(ctx, *db.server)
+	}
+	return gatewaystorage.OpenSQLite(ctx, db.sqlite)
 }

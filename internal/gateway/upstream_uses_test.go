@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/miinhho/agent-board/internal/gateway"
+	"github.com/miinhho/agent-board/internal/gateway/storage"
 	"github.com/miinhho/agent-board/internal/platform/dbtest"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/miinhho/agent-board/internal/platform/serverdb"
@@ -28,12 +29,12 @@ func TestManagedMcpUpstreamUses(t *testing.T) {
 				Close() error
 			} {
 				if backend == "sqlite" {
-					s, err := gateway.OpenSQLite(ctx, path)
+					s, err := storage.OpenSQLite(ctx, path)
 					must(t, err)
 					t.Cleanup(func() { must(t, s.Close()) })
 					return s
 				}
-				s, err := gateway.OpenServerStore(ctx, backend, dsn)
+				s, err := storage.OpenServerStore(ctx, backend, dsn)
 				must(t, err)
 				t.Cleanup(func() { must(t, s.Close()) })
 				return s

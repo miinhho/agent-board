@@ -1,0 +1,101 @@
+package grpctransport
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+
+	"github.com/miinhho/agent-board/internal/access"
+	"github.com/miinhho/agent-board/internal/transport/grpc/wire/decisionv1"
+	"github.com/miinhho/agent-board/internal/transport/grpc/wire/executiondecisionv1"
+	"google.golang.org/grpc"
+)
+
+type accessPairSource interface {
+	ScopeSource
+	AuthorityID() string
+	AdmitExecutionPair(context.Context, string, string, string, string) (access.ExecutionPairAdmission, error)
+}
+
+type accessPairServer struct {
+	source accessPairSource
+	executiondecisionv1.UnimplementedExecutionAdmissionServer
+	decisionv1.UnimplementedWorkspaceAdmissionServer
+}
+
+func (s *accessPairServer) Admit(ctx context.Context, req *decisionv1.AdmitRequest) (*decisionv1.AdmitResponse, error) {
+	return scopedAccessAdmit(ctx, s.source, req)
+}
+
+func (s *accessPairServer) AdmitPair(ctx context.Context, req *decisionv1.AdmitPairRequest) (*decisionv1.AdmitPairResponse, error) {
+	pair, err := s.source.AdmitExecutionPair(ctx, accessCredential(ctx), req.GetNamespace(), req.GetOwnerId(), req.GetExpectedWorkloadId())
+	if err != nil {
+		return nil, accessWireError(err)
+	}
+	return &decisionv1.AdmitPairResponse{
+		AuthorityId: pair.AuthorityID, Namespace: pair.Namespace, OwnerId: pair.OwnerID, WorkloadId: pair.WorkloadID,
+	}, nil
+}
+
+func NewExecutionAdmissionServer(source accessPairSource, config *tls.Config, leaf *x509.Certificate) (*AccessReceiver, error) {
+	rpc, err := newAccessDecisionRPC(source.AuthorityID(), config, leaf, "")
+	if err != nil {
+		return nil, err
+	}
+	executiondecisionv1.RegisterExecutionAdmissionServer(rpc, &accessPairServer{source: source})
+	return &AccessReceiver{rpc: rpc}, nil
+}
+
+func NewWorkspaceAdmissionServer(source accessPairSource, config *tls.Config, leaf *x509.Certificate) (*AccessReceiver, error) {
+	rpc, err := newAccessDecisionRPC(source.AuthorityID(), config, leaf, "")
+	if err != nil {
+		return nil, err
+	}
+	decisionv1.RegisterWorkspaceAdmissionServer(rpc, &accessPairServer{source: source})
+	return &AccessReceiver{rpc: rpc}, nil
+}
+
+type accessPairRPC interface {
+	Admit(context.Context, *decisionv1.AdmitRequest, ...grpc.CallOption) (*decisionv1.AdmitResponse, error)
+	AdmitPair(context.Context, *decisionv1.AdmitPairRequest, ...grpc.CallOption) (*decisionv1.AdmitPairResponse, error)
+}
+
+type AccessPairClient struct {
+	accessScopeClient
+	rpc accessPairRPC
+}
+
+func NewExecutionAdmissionClient(target, authority string, config *tls.Config) (*AccessPairClient, error) {
+	return newAccessPairClient(target, authority, config, func(conn *grpc.ClientConn) accessPairRPC {
+		return executiondecisionv1.NewExecutionAdmissionClient(conn)
+	})
+}
+
+func NewWorkspaceAdmissionClient(target, authority string, config *tls.Config) (*AccessPairClient, error) {
+	return newAccessPairClient(target, authority, config, func(conn *grpc.ClientConn) accessPairRPC {
+		return decisionv1.NewWorkspaceAdmissionClient(conn)
+	})
+}
+
+func newAccessPairClient(target, authority string, config *tls.Config, wire func(*grpc.ClientConn) accessPairRPC) (*AccessPairClient, error) {
+	link, err := newAccessDecisionClient(target, authority, config)
+	if err != nil {
+		return nil, err
+	}
+	rpc := wire(link.conn)
+	return &AccessPairClient{accessScopeClient: accessScopeClient{accessDecisionClient: link, admit: rpc.Admit}, rpc: rpc}, nil
+}
+
+func (c *AccessPairClient) AdmitExecutionPair(ctx context.Context, bearer, namespace, owner, workload string) (access.ExecutionPairAdmission, error) {
+	res, err := c.rpc.AdmitPair(c.requestContext(ctx, bearer), &decisionv1.AdmitPairRequest{
+		Namespace: namespace, OwnerId: owner, ExpectedWorkloadId: workload,
+	}, grpc.MaxCallSendMsgSize(2048), grpc.MaxCallRecvMsgSize(2048))
+	if err != nil {
+		return access.ExecutionPairAdmission{}, err
+	}
+	if res.GetAuthorityId() != c.authority || res.GetNamespace() != namespace ||
+		res.GetOwnerId() != owner || res.GetWorkloadId() != workload {
+		return access.ExecutionPairAdmission{}, errAccessUnavailable
+	}
+	return access.ExecutionPairAdmission{AuthorityID: c.authority, Namespace: namespace, OwnerID: owner, WorkloadID: workload}, nil
+}

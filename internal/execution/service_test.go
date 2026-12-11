@@ -219,7 +219,7 @@ func TestExpiredLeasesAndUnwindingCallLimit(t *testing.T) {
 	for i := range 2 {
 		short := spec
 		short.RunTimeout = time.Millisecond
-		short.Schedule = Schedule{Kind: ScheduleOnce, At: s.now()}
+		short.Schedule = Schedule{Kind: ScheduleOnce, At: time.UnixMicro(now.Load()).UTC()}
 		marker := makeTask(t, s, fmt.Sprintf("marker-%d", i), short)
 		now.Add((2 * time.Millisecond).Microseconds())
 		s.nudge()

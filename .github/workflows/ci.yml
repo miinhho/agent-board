@@ -51,11 +51,16 @@ jobs:
           go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12
           go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.6.2
           export PATH="$(go env GOPATH)/bin:$PATH"
+          printf '%s\n' "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
           output=$(mktemp -d)
           buf generate --output "$output"
           diff -ru gen/go "$output/gen/go"
+      - name: Check generated private gRPC bindings
+        run: bash scripts/generate-transport-wire.sh check
       - name: Check that go.mod and go.sum are tidy
         run: make tidy-check
+      - name: Enforce storage boundaries and generated query freshness
+        run: make storage-boundary sqlc-check
       - name: Check Go formatting and lint
         run: make lint
       - name: Build the database fixture runner

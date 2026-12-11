@@ -16,6 +16,10 @@ type Actor struct {
 	Principal
 }
 
+func (a Actor) Valid() bool {
+	return a.Principal.Valid() && ValidNamespace(a.Namespace)
+}
+
 type Kind string
 
 const (

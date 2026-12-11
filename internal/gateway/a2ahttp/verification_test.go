@@ -15,6 +15,7 @@ import (
 
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/gateway/a2ahttp"
+	"github.com/miinhho/agent-board/internal/gateway/storage"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 )
 
@@ -86,7 +87,7 @@ func TestA2AVerificationDispatchFence(t *testing.T) {
 		}
 	}))
 	t.Cleanup(fixture.Close)
-	db, err := gateway.OpenSQLite(ctx, filepath.Join(t.TempDir(), "gateway.db"))
+	db, err := storage.OpenSQLite(ctx, filepath.Join(t.TempDir(), "gateway.db"))
 	must(t, err)
 	t.Cleanup(func() { must(t, db.Close()) })
 	first := gateway.Upstream{ID: "provider", Protocol: gateway.A2A, Endpoint: fixture.URL + "/one"}

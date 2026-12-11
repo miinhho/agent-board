@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"reflect"
@@ -202,6 +203,8 @@ func decodeVerification(r io.Reader, out any) error {
 
 type verificationKey struct{}
 
+var errStaleVerification = errors.New("stale A2A verification selection")
+
 type verificationFence struct {
 	v     *Verification
 	path  string
@@ -210,13 +213,20 @@ type verificationFence struct {
 }
 
 func checkVerification(ctx context.Context, route gateway.A2ATaskRoute) error {
-	fence, ok := ctx.Value(verificationKey{}).(verificationFence)
-	if !ok {
+	fence, _ := ctx.Value(verificationKey{}).(verificationFence)
+	if err := fence.check(route); err != nil {
+		return publicError(err)
+	}
+	return nil
+}
+
+func (fence verificationFence) check(route gateway.A2ATaskRoute) error {
+	if fence.v == nil {
 		return nil
 	}
 	target := gateway.A2ATarget{UpstreamID: route.RegistryUpstreamID, Endpoint: route.Endpoint}
 	if !eligible(fence.mount, target) || !hmac.Equal([]byte(fence.tag), []byte(fence.v.tag(fence.path, fence.mount, target))) {
-		return a2a.NewError(a2a.ErrUnsupportedOperation, "A2A verification selection changed").WithErrorInfoMeta(map[string]string{"agentBoardVerification": "stale"})
+		return errStaleVerification
 	}
 	return nil
 }

@@ -25,6 +25,19 @@ type CreatePolicyLimits struct {
 	ApprovedCommandMaxTTL time.Duration
 }
 
+// Validate checks deployment bounds independently of a store or operator.
+func (limits CreatePolicyLimits) Validate() error {
+	if len(limits.ApprovedImages) == 0 || !validPolicyTTL(limits.MaxTTL) || !validPolicyTTL(limits.ApprovedCommandMaxTTL) {
+		return fmt.Errorf("%w: creation policy requires approved images and deployment TTL caps", ErrInvalidArgument)
+	}
+	for _, image := range limits.ApprovedImages {
+		if image == "" || !safeText(image) {
+			return fmt.Errorf("%w: invalid deployment-approved image", ErrInvalidArgument)
+		}
+	}
+	return nil
+}
+
 type CreatePolicy struct {
 	Revision int64 // Zero means the namespace has not set a policy.
 	Config
@@ -43,33 +56,34 @@ type CreatePolicyReceipt struct {
 	Policy           CreatePolicy
 }
 
-type createPolicyStore interface {
+// PolicyStore is Workspace storage with persisted creation policy.
+type PolicyStore interface {
 	Store
-	readCreatePolicy(context.Context, string) (CreatePolicy, error)
-	writeCreatePolicy(context.Context, identity.Actor, string, int64, Config, func(Config) error) (CreatePolicyReceipt, error)
-	prepareManagedCreate(context.Context, identity.Actor, CreateRequest, func(Config) (string, time.Duration, error)) (createReservation, error)
+	ReadCreatePolicy(context.Context, string) (CreatePolicy, error)
+	WriteCreatePolicy(context.Context, identity.Actor, string, int64, Config, func(Config) error) (CreatePolicyReceipt, error)
+	PrepareManagedCreate(context.Context, identity.Actor, CreateRequest, func(Config) (string, time.Duration, error)) (CreateReservation, error)
 }
 
 // PolicyService opts into persisted policy for every new create. It has no
-// fallback to startup defaults and is not wired into the public service yet.
+// fallback to startup defaults.
 type PolicyService struct {
 	*Service
-	policies createPolicyStore
+	policies PolicyStore
 	operator func(context.Context, identity.Actor) (bool, error)
 	validate func(Config) error
 }
 
 // NewPolicyService requires a current, exact-namespace operator decision for
 // management. Store operations and provider work never hold that decision port open.
-func NewPolicyService(store createPolicyStore, provider Provider, limits CreatePolicyLimits, operator func(context.Context, identity.Actor) (bool, error)) (*PolicyService, error) {
-	if operator == nil || len(limits.ApprovedImages) == 0 || !validPolicyTTL(limits.MaxTTL) || !validPolicyTTL(limits.ApprovedCommandMaxTTL) {
-		return nil, fmt.Errorf("%w: creation policy requires an operator decision, approved images and deployment TTL caps", ErrInvalidArgument)
+func NewPolicyService(store PolicyStore, provider Provider, limits CreatePolicyLimits, operator func(context.Context, identity.Actor) (bool, error)) (*PolicyService, error) {
+	if operator == nil {
+		return nil, fmt.Errorf("%w: creation policy requires an operator decision", ErrInvalidArgument)
+	}
+	if err := limits.Validate(); err != nil {
+		return nil, err
 	}
 	approved := make(map[string]struct{}, len(limits.ApprovedImages))
 	for _, image := range limits.ApprovedImages {
-		if image == "" || !safeText(image) {
-			return nil, fmt.Errorf("%w: invalid deployment-approved image", ErrInvalidArgument)
-		}
 		approved[image] = struct{}{}
 	}
 	validate := func(cfg Config) error {
@@ -86,8 +100,8 @@ func NewPolicyService(store createPolicyStore, provider Provider, limits CreateP
 		}
 		return nil
 	}
-	service := newService(store, provider, limits.ApprovedCommandMaxTTL, func(ctx context.Context, actor identity.Actor, req CreateRequest) (createReservation, error) {
-		return store.prepareManagedCreate(ctx, actor, req, func(cfg Config) (string, time.Duration, error) {
+	service := newService(store, provider, limits.ApprovedCommandMaxTTL, func(ctx context.Context, actor identity.Actor, req CreateRequest) (CreateReservation, error) {
+		return store.PrepareManagedCreate(ctx, actor, req, func(cfg Config) (string, time.Duration, error) {
 			if err := validate(cfg); err != nil {
 				return "", 0, ErrCreatePolicyUnavailable
 			}
@@ -103,7 +117,7 @@ func (s *PolicyService) GetCreatePolicy(ctx context.Context, actor identity.Acto
 	if err := s.authorizeOperator(ctx, actor); err != nil {
 		return CreatePolicy{}, err
 	}
-	return s.policies.readCreatePolicy(ctx, actor.Namespace)
+	return s.policies.ReadCreatePolicy(ctx, actor.Namespace)
 }
 
 func (s *PolicyService) SetCreatePolicy(ctx context.Context, actor identity.Actor, req SetCreatePolicyRequest) (CreatePolicyReceipt, error) {
@@ -117,7 +131,7 @@ func (s *PolicyService) SetCreatePolicy(ctx context.Context, actor identity.Acto
 	policy.AllowedImages = slices.Clone(policy.AllowedImages)
 	slices.Sort(policy.AllowedImages)
 	policy.AllowedImages = slices.Compact(policy.AllowedImages)
-	return s.policies.writeCreatePolicy(ctx, actor, req.RequestID, *req.ExpectedRevision, policy, s.validate)
+	return s.policies.WriteCreatePolicy(ctx, actor, req.RequestID, *req.ExpectedRevision, policy, s.validate)
 }
 
 func (s *PolicyService) authorizeOperator(ctx context.Context, actor identity.Actor) error {

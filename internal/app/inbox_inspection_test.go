@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"github.com/miinhho/agent-board/internal/platform/rpcauth"
 	"strings"
 	"testing"
 
@@ -24,9 +25,9 @@ func TestInboxInspectionRequiresNamespaceOperator(t *testing.T) {
 		[]fixtureCredential{{opToken, op}, {workerToken, worker}, {userToken, ordinary}}, op, other)
 	fixtureMember(&cfg, spare)
 	client := inboxv1.NewInboxServiceClient(testConnection(t, startRole(t, Inbox, cfg)))
-	admin := outgoingCredential(t.Context(), opToken)
-	consumer := outgoingCredential(t.Context(), workerToken)
-	publisher := outgoingCredential(t.Context(), userToken)
+	admin := rpcauth.Outgoing(t.Context(), opToken)
+	consumer := rpcauth.Outgoing(t.Context(), workerToken)
+	publisher := rpcauth.Outgoing(t.Context(), userToken)
 	request := &inboxv1.RegisterSubscriptionRequest{Namespace: op.Namespace, Topic: topic, SubscriptionId: subscription, WorkloadId: worker.SubjectID}
 	if _, err := client.RegisterSubscription(publisher, request); status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("namespace member could assign a workload: %v", err)

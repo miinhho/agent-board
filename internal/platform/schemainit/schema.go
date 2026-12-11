@@ -15,19 +15,21 @@ var ErrIncompatible = errors.New("incompatible schema; select a fresh database t
 // Conn is the transaction or pinned session holding the initialization lock.
 type Conn interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
+	PrepareContext(context.Context, string) (*sql.Stmt, error)
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
 type format struct {
-	role   string
-	prefix string
-	marker string
+	role               string
+	prefix             string
+	marker             string
+	incompatiblePrefix string
 }
 
 func namespaceFormat(role string) (format, error) {
 	switch role {
-	case "inbox", "execution", "workspace", "gateway", "access":
+	case "inbox", "execution", "execution_installed", "workspace", "gateway", "access":
 		prefix := role + "_schema_namespace_v"
 		return format{role: role, prefix: prefix, marker: prefix + "1"}, nil
 	default:
@@ -36,6 +38,10 @@ func namespaceFormat(role string) (format, error) {
 }
 
 func (f format) inspect(ctx context.Context, conn Conn, catalog string) (bool, error) {
+	return f.inspectLayout(ctx, conn, catalog, "")
+}
+
+func (f format) inspectLayout(ctx context.Context, conn Conn, catalog, ownedRole string) (bool, error) {
 	rolePrefix := f.role + "_"
 	oldMarker := rolePrefix + "schema"
 	rows, err := conn.QueryContext(ctx, catalog)
@@ -51,10 +57,22 @@ func (f format) inspect(ctx context.Context, conn Conn, catalog string) (bool, e
 			return false, err
 		}
 		lower := strings.ToLower(name)
+		if ownedRole != "" {
+			// The original Workspaces table predates the namespaced names.
+			owned := strings.HasPrefix(name, ownedRole+"_") || ownedRole == "workspace" && name == "workspaces" && table
+			if !owned {
+				return false, fmt.Errorf("unrelated table or view %q: %w", name, ErrIncompatible)
+			}
+			if ownedRole != f.role && (strings.HasPrefix(lower, ownedRole+"_schema_namespace_v") || lower == ownedRole+"_schema") {
+				return false, fmt.Errorf("incompatible %s schema marker %q: %w", ownedRole, name, ErrIncompatible)
+			}
+			legacy = true // Without the selected marker, even role-prefixed objects are not ours.
+		}
 		switch {
 		case name == f.marker && table:
 			current = true
-		case strings.HasPrefix(lower, f.prefix), lower == oldMarker:
+		case strings.HasPrefix(lower, f.prefix), lower == oldMarker,
+			f.incompatiblePrefix != "" && strings.HasPrefix(lower, f.incompatiblePrefix):
 			return false, fmt.Errorf("%s schema marker %q: %w", f.role, name, ErrIncompatible)
 		case strings.HasPrefix(lower, rolePrefix), f.role == "workspace" && lower == "workspaces":
 			legacy = true

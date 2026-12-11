@@ -72,6 +72,9 @@ func (s *Service) InspectCommandRevision(ctx context.Context, actor identity.Act
 	if err != nil {
 		return CommandInspection{}, err
 	}
+	if commands == nil {
+		return CommandInspection{Target: target}, nil
+	}
 	binding := CommandBinding{CapabilityID: id, CapabilityRevision: revision, Target: target}
 	detail := CommandInspection{Target: target, Deployment: commands.Deployment(actor.Namespace, binding)}
 	if detail.Deployment.Kind == NoCommandDeployment {

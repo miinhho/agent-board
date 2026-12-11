@@ -28,7 +28,6 @@ var (
 // Tracer processors and ObserveSignal must not block on export; application
 // wiring uses bounded SDK batch processors. Observations are best effort.
 type Config struct {
-	Path          string
 	Runner        ProgramRunner
 	InboxFor      func(identity.Actor) Inbox
 	DecodeSignal  func(Delivery) (Signal, error)
@@ -159,6 +158,7 @@ type AttemptInput struct {
 	Run            Run
 	Attempt        Attempt
 	Spec           TaskSpec
+	WorkloadID     string // Installed Run's durable workload principal; empty for legacy Runs.
 	SaveCheckpoint func(context.Context, []byte) error
 	PrepareWait    func(context.Context, string) error
 }

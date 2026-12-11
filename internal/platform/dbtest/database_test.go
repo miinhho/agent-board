@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/miinhho/agent-board/internal/platform/serverdb"
-	"github.com/miinhho/agent-board/internal/workspace"
+	workspacestorage "github.com/miinhho/agent-board/internal/workspace/storage"
 )
 
 func TestIsolatedDatabase(t *testing.T) {
@@ -65,7 +65,7 @@ func TestPostgresRejectsUnsupportedDatabaseEncodingBeforeMigration(t *testing.T)
 		t.Fatalf("fixture server encoding=%q, client encoding=%q, schema=%q", serverEncoding, clientEncoding, schema)
 	}
 
-	store, err := workspace.OpenServerStore(ctx, "postgres", dsn)
+	store, err := workspacestorage.OpenServerStore(ctx, "postgres", dsn)
 	if store != nil {
 		t.Cleanup(func() {
 			if err := store.Close(); err != nil {

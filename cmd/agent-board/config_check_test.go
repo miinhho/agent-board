@@ -2,7 +2,7 @@ package main
 
 import (
 	"bytes"
-	"runtime"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -24,13 +24,10 @@ func TestConfigCheckRefusesDuplicateAndLegacyFlagsWithoutEcho(t *testing.T) {
 	}
 }
 
-func TestConfigCheckRefusesUnenrolledPathWithoutEcho(t *testing.T) {
+func TestConfigCheckRefusesMissingManifestWithoutEcho(t *testing.T) {
 	var out, diag bytes.Buffer
-	code := runConfigCommand([]string{"check", "--manifest", "unenrolled-path-canary.json"}, &out, &diag)
-	want := "config check: source-unsupported\n"
-	if runtime.GOOS == "windows" && runtime.GOARCH == "amd64" {
-		want = "config check: secret-custody\n"
-	}
+	code := runConfigCommand([]string{"check", "--manifest", filepath.Join(t.TempDir(), "missing-path-canary.json")}, &out, &diag)
+	const want = "config check: preflight-input\n"
 	if code != 2 || out.Len() != 0 || diag.String() != want {
 		t.Fatal("config check did not fail closed at the process diagnostic boundary")
 	}

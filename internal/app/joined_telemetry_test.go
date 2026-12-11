@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/miinhho/agent-board/internal/platform/rpcauth"
 	"io"
 	"net"
 	"net/http"
@@ -64,8 +65,8 @@ func TestGatewayInboxOTLP(t *testing.T) {
 	var workerProcess *executionProcess
 	conn := testConnection(t, startRole(t, All, cfg, fx.Populate(&web, &workerProcess)))
 	gateway, inbox := gatewayv1.NewGatewayServiceClient(conn), inboxv1.NewInboxServiceClient(conn)
-	publisher := outgoingCredential(ctx, userToken)
-	_, err := inbox.Subscribe(outgoingCredential(ctx, workerToken), &inboxv1.SubscribeRequest{Namespace: user.Namespace, Topic: "wake", SubscriptionId: "event-trigger"})
+	publisher := rpcauth.Outgoing(ctx, userToken)
+	_, err := inbox.Subscribe(rpcauth.Outgoing(ctx, workerToken), &inboxv1.SubscribeRequest{Namespace: user.Namespace, Topic: "wake", SubscriptionId: "event-trigger"})
 	mustWork(t, err)
 	space, err := workspacev1.NewWorkspaceServiceClient(conn).CreateWorkspace(publisher, &workspacev1.CreateWorkspaceRequest{Namespace: user.Namespace, OperationId: "joined-space"})
 	mustWork(t, err)
@@ -126,7 +127,7 @@ func TestGatewayInboxOTLP(t *testing.T) {
 			default:
 				t.Error("unexpected additional A2A call")
 			}
-			pub := metadata.AppendToOutgoingContext(outgoingCredential(r.Context(), userToken), tracecontext.Header, r.Header.Get(tracecontext.Header))
+			pub := metadata.AppendToOutgoingContext(rpcauth.Outgoing(r.Context(), userToken), tracecontext.Header, r.Header.Get(tracecontext.Header))
 			if _, err := inbox.Publish(pub, &inboxv1.PublishRequest{Namespace: user.Namespace, Topic: "wake", MessageId: "joined-event", Payload: []byte(`{"payload":"` + privateObservationValue + `"}`)}); err != nil {
 				t.Error(err)
 				http.Error(w, "publication failed", http.StatusBadGateway)

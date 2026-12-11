@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"github.com/miinhho/agent-board/internal/platform/rpcauth"
 	"slices"
 	"strings"
 	"testing"
@@ -44,9 +45,9 @@ func TestInboxPublicationReceiptsAcrossRestart(t *testing.T) {
 		mustWork(t, err)
 		t.Cleanup(func() { mustWork(t, dropped.Close()) })
 		dropClient := inboxv1.NewInboxServiceClient(dropped)
-		admin := outgoingCredential(t.Context(), opToken)
-		publish := outgoingCredential(t.Context(), publishToken)
-		consume := outgoingCredential(t.Context(), workerToken)
+		admin := rpcauth.Outgoing(t.Context(), opToken)
+		publish := rpcauth.Outgoing(t.Context(), publishToken)
+		consume := rpcauth.Outgoing(t.Context(), workerToken)
 		if reply, err := dropClient.RegisterSubscription(admin, firstSub); reply != nil || status.Code(err) != codes.Unavailable {
 			t.Fatalf("registration response was not dropped: %v %v", reply, err)
 		}
@@ -88,8 +89,8 @@ func TestInboxPublicationReceiptsAcrossRestart(t *testing.T) {
 
 	t.Run("restart-and-replay", func(t *testing.T) {
 		client := inboxv1.NewInboxServiceClient(testConnection(t, startRole(t, Inbox, cfg)))
-		admin := outgoingCredential(t.Context(), opToken)
-		publish := outgoingCredential(t.Context(), publishToken)
+		admin := rpcauth.Outgoing(t.Context(), opToken)
+		publish := rpcauth.Outgoing(t.Context(), publishToken)
 		register := func(namespace, id, topic string) {
 			t.Helper()
 			_, err := client.RegisterSubscription(admin, &inboxv1.RegisterSubscriptionRequest{Namespace: namespace, Topic: topic, SubscriptionId: id, WorkloadId: worker.SubjectID})

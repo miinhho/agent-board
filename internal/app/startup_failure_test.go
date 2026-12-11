@@ -13,6 +13,7 @@ import (
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/miinhho/agent-board/internal/platform/serverdb"
 	"github.com/miinhho/agent-board/internal/workspace"
+	workspacestorage "github.com/miinhho/agent-board/internal/workspace/storage"
 	"go.uber.org/fx"
 )
 
@@ -62,7 +63,7 @@ func TestLockedPostgresDatabaseFailsRoleStartupAndAllowsRetry(t *testing.T) {
 				settings.Workspace = &workspaceSettings{Database: database, Provider: "opensandbox", URL: "http://127.0.0.1:1", AllowLoopbackHTTP: true, DefaultImage: "template"}
 				// Install the schema without pinning a provider, so the row lock
 				// can block the pin rather than initial schema creation.
-				store, err := workspace.OpenServerStore(t.Context(), "postgres", dsn)
+				store, err := workspacestorage.OpenServerStore(t.Context(), "postgres", dsn)
 				mustWork(t, err)
 				mustWork(t, store.Close())
 			}
@@ -138,7 +139,7 @@ func TestInvalidWorkspacePolicyLeavesUnusedStoreAvailable(t *testing.T) {
 	if !errors.Is(err, workspace.ErrInvalidArgument) {
 		t.Fatalf("starting Workspace with a 30-second TTL: got %v, want invalid argument", err)
 	}
-	store, err := workspace.OpenSQLite(t.Context(), settings.database("workspace"))
+	store, err := workspacestorage.OpenSQLite(t.Context(), settings.database("workspace"))
 	mustWork(t, err)
 	t.Cleanup(func() { mustWork(t, store.Close()) })
 	mustWork(t, store.SetProvider(t.Context(), "cubesandbox"))

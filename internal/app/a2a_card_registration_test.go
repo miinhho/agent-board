@@ -5,6 +5,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"github.com/miinhho/agent-board/internal/platform/rpcauth"
 	"io"
 	"log"
 	"net"
@@ -196,7 +197,7 @@ func checkGatewayApprovedCardRegistration(t *testing.T) {
 
 	t.Run("reject untrusted chain", func(t *testing.T) {
 		client, _ := start(t, x509.NewCertPool())
-		_, err := register(outgoingCredential(t.Context(), opToken), client, op.Namespace, upstreamID)
+		_, err := register(rpcauth.Outgoing(t.Context(), opToken), client, op.Namespace, upstreamID)
 		wantStatus(t, err, codes.Unavailable)
 		checkCounts(t, 1, 0)
 	})
@@ -216,13 +217,13 @@ func checkGatewayApprovedCardRegistration(t *testing.T) {
 		}
 		delivery, err := service.ResolvePushDelivery(t.Context(), callbackBearer)
 		mustWork(t, err)
-		if delivery.Task != handle || delivery.Owner != op || delivery.A2ATaskRoute != original {
+		if delivery.Task != handle || delivery.Owner != op || delivery.A2ATaskRoute != want {
 			t.Fatalf("callback route changed: %+v", delivery)
 		}
 	}
 	t.Run("admission, direct GET and same endpoint refresh", func(t *testing.T) {
 		client, service := start(t, roots)
-		ctx := outgoingCredential(t.Context(), opToken)
+		ctx := rpcauth.Outgoing(t.Context(), opToken)
 		initial, err := client.ListUpstreams(ctx, &gatewayv1.ListUpstreamsRequest{Namespace: op.Namespace})
 		mustWork(t, err)
 		if len(initial.GetUpstreams()) != 0 {
@@ -234,9 +235,9 @@ func checkGatewayApprovedCardRegistration(t *testing.T) {
 			want          codes.Code
 		}{
 			{t.Context(), op.Namespace, upstreamID, codes.Unauthenticated},
-			{outgoingCredential(t.Context(), memberToken), op.Namespace, upstreamID, codes.PermissionDenied},
-			{outgoingCredential(t.Context(), otherToken), op.Namespace, upstreamID, codes.PermissionDenied},
-			{outgoingCredential(t.Context(), otherToken), other.Namespace, upstreamID, codes.NotFound},
+			{rpcauth.Outgoing(t.Context(), memberToken), op.Namespace, upstreamID, codes.PermissionDenied},
+			{rpcauth.Outgoing(t.Context(), otherToken), op.Namespace, upstreamID, codes.PermissionDenied},
+			{rpcauth.Outgoing(t.Context(), otherToken), other.Namespace, upstreamID, codes.NotFound},
 			{ctx, op.Namespace, "unknown", codes.NotFound},
 		} {
 			_, err := register(denied.ctx, client, denied.namespace, denied.id)
@@ -289,7 +290,7 @@ func checkGatewayApprovedCardRegistration(t *testing.T) {
 	targets[upstreamID] = target(origin+"/card/b", endpointB)
 	t.Run("restart, failed registration and endpoint replacement", func(t *testing.T) {
 		client, service := start(t, roots)
-		ctx := outgoingCredential(t.Context(), opToken)
+		ctx := rpcauth.Outgoing(t.Context(), opToken)
 		checkCounts(t, 7, 5)
 		checkRegistry(t, client, service, ctx, endpointA, true, false)
 		checkOriginalBindings(t, service)

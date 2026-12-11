@@ -3,6 +3,7 @@ package a2ahttp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,8 +17,35 @@ import (
 	"github.com/a2aproject/a2a-go/v2/a2asrv"
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/gateway/internal/ingress"
+	"github.com/miinhho/agent-board/internal/gateway/storage"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 )
+
+type marshalRPCParams func() ([]byte, error)
+
+func (f marshalRPCParams) MarshalJSON() ([]byte, error) { return f() }
+
+func TestRPCAdmissionRunsAfterSerialization(t *testing.T) {
+	provider := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("request reached upstream after admission refused")
+	}))
+	defer provider.Close()
+	serialized := false
+	params := marshalRPCParams(func() ([]byte, error) {
+		serialized = true
+		return []byte(`{}`), nil
+	})
+	refused := errors.New("admission refused")
+	_, _, err := requestRPC(t.Context(), provider.Client(), provider.URL, "SendMessage", params, "application/json", func(context.Context) error {
+		if !serialized {
+			t.Error("admission ran before serializing the request")
+		}
+		return refused
+	})
+	if !errors.Is(err, refused) {
+		t.Fatalf("dispatch error = %v, want refusal", err)
+	}
+}
 
 type taskBindBarrier struct {
 	gateway.Store
@@ -69,7 +97,7 @@ func TestStreamStartupBoundsFirstProtocolEvent(t *testing.T) {
 	}))
 	t.Cleanup(provider.Close)
 
-	store, err := gateway.OpenSQLite(t.Context(), filepath.Join(t.TempDir(), "gateway.db"))
+	store, err := storage.OpenSQLite(t.Context(), filepath.Join(t.TempDir(), "gateway.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

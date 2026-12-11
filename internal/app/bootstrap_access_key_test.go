@@ -11,13 +11,10 @@ import (
 	"encoding/asn1"
 	"encoding/json"
 	"encoding/pem"
-	"io"
+	"errors"
 	"math/big"
-	"strings"
 	"testing"
 	"time"
-
-	"github.com/miinhho/agent-board/internal/platform/vault"
 )
 
 func TestBootstrapSplitAccessRejectsEquivalentEncodedTLSKeys(t *testing.T) {
@@ -34,52 +31,42 @@ func TestBootstrapSplitAccessRejectsEquivalentEncodedTLSKeys(t *testing.T) {
 		}
 	}
 	distinct, distinctKey := bootstrapTestCertificate(t, 5, ca.Leaf, signer, x509.ExtKeyUsageClientAuth)
-	const source = `{"source":"mounted","path":"bundle"}`
 	const origin = "https://provider.test"
 	for _, name := range []string{"between roles", "between listener and role", "distinct role keys"} {
 		t.Run(name, func(t *testing.T) {
-			manifest := workspaceBootstrapDocument(t, []string{"inbox", "workspace"}, "127.0.0.1:0", "tls://access.test:443", origin, source)
+			manifest := workspaceBootstrapDocument(t, []string{"inbox", "workspace"}, "127.0.0.1:0", "tls://access.test:443", origin)
 			provider, err := json.Marshal(map[string]string{"origin": origin, "api_key": providerFixtureKey})
 			mustWork(t, err)
-			entries := map[vault.EntryID]vault.Entry{
-				accessKeyID:          {Type: vault.TLSPrivateKey, Value: keyPEM},
-				workspaceAccessKeyID: {Type: vault.TLSPrivateKey, Value: keyPEM},
-				providerKeyID:        {Type: vault.WorkspaceAPIKey, Value: provider},
-			}
-			in := bootstrapInputs{
-				accessCA:   strings.NewReader(bootstrapTestCertificatePEM(ca)),
-				providerCA: strings.NewReader(bootstrapTestCertificatePEM(ca)),
-				accessCerts: map[Role]io.Reader{
-					Inbox: pemCertificateReader(inbox), Workspace: pemCertificateReader(workspace),
-				},
-			}
+			dir := t.TempDir()
+			files := mixedTLSFiles(t, ca, signer)
+			files["trust/provider.pem"] = []byte(bootstrapTestCertificatePEM(ca))
+			files["trust/execd.pem"] = files["trust/provider.pem"]
+			files[providerKeyFile] = provider
+			files[accessKeyFile], files[workspaceAccessKeyFile] = keyPEM, keyPEM
+			files["inbox-client.pem"] = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: inbox.Raw})
+			files["workspace-client.pem"] = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: workspace.Raw})
 			switch name {
 			case "between listener and role":
-				manifest = inboxBootstrapManifest("127.0.0.1:0", "tls://access.test:443", source)
-				entries[listenerKeyID] = vault.Entry{Type: vault.TLSPrivateKey, Value: keyPEM}
-				in.listenerCert = pemCertificateReader(listener)
+				files[listenerKeyFile] = keyPEM
+				files["listener.pem"] = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: listener.Raw})
 			case "distinct role keys":
-				entries[workspaceAccessKeyID] = vault.Entry{Type: vault.TLSPrivateKey, Value: bootstrapTestKey(t, distinctKey)}
-				in.accessCerts[Workspace] = pemCertificateReader(distinct.Leaf)
+				files[workspaceAccessKeyFile] = bootstrapTestKey(t, distinctKey)
+				files["workspace-client.pem"] = []byte(bootstrapTestCertificatePEM(distinct))
 			}
-			plan, err := parseBootstrapManifest([]byte(manifest), t.TempDir())
+			writeBootstrapFiles(t, dir, files)
+			plan, err := parseBootstrapManifest([]byte(manifest), dir)
 			mustWork(t, err)
-			in.source = bytes.NewReader(bootstrapTestBundle(t, plan.binding, entries, nil))
-			ready, err := plan.preflight(in, nil)
+			ready, err := plan.preflight()
 			if name == "distinct role keys" {
 				mustWork(t, err)
 				if len(ready.access.clients) != 2 {
 					t.Fatal("distinct keys did not prepare both clients")
 				}
-			} else if err == nil || !strings.Contains(err.Error(), "client identity is reused") || ready.access.clients != nil {
+			} else if !errors.Is(err, errBootstrapTLSKeyReuse) || ready.access.clients != nil {
 				t.Fatalf("preflight did not refuse the duplicated parsed identity: %v", err)
 			}
 		})
 	}
-}
-
-func pemCertificateReader(cert *x509.Certificate) io.Reader {
-	return bytes.NewReader(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw}))
 }
 
 func bootstrapRSAKeyCertificate(t *testing.T, ca *x509.Certificate, signer crypto.Signer, key *rsa.PublicKey, serial int64, usage x509.ExtKeyUsage, alternate bool) *x509.Certificate {

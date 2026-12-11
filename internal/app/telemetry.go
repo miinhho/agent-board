@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"strings"
 
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"go.opentelemetry.io/otel/attribute"
@@ -13,12 +12,14 @@ import (
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
 	"go.opentelemetry.io/otel/log"
 	otelmetric "go.opentelemetry.io/otel/metric"
+	metricnoop "go.opentelemetry.io/otel/metric/noop"
 	"go.opentelemetry.io/otel/propagation"
 	sdklog "go.opentelemetry.io/otel/sdk/log"
 	"go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/resource"
 	"go.opentelemetry.io/otel/sdk/trace"
 	oteltrace "go.opentelemetry.io/otel/trace"
+	tracenoop "go.opentelemetry.io/otel/trace/noop"
 	"go.uber.org/fx"
 	"google.golang.org/grpc"
 )
@@ -27,6 +28,7 @@ type telemetry struct {
 	traceProvider *trace.TracerProvider
 	meterProvider *metric.MeterProvider
 	logProvider   *sdklog.LoggerProvider
+	explicit      bool
 }
 
 func (t *telemetry) programTracer() oteltrace.Tracer {
@@ -35,12 +37,6 @@ func (t *telemetry) programTracer() oteltrace.Tracer {
 	}
 	return t.traceProvider.Tracer("agent-board/execution")
 }
-
-type commandTraceEnv map[string]string
-
-func (e commandTraceEnv) Get(key string) string { return e[strings.ToUpper(key)] }
-func (e commandTraceEnv) Set(key, value string) { e[strings.ToUpper(key)] = value }
-func (e commandTraceEnv) Keys() []string        { return propagation.MapCarrier(e).Keys() }
 
 func startTelemetry() (*telemetry, error) {
 	general := os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT") != ""
@@ -83,9 +79,13 @@ func (t *telemetry) grpcOptions() []otelgrpc.Option {
 	options := []otelgrpc.Option{otelgrpc.WithPropagators(propagation.TraceContext{})}
 	if t.traceProvider != nil {
 		options = append(options, otelgrpc.WithTracerProvider(t.traceProvider))
+	} else if t.explicit {
+		options = append(options, otelgrpc.WithTracerProvider(tracenoop.NewTracerProvider()))
 	}
 	if t.meterProvider != nil {
 		options = append(options, otelgrpc.WithMeterProvider(t.meterProvider))
+	} else if t.explicit {
+		options = append(options, otelgrpc.WithMeterProvider(metricnoop.NewMeterProvider()))
 	}
 	return options
 }

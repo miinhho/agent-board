@@ -56,13 +56,18 @@ func Open(ctx context.Context, driver, dsn string) (*sql.DB, error) {
 	if err != nil {
 		return nil, errors.New("invalid server database configuration")
 	}
+	return readyPool(ctx, db, driver == "postgres", "cannot connect to server database; check DSN, credentials and connectivity")
+}
+
+func readyPool(ctx context.Context, db *sql.DB, postgres bool, connectionError string) (*sql.DB, error) {
 	db.SetMaxOpenConns(16)
 	db.SetMaxIdleConns(4)
 	db.SetConnMaxLifetime(3 * time.Minute)
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	var encoding string
-	if driver == "postgres" {
+	var err error
+	if postgres {
 		err = db.QueryRowContext(ctx, "SHOW server_encoding").Scan(&encoding)
 	} else {
 		err = db.PingContext(ctx)
@@ -72,9 +77,9 @@ func Open(ctx context.Context, driver, dsn string) (*sql.DB, error) {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, errors.New("cannot connect to server database; check DSN, credentials and connectivity")
+		return nil, errors.New(connectionError)
 	}
-	if driver == "postgres" && encoding != "UTF8" {
+	if postgres && encoding != "UTF8" {
 		_ = db.Close()
 		return nil, fmt.Errorf("PostgreSQL database encoding is %s; configure a database with UTF8 encoding", encoding)
 	}

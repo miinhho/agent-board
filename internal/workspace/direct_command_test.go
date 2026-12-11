@@ -10,6 +10,7 @@ import (
 
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/miinhho/agent-board/internal/workspace"
+	workspacestorage "github.com/miinhho/agent-board/internal/workspace/storage"
 )
 
 type directCommandFixture struct {
@@ -39,7 +40,7 @@ func (p *directCommandFixture) RunDirect(ctx context.Context, id string, command
 func TestDirectCommandSubmissionBoundary(t *testing.T) {
 	ctx := t.Context()
 	provider := &directCommandFixture{expiry: time.Now().UTC().Truncate(time.Second).Add(time.Minute)}
-	store, err := workspace.OpenSQLiteWithCreatePolicy(ctx, filepath.Join(t.TempDir(), "workspace.sqlite"))
+	store, err := workspacestorage.OpenSQLiteWithCreatePolicy(ctx, filepath.Join(t.TempDir(), "workspace.sqlite"))
 	requireError(t, err, nil)
 	t.Cleanup(func() { closeWorkspace(t, store) })
 	operator := func(context.Context, identity.Actor) (bool, error) { return true, nil }

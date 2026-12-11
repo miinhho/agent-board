@@ -31,7 +31,7 @@ If you only have the seed from the log, rerun the named test with
 `-rapid.seed`, substituting that value:
 
 ```sh
-go test ./internal/inbox -run '^TestInboxRapidOracle$' -count=1 -rapid.seed=44
+go test ./internal/inbox/storage -run '^TestInboxRapidOracle$' -count=1 -rapid.seed=44
 ```
 
 Rapid shrinks the failure and prints the path to the `.fail` file. Use

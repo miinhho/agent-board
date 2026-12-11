@@ -20,6 +20,7 @@ var (
 	ErrLastAdmin         = errors.New("last enabled administrator needs a usable nonexpiring credential")
 	ErrAuthorityMismatch = errors.New("access authority does not match")
 	ErrBootstrapHistory  = errors.New("inconsistent access bootstrap history")
+	ErrBootstrapRequired = errors.New("access requires a committed first administrator")
 )
 
 type Role string
@@ -126,7 +127,7 @@ type AuditEvent struct {
 	ActorCredentialID  string
 	At                 time.Time
 	Result             Result
-	expectedAssignment *AssignmentState
+	ExpectedAssignment *AssignmentState `json:"-"`
 }
 
 type Receipt struct {

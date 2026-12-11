@@ -10,6 +10,7 @@ import (
 
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/gateway/mcphttp"
+	"github.com/miinhho/agent-board/internal/gateway/storage"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -26,7 +27,7 @@ func TestCommandRoutesPersistAndCheckLiveEligibility(t *testing.T) {
 	command := gateway.Capability{ID: "format-cap", Permission: "tool.format", Command: &target}
 	grant := gateway.Grant{Kind: actor.Kind, SubjectID: actor.SubjectID, Permission: command.Permission}
 	virtual := gateway.VirtualServer{ID: "project", Tools: []gateway.ToolBinding{{Alias: "format.text", CapabilityID: command.ID}}}
-	store, err := gateway.OpenSQLite(ctx, path)
+	store, err := storage.OpenSQLite(ctx, path)
 	must(t, err)
 	svc := gateway.NewService(store, isOperator)
 	must(t, svc.PutCapability(ctx, operator, command))
@@ -53,7 +54,7 @@ func TestCommandRoutesPersistAndCheckLiveEligibility(t *testing.T) {
 		t.Fatalf("A2A binding: %v", err)
 	}
 	must(t, store.Close())
-	store, err = gateway.OpenSQLite(ctx, path)
+	store, err = storage.OpenSQLite(ctx, path)
 	must(t, err)
 	t.Cleanup(func() { must(t, store.Close()) })
 	svc = gateway.NewService(store, isOperator)

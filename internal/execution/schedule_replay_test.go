@@ -35,7 +35,7 @@ func TestStoredScheduleReservationReplay(t *testing.T) {
 			}
 			// Restore the canonical spec and deadline written before the bounds check.
 			original := makeTask(t, s, "original", valid)
-			db := s.store.(*sqlStore).db
+			db := s.store.(*testSQLStore).db
 			_, err := db.ExecContext(t.Context(), `UPDATE execution_tasks SET spec = ? WHERE id = ?`, []byte(tc.raw), original.ID)
 			check(t, err)
 			deadline := tc.schedule.At.Add(tc.timeout)

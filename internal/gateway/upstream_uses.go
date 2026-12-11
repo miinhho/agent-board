@@ -33,30 +33,9 @@ func (s *Service) ListManagedMcpUpstreamUses(ctx context.Context, actor identity
 	return s.store.ListManagedMcpUpstreamUses(ctx, actor.Namespace, upstreamID, pageSize, pageToken)
 }
 
-// Keep the exact upstream as the outer anchor so one statement distinguishes
-// a missing upstream from an empty page, even when a binding changes between pages.
-// Empty publication keys sort before real keys and identify the no-binding row.
-const managedMcpUpstreamUsesSQL = `
-WITH upstream AS (
-    SELECT namespace, id, protocol FROM gateway_upstreams
-    WHERE namespace=? AND id=? AND protocol='mcp'
-), page AS (
-    SELECT r.id, r.public_revision, r.upstream_tool,
-           COALESCE(b.server_id, '') AS server_id, COALESCE(b.alias, '') AS alias
-    FROM upstream u JOIN gateway_tool_revisions r
-        ON r.namespace=u.namespace AND r.upstream_id=u.id AND r.protocol=u.protocol
-    LEFT JOIN gateway_publications b
-        ON b.namespace=r.namespace AND b.capability_id=r.id AND b.public_revision=r.public_revision
-    WHERE (r.id, r.public_revision, r.upstream_tool, COALESCE(b.server_id, ''), COALESCE(b.alias, '')) > (?, ?, ?, ?, ?)
-    ORDER BY r.id, r.public_revision, r.upstream_tool, server_id, alias
-    LIMIT ?
-)
-SELECT COALESCE(p.id, ''), COALESCE(p.public_revision, ''), COALESCE(p.upstream_tool, ''),
-       COALESCE(p.server_id, ''), COALESCE(p.alias, '')
-FROM upstream u LEFT JOIN page p ON 1=1
-ORDER BY p.id, p.public_revision, p.upstream_tool, p.server_id, p.alias`
-
-func (s *registryReader) ListManagedMcpUpstreamUses(ctx context.Context, namespace, upstreamID string, pageSize int, pageToken string) (ManagedMcpUpstreamUsesPage, error) {
+// ReadMcpUpstreamUsesPage applies a cursor. The reader reports whether the
+// upstream exists in the same snapshot as the returned bindings.
+func ReadMcpUpstreamUsesPage(namespace, upstreamID string, pageSize int, pageToken string, read func(ManagedMcpUpstreamUse, int) (bool, []ManagedMcpUpstreamUse, error)) (ManagedMcpUpstreamUsesPage, error) {
 	if pageSize < 0 || pageSize > 100 {
 		return ManagedMcpUpstreamUsesPage{}, fmt.Errorf("%w: invalid upstream uses page size", ErrInvalid)
 	}
@@ -71,35 +50,18 @@ func (s *registryReader) ListManagedMcpUpstreamUses(ctx context.Context, namespa
 			return ManagedMcpUpstreamUsesPage{}, fmt.Errorf("%w: invalid upstream uses page token", ErrInvalid)
 		}
 	}
-	rows, err := s.query(ctx, managedMcpUpstreamUsesSQL, namespace, upstreamID,
-		after.CapabilityID, after.Revision, after.UpstreamTool, after.PublicationID, after.Alias, pageSize+1)
+	found, uses, err := read(after, pageSize+1)
 	if err != nil {
-		return ManagedMcpUpstreamUsesPage{}, err
-	}
-	defer func() { _ = rows.Close() }()
-	var page ManagedMcpUpstreamUsesPage
-	found := false
-	for rows.Next() {
-		found = true
-		if len(page.Uses) == pageSize {
-			page.NextPageToken = page.Uses[pageSize-1].pageToken(namespace, upstreamID)
-			break
-		}
-		var use ManagedMcpUpstreamUse
-		if err := rows.Scan(&use.CapabilityID, &use.Revision, &use.UpstreamTool, &use.PublicationID, &use.Alias); err != nil {
-			return ManagedMcpUpstreamUsesPage{}, err
-		}
-		if use.CapabilityID != "" {
-			page.Uses = append(page.Uses, use)
-		}
-	}
-	if err := rows.Err(); err != nil {
 		return ManagedMcpUpstreamUsesPage{}, err
 	}
 	if !found {
 		return ManagedMcpUpstreamUsesPage{}, ErrNotFound
 	}
-	page.Unused = pageToken == "" && len(page.Uses) == 0
+	page := ManagedMcpUpstreamUsesPage{Uses: uses, Unused: pageToken == "" && len(uses) == 0}
+	if len(uses) > pageSize {
+		page.Uses = uses[:pageSize:pageSize]
+		page.NextPageToken = uses[pageSize-1].pageToken(namespace, upstreamID)
+	}
 	return page, nil
 }
 

@@ -20,11 +20,14 @@ import (
 
 	workspacev1 "github.com/miinhho/agent-board/gen/go/workspace/v1"
 	"github.com/miinhho/agent-board/internal/access"
-	"github.com/miinhho/agent-board/internal/access/accessrpc"
-	"github.com/miinhho/agent-board/internal/access/accessrpc/decisionv1"
+	accessstorage "github.com/miinhho/agent-board/internal/access/storage"
 	"github.com/miinhho/agent-board/internal/platform/identity"
+	"github.com/miinhho/agent-board/internal/platform/rpcauth"
+	grpctransport "github.com/miinhho/agent-board/internal/transport/grpc"
+	"github.com/miinhho/agent-board/internal/transport/grpc/wire/decisionv1"
 	"github.com/miinhho/agent-board/internal/workspace"
 	"github.com/miinhho/agent-board/internal/workspace/opensandbox"
+	workspacestorage "github.com/miinhho/agent-board/internal/workspace/storage"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
@@ -64,7 +67,7 @@ func verifyDirectWorkspace(t *testing.T, split bool) {
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
 	defer cancel()
 	const ns, oldImage, newImage = "west", "policy:old", "policy:new"
-	store, err := access.OpenSQLite(ctx, filepath.Join(t.TempDir(), "access.sqlite"))
+	store, err := accessstorage.OpenSQLite(ctx, filepath.Join(t.TempDir(), "access.sqlite"))
 	mustWork(t, err)
 	closeStore := sync.OnceFunc(func() { mustWork(t, store.Close()) })
 	t.Cleanup(closeStore)
@@ -106,17 +109,17 @@ func verifyDirectWorkspace(t *testing.T, split bool) {
 		*row.bearer = issue(row.p, "issue-"+row.name)
 	}
 
-	var source scopedAdmission = store
+	var source grpctransport.ScopeSource = store
 	loseAuthority := closeStore
 	workspaceTLS, userTLS, _ := directWorkspaceTestTLS(t)
 	if split {
 		accessTLS, workspacePeer, otherPeer := directWorkspaceTestTLS(t)
-		receiver, err := accessrpc.NewWorkspaceAdmissionServer(store, accessTLS, workspacePeer.Certificates[0].Leaf)
+		receiver, err := grpctransport.NewWorkspaceAdmissionServer(store, accessTLS, workspacePeer.Certificates[0].Leaf)
 		mustWork(t, err)
 		address, stop := serveDirectWorkspaceTest(t, receiver.Serve, receiver.Stop)
 		loseAuthority = stop
-		dial := func(config *tls.Config, authority string) *accessrpc.WorkspaceAdmissionClient {
-			c, err := accessrpc.NewWorkspaceAdmissionClient(address, authority, config)
+		dial := func(config *tls.Config, authority string) *grpctransport.AccessPairClient {
+			c, err := grpctransport.NewWorkspaceAdmissionClient(address, authority, config)
 			mustWork(t, err)
 			t.Cleanup(func() { mustWork(t, c.Close()) })
 			return c
@@ -126,7 +129,7 @@ func verifyDirectWorkspace(t *testing.T, split bool) {
 		_, err = client.Admit(ctx, "", ns)
 		workspaceStatus(t, err, codes.Unauthenticated)
 		_, err = dial(otherPeer, store.AuthorityID()).Admit(ctx, ownerBearer, ns)
-		wantAdmissionReason(t, err, "WORKSPACE_TRUST_MISMATCH")
+		workspaceStatus(t, err, codes.Unavailable)
 		_, err = dial(workspacePeer, "wrong-authority").Admit(ctx, ownerBearer, ns)
 		wantAdmissionReason(t, err, "AUTHORITY_MISMATCH")
 		publicTLS := workspacePeer.Clone()
@@ -134,30 +137,30 @@ func verifyDirectWorkspace(t *testing.T, split bool) {
 		public, err := grpc.NewClient("passthrough:///"+address, grpc.WithNoProxy(), grpc.WithTransportCredentials(credentials.NewTLS(publicTLS)))
 		mustWork(t, err)
 		t.Cleanup(func() { mustWork(t, public.Close()) })
-		pinned := metadata.AppendToOutgoingContext(outgoingCredential(ctx, ownerBearer), accessrpc.AuthorityIDHeader, store.AuthorityID())
+		pinned := metadata.AppendToOutgoingContext(rpcauth.Outgoing(ctx, ownerBearer), grpctransport.AuthorityIDHeader, store.AuthorityID())
 		_, err = decisionv1.NewWorkspaceAdmissionClient(public).Admit(pinned, &decisionv1.AdmitRequest{Namespace: ns})
-		wantAdmissionReason(t, err, "WORKSPACE_TRUST_MISMATCH")
+		workspaceStatus(t, err, codes.Unavailable)
 
-		gateway, err := accessrpc.NewGatewayAdmissionServer(store, accessTLS, otherPeer.Certificates[0].Leaf)
+		gateway, err := grpctransport.NewSelectedGatewayAdmissionServer(store, accessTLS, otherPeer.Certificates[0].Leaf)
 		mustWork(t, err)
 		gatewayAddress, _ := serveDirectWorkspaceTest(t, gateway.Serve, gateway.Stop)
 		_, err = dialGatewayAdmission(t, gatewayAddress, store.AuthorityID(), otherPeer).Admit(ctx, ownerBearer, ns)
 		mustWork(t, err)
 		_, err = dialGatewayAdmission(t, gatewayAddress, store.AuthorityID(), workspacePeer).Admit(ctx, ownerBearer, ns)
-		wantAdmissionReason(t, err, "GATEWAY_TRUST_MISMATCH")
+		workspaceStatus(t, err, codes.Unavailable)
 	}
 
 	witness := newDirectWorkspaceProvider(t)
 	provider, err := opensandbox.New(opensandbox.Config{URL: witness.server.URL, APIKey: "explicit-provider-key"})
 	mustWork(t, err)
-	workspaceStore, err := workspace.OpenSQLiteWithCreatePolicy(ctx, filepath.Join(t.TempDir(), "workspace.sqlite"))
+	workspaceStore, err := workspacestorage.OpenSQLiteWithCreatePolicy(ctx, filepath.Join(t.TempDir(), "workspace.sqlite"))
 	mustWork(t, err)
 	t.Cleanup(func() { mustWork(t, workspaceStore.Close()) })
 	mustWork(t, workspaceStore.SetProvider(ctx, workspaceProviderName))
 	service, err := workspace.NewPolicyService(workspaceStore, provider, workspace.CreatePolicyLimits{
 		ApprovedImages: []string{oldImage, newImage}, MaxTTL: 5 * time.Minute, ApprovedCommandMaxTTL: time.Minute,
 	}, func(ctx context.Context, actor identity.Actor) (bool, error) {
-		return decisionOperator(ctx, actor), nil
+		return rpcauth.IsOperator(ctx, actor), nil
 	})
 	mustWork(t, err)
 	t.Cleanup(service.StopObservers)
@@ -169,22 +172,22 @@ func verifyDirectWorkspace(t *testing.T, split bool) {
 	t.Cleanup(func() { mustWork(t, conn.Close()) })
 	spaces := workspacev1.NewWorkspaceServiceClient(conn)
 	policies := workspacev1.NewWorkspaceCreatePolicyServiceClient(conn)
-	ownerCtx := outgoingCredential(ctx, ownerBearer)
-	workerCtx := outgoingCredential(ctx, workerBearer)
-	otherCtx := outgoingCredential(ctx, otherBearer)
+	ownerCtx := rpcauth.Outgoing(ctx, ownerBearer)
+	workerCtx := rpcauth.Outgoing(ctx, workerBearer)
+	otherCtx := rpcauth.Outgoing(ctx, otherBearer)
 	badTTL := &workspacev1.CreateWorkspaceRequest{Namespace: ns, OperationId: "malformed", Ttl: &durationpb.Duration{Nanos: 1_000_000_000}}
 	_, err = spaces.CreateWorkspace(workerCtx, badTTL)
 	workspaceStatus(t, err, codes.PermissionDenied)
 	_, err = spaces.CreateWorkspace(ownerCtx, badTTL)
 	workspaceStatus(t, err, codes.InvalidArgument)
-	_, err = spaces.CreateWorkspace(outgoingCredential(ctx, "legacy-only-token"), badTTL)
+	_, err = spaces.CreateWorkspace(rpcauth.Outgoing(ctx, "legacy-only-token"), badTTL)
 	workspaceStatus(t, err, codes.Unauthenticated)
 	_, err = spaces.CreateWorkspace(ownerCtx, &workspacev1.CreateWorkspaceRequest{Namespace: ns, OperationId: "no-policy"})
 	workspaceStatus(t, err, codes.FailedPrecondition)
 	badPolicy := &workspacev1.SetCreatePolicyRequest{Namespace: ns, RequestId: "bad-policy"}
 	_, err = policies.SetCreatePolicy(workerCtx, badPolicy)
 	workspaceStatus(t, err, codes.PermissionDenied)
-	_, err = policies.SetCreatePolicy(outgoingCredential(ctx, adminBearer), badPolicy)
+	_, err = policies.SetCreatePolicy(rpcauth.Outgoing(ctx, adminBearer), badPolicy)
 	workspaceStatus(t, err, codes.PermissionDenied)
 	_, err = policies.SetCreatePolicy(ownerCtx, badPolicy)
 	workspaceStatus(t, err, codes.InvalidArgument)
@@ -232,7 +235,7 @@ func verifyDirectWorkspace(t *testing.T, split bool) {
 	workspaceStatus(t, err, codes.InvalidArgument)
 	_, err = spaces.RunCommand(ownerCtx, &workspacev1.RunCommandRequest{Namespace: ns, WorkspaceId: id, AttemptId: "attempt", Argv: []string{"run"}})
 	workspaceStatus(t, err, codes.PermissionDenied)
-	_, err = spaces.RunCommand(metadata.AppendToOutgoingContext(ownerCtx, delegationHeader, "not-direct"), &workspacev1.RunCommandRequest{Namespace: ns, WorkspaceId: id, Argv: []string{"run"}})
+	_, err = spaces.RunCommand(metadata.AppendToOutgoingContext(ownerCtx, grpctransport.WorkspaceDelegationHeader, "not-direct"), &workspacev1.RunCommandRequest{Namespace: ns, WorkspaceId: id, Argv: []string{"run"}})
 	workspaceStatus(t, err, codes.PermissionDenied)
 	_, err = spaces.StopAttemptCommand(ownerCtx, &workspacev1.StopAttemptCommandRequest{Namespace: ns, WorkspaceId: id, AttemptId: "attempt"})
 	workspaceStatus(t, err, codes.Unimplemented)
@@ -262,7 +265,7 @@ func verifyDirectWorkspace(t *testing.T, split bool) {
 	workspaceStatus(t, err, codes.Unauthenticated)
 	witness.requireCounts(t, counts)
 	grant(owner, "reauthorize", access.Operator)
-	ownerCtx = outgoingCredential(ctx, issue(owner, "issue-replacement"))
+	ownerCtx = rpcauth.Outgoing(ctx, issue(owner, "issue-replacement"))
 	replay, err := spaces.CreateWorkspace(ownerCtx, create)
 	mustWork(t, err)
 	if replay.GetWorkspace().GetId() != id || replay.GetWorkspace().GetImage() != oldImage ||

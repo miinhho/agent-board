@@ -9,6 +9,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
+	"github.com/miinhho/agent-board/internal/platform/rpcauth"
 	"io"
 	"net"
 	"net/http"
@@ -152,7 +153,7 @@ func checkSplitTLSFlow(t *testing.T, dir string, fixtureRoots *x509.CertPool, fa
 	inbox, space := inboxv1.NewInboxServiceClient(inboxConn), workspacev1.NewWorkspaceServiceClient(workspaceConn)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	ownerCtx, workerCtx := outgoingCredential(ctx, ownerToken), outgoingCredential(ctx, workerToken)
+	ownerCtx, workerCtx := rpcauth.Outgoing(ctx, ownerToken), rpcauth.Outgoing(ctx, workerToken)
 	const topic, messageID, payload = "tls-signal", "tls-message", `{"approved":true}`
 	_, err := inbox.Subscribe(workerCtx, &inboxv1.SubscribeRequest{Namespace: owner.Namespace, Topic: topic, SubscriptionId: topic})
 	mustWork(t, err)

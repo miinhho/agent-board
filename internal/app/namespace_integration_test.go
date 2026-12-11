@@ -9,11 +9,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/miinhho/agent-board/internal/platform/rpcauth"
+
 	gatewayv1 "github.com/miinhho/agent-board/gen/go/gateway/v1"
 	inboxv1 "github.com/miinhho/agent-board/gen/go/inbox/v1"
 	workspacev1 "github.com/miinhho/agent-board/gen/go/workspace/v1"
 	"github.com/miinhho/agent-board/internal/platform/auth"
 	"github.com/miinhho/agent-board/internal/platform/identity"
+	grpctransport "github.com/miinhho/agent-board/internal/transport/grpc"
 	"go.uber.org/fx"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -40,9 +43,9 @@ func TestNamespaceAdmissionAcrossRPCAndHTTP(t *testing.T) {
 	conn := testConnection(t, server)
 	inbox, gateway := inboxv1.NewInboxServiceClient(conn), gatewayv1.NewGatewayServiceClient(conn)
 	ctx := t.Context()
-	publisher := outgoingCredential(ctx, aliceToken)
-	consumer := outgoingCredential(ctx, workerToken)
-	redOnly := outgoingCredential(ctx, bobToken)
+	publisher := rpcauth.Outgoing(ctx, aliceToken)
+	consumer := rpcauth.Outgoing(ctx, workerToken)
+	redOnly := rpcauth.Outgoing(ctx, bobToken)
 	for _, ns := range []string{"red", "blue"} {
 		_, err := inbox.Subscribe(consumer, &inboxv1.SubscribeRequest{Namespace: ns, Topic: "same", SubscriptionId: "shared"})
 		mustWork(t, err)
@@ -89,7 +92,7 @@ func TestNamespaceAdmissionAcrossRPCAndHTTP(t *testing.T) {
 			t.Fatalf("replay or denied publication delivered: %v", post.GetDelivery())
 		}
 	}
-	blueAdmin := outgoingCredential(ctx, blueToken)
+	blueAdmin := rpcauth.Outgoing(ctx, blueToken)
 	for _, ns := range []string{"red", "blue"} {
 		admin := publisher
 		if ns == "blue" {
@@ -144,7 +147,7 @@ func TestTrackedWorkspaceDelegationBindsNamespace(t *testing.T) {
 	fixtureMember(&cfg, otherOwner)
 	fixtureMember(&cfg, otherWorker)
 	client := workspacev1.NewWorkspaceServiceClient(testConnection(t, startRole(t, Workspace, cfg)))
-	created, err := client.CreateWorkspace(outgoingCredential(t.Context(), userToken), &workspacev1.CreateWorkspaceRequest{
+	created, err := client.CreateWorkspace(rpcauth.Outgoing(t.Context(), userToken), &workspacev1.CreateWorkspaceRequest{
 		Namespace: owner.Namespace, OperationId: "protected",
 	})
 	mustWork(t, err)
@@ -155,7 +158,7 @@ func TestTrackedWorkspaceDelegationBindsNamespace(t *testing.T) {
 		t.Helper()
 		token, err := delegation.IssueAttempt(user, worker.SubjectID, id, "attempt", stop, time.Now())
 		mustWork(t, err)
-		return metadata.AppendToOutgoingContext(outgoingCredential(t.Context(), workerToken), delegationHeader, token)
+		return metadata.AppendToOutgoingContext(rpcauth.Outgoing(t.Context(), workerToken), grpctransport.WorkspaceDelegationHeader, token)
 	}
 	prior := providerCalls.Load()
 	run := &workspacev1.RunCommandRequest{Namespace: owner.Namespace, WorkspaceId: id, AttemptId: "attempt", Argv: []string{"checked-command"}}

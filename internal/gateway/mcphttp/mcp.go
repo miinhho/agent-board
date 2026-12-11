@@ -10,7 +10,6 @@ import (
 	"maps"
 	"net/http"
 	"slices"
-	"sync"
 
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/gateway/internal/ingress"
@@ -23,28 +22,8 @@ import (
 const (
 	legacyProtocolVersion          = "2025-11-25"
 	structuredValueProtocolVersion = "2026-07-28" // SEP-2106
+	codeAuthorityUnavailable       = -32000       // Gateway JSON-RPC server error.
 )
-
-type dispatchFenceKey struct{}
-
-var upstreamClient = sync.OnceValue(func() *mcp.Client {
-	client := mcp.NewClient(&mcp.Implementation{Name: "agent-board-gateway", Version: "1"}, &mcp.ClientOptions{
-		MultiRoundTrip: &mcp.MultiRoundTripOptions{Disabled: true},
-	})
-	client.AddSendingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
-		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
-			// CallTool can refresh parameter-header definitions and send again.
-			// Recheck authorization after any such upstream round trip.
-			if method == "tools/call" {
-				if err := ctx.Value(dispatchFenceKey{}).(func() error)(); err != nil {
-					return nil, err
-				}
-			}
-			return next(ctx, method, req)
-		}
-	})
-	return client
-})
 
 // Adapter uses the Gateway HTTP policy for outbound MCP. The zero value uses
 // the default transport.
@@ -151,22 +130,29 @@ func (a Adapter) ListTools(ctx context.Context, svc *gateway.Service, p identity
 		return nil, err
 	}
 	tools := make([]*mcp.Tool, 0, len(routes))
-	var byEndpoint map[string]map[string]*mcp.Tool
+	admit := gateway.DispatchAdmissionFrom(ctx)
+	var byEndpoint map[string]*definitionGroup
 	for _, route := range routes {
-		if route.Command != nil || route.Revision != "" {
+		if !fetchesDefinition(route) {
 			continue
 		}
 		if byEndpoint == nil {
-			byEndpoint = make(map[string]map[string]*mcp.Tool)
+			byEndpoint = make(map[string]*definitionGroup)
 		}
-		definitions := byEndpoint[route.Endpoint]
-		if definitions == nil {
-			definitions = make(map[string]*mcp.Tool)
-			byEndpoint[route.Endpoint] = definitions
+		group := byEndpoint[route.Endpoint]
+		if group == nil {
+			group = &definitionGroup{tools: make(map[string]*mcp.Tool)}
+			if admit != nil {
+				group.cohort = make(map[string]gateway.ToolRoute)
+			}
+			byEndpoint[route.Endpoint] = group
 		}
-		definitions[route.UpstreamTool] = nil
+		group.tools[route.UpstreamTool] = nil
+		if admit != nil {
+			group.cohort[route.Alias] = route
+		}
 	}
-	if err := a.fetchUpstreamDefinitions(ctx, byEndpoint); err != nil {
+	if err := a.fetchUpstreamDefinitions(ctx, svc, p, virtualServerID, byEndpoint, admit); err != nil {
 		return nil, err
 	}
 	for _, route := range routes {
@@ -180,7 +166,7 @@ func (a Adapter) ListTools(ctx context.Context, svc *gateway.Service, p identity
 				return nil, err
 			}
 		} else if route.Revision == "" {
-			definition = byEndpoint[route.Endpoint][route.UpstreamTool]
+			definition = byEndpoint[route.Endpoint].tools[route.UpstreamTool]
 		}
 		if route.Revision != "" {
 			definition = &mcp.Tool{Description: route.Description, InputSchema: json.RawMessage(route.InputSchema), OutputSchema: json.RawMessage(route.OutputSchema)}
@@ -211,14 +197,47 @@ func describeCommand(ctx context.Context, providers []gateway.CommandProvider, p
 	return tool, nil
 }
 
-func (a Adapter) fetchUpstreamDefinitions(ctx context.Context, byEndpoint map[string]map[string]*mcp.Tool) error {
+type definitionGroup struct {
+	tools  map[string]*mcp.Tool
+	cohort map[string]gateway.ToolRoute
+}
+
+func fetchesDefinition(route gateway.ToolRoute) bool {
+	return route.Command == nil && route.Revision == ""
+}
+
+func (a Adapter) fetchUpstreamDefinitions(ctx context.Context, svc *gateway.Service, p identity.Actor, serverID string, byEndpoint map[string]*definitionGroup, admit gateway.DispatchAdmission) error {
 	if len(byEndpoint) == 0 {
 		return nil
 	}
 	ctx, cancel := upstreamhttp.Context(ctx)
 	defer cancel()
-	for endpoint, definitions := range byEndpoint {
-		if err := a.fetchDefinitions(ctx, endpoint, definitions); err != nil {
+	for _, endpoint := range slices.Sorted(maps.Keys(byEndpoint)) {
+		group := byEndpoint[endpoint]
+		var checkRoute func() error
+		if admit != nil {
+			checkRoute = func() error {
+				current, err := svc.ListTools(ctx, p, serverID)
+				if err != nil {
+					return err
+				}
+				count := 0
+				for _, route := range current {
+					if route.Endpoint != endpoint || !fetchesDefinition(route) {
+						continue
+					}
+					if original, ok := group.cohort[route.Alias]; !ok || original != route {
+						return gateway.ErrNotFound
+					}
+					count++
+				}
+				if count != len(group.cohort) {
+					return gateway.ErrNotFound
+				}
+				return nil
+			}
+		}
+		if err := a.fetchDefinitions(ctx, endpoint, group.tools, admit, checkRoute); err != nil {
 			return err
 		}
 	}
@@ -301,14 +320,17 @@ func projectSubschemas(keyword string, value any) any {
 	return nil
 }
 
-func (a Adapter) fetchDefinitions(ctx context.Context, endpoint string, wanted map[string]*mcp.Tool) error {
-	session, err := a.connect(ctx, endpoint)
+func (a Adapter) fetchDefinitions(ctx context.Context, endpoint string, wanted map[string]*mcp.Tool, admit gateway.DispatchAdmission, checkRoute func() error) error {
+	session, dispatch, err := a.connect(ctx, endpoint, admit, checkRoute)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = session.Close() }()
 	remaining := len(wanted)
 	for tool, err := range session.Tools(ctx, nil) {
+		if refusal := dispatch.failure(); refusal != nil {
+			return refusal
+		}
 		if err != nil {
 			return fmt.Errorf("%w: list MCP upstream tools: %w", gateway.ErrUpstream, err)
 		}
@@ -392,19 +414,25 @@ func (a Adapter) InvokeUpstream(ctx context.Context, route gateway.ToolRoute, in
 
 func (a Adapter) upstreamInvoker(native **mcp.CallToolResult) gateway.UpstreamInvoker {
 	return func(ctx context.Context, route gateway.ToolRoute, args json.RawMessage, beforeDispatch func() error) (*gateway.InvocationResult, error) {
+		admit := gateway.DispatchAdmissionFrom(ctx)
 		ctx, cancel := upstreamhttp.Context(ctx)
 		defer cancel()
-		session, err := a.connect(ctx, route.Endpoint)
+		session, dispatch, err := a.connect(ctx, route.Endpoint, admit, beforeDispatch)
 		if err != nil {
 			return nil, err
 		}
 		defer func() { _ = session.Close() }()
 		var fenceErr error
-		ctx = context.WithValue(ctx, dispatchFenceKey{}, func() error {
-			fenceErr = beforeDispatch()
-			return fenceErr
-		})
+		if admit == nil {
+			ctx = context.WithValue(ctx, dispatchFenceKey{}, func() error {
+				fenceErr = beforeDispatch()
+				return fenceErr
+			})
+		}
 		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: route.UpstreamTool, Arguments: args})
+		if refusal := dispatch.failure(); refusal != nil {
+			return nil, refusal
+		}
 		if fenceErr != nil {
 			return nil, fenceErr
 		}
@@ -449,22 +477,10 @@ func singleRoundResult(result *mcp.CallToolResult) (*mcp.CallToolResult, error) 
 	return result, nil
 }
 
-func (a Adapter) connect(ctx context.Context, endpoint string) (*mcp.ClientSession, error) {
-	client := a.upstream
-	if client == nil {
-		client = upstreamhttp.NewClient(nil)
-	}
-	session, err := upstreamClient().Connect(ctx, &mcp.StreamableClientTransport{
-		Endpoint: endpoint, HTTPClient: client, DisableStandaloneSSE: true, MaxRetries: -1,
-	}, nil)
-	if err != nil {
-		return nil, fmt.Errorf("%w: connect to MCP upstream: %w", gateway.ErrUpstream, err)
-	}
-	return session, nil
-}
-
 func wireError(err error) error {
 	switch {
+	case errors.Is(err, gateway.ErrAuthorityUnavailable):
+		return &jsonrpc.Error{Code: codeAuthorityUnavailable, Message: "access authority unavailable"}
 	case errors.Is(err, gateway.ErrNotFound), errors.Is(err, gateway.ErrForbidden):
 		return &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "unknown tool"}
 	case errors.Is(err, gateway.ErrInvalid):

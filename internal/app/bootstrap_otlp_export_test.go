@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"github.com/miinhho/agent-board/internal/platform/otlphttp"
 	"io"
 	"net"
 	"net/http"
@@ -18,7 +19,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/miinhho/agent-board/internal/platform/vault"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
@@ -178,7 +178,7 @@ func checkBootstrapOTLPExporters(t *testing.T) {
 			w.WriteHeader(http.StatusTemporaryRedirect)
 		case oversized:
 			w.Header().Set("Content-Type", "application/x-protobuf")
-			_, _ = io.WriteString(w, strings.Repeat("a", bootstrapOTLPResponseLimit+1))
+			_, _ = io.WriteString(w, strings.Repeat("a", otlphttp.MaxResponseBytes+1))
 		}
 	}))
 	collector.TLS = &tls.Config{Certificates: []tls.Certificate{leaf}, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: clientRoots}
@@ -202,23 +202,22 @@ func checkBootstrapOTLPExporters(t *testing.T) {
 	}
 
 	signals := []string{"traces", "metrics", "logs"}
+	dir := t.TempDir()
+	headerFile := "header.json"
 	manifest := bootstrapOTLPManifest{
 		Origin: origin, Signals: signals, CA: "collector-ca.pem",
-		HeaderRef: &vault.Ref{ID: otlpHeaderID, Type: vault.OTLPHeader},
-		ClientTLS: &bootstrapKeyPair{Cert: "collector-client.pem", KeyRef: vault.Ref{ID: otlpClientKeyID, Type: vault.OTLPClientKey}},
+		HeaderFile: &headerFile,
+		ClientTLS:  &bootstrapKeyPair{Cert: "collector-client.pem", KeyFile: "collector-key.json"},
 	}
-	plan, err := manifest.plan(t.TempDir())
+	plan, err := manifest.plan(dir)
 	mustWork(t, err)
 	binding := bootstrapOTLPDestination{Origin: origin, Signals: signals}
 	headerJSON, err := json.Marshal(bootstrapOTLPHeader{Destination: binding, Name: "Authorization", Value: otlpFixtureHeader})
 	mustWork(t, err)
 	clientJSON, err := json.Marshal(bootstrapOTLPClientKey{Destination: binding, KeyPEM: bootstrapTestKey(t, clientKey)})
 	mustWork(t, err)
-	snapshot, err := vault.NewSnapshot(vault.Binding{ScopeID: "collector-fixture", Roles: []string{"inbox"}}, 1, map[vault.EntryID]vault.Entry{
-		otlpHeaderID: {Type: vault.OTLPHeader, Value: headerJSON}, otlpClientKeyID: {Type: vault.OTLPClientKey, Value: clientJSON},
-	})
-	mustWork(t, err)
-	ready, err := plan.preflight(snapshot, strings.NewReader(bootstrapTestCertificatePEM(ca)), strings.NewReader(bootstrapTestCertificatePEM(client)))
+	writeBootstrapFiles(t, dir, map[string][]byte{"header.json": headerJSON, "collector-key.json": clientJSON, "collector-ca.pem": []byte(bootstrapTestCertificatePEM(ca)), "collector-client.pem": []byte(bootstrapTestCertificatePEM(client))})
+	ready, err := plan.preflight(new(bootstrapTLSKeys))
 	mustWork(t, err)
 
 	t.Run("omitted", func(t *testing.T) {
@@ -320,9 +319,9 @@ func checkBootstrapOTLPExporters(t *testing.T) {
 		public.StartTLS()
 		defer public.Close()
 		t.Setenv("OTEL_EXPORTER_OTLP_METRICS_HEADERS", "Authorization=fixture-unselected")
-		plan, err := (&bootstrapOTLPManifest{Origin: public.URL, Signals: []string{"traces"}, CA: "collector-ca.pem"}).plan(t.TempDir())
+		plan, err := (&bootstrapOTLPManifest{Origin: public.URL, Signals: []string{"traces"}, CA: "collector-ca.pem"}).plan(dir)
 		mustWork(t, err)
-		ready, err := plan.preflight(snapshot, strings.NewReader(bootstrapTestCertificatePEM(ca)), nil)
+		ready, err := plan.preflight(new(bootstrapTLSKeys))
 		mustWork(t, err)
 		exporter, err := newBootstrapOTLPExporters(ctx, ready)
 		mustWork(t, err)

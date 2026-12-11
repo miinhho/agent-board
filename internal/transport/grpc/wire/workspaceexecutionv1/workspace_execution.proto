@@ -1,0 +1,27 @@
+syntax = "proto3";
+
+package agentboard.internal.workspace.execution.v1;
+
+import "workspace/v1/workspace.proto";
+
+option go_package = "github.com/miinhho/agent-board/internal/transport/grpc/wire/workspaceexecutionv1";
+
+service WorkspaceExecution {
+  rpc Run(.workspace.v1.RunCommandRequest) returns (RunResponse);
+  rpc Stop(.workspace.v1.StopAttemptCommandRequest) returns (.workspace.v1.StopAttemptCommandResponse);
+}
+
+// Only an exact, authenticated request refused before reservation returns a rejection.
+// Transport and ambiguous provider failures are RPC errors, never no-start evidence.
+message RunResponse {
+  oneof outcome {
+    .workspace.v1.RunCommandResponse completed = 1;
+    AdmissionRefusal not_submitted = 2;
+  }
+}
+
+enum AdmissionRefusal {
+  ADMISSION_REFUSAL_UNSPECIFIED = 0;
+  ADMISSION_REFUSAL_DENIED = 1;
+  ADMISSION_REFUSAL_UNAVAILABLE = 2;
+}

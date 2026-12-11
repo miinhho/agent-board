@@ -9,11 +9,20 @@ import (
 
 var ErrAssignmentAuthorityUnavailable = errors.New("workload assignment authority is unavailable")
 
+// InstalledStore fences fresh Task reservation and managed delivery against
+// the same workload assignments used to pin Runs.
+type InstalledStore interface {
+	Store
+	AssignmentStore
+	ManagedInboxStore
+	PrepareManagedTask(ctx context.Context, actor identity.Actor, key string, spec TaskSpec) (prior Task, candidate WorkloadAssignment, err error)
+	ReserveManagedTask(ctx context.Context, actor identity.Actor, key string, spec TaskSpec, candidate WorkloadAssignment, admissionErr error, origin RunOrigin) (task Task, retry bool, err error)
+}
+
 // NewManagedWorkloadAssignmentServices binds assignment management and fresh
 // Task reservation to the same authority. The caller must provide live owner,
-// workload and Execution enrollment checks. Explicit managed polling is
-// optional; this constructor does not start any background workers.
-func NewManagedWorkloadAssignmentServices(ctx context.Context, store *WorkloadAssignmentStore, config Config, operator func(context.Context, identity.Actor) (bool, error), admit WorkloadAssignmentAdmission) (*Service, *WorkloadAssignmentService, error) {
+// workload and Execution enrollment checks. It does not start workers.
+func NewManagedWorkloadAssignmentServices(store InstalledStore, config Config, operator func(context.Context, identity.Actor) (bool, error), admit WorkloadAssignmentAdmission) (*Service, *WorkloadAssignmentService, error) {
 	if store == nil || config.InboxFor != nil {
 		return nil, nil, ErrInvalid
 	}
@@ -21,82 +30,35 @@ func NewManagedWorkloadAssignmentServices(ctx context.Context, store *WorkloadAs
 	if err != nil {
 		return nil, nil, err
 	}
-	service, err := NewService(&managedTaskStore{sqlStore: store.store, assignments: store, admit: admit}, config)
+	service, err := newService(config, true)
 	if err != nil {
 		return nil, nil, err
 	}
-	// The storage cutover already owns Task discovery initialization.
-	if err := store.store.initializeRuntimeSchema(ctx, ensureCommandStopDispatch); err != nil {
-		return nil, nil, err
+	service.store = &managedTaskStore{InstalledStore: store, admit: admit}
+	if config.ManagedInboxFor != nil {
+		service.managedInbox = store
 	}
 	return service, assignments, nil
 }
 
 type managedTaskStore struct {
-	*sqlStore
-	assignments *WorkloadAssignmentStore
-	admit       WorkloadAssignmentAdmission
+	InstalledStore
+	admit WorkloadAssignmentAdmission
 }
 
 func (s *managedTaskStore) CreateTask(ctx context.Context, actor identity.Actor, key string, spec TaskSpec, origin RunOrigin) (Task, error) {
-	reservation, err := prepareTaskReservation(actor, key, spec)
-	if err != nil {
-		return Task{}, err
-	}
 	for {
-		var candidate WorkloadAssignment
-		fresh, err := s.assignmentForTask(ctx, &reservation, func(q queries, current WorkloadAssignment) error {
-			candidate = current
-			return nil
-		})
-		if err != nil {
-			return Task{}, err
-		}
-		if !fresh {
-			return reservation.task, nil
+		prior, candidate, err := s.PrepareManagedTask(ctx, actor, key, spec)
+		if err != nil || prior.ID != "" {
+			return prior, err
 		}
 		if candidate.WorkloadID == "" {
 			return Task{}, ErrAssignmentUnavailable
 		}
-
 		admissionErr := s.admit(ctx, actor.Namespace, actor.SubjectID, candidate.WorkloadID)
-		var changed bool
-		_, err = s.assignmentForTask(ctx, &reservation, func(q queries, current WorkloadAssignment) error {
-			if current != candidate {
-				changed = true
-				return nil
-			}
-			if admissionErr != nil {
-				return admissionErr
-			}
-			return s.reserveTask(ctx, q, &reservation, candidate.WorkloadID, origin)
-		})
-		if err != nil {
-			return Task{}, err
-		}
-		if !changed {
-			return reservation.task, nil
+		task, retry, err := s.ReserveManagedTask(ctx, actor, key, spec, candidate, admissionErr, origin)
+		if !retry || err != nil {
+			return task, err
 		}
 	}
-}
-
-func (s *managedTaskStore) assignmentForTask(ctx context.Context, reservation *taskReservation, freshTask func(queries, WorkloadAssignment) error) (fresh bool, err error) {
-	actor := reservation.task.Owner
-	err = s.assignments.write(ctx, actor.Namespace, func(q queries) error {
-		prior, err := replayTask(ctx, q, reservation.key, reservation.raw, reservation.task)
-		if err == nil {
-			reservation.task = prior
-			return nil
-		}
-		if !errors.Is(err, ErrNotFound) {
-			return err
-		}
-		fresh = true
-		current, err := readWorkloadAssignment(ctx, q, actor.Namespace, actor.SubjectID)
-		if err != nil {
-			return err
-		}
-		return freshTask(q, current)
-	})
-	return fresh, err
 }

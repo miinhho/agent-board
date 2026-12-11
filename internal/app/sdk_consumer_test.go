@@ -16,12 +16,13 @@ import (
 	"testing"
 	"time"
 
-	wire "github.com/miinhho/agent-board/gen/go/execution/v1"
 	"github.com/miinhho/agent-board/internal/execution"
+	executionstorage "github.com/miinhho/agent-board/internal/execution/storage"
 	"github.com/miinhho/agent-board/internal/platform/auth"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/miinhho/agent-board/internal/testharness/testtls"
 	"github.com/miinhho/agent-board/internal/testharness/workspacepolicy"
+	grpctransport "github.com/miinhho/agent-board/internal/transport/grpc"
 )
 
 // TestInstalledSDKServices provisions isolated endpoints. The installed SDK
@@ -94,7 +95,7 @@ func TestInstalledSDKServices(t *testing.T) {
 // the default production Execution role or starting an unused Run scheduler.
 func startSDKAssignment(t *testing.T, ctx context.Context, dir string, cert tls.Certificate, operator, worker identity.Actor, token string) string {
 	t.Helper()
-	store, err := execution.OpenSQLiteWithWorkloadAssignments(ctx, filepath.Join(dir, "assignments.sqlite"), execution.WorkloadAssignmentCutover{})
+	store, err := executionstorage.OpenInstalledSQLite(ctx, filepath.Join(dir, "assignments.sqlite"))
 	mustWork(t, err)
 	t.Cleanup(func() { mustWork(t, store.Close()) })
 	policy, err := identity.NewNamespaces(map[string]identity.Membership{
@@ -113,7 +114,7 @@ func startSDKAssignment(t *testing.T, ctx context.Context, dir string, cert tls.
 	creds, err := auth.NewCredentials([]auth.Credential{{Token: token, Principal: operator.Principal}})
 	mustWork(t, err)
 	server := configuredGRPC(&tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}, creds, policy)
-	wire.RegisterExecutionWorkloadAssignmentServiceServer(server, &executionAssignmentRPC{svc: service})
+	grpctransport.RegisterWorkloadAssignments(server, service)
 	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp4", "127.0.0.1:0")
 	mustWork(t, err)
 	go func() { _ = server.Serve(listener) }()

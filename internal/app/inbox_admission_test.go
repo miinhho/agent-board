@@ -23,9 +23,15 @@ import (
 	accessv1 "github.com/miinhho/agent-board/gen/go/access/v1"
 	inboxv1 "github.com/miinhho/agent-board/gen/go/inbox/v1"
 	"github.com/miinhho/agent-board/internal/access"
-	"github.com/miinhho/agent-board/internal/access/accessrpc"
+	accessstorage "github.com/miinhho/agent-board/internal/access/storage"
+	"github.com/miinhho/agent-board/internal/execution"
+	"github.com/miinhho/agent-board/internal/execution/inboxclient"
 	"github.com/miinhho/agent-board/internal/inbox"
+	inboxstorage "github.com/miinhho/agent-board/internal/inbox/storage"
+	"github.com/miinhho/agent-board/internal/platform/auth"
 	"github.com/miinhho/agent-board/internal/platform/identity"
+	"github.com/miinhho/agent-board/internal/platform/rpcauth"
+	grpctransport "github.com/miinhho/agent-board/internal/transport/grpc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
@@ -52,7 +58,7 @@ func TestLegacyInboxRetainsManualRegistrationWithoutSelector(t *testing.T) {
 		[]fixtureCredential{{Token: bearer, Principal: operator}}, operator)
 	fixtureMember(&cfg, worker)
 	client := inboxv1.NewInboxServiceClient(testConnection(t, startRole(t, Inbox, cfg)))
-	ctx := outgoingCredential(t.Context(), bearer)
+	ctx := rpcauth.Outgoing(t.Context(), bearer)
 	_, err := client.ListSubscriptionWorkloads(ctx, &inboxv1.ListSubscriptionWorkloadsRequest{Namespace: "red"})
 	assertInboxCode(t, err, codes.Unimplemented)
 	reply, err := client.RegisterSubscription(ctx, &inboxv1.RegisterSubscriptionRequest{
@@ -69,7 +75,7 @@ func testInboxLiveAuthority(t *testing.T, split bool) {
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
 	defer cancel()
 	dir := t.TempDir()
-	authority, err := access.OpenSQLite(ctx, filepath.Join(dir, "access.sqlite"))
+	authority, err := accessstorage.OpenSQLite(ctx, filepath.Join(dir, "access.sqlite"))
 	mustWork(t, err)
 	closeAuthority := sync.OnceFunc(func() { mustWork(t, authority.Close()) })
 	t.Cleanup(closeAuthority)
@@ -100,21 +106,22 @@ func testInboxLiveAuthority(t *testing.T, split bool) {
 	stale := issue(operator, "operator-also-legacy")
 	memberToken := issue(member, "ordinary-publisher").Bearer
 	workloadToken := issue(second, "workload-also-operator").Bearer
+	revocableWorkerToken := issue(second, "revocable-workload-token")
 	unassignedWorkload := identity.Principal{Kind: identity.Workload, SubjectID: "unassigned"}
 	_, err = authority.CreatePrincipal(ctx, admin, "unassigned-workload", unassignedWorkload)
 	mustWork(t, err)
 	unassignedToken := issue(unassignedWorkload, "unassigned-token").Bearer
 
 	tlsFixture := inboxAuthorityTLS(t, dir)
-	var decisions inboxAuthority = authority
+	var decisions grpctransport.InboxAuthority = authority
 	unavailable := closeAuthority
 	if split {
-		receiver, err := accessrpc.NewInboxAdmissionServer(authority, tlsFixture.accessServer, tlsFixture.enrolled.Leaf)
+		receiver, err := grpctransport.NewInboxAdmissionServer(authority, tlsFixture.accessServer, tlsFixture.enrolled.Leaf)
 		mustWork(t, err)
 		addr, stop := serveInboxGRPC(t, receiver)
 		unavailable = stop
 		privateConfig := &tls.Config{RootCAs: tlsFixture.roots, ServerName: "access.test", Certificates: []tls.Certificate{tlsFixture.enrolled}}
-		private, err := accessrpc.NewInboxAdmissionClient(addr, authority.AuthorityID(), privateConfig)
+		private, err := grpctransport.NewInboxAdmissionClient(addr, authority.AuthorityID(), privateConfig)
 		mustWork(t, err)
 		t.Cleanup(func() { mustWork(t, private.Close()) })
 		decisions = private
@@ -122,12 +129,12 @@ func testInboxLiveAuthority(t *testing.T, split bool) {
 		assertInboxCode(t, err, codes.Unauthenticated)
 		wrongConfig := privateConfig.Clone()
 		wrongConfig.Certificates = []tls.Certificate{tlsFixture.unenrolled}
-		wrongPeer, err := accessrpc.NewInboxAdmissionClient(addr, authority.AuthorityID(), wrongConfig)
+		wrongPeer, err := grpctransport.NewInboxAdmissionClient(addr, authority.AuthorityID(), wrongConfig)
 		mustWork(t, err)
 		t.Cleanup(func() { mustWork(t, wrongPeer.Close()) })
 		_, err = wrongPeer.GetInboxCaller(ctx, operatorToken)
 		assertInboxCode(t, err, codes.Unavailable)
-		wrongAuthority, err := accessrpc.NewInboxAdmissionClient(addr, "wrong-authority", privateConfig)
+		wrongAuthority, err := grpctransport.NewInboxAdmissionClient(addr, "wrong-authority", privateConfig)
 		mustWork(t, err)
 		t.Cleanup(func() { mustWork(t, wrongAuthority.Close()) })
 		_, err = wrongAuthority.AdmitInbox(ctx, operatorToken, "red")
@@ -135,10 +142,10 @@ func testInboxLiveAuthority(t *testing.T, split bool) {
 	}
 
 	path := filepath.Join(dir, "inbox.sqlite")
-	store, err := inbox.OpenSQLite(ctx, path)
+	store, err := inboxstorage.OpenSQLite(ctx, path)
 	mustWork(t, err)
 	t.Cleanup(func() { mustWork(t, store.Close()) })
-	server, err := newSelectedInboxServer(tlsFixture.inboxServer, store, time.Minute, authority.AuthorityID(), decisions)
+	server, service, err := grpctransport.NewInboxServer(tlsFixture.inboxServer, store, time.Minute, authority.AuthorityID(), decisions)
 	mustWork(t, err)
 	addr, _ := serveInboxGRPC(t, server)
 	var lost atomic.Bool
@@ -155,7 +162,7 @@ func testInboxLiveAuthority(t *testing.T, split bool) {
 	t.Cleanup(func() { mustWork(t, conn.Close()) })
 	client := inboxv1.NewInboxServiceClient(conn)
 	discovery := accessv1.NewAccessServiceClient(conn)
-	operatorCtx := outgoingCredential(ctx, operatorToken)
+	operatorCtx := rpcauth.Outgoing(ctx, operatorToken)
 	for _, c := range []struct {
 		bearer string
 		kind   identity.Kind
@@ -166,7 +173,7 @@ func testInboxLiveAuthority(t *testing.T, split bool) {
 		{admin, identity.User, "admin", nil},
 		{unassignedToken, identity.Workload, unassignedWorkload.SubjectID, nil},
 	} {
-		view, err := discovery.GetCaller(outgoingCredential(ctx, c.bearer), &accessv1.GetCallerRequest{})
+		view, err := discovery.GetCaller(rpcauth.Outgoing(ctx, c.bearer), &accessv1.GetCallerRequest{})
 		mustWork(t, err)
 		if view.GetAuthorityId() != authority.AuthorityID() || view.GetPrincipalKind() != string(c.kind) ||
 			view.GetSubjectId() != c.id || !slices.Equal(view.GetNamespaces(), c.scopes) || view.GetAccessAdmin() || len(view.GetAdmissions()) != 0 {
@@ -182,31 +189,31 @@ func testInboxLiveAuthority(t *testing.T, split bool) {
 	listReq := &inboxv1.ListSubscriptionWorkloadsRequest{Namespace: "red", PageSize: 1}
 	_, err = client.ListSubscriptionWorkloads(ctx, listReq)
 	assertInboxCode(t, err, codes.Unauthenticated)
-	visible, err := client.ListSubscriptionWorkloads(outgoingCredential(ctx, operatorToken), listReq)
+	visible, err := client.ListSubscriptionWorkloads(rpcauth.Outgoing(ctx, operatorToken), listReq)
 	mustWork(t, err)
 	if !slices.Equal(visible.GetWorkloadIds(), []string{first.SubjectID}) || visible.GetNextPageToken() == "" {
 		t.Fatalf("wrong first workload page: %v", visible)
 	}
 	token := visible.GetNextPageToken()
-	visible, err = client.ListSubscriptionWorkloads(outgoingCredential(ctx, stale.Bearer), &inboxv1.ListSubscriptionWorkloadsRequest{
+	visible, err = client.ListSubscriptionWorkloads(rpcauth.Outgoing(ctx, stale.Bearer), &inboxv1.ListSubscriptionWorkloadsRequest{
 		Namespace: "red", PageSize: 1, PageToken: token,
 	})
 	mustWork(t, err)
 	if !slices.Equal(visible.GetWorkloadIds(), []string{second.SubjectID}) || visible.GetNextPageToken() != "" {
 		t.Fatalf("wrong second workload page: %v", visible)
 	}
-	empty, err := client.ListSubscriptionWorkloads(outgoingCredential(ctx, operatorToken), &inboxv1.ListSubscriptionWorkloadsRequest{Namespace: "empty"})
+	empty, err := client.ListSubscriptionWorkloads(rpcauth.Outgoing(ctx, operatorToken), &inboxv1.ListSubscriptionWorkloadsRequest{Namespace: "empty"})
 	mustWork(t, err)
 	if len(empty.GetWorkloadIds()) != 0 || empty.GetNextPageToken() != "" {
 		t.Fatalf("authorized empty returned workload metadata: %v", empty)
 	}
-	_, err = client.ListSubscriptionWorkloads(outgoingCredential(ctx, operatorToken), &inboxv1.ListSubscriptionWorkloadsRequest{Namespace: "empty", PageToken: token})
+	_, err = client.ListSubscriptionWorkloads(rpcauth.Outgoing(ctx, operatorToken), &inboxv1.ListSubscriptionWorkloadsRequest{Namespace: "empty", PageToken: token})
 	assertInboxCode(t, err, codes.InvalidArgument)
 	for _, denied := range []struct {
 		bearer string
 		code   codes.Code
 	}{{admin, codes.PermissionDenied}, {memberToken, codes.PermissionDenied}, {workloadToken, codes.PermissionDenied}, {access.GenerateBearer(), codes.Unauthenticated}} {
-		page, err := client.ListSubscriptionWorkloads(outgoingCredential(ctx, denied.bearer), &inboxv1.ListSubscriptionWorkloadsRequest{
+		page, err := client.ListSubscriptionWorkloads(rpcauth.Outgoing(ctx, denied.bearer), &inboxv1.ListSubscriptionWorkloadsRequest{
 			Namespace: "red", PageToken: "malformed",
 		})
 		assertInboxCode(t, err, denied.code)
@@ -217,7 +224,7 @@ func testInboxLiveAuthority(t *testing.T, split bool) {
 
 	register := func(bearer, subscription, id, topic string, code codes.Code) {
 		t.Helper()
-		reply, err := client.RegisterSubscription(outgoingCredential(ctx, bearer), &inboxv1.RegisterSubscriptionRequest{
+		reply, err := client.RegisterSubscription(rpcauth.Outgoing(ctx, bearer), &inboxv1.RegisterSubscriptionRequest{
 			Namespace: "red", Topic: topic, SubscriptionId: subscription, WorkloadId: id,
 		})
 		assertInboxCode(t, err, code)
@@ -268,12 +275,14 @@ func testInboxLiveAuthority(t *testing.T, split bool) {
 	if len(found.GetSubscriptions()) != 1 || found.GetSubscriptions()[0].GetWorkloadId() != second.SubjectID {
 		t.Fatalf("exact receipt search: %v", found)
 	}
-	assertSelectedDomainBinding(t, ctx, store, operator)
-	workerCtx := outgoingCredential(ctx, workloadToken)
+	invocation, actor, err := service.AdmitScope(ctx, operatorToken, "red")
+	mustWork(t, err)
+	assertSelectedDomainBinding(t, ctx, invocation, service, actor)
+	workerCtx := rpcauth.Outgoing(ctx, workloadToken)
 	_, err = client.Subscribe(workerCtx, &inboxv1.SubscribeRequest{Namespace: "red", Topic: "jobs", SubscriptionId: "worker-owned"})
 	mustWork(t, err)
 	payload := []byte{0x6f, 0x6b}
-	publisherCtx := outgoingCredential(ctx, memberToken)
+	publisherCtx := rpcauth.Outgoing(ctx, memberToken)
 	ordinary, err := client.Publish(publisherCtx, &inboxv1.PublishRequest{Namespace: "red", Topic: "jobs", MessageId: "ordinary-publication", Payload: payload})
 	mustWork(t, err)
 	if ordinary.GetReceipt().GetMessageId() != "ordinary-publication" {
@@ -291,7 +300,7 @@ func testInboxLiveAuthority(t *testing.T, split bool) {
 	_, err = client.ListPublicationDeliveries(operatorCtx, &inboxv1.ListPublicationDeliveriesRequest{Namespace: "red", MessageId: "missing"})
 	assertInboxCode(t, err, codes.NotFound)
 	for _, bearer := range []string{memberToken, workloadToken, admin} {
-		reply, err := client.ListPublicationDeliveries(outgoingCredential(ctx, bearer), &inboxv1.ListPublicationDeliveriesRequest{Namespace: "red", MessageId: "ordinary-publication"})
+		reply, err := client.ListPublicationDeliveries(rpcauth.Outgoing(ctx, bearer), &inboxv1.ListPublicationDeliveriesRequest{Namespace: "red", MessageId: "ordinary-publication"})
 		assertInboxCode(t, err, codes.PermissionDenied)
 		if reply != nil {
 			t.Fatalf("non-operator got delivery metadata: %v", reply)
@@ -299,7 +308,28 @@ func testInboxLiveAuthority(t *testing.T, split bool) {
 	}
 	lease := assertSelectedInboxJourney(t, operatorCtx, workerCtx, client, member.SubjectID, payload)
 	ack := &inboxv1.AckRequest{Namespace: "red", Lease: lease}
-	wrongExpected := metadata.AppendToOutgoingContext(workerCtx, expectedInboxWorkload, first.SubjectID)
+	typedLease, err := grpctransport.DecodeInboxLease(lease)
+	mustWork(t, err)
+	executionLease := execution.Lease(typedLease)
+	joined := inboxclient.Joined(service)
+	workerActor := identity.Actor{Namespace: "red", Principal: second}
+	direct := joined(workerActor, workloadToken)
+	wrongWorker := identity.Actor{Namespace: "red", Principal: first}
+	wrongDirect := joined(wrongWorker, revocableWorkerToken.Bearer)
+	assertDirectError := func(err, want error) {
+		t.Helper()
+		if !errors.Is(err, want) {
+			t.Fatalf("direct Inbox error = %v, want %v", err, want)
+		}
+	}
+	assertDirectError(wrongDirect.Ack(ctx, executionLease), inbox.ErrConsumerMismatch)
+	wrongRemote := grpctransport.NewInboxClient(client, wrongWorker, revocableWorkerToken.Bearer)
+	assertInboxCode(t, wrongRemote.Ack(ctx, executionLease), codes.PermissionDenied)
+	_, err = authority.RevokeCredential(ctx, admin, "revoke-workload-token", second, revocableWorkerToken.Receipt.Event.Result.Credential.ID)
+	mustWork(t, err)
+	assertDirectError(wrongDirect.Ack(ctx, executionLease), auth.ErrUnauthenticated)
+	assertInboxCode(t, wrongRemote.Ack(ctx, executionLease), codes.Unauthenticated)
+	wrongExpected := metadata.AppendToOutgoingContext(workerCtx, grpctransport.InboxExpectedWorkload, first.SubjectID)
 	_, err = client.Ack(wrongExpected, ack)
 	assertInboxCode(t, err, codes.PermissionDenied)
 	_, err = client.Ack(operatorCtx, ack)
@@ -309,24 +339,28 @@ func testInboxLiveAuthority(t *testing.T, split bool) {
 	// A denied write cannot consume the current lease.
 	_, err = client.Ack(workerCtx, ack)
 	assertInboxCode(t, err, codes.PermissionDenied)
+	assertDirectError(direct.Ack(ctx, executionLease), inbox.ErrPermissionDenied)
 	assertStoredLiveInboxLease(t, ctx, path, lease)
 	_, err = authority.SetAssignment(ctx, admin, "restore-before-ack", second, "red", access.Member)
 	mustWork(t, err)
+	mustWork(t, direct.Ack(ctx, executionLease))
 	_, err = client.Ack(workerCtx, ack)
+	assertInboxCode(t, err, codes.FailedPrecondition)
+	assertDirectError(direct.Ack(ctx, executionLease), execution.ErrStaleLease)
+	claimed, foundDelivery, err := direct.Claim(ctx, "saved")
 	mustWork(t, err)
-	claimed, err := client.Claim(workerCtx, &inboxv1.ClaimRequest{Namespace: "red", SubscriptionId: "saved"})
-	mustWork(t, err)
-	held := claimed.GetDelivery().GetLease()
-	if held == nil || claimed.GetDelivery().GetMessageId() != "workload-publication" {
-		t.Fatalf("wrong workload delivery: %v", claimed)
+	held := grpctransport.EncodeInboxLease(inbox.Lease(claimed.Lease))
+	if !foundDelivery || claimed.MessageID != "workload-publication" {
+		t.Fatalf("wrong workload delivery: %+v", claimed)
 	}
-	if claimed.GetDelivery().GetPublisherKind() != "workload" || claimed.GetDelivery().GetPublisherSubjectId() != second.SubjectID {
-		t.Fatalf("wrong attested workload publisher: %v", claimed)
+	if claimed.Publisher != second {
+		t.Fatalf("wrong attested workload publisher: %+v", claimed.Publisher)
 	}
 	toReject, err := client.Claim(workerCtx, &inboxv1.ClaimRequest{Namespace: "red", SubscriptionId: "worker-owned"})
 	mustWork(t, err)
-	_, err = client.Reject(workerCtx, &inboxv1.RejectRequest{Namespace: "red", Lease: toReject.GetDelivery().GetLease(), Reason: "fixture reject"})
+	rejectLease, err := grpctransport.DecodeInboxLease(toReject.GetDelivery().GetLease())
 	mustWork(t, err)
+	mustWork(t, direct.Reject(ctx, execution.Lease(rejectLease), "fixture reject"))
 	rejected, err := client.SearchDeliveries(operatorCtx, &inboxv1.SearchDeliveriesRequest{Namespace: "red", SubscriptionId: "worker-owned", State: "rejected"})
 	mustWork(t, err)
 	if len(rejected.GetDeliveries()) != 1 || rejected.GetDeliveries()[0].GetDeliveryId() != toReject.GetDelivery().GetLease().GetDeliveryId() {
@@ -334,14 +368,14 @@ func testInboxLiveAuthority(t *testing.T, split bool) {
 	}
 	_, err = authority.RevokeCredential(ctx, admin, "revoke-stale-bearer", operator, stale.Receipt.Event.Result.Credential.ID)
 	mustWork(t, err)
-	_, err = client.ListSubscriptionWorkloads(outgoingCredential(ctx, stale.Bearer), listReq)
+	_, err = client.ListSubscriptionWorkloads(rpcauth.Outgoing(ctx, stale.Bearer), listReq)
 	assertInboxCode(t, err, codes.Unauthenticated)
 	register(stale.Bearer, "saved", second.SubjectID, "jobs", codes.Unauthenticated)
 	register(stale.Bearer, "revoked-bearer", second.SubjectID, "jobs", codes.Unauthenticated)
-	_, err = discovery.GetCaller(outgoingCredential(ctx, stale.Bearer), &accessv1.GetCallerRequest{})
+	_, err = discovery.GetCaller(rpcauth.Outgoing(ctx, stale.Bearer), &accessv1.GetCallerRequest{})
 	assertInboxCode(t, err, codes.Unauthenticated)
 	unavailable()
-	_, err = client.ListSubscriptionWorkloads(outgoingCredential(ctx, operatorToken), &inboxv1.ListSubscriptionWorkloadsRequest{Namespace: "empty"})
+	_, err = client.ListSubscriptionWorkloads(rpcauth.Outgoing(ctx, operatorToken), &inboxv1.ListSubscriptionWorkloadsRequest{Namespace: "empty"})
 	assertInboxCode(t, err, codes.Unavailable)
 	register(stale.Bearer, "outage", second.SubjectID, "jobs", codes.Unavailable)
 	register(stale.Bearer, "saved", second.SubjectID, "jobs", codes.Unavailable)
@@ -353,6 +387,7 @@ func testInboxLiveAuthority(t *testing.T, split bool) {
 	assertInboxCode(t, err, codes.Unavailable)
 	_, err = client.Reject(workerCtx, &inboxv1.RejectRequest{Namespace: "red", Lease: held, Reason: "failed outage settlement"})
 	assertInboxCode(t, err, codes.Unavailable)
+	assertDirectError(direct.Reject(ctx, claimed.Lease, "failed direct outage settlement"), inbox.ErrAuthorityUnavailable)
 	assertStoredLiveInboxLease(t, ctx, path, held)
 	db := selectedFixtureDB(t, path)
 	var messages, subscriptions int
@@ -411,12 +446,9 @@ func assertSelectedInboxJourney(t *testing.T, operator, worker context.Context, 
 	return lease
 }
 
-func assertSelectedDomainBinding(t *testing.T, ctx context.Context, store inbox.Store, principal identity.Principal) {
+func assertSelectedDomainBinding(t *testing.T, ctx, invocation context.Context, svc *inbox.Service, actor identity.Actor) {
 	t.Helper()
-	actor := identity.Actor{Namespace: "red", Principal: principal}
-	svc, err := inbox.NewLiveService(store, time.Minute, inboxAdmissionForActor)
-	mustWork(t, err)
-	invocation := context.WithValue(ctx, inboxDecisionKey{}, inboxRequestAdmission{actor: actor, operator: true})
+	principal := actor.Principal
 	items, _, err := svc.ListSubscriptions(invocation, actor, "", 1)
 	mustWork(t, err)
 	if len(items) != 1 || items[0].ID != "saved" {
@@ -493,12 +525,7 @@ func assertInboxCode(t *testing.T, err error, want codes.Code) {
 	}
 }
 
-type inboxGRPCReceiver interface {
-	Serve(net.Listener) error
-	Stop()
-}
-
-func serveInboxGRPC(t *testing.T, receiver inboxGRPCReceiver) (string, func()) {
+func serveInboxGRPC(t *testing.T, receiver roleRPCReceiver) (string, func()) {
 	t.Helper()
 	var lc net.ListenConfig
 	listener, err := lc.Listen(t.Context(), "tcp4", "127.0.0.1:0")

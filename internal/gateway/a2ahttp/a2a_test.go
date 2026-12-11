@@ -12,6 +12,7 @@ import (
 
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/gateway/a2ahttp"
+	"github.com/miinhho/agent-board/internal/gateway/storage"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"go.opentelemetry.io/otel/propagation"
 )
@@ -85,7 +86,7 @@ func TestSendMessageScopesForwardingAndRevocation(t *testing.T) {
 	alice := identity.Actor{Namespace: "namespace", Principal: identity.Principal{SubjectID: "alice", Kind: identity.User}}
 	bob := identity.Actor{Namespace: "namespace", Principal: identity.Principal{SubjectID: "bob", Kind: identity.User}}
 	otherNamespace := identity.Actor{Namespace: "other", Principal: identity.Principal{SubjectID: "alice", Kind: identity.User}}
-	store, err := gateway.OpenSQLite(ctx, filepath.Join(t.TempDir(), "gateway.sqlite"))
+	store, err := storage.OpenSQLite(ctx, filepath.Join(t.TempDir(), "gateway.sqlite"))
 	must(t, err)
 	t.Cleanup(func() { must(t, store.Close()) })
 	otherOperator := operator
@@ -336,7 +337,7 @@ func TestSendMessageBoundsUpstreamReply(t *testing.T) {
 	t.Cleanup(provider.Close)
 
 	ctx := t.Context()
-	store, err := gateway.OpenSQLite(ctx, filepath.Join(t.TempDir(), "gateway.sqlite"))
+	store, err := storage.OpenSQLite(ctx, filepath.Join(t.TempDir(), "gateway.sqlite"))
 	must(t, err)
 	t.Cleanup(func() { must(t, store.Close()) })
 	operator := identity.Actor{Namespace: "namespace", Principal: identity.Principal{Kind: identity.Workload, SubjectID: "operator"}}

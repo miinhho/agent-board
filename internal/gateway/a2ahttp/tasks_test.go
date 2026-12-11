@@ -14,6 +14,7 @@ import (
 
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/gateway/a2ahttp"
+	"github.com/miinhho/agent-board/internal/gateway/storage"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 )
 
@@ -159,9 +160,9 @@ func TestTaskLifecycleAcrossGatewayReopen(t *testing.T) {
 		return identity.Actor{Namespace: namespace, Principal: identity.Principal{Kind: identity.Workload, SubjectID: "operator"}}
 	}
 	var svc *gateway.Service
-	open := func() *gateway.SQLiteStore {
+	open := func() *storage.SQLiteStore {
 		t.Helper()
-		store, err := gateway.OpenSQLite(ctx, db)
+		store, err := storage.OpenSQLite(ctx, db)
 		must(t, err)
 		svc = gateway.NewService(store, func(_ context.Context, p identity.Actor) bool { return p == operator(p.Namespace) })
 		return store

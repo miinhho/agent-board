@@ -5,17 +5,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/miinhho/agent-board/internal/platform/dbtest"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 )
 
-func openManagedTaskTest(t *testing.T, open openAssignmentStore, admit WorkloadAssignmentAdmission) (*WorkloadAssignmentStore, *Service, *WorkloadAssignmentService) {
+func openManagedTaskTest(t *testing.T, open installedOpen, admit WorkloadAssignmentAdmission) (*WorkloadAssignmentStore, *Service, *WorkloadAssignmentService) {
 	t.Helper()
-	store, err := open(t.Context(), WorkloadAssignmentCutover{})
+	store, err := open(t.Context())
 	check(t, err)
 	t.Cleanup(func() { _ = store.Close() })
-	tasks, assignments, err := NewManagedWorkloadAssignmentServices(t.Context(), store, Config{Runner: stoppingRunner{
-		stop: func(identity.Actor, string, string) (bool, error) { return false, nil },
+	tasks, assignments, err := NewManagedWorkloadAssignmentServices(store, Config{Runner: installedTestRunner{
+		stop: func(CommandStopClaim) (bool, error) { return false, nil },
 	}}, func(_ context.Context, actor identity.Actor) (bool, error) { return actor == testOwner, nil }, admit)
 	check(t, err)
 	return store, tasks, assignments
@@ -28,15 +27,13 @@ func TestManagedTaskSelectionSurvivesSQLiteRestart(t *testing.T) {
 func TestManagedTaskSelectionSurvivesServerRestart(t *testing.T) {
 	for _, driver := range []string{"mysql", "postgres"} {
 		t.Run(driver, func(t *testing.T) {
-			dsn := dbtest.DSN(t, driver)
-			checkManagedTaskSelectionAfterRestart(t, func(ctx context.Context, cutover WorkloadAssignmentCutover) (*WorkloadAssignmentStore, error) {
-				return OpenServerWithWorkloadAssignments(ctx, driver, dsn, cutover)
-			})
+			_, open := installedServerFixture(t, driver)
+			checkManagedTaskSelectionAfterRestart(t, open)
 		})
 	}
 }
 
-func checkManagedTaskSelectionAfterRestart(t *testing.T, open openAssignmentStore) {
+func checkManagedTaskSelectionAfterRestart(t *testing.T, open installedOpen) {
 	t.Helper()
 	ctx := t.Context()
 	aUsable := true

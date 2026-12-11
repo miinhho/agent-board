@@ -77,3 +77,9 @@ func (e *AttemptNotSubmitted) matches(in AttemptInput) bool {
 type ProgramStopper interface {
 	StopAttempt(ctx context.Context, owner identity.Actor, workspaceID, attemptID string) (confirmed bool, err error)
 }
+
+// CommandClaimStopper is the installed runner's cleanup capability. It receives
+// only committed, leased stops; the Run workload is historical provenance.
+type CommandClaimStopper interface {
+	StopClaim(context.Context, CommandStopClaim) (confirmed bool, err error)
+}

@@ -14,6 +14,7 @@ import (
 
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/gateway/mcphttp"
+	"github.com/miinhho/agent-board/internal/gateway/storage"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -86,7 +87,7 @@ func TestStreamableHTTPProjectsAndCallsOnlyAuthorizedAliases(t *testing.T) {
 
 	operator := identity.Actor{Namespace: "namespace", Principal: identity.Principal{SubjectID: "operator", Kind: identity.Workload}}
 	alice := identity.Actor{Namespace: "namespace", Principal: identity.Principal{SubjectID: "alice", Kind: identity.User}}
-	store, err := gateway.OpenSQLite(ctx, filepath.Join(t.TempDir(), "gateway.sqlite"))
+	store, err := storage.OpenSQLite(ctx, filepath.Join(t.TempDir(), "gateway.sqlite"))
 	must(t, err)
 	t.Cleanup(func() { must(t, store.Close()) })
 	svc := gateway.NewService(store, func(_ context.Context, p identity.Actor) bool { return p == operator })
@@ -278,7 +279,7 @@ func TestReauthorizeUpstreamAfterHandshake(t *testing.T) {
 		t.Run(operation, func(t *testing.T) {
 			ctx := t.Context()
 			actor := identity.Actor{Namespace: "namespace", Principal: identity.Principal{SubjectID: "alice", Kind: identity.User}}
-			store, err := gateway.OpenSQLite(ctx, filepath.Join(t.TempDir(), "registry.sqlite"))
+			store, err := storage.OpenSQLite(ctx, filepath.Join(t.TempDir(), "registry.sqlite"))
 			must(t, err)
 			t.Cleanup(func() { must(t, store.Close()) })
 			svc := gateway.NewService(store, func(_ context.Context, p identity.Actor) bool { return p == actor })
