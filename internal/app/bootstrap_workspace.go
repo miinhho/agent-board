@@ -5,11 +5,12 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
-	"github.com/miinhho/agent-board/internal/app/config"
 	"io"
 	"strings"
 	"time"
 
+	"github.com/miinhho/agent-board/internal/app/config"
+	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/workspace"
 )
 
@@ -26,6 +27,7 @@ type bootstrapWorkspaceManifest struct {
 		ExecdCA    string `json:"execd_ca"`
 		APIKeyFile string `json:"api_key_file"`
 	} `json:"provider"`
+	Commands []workspaceCommandSettings `json:"commands"`
 }
 
 type bootstrapWorkspacePlan struct {
@@ -35,6 +37,7 @@ type bootstrapWorkspacePlan struct {
 	ca         string
 	execdCA    string
 	apiKeyFile string
+	commands   map[gateway.CommandTarget]workspaceCommand
 }
 
 type bootstrapWorkspaceReady struct {
@@ -43,6 +46,7 @@ type bootstrapWorkspaceReady struct {
 	apiKey     string
 	tls        *tls.Config
 	execdRoots *x509.CertPool
+	commands   map[gateway.CommandTarget]workspaceCommand
 }
 
 func (bootstrapWorkspaceReady) Format(out fmt.State, _ rune) {
@@ -77,7 +81,27 @@ func (m *bootstrapWorkspaceManifest) plan(dir string) (*bootstrapWorkspacePlan, 
 	}
 	plan.limits = &limits
 	plan.execdCA = resolvePath(dir, provider.ExecdCA)
+	plan.commands, err = compileWorkspaceCommands(m.Commands, nil)
+	if err != nil {
+		return nil, fmt.Errorf("%w: workspace.commands: %w", errBootstrapManifest, err)
+	}
 	return plan, nil
+}
+
+func validateWorkspaceCommandBindings(plan *bootstrapWorkspacePlan, approvals map[commandApprovalKey]struct{}) error {
+	if len(approvals) != 0 && plan == nil {
+		return fmt.Errorf("%w: gateway.workspace_command_bindings requires a joined Workspace", errBootstrapManifest)
+	}
+	for key := range approvals {
+		command, ok := plan.commands[key.binding.Target]
+		if !ok {
+			return fmt.Errorf("%w: gateway.workspace_command_bindings requires a configured Workspace command revision", errBootstrapManifest)
+		}
+		if _, allowed := command.allowed[key.namespace]; !allowed {
+			return fmt.Errorf("%w: gateway.workspace_command_bindings namespace is not allowed by the Workspace command", errBootstrapManifest)
+		}
+	}
+	return nil
 }
 
 type workspaceProviderCredential struct {
@@ -108,6 +132,7 @@ func (p *bootstrapWorkspacePlan) preflight() (*bootstrapWorkspaceReady, error) {
 	}
 	return &bootstrapWorkspaceReady{
 		limits: p.limits, origin: p.origin, apiKey: credential.APIKey, execdRoots: execdRoots,
-		tls: &tls.Config{RootCAs: roots, ServerName: p.serverName, MinVersion: tls.VersionTLS12},
+		tls:      &tls.Config{RootCAs: roots, ServerName: p.serverName, MinVersion: tls.VersionTLS12},
+		commands: p.commands,
 	}, nil
 }

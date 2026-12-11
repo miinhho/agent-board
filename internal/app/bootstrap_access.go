@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net"
 	"slices"
+
+	"github.com/miinhho/agent-board/internal/app/config"
 )
 
 const bootstrapAccessRole Role = "access"
@@ -90,7 +92,7 @@ func (m bootstrapAccessManifest) plan(dir string, roles []string, listenerKey st
 	}
 	remote := bootstrapAccessRemotePlan{clients: m.Clients}
 	if needsShared {
-		target, secure, err := peerTarget(*m.Address)
+		target, secure, err := config.PeerTarget(*m.Address)
 		if err != nil || !secure || !validBootstrapFilePath(*m.CA) {
 			return bootstrapAccessPlan{}, fmt.Errorf("%w: split Access requires a TLS address and CA", errBootstrapManifest)
 		}
@@ -115,9 +117,9 @@ func (m bootstrapAccessManifest) plan(dir string, roles []string, listenerKey st
 		if err != nil {
 			return bootstrapAccessPlan{}, fmt.Errorf("access.%s_peer: %w", peer.role, err)
 		}
-		clash := remote.target != "" && listenConflict(remote.target, plan.target)
+		clash := remote.target != "" && config.ListenConflict(remote.target, plan.target)
 		for _, prior := range peers[:i] {
-			if other := *prior.plan; other != nil && listenConflict(other.target, plan.target) {
+			if other := *prior.plan; other != nil && config.ListenConflict(other.target, plan.target) {
 				clash = true
 			}
 		}

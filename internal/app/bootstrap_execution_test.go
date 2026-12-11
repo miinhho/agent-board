@@ -220,12 +220,12 @@ func testInstalledExecutionReassignment(t *testing.T, split bool) {
 	}
 	adminAddr, workAddr, execAddr := address(), address(), address()
 	adminCert, workCert, execCert := leaf(2, x509.ExtKeyUsageServerAuth), leaf(3, x509.ExtKeyUsageServerAuth), leaf(4, x509.ExtKeyUsageServerAuth)
-	accessReady := bootstrapReady{listen: adminAddr, listenerTLS: server(adminCert), access: bootstrapAccessReady{authorityID: authority},
-		databases: map[Role]bootstrapDatabaseReady{bootstrapAccessRole: {sqlite: accessDB}}}
-	workReady := bootstrapReady{listen: workAddr, listenerTLS: server(workCert), workspace: workSettings, trackedGrants: grants,
-		databases: map[Role]bootstrapDatabaseReady{Workspace: {sqlite: workDB}}}
-	execReady := bootstrapReady{listen: execAddr, listenerTLS: server(execCert), execution: execSettings, trackedGrants: grants,
-		databases: map[Role]bootstrapDatabaseReady{Execution: {sqlite: bootstrapStatePath(t, dir, "execution")}}}
+	accessReady := bootstrapReady{deploymentPlan: deploymentPlan{Roles: []Role{bootstrapAccessRole}, Listen: adminAddr, RPCTLS: server(adminCert),
+		Databases: map[Role]bootstrapDatabaseReady{bootstrapAccessRole: {SQLite: accessDB}}}, access: bootstrapAccessReady{authorityID: authority}}
+	workReady := bootstrapReady{deploymentPlan: deploymentPlan{Roles: []Role{Workspace}, Listen: workAddr, RPCTLS: server(workCert),
+		Databases: map[Role]bootstrapDatabaseReady{Workspace: {SQLite: workDB}}}, workspace: workSettings, trackedGrants: grants}
+	execReady := bootstrapReady{deploymentPlan: deploymentPlan{Roles: []Role{Execution}, Listen: execAddr, RPCTLS: server(execCert),
+		Databases: map[Role]bootstrapDatabaseReady{Execution: {SQLite: bootstrapStatePath(t, dir, "execution")}}}, execution: execSettings, trackedGrants: grants}
 	start := func(ready bootstrapReady) func() {
 		life, done := context.WithCancel(ctx)
 		result := make(chan error, 1)
@@ -260,8 +260,9 @@ func testInstalledExecutionReassignment(t *testing.T, split bool) {
 		stopExec = start(execReady)
 	} else {
 		accessReady.workspace, accessReady.execution, accessReady.trackedGrants = workSettings, execSettings, grants
-		accessReady.databases[Workspace] = workReady.databases[Workspace]
-		accessReady.databases[Execution] = execReady.databases[Execution]
+		accessReady.Roles = append(accessReady.Roles, Workspace, Execution)
+		accessReady.Databases[Workspace] = workReady.Databases[Workspace]
+		accessReady.Databases[Execution] = execReady.Databases[Execution]
 		accessReady.workspaceListener = bootstrapListenerReady{address: workAddr, tls: server(workCert)}
 		accessReady.executionListener = bootstrapListenerReady{address: execAddr, tls: server(execCert)}
 		stopAll = start(accessReady)

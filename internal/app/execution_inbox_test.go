@@ -471,7 +471,7 @@ func (f *managedPollFixture) openPoll(pairHook, inboxHook grpc.UnaryClientInterc
 	store, err := f.openExecutionStore()
 	mustWork(f.t, err)
 	service, _, err := execution.NewManagedWorkloadAssignmentServices(store, execution.Config{
-		Runner: selectedFixtureRunner{}, PollInterval: time.Hour, DecodeSignal: decodeSignal, ManagedInboxFor: binding.bind,
+		Runner: selectedFixtureRunner{}, PollInterval: time.Hour, DecodeSignal: execution.DecodeInboxSignal, ManagedInboxFor: binding,
 		Logger: slog.New(slog.NewTextHandler(reports, nil)),
 	}, f.operator, f.admitAssignment)
 	mustWork(f.t, err)
@@ -485,12 +485,12 @@ func (f *managedPollFixture) openPoll(pairHook, inboxHook grpc.UnaryClientInterc
 	return service, reports, stop
 }
 
-func (f *managedPollFixture) binder(pair pairv1.ExecutionAdmissionClient, peer inboxv1.InboxServiceClient, wrong bool) managedExecutionInbox {
+func (f *managedPollFixture) binder(pair pairv1.ExecutionAdmissionClient, peer inboxv1.InboxServiceClient, wrong bool) func(context.Context, execution.InboxBinding, string) (execution.ManagedInboxConsumer, error) {
 	authority := f.authority.AuthorityID()
 	source := testExecutionPair{rpc: pair, authority: authority}
-	return managedExecutionInbox{authority: authority, access: source, consumer: func(actor identity.Actor, token string) execution.Inbox {
+	return execution.BindManagedInbox(func(actor identity.Actor, token string) execution.Inbox {
 		return grpctransport.NewInboxClient(peer, actor, token)
-	}, bearer: func(_ context.Context, actor identity.Actor) (string, error) {
+	}, func(_ context.Context, actor identity.Actor) (string, error) {
 		if (actor.Namespace != "red" && actor.Namespace != "blue") || actor.Kind != identity.Workload {
 			return "", execution.ErrUnauthorized
 		}
@@ -505,7 +505,9 @@ func (f *managedPollFixture) binder(pair pairv1.ExecutionAdmissionClient, peer i
 		default:
 			return "", execution.ErrUnauthorized
 		}
-	}}
+	}, func(ctx context.Context, token string, owner identity.Actor, workload string) error {
+		return admitInstalledPair(ctx, source, authority, token, owner, workload)
+	})
 }
 
 type testExecutionPair struct {
@@ -517,7 +519,7 @@ func (p testExecutionPair) AdmitExecutionPair(ctx context.Context, token, namesp
 	ctx = metadata.NewOutgoingContext(ctx, metadata.Pairs(grpctransport.AuthorityIDHeader, p.authority, "authorization", "Bearer "+token))
 	result, err := p.rpc.AdmitPair(ctx, &decisionv1.AdmitPairRequest{Namespace: namespace, OwnerId: owner, ExpectedWorkloadId: workload})
 	return access.ExecutionPairAdmission{AuthorityID: result.GetAuthorityId(), Namespace: result.GetNamespace(),
-		OwnerID: result.GetOwnerId(), WorkloadID: result.GetWorkloadId()}, err
+		OwnerID: result.GetOwnerId(), WorkloadID: result.GetWorkloadId()}, grpctransport.DecodeAccessDecisionError(err)
 }
 
 func (f *managedPollFixture) operator(_ context.Context, actor identity.Actor) (bool, error) {

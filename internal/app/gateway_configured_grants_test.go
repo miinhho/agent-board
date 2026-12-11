@@ -18,13 +18,11 @@ import (
 	"testing"
 	"time"
 
-	accessv1 "github.com/miinhho/agent-board/gen/go/access/v1"
 	gatewayv1 "github.com/miinhho/agent-board/gen/go/gateway/v1"
 	"github.com/miinhho/agent-board/internal/access"
 	accessstorage "github.com/miinhho/agent-board/internal/access/storage"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/miinhho/agent-board/internal/platform/rpcauth"
-	grpctransport "github.com/miinhho/agent-board/internal/transport/grpc"
 	"go.uber.org/fx"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -40,10 +38,7 @@ func TestGatewayConfiguredGrantAdapters(t *testing.T) {
 			defer cancel()
 			authority, adminBearer, operator, member, operatorBearer, memberBearer := configuredGrantTestAuthority(t, ctx)
 			decision := &gatewayAdmission{
-				authority: authority.AuthorityID(), source: authority,
-				caller: func(ctx context.Context, bearer string) (*accessv1.GetCallerResponse, error) {
-					return grpctransport.ReadAccessCaller(ctx, authority, bearer)
-				},
+				authority: authority.AuthorityID(), source: authority, caller: authority.GetCaller,
 			}
 			var stopAccess func()
 			if mode == "split" {

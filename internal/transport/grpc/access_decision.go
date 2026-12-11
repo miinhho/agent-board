@@ -30,23 +30,31 @@ type ScopeSource interface {
 
 var errAccessAdmissionUnavailable = status.Error(codes.Unavailable, "Access admission unavailable")
 
-// DecideScope consumes a live decision from the selected authority, whether
-// the implementation calls Access directly or through a private listener.
 func DecideScope(ctx context.Context, source ScopeSource, authority, bearer, namespace string) (access.Admission, error) {
+	decision, err := ReadScope(ctx, source, authority, bearer, namespace)
+	if err != nil {
+		return access.Admission{}, AccessAdmissionError(ctx, err)
+	}
+	return decision, nil
+}
+
+// ReadScope returns typed admission outcomes for both HTTP and gRPC ingress.
+// A decision from any other authority or namespace is an outage, not a denial.
+func ReadScope(ctx context.Context, source ScopeSource, authority, bearer, namespace string) (access.Admission, error) {
 	if !identity.ValidNamespace(namespace) {
-		return access.Admission{}, status.Error(codes.InvalidArgument, identity.ErrInvalidNamespace.Error())
+		return access.Admission{}, access.ErrInvalidArgument
 	}
 	call, cancel := context.WithTimeout(ctx, rpcauth.Timeout)
 	defer cancel()
 	admission, err := source.Admit(call, bearer, namespace)
 	if call.Err() != nil {
-		return access.Admission{}, AccessAdmissionError(ctx, call.Err())
+		return access.Admission{}, call.Err()
 	}
 	if err != nil {
-		return access.Admission{}, AccessAdmissionError(ctx, err)
+		return access.Admission{}, DecodeAccessDecisionError(err)
 	}
 	if !matchesAccessScope(admission, authority, namespace) {
-		return access.Admission{}, errAccessAdmissionUnavailable
+		return access.Admission{}, access.ErrAuthorityMismatch
 	}
 	return admission, nil
 }

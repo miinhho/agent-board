@@ -117,12 +117,12 @@ func TestBootstrapOTLPPreflightBindsSelectedExportersOffline(t *testing.T) {
 				if err == nil || tc.want != nil && !errors.Is(err, tc.want) || tc.diagnostic != "" && !strings.Contains(err.Error(), tc.diagnostic) || strings.Contains(err.Error(), forbiddenFile) || strings.Contains(err.Error(), otlpFixtureHeader) {
 					t.Fatalf("expected sanitized telemetry rejection, got %v", err)
 				}
-				if ready.telemetry != nil || ready.workspace != nil || ready.access.clients != nil || ready.databases[Inbox].selected() {
+				if ready.telemetry != nil || ready.workspace != nil || ready.access.clients != nil || ready.Databases[Inbox].Selected() {
 					t.Fatal("failed preflight returned activation inputs")
 				}
 			} else {
 				mustWork(t, err)
-				if ready.workspace == nil || ready.workspace.apiKey != providerFixtureKey || len(ready.access.clients) != 2 || ready.databases[Inbox].sqlite != filepath.Join(dir, "state", "inbox.sqlite") {
+				if ready.workspace == nil || ready.workspace.apiKey != providerFixtureKey || len(ready.access.clients) != 2 || ready.Databases[Inbox].SQLite != filepath.Join(dir, "state", "inbox.sqlite") {
 					t.Fatal("preflight did not prepare all selected role inputs")
 				}
 				if keepTelemetry {

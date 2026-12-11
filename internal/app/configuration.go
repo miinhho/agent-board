@@ -1,19 +1,13 @@
 package app
 
 import (
-	"bytes"
 	"crypto/tls"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net"
 	"net/url"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -25,15 +19,13 @@ import (
 	"github.com/miinhho/agent-board/internal/workspace/opensandbox"
 )
 
-type storageTarget struct{ driver, address string }
+type deploymentPlan = config.Deployment[Role]
 
 type resolvedSettings struct {
 	serviceSettings
-	roles               []Role
-	storage             map[Role]storageTarget
+	deploymentPlan
 	identity            identity.Namespaces
 	credentials         *auth.Credentials
-	tlsConfig           *tls.Config
 	gatewayAdmission    *gatewayAdmission
 	workspaceDelegation *auth.Delegation
 	commandDelegation   *auth.Delegation
@@ -62,19 +54,9 @@ func resolveSettings(cfg Config) (resolvedSettings, error) {
 		return resolvedSettings{}, errors.New("cannot read configuration file")
 	}
 	defer clear(data)
-	r := resolvedSettings{roles: roles, storage: make(map[Role]storageTarget, len(roles))}
-	tokens := json.NewDecoder(bytes.NewReader(data))
-	tokens.UseNumber()
-	if err := config.CheckJSONKeys(tokens, reflect.TypeFor[serviceSettings](), false); err != nil {
-		return resolvedSettings{}, errors.New("invalid or ambiguous configuration JSON")
-	}
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&r.serviceSettings); err != nil {
-		return resolvedSettings{}, errors.New("configuration has an unknown field, invalid type, or malformed value")
-	}
-	if err := dec.Decode(new(any)); !errors.Is(err, io.EOF) {
-		return resolvedSettings{}, errors.New("configuration must contain exactly one JSON object")
+	r := resolvedSettings{deploymentPlan: deploymentPlan{Roles: roles, Listen: cfg.Listen, Databases: make(map[Role]config.Database, len(roles))}}
+	if err := config.DecodeConfiguredJSON(data, &r.serviceSettings); err != nil {
+		return resolvedSettings{}, err
 	}
 	if err := r.resolve(cfg.Listen, filepath.Dir(path)); err != nil {
 		return resolvedSettings{}, err
@@ -122,9 +104,9 @@ func (r *resolvedSettings) resolve(listen, dir string) error {
 		if err != nil {
 			return errors.New("cannot load configured TLS certificate and key")
 		}
-		r.tlsConfig = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
+		r.RPCTLS = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
 	}
-	if err := validateListen(listen, r.tlsConfig != nil); err != nil {
+	if err := config.ValidateListen(listen, r.RPCTLS != nil); err != nil {
 		return fmt.Errorf("gRPC listen: %w", err)
 	}
 	if (r.serves(Workspace) || r.serves(Execution)) && r.WorkspaceDelegation != "" {
@@ -146,30 +128,30 @@ func (r *resolvedSettings) resolve(listen, dir string) error {
 	if r.DataDir != "" {
 		r.DataDir = resolvePath(dir, r.DataDir)
 	}
-	for _, role := range r.roles {
+	for _, role := range r.Roles {
 		db, present := r.roleDatabase(role)
 		if !present {
 			return fmt.Errorf("configured role %q requires its service section", role)
 		}
-		driver, address, err := r.serviceSettings.storage(role, db)
+		target, err := r.storage(role, db)
 		if err != nil {
 			return err
 		}
-		if driver == "sqlite" {
+		if target.SQLite != "" {
 			r.DataDir, err = canonicalPath(r.DataDir)
 			if err == nil {
-				address, err = canonicalPath(r.database(string(role)))
+				target.SQLite, err = canonicalPath(r.database(string(role)))
 			}
 			if err != nil {
 				return fmt.Errorf("cannot resolve %s SQLite path", role)
 			}
-			for _, target := range r.storage {
-				if target.driver == "sqlite" && target.address == address {
+			for _, other := range r.Databases {
+				if other.SQLite == target.SQLite {
 					return errors.New("selected roles must use separate SQLite files")
 				}
 			}
 		}
-		r.storage[role] = storageTarget{driver: driver, address: address}
+		r.Databases[role] = target
 	}
 	if r.serves(Workspace) {
 		if err := r.resolveWorkspace(); err != nil {
@@ -193,7 +175,7 @@ func (r *resolvedSettings) resolve(listen, dir string) error {
 	return nil
 }
 
-func (r resolvedSettings) serves(role Role) bool { return slices.Contains(r.roles, role) }
+func (r resolvedSettings) serves(role Role) bool { return slices.Contains(r.Roles, role) }
 
 func (r resolvedSettings) roleDatabase(role Role) (*databaseSettings, bool) {
 	switch role {
@@ -254,7 +236,7 @@ func (r resolvedSettings) resolveExecution() error {
 			return fmt.Errorf("execution.%s conflicts with the selected local role", peer.name)
 		}
 		if peer.remote {
-			if _, _, err := peerTarget(peer.address); err != nil {
+			if _, _, err := config.PeerTarget(peer.address); err != nil {
 				return fmt.Errorf("invalid execution.%s: %w", peer.name, err)
 			}
 		}
@@ -262,7 +244,7 @@ func (r resolvedSettings) resolveExecution() error {
 	if remoteWorkspace && r.workspaceDelegation == nil {
 		return errors.New("remote Workspace requires Execution delegation")
 	}
-	if cfg.ControlAddress != "" && !validTCPAddress(cfg.ControlAddress, false) {
+	if cfg.ControlAddress != "" && !config.ValidTCPAddress(cfg.ControlAddress, false) {
 		return errors.New("execution.control_address must be the guest-visible host:port")
 	}
 	return cfg.validateWorkloads(r.identity, remoteInbox || remoteWorkspace)
@@ -274,10 +256,10 @@ func (r *resolvedSettings) resolveGateway(grpcListen, dir string) error {
 		if len(cfg.MCP)+len(cfg.A2A) != 0 || cfg.A2APush != nil || cfg.A2AOperator != nil {
 			return errors.New("protocol paths require gateway.http_listen")
 		}
-	} else if err := validateListen(cfg.HTTPListen, r.tlsConfig != nil); err != nil {
+	} else if err := config.ValidateListen(cfg.HTTPListen, r.RPCTLS != nil); err != nil {
 		return fmt.Errorf("gateway.http_listen: %w", err)
 	}
-	if cfg.HTTPListen != "" && listenConflict(grpcListen, cfg.HTTPListen) {
+	if cfg.HTTPListen != "" && config.ListenConflict(grpcListen, cfg.HTTPListen) {
 		return errors.New("gateway.http_listen conflicts with the gRPC listener")
 	}
 	routes := make(map[string]struct{}, len(cfg.MCP)+len(cfg.A2A)+1)
@@ -374,45 +356,4 @@ func canonicalPath(path string) (string, error) {
 		return "", err
 	}
 	return filepath.Join(base, filepath.Base(path)), nil
-}
-
-func validateListen(address string, secure bool) error {
-	if !validTCPAddress(address, true) {
-		return errors.New("expected host:port")
-	}
-	if !secure && !loopback(address) {
-		return errors.New("non-loopback listener requires TLS")
-	}
-	return nil
-}
-
-func listenConflict(first, second string) bool {
-	firstHost, firstPort, _ := net.SplitHostPort(first)
-	secondHost, secondPort, _ := net.SplitHostPort(second)
-	p, _ := strconv.ParseUint(firstPort, 10, 16)
-	q, _ := strconv.ParseUint(secondPort, 10, 16)
-	if p == 0 || p != q {
-		return false
-	}
-	a, b := net.ParseIP(firstHost), net.ParseIP(secondHost)
-	return a == nil || b == nil || a.IsUnspecified() || b.IsUnspecified() || a.Equal(b)
-}
-
-func validTCPAddress(address string, listen bool) bool {
-	host, port, err := net.SplitHostPort(address)
-	if err != nil || (!listen && host == "") || strings.ContainsAny(host, "/?#@\\\x00\r\n\t ") {
-		return false
-	}
-	value, err := strconv.ParseUint(port, 10, 16)
-	return err == nil && (value != 0 || listen)
-}
-
-func peerTarget(address string) (target string, secure bool, err error) {
-	if loopback(address) && validTCPAddress(address, false) {
-		return address, false, nil
-	}
-	if target, ok := strings.CutPrefix(address, "tls://"); ok && validTCPAddress(target, false) {
-		return target, true, nil
-	}
-	return "", false, errors.New("service address requires loopback host:port or tls://host:port")
 }

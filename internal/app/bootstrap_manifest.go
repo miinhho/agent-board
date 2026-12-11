@@ -180,6 +180,11 @@ func parseBootstrapManifest(data []byte, dir string) (bootstrapPlan, error) {
 			return bootstrapPlan{}, err
 		}
 	}
+	if gateway != nil {
+		if err := validateWorkspaceCommandBindings(workspace, gateway.workspaceBindings); err != nil {
+			return bootstrapPlan{}, err
+		}
+	}
 	var telemetry *bootstrapOTLPPlan
 	if m.Telemetry != nil {
 		telemetry, err = m.Telemetry.plan(dir)
@@ -278,7 +283,7 @@ func bootstrapHTTPSOrigin(origin string) (string, bool) {
 	} else if !validBootstrapName(host) {
 		return "", false
 	}
-	return host, validTCPAddress(net.JoinHostPort(host, port), false)
+	return host, config.ValidTCPAddress(net.JoinHostPort(host, port), false)
 }
 
 func (pair *bootstrapKeyPair) plan(dir string) bool {

@@ -62,14 +62,14 @@ func (s *SQLiteStore) PutVirtualServer(ctx context.Context, namespace string, se
 }
 
 func (s *SQLiteStore) WriteVirtualServer(ctx context.Context, namespace string, server gateway.VirtualServer, tag *string) error {
-	return s.writeVirtualServer(ctx, namespace, server, tag, true)
+	return s.writeVirtualServer(ctx, namespace, server, tag, true, nil)
 }
 
-func (s *SQLiteStore) WriteDirectPublication(ctx context.Context, namespace string, server gateway.VirtualServer, tag *string) error {
-	return s.writeVirtualServer(ctx, namespace, server, tag, false)
+func (s *SQLiteStore) WriteDirectPublication(ctx context.Context, namespace string, server gateway.VirtualServer, tag *string, approve gateway.CommandApproval) error {
+	return s.writeVirtualServer(ctx, namespace, server, tag, false, approve)
 }
 
-func (s *SQLiteStore) writeVirtualServer(ctx context.Context, namespace string, server gateway.VirtualServer, tag *string, allowCommands bool) error {
+func (s *SQLiteStore) writeVirtualServer(ctx context.Context, namespace string, server gateway.VirtualServer, tag *string, allowCommands bool, approve gateway.CommandApproval) error {
 	return inTransaction(ctx, s.db, nil, func(tx *sql.Tx) error {
 		q := sqlitegen.New(tx)
 		if tag == nil || *tag == "" {
@@ -89,7 +89,11 @@ func (s *SQLiteStore) writeVirtualServer(ctx context.Context, namespace string, 
 			return err
 		}
 		for _, b := range server.Tools {
-			result, err := q.BindVirtualTool(ctx, sqlitegen.BindVirtualToolParams{ServerID: server.ID, Alias: b.Alias, Namespace: namespace, CapabilityID: b.CapabilityID, PublicRevision: b.Revision, AllowCommands: allowCommands})
+			allowed, err := allowCommandPublication(ctx, tx, "sqlite", namespace, b, allowCommands, approve)
+			if err != nil {
+				return fmt.Errorf("bind virtual tool %q: %w", b.Alias, err)
+			}
+			result, err := q.BindVirtualTool(ctx, sqlitegen.BindVirtualToolParams{ServerID: server.ID, Alias: b.Alias, Namespace: namespace, CapabilityID: b.CapabilityID, PublicRevision: b.Revision, AllowCommands: allowed})
 			if err := requireChange(result, err, gateway.ErrNotFound); err != nil {
 				return fmt.Errorf("bind virtual tool %q: %w", b.Alias, err)
 			}

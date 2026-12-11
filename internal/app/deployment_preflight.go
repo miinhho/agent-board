@@ -1,8 +1,8 @@
 package app
 
 import (
+	"context"
 	"crypto"
-	"crypto/tls"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -17,8 +17,16 @@ const maxCredentialBytes = 64 << 10
 // CheckManifest verifies only the files selected by the manifest. It neither
 // opens state nor activates any listener, provider, peer, or exporter.
 func CheckManifest(path string) string {
-	_, err := prepareDeployment(path)
-	return bootstrapFailureCategory(err)
+	ready, err := prepareDeployment(path)
+	if err != nil {
+		return bootstrapFailureCategory(err)
+	}
+	ctx := context.Background()
+	programs, err := ready.compilePrograms(ctx)
+	if err != nil {
+		return bootstrapFailureCategory(err)
+	}
+	return bootstrapFailureCategory(programs.close(ctx))
 }
 
 func prepareDeployment(path string) (bootstrapReady, error) {
@@ -50,10 +58,8 @@ func prepareDeployment(path string) (bootstrapReady, error) {
 }
 
 type bootstrapReady struct {
-	listen             string
-	databases          map[Role]bootstrapDatabaseReady
+	deploymentPlan
 	inboxLease         time.Duration
-	listenerTLS        *tls.Config
 	inboxListener      bootstrapListenerReady
 	workspaceListener  bootstrapListenerReady
 	executionListener  bootstrapListenerReady
@@ -65,6 +71,13 @@ type bootstrapReady struct {
 	access             bootstrapAccessReady
 	workspace          *bootstrapWorkspaceReady
 	telemetry          *bootstrapOTLPReady
+}
+
+func (r bootstrapReady) compilePrograms(ctx context.Context) (runtimePrograms, error) {
+	if r.gateway == nil {
+		return nil, nil
+	}
+	return compileRuntimePrograms(ctx, r.gateway.runtimes)
 }
 
 // Format keeps the compiled private keys out of diagnostics.
@@ -162,9 +175,16 @@ func (p bootstrapPlan) preflight() (bootstrapReady, error) {
 			return bootstrapReady{}, fmt.Errorf("telemetry: %w", err)
 		}
 	}
+	roles := make([]Role, 0, len(databases))
+	for _, role := range bootstrapDatabaseRoles {
+		if databases[role].Selected() {
+			roles = append(roles, role)
+		}
+	}
 	return bootstrapReady{
-		listen: root.address, databases: databases, inboxLease: p.inboxLease,
-		listenerTLS: root.tls, access: access,
+		deploymentPlan:     deploymentPlan{Roles: roles, Listen: root.address, RPCTLS: root.tls, Databases: databases},
+		inboxLease:         p.inboxLease,
+		access:             access,
 		inboxListener:      inboxListener,
 		workspaceListener:  workspaceListener,
 		executionListener:  executionListener,

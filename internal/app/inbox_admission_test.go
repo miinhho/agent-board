@@ -356,14 +356,26 @@ func testInboxLiveAuthority(t *testing.T, split bool) {
 	if claimed.Publisher != second {
 		t.Fatalf("wrong attested workload publisher: %+v", claimed.Publisher)
 	}
-	toReject, err := client.Claim(workerCtx, &inboxv1.ClaimRequest{Namespace: "red", SubscriptionId: "worker-owned"})
+	toReject, claimedDelivery, err := direct.Claim(ctx, "worker-owned")
 	mustWork(t, err)
-	rejectLease, err := grpctransport.DecodeInboxLease(toReject.GetDelivery().GetLease())
+	if !claimedDelivery || toReject.MessageID != "ordinary-publication" || toReject.Publisher != member || !slices.Equal(toReject.Payload, payload) {
+		t.Fatalf("wrong direct delivery: %+v", toReject)
+	}
+	toReject.Payload[0] ^= 0xff
+	detail, err := client.GetDelivery(operatorCtx, &inboxv1.GetDeliveryRequest{
+		Namespace: "red", SubscriptionId: "worker-owned", DeliveryId: toReject.DeliveryID,
+	})
 	mustWork(t, err)
-	mustWork(t, direct.Reject(ctx, execution.Lease(rejectLease), "fixture reject"))
+	if detail.GetDelivery().GetPublisherSubjectId() != member.SubjectID || !slices.Equal(detail.GetPayloadPreview(), payload) {
+		t.Fatalf("mutated claim changed stored publication: %v", detail)
+	}
+	staleLease := toReject.Lease
+	staleLease.Token = executionLease.Token
+	assertDirectError(direct.Ack(ctx, staleLease), execution.ErrStaleLease)
+	mustWork(t, direct.Reject(ctx, toReject.Lease, "fixture reject"))
 	rejected, err := client.SearchDeliveries(operatorCtx, &inboxv1.SearchDeliveriesRequest{Namespace: "red", SubscriptionId: "worker-owned", State: "rejected"})
 	mustWork(t, err)
-	if len(rejected.GetDeliveries()) != 1 || rejected.GetDeliveries()[0].GetDeliveryId() != toReject.GetDelivery().GetLease().GetDeliveryId() {
+	if len(rejected.GetDeliveries()) != 1 || rejected.GetDeliveries()[0].GetDeliveryId() != toReject.DeliveryID {
 		t.Fatalf("wrong delivery rejected: %v", rejected)
 	}
 	_, err = authority.RevokeCredential(ctx, admin, "revoke-stale-bearer", operator, stale.Receipt.Event.Result.Credential.ID)

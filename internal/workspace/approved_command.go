@@ -39,7 +39,6 @@ var pinnedImage = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:/-]*@sha256:[a-f0
 
 // ApprovedCommandDefinition is deployment policy, never request data. Argv must
 // identify a program that treats its final argument as JSON data, not code.
-// The app validates the object against the registered command's input schema.
 type ApprovedCommandDefinition struct {
 	Image          string
 	Argv           []string
@@ -119,6 +118,28 @@ func uniqueJSONContainer(decoder *json.Decoder, open json.Delim) bool {
 // It must never return partial stdout on failure. Cancellation is not termination.
 type ApprovedCommandProvider interface {
 	RunApproved(ctx context.Context, providerID string, argv []string, maxOutputBytes int) ([]byte, error)
+}
+
+// ApprovedCommand carries the configured policy for one isolated command.
+// The caller identity is supplied by a trusted transport or joined service.
+type ApprovedCommand struct {
+	Definition                  ApprovedCommandDefinition
+	Permits                     func(identity.Actor) bool
+	InputAllowed, OutputAllowed func(json.RawMessage) bool
+}
+
+func (s *Service) InvokeApprovedCommand(ctx context.Context, caller identity.Actor, command ApprovedCommand, input json.RawMessage) (json.RawMessage, error) {
+	if !command.Permits(caller) {
+		return nil, ErrNotFound
+	}
+	if !command.InputAllowed(input) {
+		return nil, ErrInvalidCommandInput
+	}
+	result, err := s.RunApprovedCommand(ctx, caller, command.Definition, input)
+	if err == nil && !command.OutputAllowed(result) {
+		return nil, ErrInvalidCommandOutput
+	}
+	return result, err
 }
 
 // RunApprovedCommand creates a fresh private sandbox for this caller. It does

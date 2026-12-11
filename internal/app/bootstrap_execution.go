@@ -23,7 +23,7 @@ func (p *bootstrapPeerManifest) plan(dir string) (*bootstrapAccessPeer, error) {
 	if p == nil {
 		return nil, nil
 	}
-	target, secure, err := peerTarget(p.Address)
+	target, secure, err := config.PeerTarget(p.Address)
 	if err != nil || !secure || !validBootstrapFilePath(p.CA) || !validBootstrapFilePath(p.ServerCert) {
 		return nil, fmt.Errorf("%w: peer requires TLS address, CA and enrolled server certificate", errBootstrapManifest)
 	}
@@ -144,7 +144,7 @@ func (r bootstrapExecutionReady) Format(out fmt.State, _ rune) {
 func (m *bootstrapExecutionManifest) plan(dir string, joinedWorkspace, joinedInbox bool) (*bootstrapExecutionPlan, error) {
 	if (m.WorkspacePeer == nil) != joinedWorkspace || (m.WorkspaceClient == nil) != joinedWorkspace ||
 		joinedInbox && m.InboxPeer != nil || m.MaxConcurrent < 0 ||
-		m.ControlAddress != "" && !validTCPAddress(m.ControlAddress, false) {
+		m.ControlAddress != "" && !config.ValidTCPAddress(m.ControlAddress, false) {
 		return nil, fmt.Errorf("%w: invalid Execution topology or runtime limits", errBootstrapManifest)
 	}
 	if m.WorkspaceClient != nil && !m.WorkspaceClient.plan(dir) {

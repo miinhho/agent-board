@@ -126,17 +126,18 @@ type Store interface {
 	ResolveA2ATask(ctx context.Context, actor identity.Actor, capabilityID, id string) (A2ATaskRoute, error)
 }
 
-// DirectStore supports atomic publication restricted to upstream-backed tools.
+// DirectStore supports atomic publication of upstream tools and approved commands.
 type DirectStore interface {
 	Store
-	WriteDirectPublication(context.Context, string, VirtualServer, *string) error
+	WriteDirectPublication(context.Context, string, VirtualServer, *string, CommandApproval) error
 }
 
 type Service struct {
-	store                  Store
-	isOperator             OperatorPolicy
-	writeDirectPublication func(context.Context, string, VirtualServer, *string) error
-	schemas                sync.Map // immutable registered schema text -> compiled schema
+	store          Store
+	isOperator     OperatorPolicy
+	directStore    DirectStore
+	approveCommand CommandApproval
+	schemas        sync.Map // immutable registered schema text -> compiled schema
 }
 
 func NewService(store Store, isOperator OperatorPolicy) *Service {
@@ -146,7 +147,23 @@ func NewService(store Store, isOperator OperatorPolicy) *Service {
 // NewDirectService selects the installed, HTTPS-upstream-only Gateway profile.
 // Existing command registry rows remain durable but cannot be republished here.
 func NewDirectService(store DirectStore, isOperator OperatorPolicy) *Service {
-	return &Service{store: store, isOperator: isOperator, writeDirectPublication: store.WriteDirectPublication}
+	return NewDirectServiceWithCommands(store, isOperator, nil)
+}
+
+// CommandApproval checks the exact namespace, public revision, and deployment
+// target revision. It must use only in-memory state: publication calls it
+// inside the registry transaction. A nil policy denies all commands.
+type CommandApproval func(namespace string, binding CommandBinding) bool
+
+// NewDirectServiceWithCommands adds deployment-approved commands to the
+// installed profile without changing its HTTPS requirements for upstreams.
+func NewDirectServiceWithCommands(store DirectStore, isOperator OperatorPolicy, approve CommandApproval) *Service {
+	return &Service{store: store, isOperator: isOperator, directStore: store, approveCommand: approve}
+}
+
+func (s *Service) commandAllowed(namespace string, binding CommandBinding) bool {
+	return s.directStore == nil || (binding.CapabilityRevision != "" &&
+		s.approveCommand != nil && s.approveCommand(namespace, binding))
 }
 
 // ValidateID checks canonical, case-sensitive registry IDs (not subjects).
@@ -200,7 +217,7 @@ func (s *Service) PutUpstream(ctx context.Context, p identity.Actor, upstream Up
 	if _, err := parseEndpoint(upstream.Endpoint); err != nil {
 		return err
 	}
-	if s.writeDirectPublication != nil && !strings.HasPrefix(upstream.Endpoint, "https://") {
+	if s.directStore != nil && !strings.HasPrefix(upstream.Endpoint, "https://") {
 		return fmt.Errorf("%w: direct Gateway requires an HTTPS upstream", ErrInvalid)
 	}
 	return s.store.PutUpstream(ctx, p.Namespace, upstream)
@@ -209,9 +226,6 @@ func (s *Service) PutUpstream(ctx context.Context, p identity.Actor, upstream Up
 func (s *Service) PutCapability(ctx context.Context, p identity.Actor, capability Capability) error {
 	if err := s.authorizeOperator(ctx, p); err != nil {
 		return err
-	}
-	if s.writeDirectPublication != nil && capability.Command != nil {
-		return fmt.Errorf("%w: direct Gateway does not publish command capabilities", ErrInvalid)
 	}
 	if !registryID.MatchString(capability.ID) || !registryID.MatchString(capability.Permission) {
 		return fmt.Errorf("%w: malformed capability or permission ID", ErrInvalid)
@@ -236,6 +250,9 @@ func (s *Service) PutCapability(ctx context.Context, p identity.Actor, capabilit
 		}
 		if !registryID.MatchString(target.ID) || !registryID.MatchString(target.Revision) {
 			return fmt.Errorf("%w: malformed command ID or revision", ErrInvalid)
+		}
+		if !s.commandAllowed(p.Namespace, CommandBinding{CapabilityID: capability.ID, CapabilityRevision: capability.Revision, Target: *target}) {
+			return fmt.Errorf("%w: command capability is not approved", ErrInvalid)
 		}
 		return s.store.PutCapability(ctx, p.Namespace, capability)
 	}
@@ -303,8 +320,8 @@ func (s *Service) writeVirtualServer(ctx context.Context, p identity.Actor, serv
 		}
 		aliases[binding.Alias] = struct{}{}
 	}
-	if s.writeDirectPublication != nil {
-		return s.writeDirectPublication(ctx, p.Namespace, server, expectedTag)
+	if s.directStore != nil {
+		return s.directStore.WriteDirectPublication(ctx, p.Namespace, server, expectedTag, s.approveCommand)
 	}
 	return s.store.WriteVirtualServer(ctx, p.Namespace, server, expectedTag)
 }
@@ -325,6 +342,9 @@ func (s *Service) ListCapabilities(ctx context.Context, p identity.Actor) ([]Cap
 
 // ListVirtualServers discovers only servers with tools visible to the caller.
 func (s *Service) ListVirtualServers(ctx context.Context, p identity.Actor) ([]string, error) {
+	if s.directStore != nil {
+		return s.DiscoverVirtualServers(ctx, p, nil)
+	}
 	if err := ValidatePrincipal(p); err != nil {
 		return nil, err
 	}
@@ -337,7 +357,9 @@ func (s *Service) DiscoverVirtualServers(ctx context.Context, p identity.Actor, 
 	if err := ValidatePrincipal(p); err != nil {
 		return nil, err
 	}
-	return s.store.DiscoverVirtualServers(ctx, p, eligible)
+	return s.store.DiscoverVirtualServers(ctx, p, func(binding CommandBinding) bool {
+		return s.commandAllowed(p.Namespace, binding) && (eligible == nil || eligible(binding))
+	})
 }
 
 func (s *Service) CheckVirtualServer(ctx context.Context, p identity.Actor, serverID string) error {
@@ -354,7 +376,17 @@ func (s *Service) ListTools(ctx context.Context, p identity.Actor, serverID stri
 	if err := s.CheckVirtualServer(ctx, p, serverID); err != nil {
 		return nil, err
 	}
-	return s.store.ListTools(ctx, p, serverID)
+	routes, err := s.store.ListTools(ctx, p, serverID)
+	if err != nil || s.directStore == nil {
+		return routes, err
+	}
+	visible := routes[:0]
+	for _, route := range routes {
+		if route.Command == nil || s.commandAllowed(p.Namespace, route.CommandBinding()) {
+			visible = append(visible, route)
+		}
+	}
+	return visible, nil
 }
 
 // ResolveTool makes unauthorized aliases indistinguishable from unknown aliases.
@@ -368,7 +400,11 @@ func (s *Service) ResolveTool(ctx context.Context, p identity.Actor, serverID, a
 	if !toolName.MatchString(alias) {
 		return ToolRoute{}, fmt.Errorf("%w: malformed virtual tool alias", ErrInvalid)
 	}
-	return s.store.ResolveTool(ctx, p, serverID, alias)
+	route, err := s.store.ResolveTool(ctx, p, serverID, alias)
+	if err == nil && route.Command != nil && !s.commandAllowed(p.Namespace, route.CommandBinding()) {
+		return ToolRoute{}, ErrNotFound
+	}
+	return route, err
 }
 
 // ResolveA2A returns the configured destination after a namespace and grant

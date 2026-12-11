@@ -4,6 +4,8 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
+
+	"github.com/miinhho/agent-board/internal/app/config"
 )
 
 func validateBootstrapListenerSet(root *bootstrapTLSListener, listeners ...*bootstrapTLSListener) error {
@@ -11,11 +13,11 @@ func validateBootstrapListenerSet(root *bootstrapTLSListener, listeners ...*boot
 		if listener == nil {
 			continue
 		}
-		if listenConflict(listener.GRPC, root.GRPC) || listener.TLS.KeyFile == root.TLS.KeyFile {
+		if config.ListenConflict(listener.GRPC, root.GRPC) || listener.TLS.KeyFile == root.TLS.KeyFile {
 			return fmt.Errorf("%w: role listeners require distinct addresses and TLS keys", errBootstrapManifest)
 		}
 		for _, other := range listeners[:i] {
-			if other != nil && (listenConflict(listener.GRPC, other.GRPC) || listener.TLS.KeyFile == other.TLS.KeyFile) {
+			if other != nil && (config.ListenConflict(listener.GRPC, other.GRPC) || listener.TLS.KeyFile == other.TLS.KeyFile) {
 				return fmt.Errorf("%w: role listeners require distinct addresses and TLS keys", errBootstrapManifest)
 			}
 		}
@@ -29,7 +31,7 @@ type bootstrapTLSListener struct {
 }
 
 func (l *bootstrapTLSListener) plan(dir string) bool {
-	return validateListen(l.GRPC, true) == nil && l.TLS.plan(dir)
+	return config.ValidateListen(l.GRPC, true) == nil && l.TLS.plan(dir)
 }
 
 type bootstrapListenerReady struct {
@@ -77,7 +79,7 @@ func (m *bootstrapDecisionManifest) plan(dir string, role Role) (*bootstrapDecis
 		return nil, nil
 	}
 	listener := bootstrapTLSListener{GRPC: m.GRPC, TLS: m.TLS}
-	if !validTCPAddress(m.GRPC, false) || !listener.plan(dir) || !validBootstrapFilePath(m.ClientCA) || !validBootstrapFilePath(m.ClientCert) {
+	if !config.ValidTCPAddress(m.GRPC, false) || !listener.plan(dir) || !validBootstrapFilePath(m.ClientCA) || !validBootstrapFilePath(m.ClientCert) {
 		return nil, fmt.Errorf("%w: access.%s_decision requires an explicit TLS listener, client CA and enrolled client leaf", errBootstrapManifest, role)
 	}
 	return &bootstrapDecisionPlan{listener: listener, clientCA: resolvePath(dir, m.ClientCA), clientCert: resolvePath(dir, m.ClientCert)}, nil

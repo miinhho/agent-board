@@ -4,10 +4,10 @@ import (
 	"errors"
 	"time"
 
+	"github.com/miinhho/agent-board/internal/app/config"
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/platform/auth"
 	"github.com/miinhho/agent-board/internal/platform/identity"
-	"github.com/miinhho/agent-board/internal/toolruntime"
 )
 
 func (r *resolvedSettings) resolveCommandRoutes() error {
@@ -49,7 +49,7 @@ func (r *resolvedSettings) resolveCommandRoutes() error {
 		if err := add(policy.target); err != nil {
 			return err
 		}
-		if _, _, err := peerTarget(item.Address); err != nil {
+		if _, _, err := config.PeerTarget(item.Address); err != nil {
 			return err
 		}
 		timeout, err := parseConfiguredDuration(item.Timeout, 35*time.Second)
@@ -59,23 +59,11 @@ func (r *resolvedSettings) resolveCommandRoutes() error {
 		r.remoteCommands = append(r.remoteCommands, resolvedRemoteCommand{commandPolicy: policy, address: item.Address, timeout: timeout})
 	}
 	for _, item := range cfg.RegisteredRuntimes {
-		policy, err := compileCommandPolicy(item.Policy, r.Namespaces)
+		runtime, err := item.resolve(r.Namespaces, cfg.RuntimeCredentials)
 		if err != nil {
 			return err
 		}
-		if _, ok := policy.allowed[item.Namespace]; !ok || len(policy.allowed) != 1 || gateway.ValidateID(item.CapabilityID) != nil || gateway.ValidateID(item.CapabilityRevision) != nil {
-			return errors.New("registered runtime requires one allowed namespace and a valid capability revision")
-		}
-		if err := add(policy.target); err != nil {
-			return err
-		}
-		timeout, err := parseConfiguredDuration(item.Timeout, 30*time.Second)
-		if err != nil {
-			return errors.New("registered runtime timeout must be positive")
-		}
-		binding := runtimeBinding(item.Namespace, gateway.CommandBinding{CapabilityID: item.CapabilityID, CapabilityRevision: item.CapabilityRevision, Target: policy.target})
-		prepared, err := toolruntime.PrepareRegistration(binding, item.Artifact, cfg.RuntimeCredentials, timeout, maxCommandInput, maxCommandOutput)
-		if err != nil {
+		if err := add(runtime.target); err != nil {
 			return err
 		}
 		if item.Artifact.Credential != "" {
@@ -85,7 +73,7 @@ func (r *resolvedSettings) resolveCommandRoutes() error {
 				}
 			}
 		}
-		r.runtimes = append(r.runtimes, resolvedRuntime{commandPolicy: policy, prepared: prepared})
+		r.runtimes = append(r.runtimes, runtime)
 	}
 	return nil
 }

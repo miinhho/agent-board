@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"math"
 	"net"
 	"net/http"
 	"sync"
@@ -13,6 +14,8 @@ import (
 	grpctransport "github.com/miinhho/agent-board/internal/transport/grpc"
 	"github.com/miinhho/agent-board/internal/workspace"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/test/bufconn"
 )
 
 const (
@@ -40,6 +43,24 @@ func trackedWorkspaceReceiver(peer *bootstrapDecisionReady, commands *workspace.
 	return server
 }
 
+// joinedTrackedWorkspace has no TCP listener or caller-selectable dial target.
+func joinedTrackedWorkspace(commands *workspace.TrackedCommands, serverOptions []grpc.ServerOption, dialOptions ...grpc.DialOption) (manifestSocket, *grpc.ClientConn, error) {
+	const bufferSize = 64 << 10
+	listener := bufconn.Listen(bufferSize)
+	conn, err := grpc.NewClient("passthrough:///joined-workspace", append(dialOptions,
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return listener.DialContext(ctx) }),
+		grpc.WithNoProxy(), grpc.WithDisableRetry(), grpc.WithTransportCredentials(insecure.NewCredentials()))...)
+	if err != nil {
+		_ = listener.Close()
+		return manifestSocket{}, nil, err
+	}
+	// Execution has already accepted the task. Its private request adds Attempt
+	// fields and environment, so it can exceed the public 4 MiB ingress limit.
+	server := roleGRPC(nil, append(serverOptions, grpc.WaitForHandlers(true), grpc.MaxRecvMsgSize(math.MaxInt32))...)
+	grpctransport.RegisterTrackedWorkspace(server, commands)
+	return manifestSocket{role: Workspace, listener: listener, receiver: server}, conn, nil
+}
+
 type roleRPCReceiver interface {
 	Serve(net.Listener) error
 	Stop()
@@ -56,15 +77,15 @@ type manifestSockets [manifestSocketCount]manifestSocket
 
 func (r bootstrapReady) sockets() manifestSockets {
 	var sockets manifestSockets
-	root := bootstrapListenerReady{address: r.listen, tls: r.listenerTLS}
+	root := bootstrapListenerReady{address: r.Listen, tls: r.RPCTLS}
 	public := [...]struct {
 		id       int
 		role     Role
 		selected bool
 		listener bootstrapListenerReady
 	}{
-		{manifestAccessPublic, bootstrapAccessRole, r.databases[bootstrapAccessRole].selected(), bootstrapListenerReady{}},
-		{manifestInboxPublic, Inbox, r.databases[Inbox].selected(), r.inboxListener},
+		{manifestAccessPublic, bootstrapAccessRole, r.Databases[bootstrapAccessRole].Selected(), bootstrapListenerReady{}},
+		{manifestInboxPublic, Inbox, r.Databases[Inbox].Selected(), r.inboxListener},
 		{manifestWorkspacePublic, Workspace, r.workspace != nil, r.workspaceListener},
 		{manifestExecutionPublic, Execution, r.execution != nil, r.executionListener},
 		{manifestGatewayPublic, Gateway, r.gateway != nil, r.gatewayListener},

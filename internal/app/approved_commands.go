@@ -8,22 +8,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/miinhho/agent-board/internal/platform/rpcauth"
-	"github.com/miinhho/agent-board/internal/platform/rpcwire"
-
-	workspacev1 "github.com/miinhho/agent-board/gen/go/workspace/v1"
 	"github.com/miinhho/agent-board/internal/gateway"
-	"github.com/miinhho/agent-board/internal/platform/auth"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/miinhho/agent-board/internal/toolruntime"
 	grpctransport "github.com/miinhho/agent-board/internal/transport/grpc"
 	"github.com/miinhho/agent-board/internal/workspace"
 	jsonschema "github.com/santhosh-tekuri/jsonschema/v6"
 	"go.uber.org/fx"
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/metadata"
-	"google.golang.org/grpc/status"
 )
 
 const (
@@ -73,6 +64,9 @@ func compileCommandPolicy(cfg approvedCommandPolicy, namespaces map[string]names
 	}
 	for _, name := range cfg.Namespaces {
 		_, known := namespaces[name]
+		if namespaces == nil {
+			known = identity.ValidNamespace(name)
+		}
 		_, duplicate := p.allowed[name]
 		if !known || duplicate {
 			return nil, errors.New("approved command namespaces must be configured and unique")
@@ -108,11 +102,12 @@ type workspaceCommand struct {
 }
 
 type workspaceCommands struct {
-	workspacev1.UnimplementedApprovedCommandServiceServer
-	svc        *workspace.Service
-	delegation *auth.Delegation
-	policy     identity.Namespaces
-	commands   map[gateway.CommandTarget]workspaceCommand
+	svc      *workspace.Service
+	commands map[gateway.CommandTarget]workspaceCommand
+}
+
+func newWorkspaceCommands(service *workspace.Service, commands map[gateway.CommandTarget]workspaceCommand) *workspaceCommands {
+	return &workspaceCommands{svc: service, commands: commands}
 }
 
 func compileWorkspaceCommands(cfg []workspaceCommandSettings, namespaces map[string]namespaceSettings) (map[gateway.CommandTarget]workspaceCommand, error) {
@@ -147,62 +142,32 @@ func compileWorkspaceCommands(cfg []workspaceCommandSettings, namespaces map[str
 	return commands, nil
 }
 
-func (r *workspaceCommands) invoke(ctx context.Context, actor identity.Actor, target gateway.CommandTarget, input json.RawMessage) (json.RawMessage, error) {
-	command, ok := r.commands[target]
-	if !ok || !command.permits(actor) {
-		return nil, gateway.ErrNotFound
+func (r *workspaceCommands) invoke(ctx context.Context, actor identity.Actor, id, revision string, input json.RawMessage) (json.RawMessage, error) {
+	command, ok := r.commands[gateway.CommandTarget{ID: id, Revision: revision}]
+	if !ok {
+		return nil, workspace.ErrNotFound
 	}
-	if !command.inputAllowed(input) {
-		return nil, gateway.ErrInvalid
-	}
-	result, err := r.svc.RunApprovedCommand(ctx, actor, command.definition, input)
-	if err == nil && !command.outputAllowed(result) {
-		return nil, workspace.ErrInvalidCommandOutput
-	}
-	return result, err
+	return command.invoke(ctx, r.svc, actor, input)
 }
 
-func (r *workspaceCommands) InvokeApprovedCommand(ctx context.Context, req *workspacev1.InvokeApprovedCommandRequest) (*workspacev1.InvokeApprovedCommandResponse, error) {
-	actor, err := rpcauth.Actor(ctx)
-	if err != nil {
-		return nil, err
-	}
-	id, revision := req.GetCommandId(), req.GetRevision()
-	tokens := metadata.ValueFromIncomingContext(ctx, grpctransport.WorkspaceCommandDelegationHeader)
-	if r.delegation == nil || len(tokens) != 1 {
-		return nil, status.Error(codes.PermissionDenied, "approved command delegation required")
-	}
-	owner, err := r.delegation.VerifyCommand(tokens[0], actor, id, revision, time.Now())
-	if err != nil {
-		return nil, status.Error(codes.PermissionDenied, auth.ErrDelegation.Error())
-	}
-	if err := admitDelegated(r.policy, owner); err != nil {
-		return nil, err
-	}
-	result, err := r.invoke(ctx, owner, gateway.CommandTarget{ID: id, Revision: revision}, req.GetArgumentsJson())
-	if err != nil {
-		return nil, rpcwire.PublicError(err,
-			rpcwire.ErrorCode{Err: gateway.ErrNotFound, Code: codes.NotFound}, rpcwire.ErrorCode{Err: gateway.ErrInvalid, Code: codes.InvalidArgument},
-			rpcwire.ErrorCode{Err: workspace.ErrInvalidCommandInput, Code: codes.InvalidArgument}, rpcwire.ErrorCode{Err: workspace.ErrCommandOutputOverflow, Code: codes.ResourceExhausted},
-			rpcwire.ErrorCode{Err: workspace.ErrCommandNonzeroExit, Code: codes.Aborted}, rpcwire.ErrorCode{Err: workspace.ErrCommandDeadline, Code: codes.DeadlineExceeded},
-			rpcwire.ErrorCode{Err: workspace.ErrInvalidCommandOutput, Code: codes.DataLoss}, rpcwire.ErrorCode{Err: workspace.ErrCommandUnavailable, Code: codes.Unavailable})
-	}
-	return &workspacev1.InvokeApprovedCommandResponse{ResultJson: result}, nil
+func (c workspaceCommand) invoke(ctx context.Context, svc *workspace.Service, actor identity.Actor, input json.RawMessage) (json.RawMessage, error) {
+	return svc.InvokeApprovedCommand(ctx, actor, workspace.ApprovedCommand{
+		Definition: c.definition, Permits: c.permits, InputAllowed: c.inputAllowed, OutputAllowed: c.outputAllowed,
+	}, input)
 }
 
 type commandBackend struct {
 	*commandPolicy
 	program *toolruntime.Program
-	client  workspacev1.ApprovedCommandServiceClient
-	timeout time.Duration
+}
+
+type commandApprovalKey struct {
+	namespace string
+	binding   gateway.CommandBinding
 }
 
 type commandRouter struct {
-	local            *workspaceCommands
-	backends         map[gateway.CommandTarget]commandBackend
-	delegation       *auth.Delegation
-	workloads        map[string]workload
-	policy           identity.Namespaces
+	*gateway.CommandRouter
 	beforeWASMInvoke func(toolruntime.Binding)
 }
 
@@ -220,13 +185,33 @@ type resolvedRemoteCommand struct {
 	timeout time.Duration
 }
 
-func newCommandRouter(in commandRouterInputs, settings resolvedSettings, programs runtimePrograms) (*commandRouter, error) {
-	cfg := settings.Gateway
-	r := &commandRouter{
-		local: in.Local, delegation: settings.commandDelegation, workloads: cfg.CommandWorkloads, policy: settings.identity,
-		backends: programs,
+func (p *commandPolicy) route(deployment gateway.CommandDeployment) *gateway.CommandRoute {
+	return &gateway.CommandRoute{
+		Definition: p.definition, Namespaces: p.allowed, Deployment: deployment,
+		InputAllowed: p.inputAllowed, OutputAllowed: p.outputAllowed,
 	}
-	connections := make(map[string]workspacev1.ApprovedCommandServiceClient)
+}
+
+func newCommandRouter(in commandRouterInputs, settings resolvedSettings, programs runtimePrograms) (*commandRouter, error) {
+	r := new(commandRouter)
+	localCount := 0
+	if in.Local != nil {
+		localCount = len(in.Local.commands)
+	}
+	routes := make(map[gateway.CommandTarget]*gateway.CommandRoute, len(programs)+localCount+len(settings.remoteCommands))
+	r.addRuntimeRoutes(routes, programs)
+	workloads := settings.Gateway.CommandWorkloads
+	identityPolicy := settings.identity
+	admit := func(actor identity.Actor, _ gateway.CommandBinding) bool {
+		_, err := admittedWorker(identityPolicy, actor, workloads[actor.Namespace])
+		return err == nil
+	}
+	if in.Local != nil {
+		for target, command := range in.Local.commands {
+			routes[target] = workspaceCommandRoute(in.Local.svc, command, nil, admit)
+		}
+	}
+	connections := make(map[string]*grpctransport.ApprovedCommandClient)
 	for _, item := range settings.remoteCommands {
 		client := connections[item.address]
 		if client == nil {
@@ -235,135 +220,95 @@ func newCommandRouter(in commandRouterInputs, settings resolvedSettings, program
 				return nil, err
 			}
 			in.Resources.own(in.Lifecycle, func(context.Context) error { return conn.Close() })
-			client = workspacev1.NewApprovedCommandServiceClient(conn)
+			client = grpctransport.NewApprovedCommandClient(conn, settings.commandDelegation)
 			connections[item.address] = client
 		}
-		r.backends[item.target] = commandBackend{commandPolicy: item.commandPolicy, client: client, timeout: item.timeout}
+		route := item.route(gateway.CommandDeployment{Kind: gateway.RemoteWorkspaceCommandRoute})
+		route.Admit = admit
+		route.Dispatch = func(ctx context.Context, actor identity.Actor, binding gateway.CommandBinding, input json.RawMessage) (json.RawMessage, error) {
+			worker := workloads[actor.Namespace]
+			return client.Invoke(ctx, actor, worker.SubjectID, worker.Token, binding.Target, input, item.timeout, maxCommandOutput)
+		}
+		routes[item.target] = route
 	}
+	r.CommandRouter = gateway.NewCommandRouter(routes, false)
 	return r, nil
 }
 
-func (r *commandRouter) find(target gateway.CommandTarget) (commandBackend, bool) {
-	if r == nil {
-		return commandBackend{}, false
-	}
-	if r.local != nil {
-		if command, ok := r.local.commands[target]; ok {
-			return commandBackend{commandPolicy: command.commandPolicy}, true
+func newInstalledCommandRouter(service *workspace.Service, config *bootstrapWorkspaceReady, approvals map[commandApprovalKey]struct{}, programs runtimePrograms) *commandRouter {
+	r := new(commandRouter)
+	routes := make(map[gateway.CommandTarget]*gateway.CommandRoute, len(programs)+len(approvals))
+	r.addRuntimeRoutes(routes, programs)
+	if service != nil && config != nil && len(approvals) != 0 {
+		match := func(namespace string, binding gateway.CommandBinding) bool {
+			_, ok := approvals[commandApprovalKey{namespace: namespace, binding: binding}]
+			return ok
+		}
+		for key := range approvals {
+			target := key.binding.Target
+			if _, compiled := routes[target]; !compiled {
+				if command, ok := config.commands[target]; ok {
+					routes[target] = workspaceCommandRoute(service, command, match, nil)
+				}
+			}
 		}
 	}
-	command, ok := r.backends[target]
-	return command, ok
+	r.CommandRouter = gateway.NewCommandRouter(routes, true)
+	return r
 }
 
-func (r *commandRouter) allowed(command commandBackend, actor identity.Actor, binding gateway.CommandBinding) bool {
-	if !command.permits(actor) {
-		return false
-	}
-	if command.program != nil {
-		return command.program.Permits(runtimeBinding(actor.Namespace, binding), actor)
-	}
-	_, err := admittedWorker(r.policy, actor, r.workloads[actor.Namespace])
-	return err == nil
-}
-
-func (r *commandRouter) Permits(actor identity.Actor, binding gateway.CommandBinding) bool {
-	command, ok := r.find(binding.Target)
-	return ok && r.allowed(command, actor, binding)
-}
-
-func (r *commandRouter) Deployment(namespace string, binding gateway.CommandBinding) gateway.CommandDeployment {
-	command, ok := r.find(binding.Target)
-	if !ok {
-		return gateway.CommandDeployment{}
-	}
-	if _, allowed := command.allowed[namespace]; !allowed {
-		return gateway.CommandDeployment{}
-	}
-	if command.program != nil {
-		if !command.program.MatchesBinding(runtimeBinding(namespace, binding)) {
-			return gateway.CommandDeployment{}
+func (r *commandRouter) addRuntimeRoutes(routes map[gateway.CommandTarget]*gateway.CommandRoute, programs runtimePrograms) {
+	for target, command := range programs {
+		program := command.program
+		mode, digest := program.RuntimePin()
+		route := command.route(gateway.CommandDeployment{Kind: gateway.WASMCommandDeployment, Runtime: mode, ArtifactSHA256: digest})
+		route.Match = func(namespace string, binding gateway.CommandBinding) bool {
+			return program.MatchesBinding(runtimeBinding(namespace, binding))
 		}
-		mode, digest := command.program.RuntimePin()
-		return gateway.CommandDeployment{Kind: gateway.WASMCommandDeployment, Runtime: mode, ArtifactSHA256: digest}
-	}
-	if command.client != nil {
-		return gateway.CommandDeployment{Kind: gateway.RemoteWorkspaceCommandRoute}
-	}
-	_, digest, _ := strings.Cut(r.local.commands[binding.Target].definition.Image, "@")
-	return gateway.CommandDeployment{Kind: gateway.LocalWorkspaceCommandDeployment, WorkspaceImageDigest: digest}
-}
-
-func (r *commandRouter) Describe(_ context.Context, actor identity.Actor, binding gateway.CommandBinding) (*gateway.Definition, error) {
-	command, ok := r.find(binding.Target)
-	if !ok || !r.allowed(command, actor, binding) {
-		return nil, gateway.ErrNotFound
-	}
-	return &command.definition, nil
-}
-
-func (r *commandRouter) Invoke(ctx context.Context, actor identity.Actor, binding gateway.CommandBinding, input json.RawMessage) (*gateway.InvocationResult, error) {
-	target := binding.Target
-	command, ok := r.find(target)
-	if !ok || !r.allowed(command, actor, binding) {
-		return nil, gateway.ErrNotFound
-	}
-	if !command.inputAllowed(input) {
-		return nil, gateway.ErrInvalid
-	}
-	var result json.RawMessage
-	var err error
-	if command.program != nil {
-		exact := runtimeBinding(actor.Namespace, binding)
-		if r.beforeWASMInvoke != nil {
-			r.beforeWASMInvoke(exact)
+		route.Admit = func(actor identity.Actor, binding gateway.CommandBinding) bool {
+			return program.Permits(runtimeBinding(actor.Namespace, binding), actor)
 		}
-		result, err = command.program.Invoke(ctx, exact, actor, input)
-	} else if command.client == nil {
-		result, err = r.local.invoke(ctx, actor, target, input)
-	} else {
-		ctx, cancel := context.WithTimeout(ctx, command.timeout)
-		defer cancel()
-		worker := r.workloads[actor.Namespace]
-		token, tokenErr := r.delegation.IssueCommand(actor, worker.SubjectID, target.ID, target.Revision, time.Now())
-		if tokenErr != nil {
-			return nil, gateway.ErrNotFound
+		route.Dispatch = func(ctx context.Context, actor identity.Actor, binding gateway.CommandBinding, input json.RawMessage) (json.RawMessage, error) {
+			exact := runtimeBinding(actor.Namespace, binding)
+			if r.beforeWASMInvoke != nil {
+				r.beforeWASMInvoke(exact)
+			}
+			result, err := program.Invoke(ctx, exact, actor, input)
+			if errors.Is(err, toolruntime.ErrDenied) {
+				return nil, gateway.ErrNotFound
+			}
+			return result, workspaceCommandFailure(err)
 		}
-		ctx = metadata.AppendToOutgoingContext(rpcauth.Outgoing(ctx, worker.Token), grpctransport.WorkspaceCommandDelegationHeader, token)
-		res, callErr := command.client.InvokeApprovedCommand(ctx, &workspacev1.InvokeApprovedCommandRequest{
-			Namespace: actor.Namespace, CommandId: target.ID, Revision: target.Revision, ArgumentsJson: input,
-		}, grpc.MaxCallRecvMsgSize(maxCommandOutput+32))
-		result, err = res.GetResultJson(), callErr
+		routes[target] = route
 	}
-	if err != nil {
-		return commandToolFailure(err)
-	}
-	if !command.outputAllowed(result) {
-		return commandToolFailure(workspace.ErrInvalidCommandOutput)
-	}
-	return &gateway.InvocationResult{Output: result}, nil
 }
 
-func commandToolFailure(err error) (*gateway.InvocationResult, error) {
-	var message string
+func workspaceCommandRoute(service *workspace.Service, command workspaceCommand, match func(string, gateway.CommandBinding) bool, admit func(identity.Actor, gateway.CommandBinding) bool) *gateway.CommandRoute {
+	_, digest, _ := strings.Cut(command.definition.Image, "@")
+	route := command.route(gateway.CommandDeployment{Kind: gateway.LocalWorkspaceCommandDeployment, WorkspaceImageDigest: digest})
+	route.Match, route.Admit = match, admit
+	route.Dispatch = func(ctx context.Context, actor identity.Actor, _ gateway.CommandBinding, input json.RawMessage) (json.RawMessage, error) {
+		result, err := command.invoke(ctx, service, actor, input)
+		return result, workspaceCommandFailure(err)
+	}
+	return route
+}
+
+func workspaceCommandFailure(err error) error {
 	switch {
-	case errors.Is(err, toolruntime.ErrDenied), errors.Is(err, gateway.ErrNotFound), status.Code(err) == codes.NotFound, status.Code(err) == codes.PermissionDenied:
-		return nil, gateway.ErrNotFound
-	case errors.Is(err, gateway.ErrInvalid), errors.Is(err, workspace.ErrInvalidCommandInput), status.Code(err) == codes.InvalidArgument:
-		return nil, gateway.ErrInvalid
-	case errors.Is(err, context.Canceled), status.Code(err) == codes.Canceled:
-		return nil, context.Canceled
-	case errors.Is(err, workspace.ErrCommandDeadline), errors.Is(err, context.DeadlineExceeded), status.Code(err) == codes.DeadlineExceeded:
-		message = "approved command exceeded its deadline"
-	case errors.Is(err, workspace.ErrCommandNonzeroExit), status.Code(err) == codes.Aborted:
-		message = "approved command exited with an error"
-	case errors.Is(err, workspace.ErrCommandOutputOverflow), status.Code(err) == codes.ResourceExhausted:
-		message = "approved command exceeded its output limit"
-	case errors.Is(err, workspace.ErrInvalidCommandOutput), status.Code(err) == codes.DataLoss:
-		message = "approved command returned invalid output"
+	case errors.Is(err, workspace.ErrNotFound):
+		return gateway.ErrNotFound
+	case errors.Is(err, workspace.ErrInvalidCommandInput):
+		return gateway.ErrInvalid
+	case errors.Is(err, workspace.ErrCommandDeadline):
+		return context.DeadlineExceeded
+	case errors.Is(err, workspace.ErrCommandNonzeroExit):
+		return gateway.ErrCommandExit
+	case errors.Is(err, workspace.ErrCommandOutputOverflow):
+		return gateway.ErrCommandOverflow
+	case errors.Is(err, workspace.ErrInvalidCommandOutput):
+		return gateway.ErrCommandOutput
 	default:
-		message = "approved command unavailable"
+		return err
 	}
-	output, err := json.Marshal(message)
-	return &gateway.InvocationResult{Output: output, Failed: true}, err
 }

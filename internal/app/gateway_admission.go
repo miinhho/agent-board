@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 
-	accessv1 "github.com/miinhho/agent-board/gen/go/access/v1"
 	"github.com/miinhho/agent-board/internal/access"
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/gateway/a2ahttp"
@@ -13,9 +12,6 @@ import (
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/miinhho/agent-board/internal/platform/rpcauth"
 	grpctransport "github.com/miinhho/agent-board/internal/transport/grpc"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/metadata"
-	"google.golang.org/grpc/status"
 )
 
 // The composition owner supplies either its joined Access store or a dedicated
@@ -23,12 +19,12 @@ import (
 type gatewayAdmission struct {
 	authority      string
 	source         grpctransport.ScopeSource
-	caller         func(context.Context, string) (*accessv1.GetCallerResponse, error)
+	caller         func(context.Context, string) (access.CallerSnapshot, error)
 	pushCredential func(context.Context, string, identity.Actor, string) error
 }
 
 func (a *gatewayAdmission) decide(ctx context.Context, bearer, namespace string) (access.Admission, error) {
-	return grpctransport.DecideScope(ctx, a.source, a.authority, bearer, namespace)
+	return grpctransport.ReadScope(ctx, a.source, a.authority, bearer, namespace)
 }
 
 func (a *gatewayAdmission) checkPushCredential(ctx context.Context, owner identity.Actor, ref gateway.PushCredentialRef) error {
@@ -41,7 +37,7 @@ func (a *gatewayAdmission) checkPushCredential(ctx context.Context, owner identi
 	if err == nil && call.Err() == nil {
 		return nil
 	}
-	if errors.Is(err, access.ErrPermissionDenied) || status.Code(err) == codes.PermissionDenied {
+	if errors.Is(err, access.ErrPermissionDenied) {
 		return gateway.ErrForbidden
 	}
 	return gateway.ErrAuthorityUnavailable
@@ -60,41 +56,20 @@ func (a *gatewayAdmission) admit(ctx context.Context, bearer, namespace string) 
 		if call.Err() != nil {
 			return call.Err()
 		}
-		switch status.Code(err) {
-		case codes.OK:
+		switch {
+		case err == nil:
 			if current.Principal == actor.Principal && current.CredentialID == admission.CredentialID &&
 				(!requireOperator || current.Role == access.Operator) {
 				return nil
 			}
 			return gateway.ErrForbidden
-		case codes.Unauthenticated, codes.PermissionDenied:
+		case errors.Is(err, access.ErrUnauthenticated), errors.Is(err, access.ErrPermissionDenied):
 			return gateway.ErrForbidden
 		default:
 			return gateway.ErrAuthorityUnavailable
 		}
 	})
 	return ctx, nil
-}
-
-func (a *gatewayAdmission) admitCaller(ctx context.Context) (*accessv1.GetCallerResponse, error) {
-	bearer, err := rpcauth.Bearer(metadata.ValueFromIncomingContext(ctx, "authorization"))
-	if err != nil {
-		return nil, err
-	}
-	call, cancel := context.WithTimeout(ctx, rpcauth.Timeout)
-	defer cancel()
-	reply, err := a.caller(call, bearer)
-	if err != nil {
-		return nil, grpctransport.AccessAdmissionError(ctx, err)
-	}
-	principal := identity.Principal{Kind: identity.Kind(reply.GetPrincipalKind()), SubjectID: reply.GetSubjectId()}
-	if reply.GetAuthorityId() != a.authority || !principal.Valid() {
-		return nil, status.Error(codes.Unavailable, "Access discovery unavailable")
-	}
-	if err := call.Err(); err != nil {
-		return nil, grpctransport.AccessAdmissionError(ctx, err)
-	}
-	return reply, nil
 }
 
 func (s resolvedSettings) gatewayHTTPAuth(next http.Handler) http.Handler {
@@ -118,7 +93,7 @@ func (s resolvedSettings) admitGatewayHTTP(w http.ResponseWriter, r *http.Reques
 	}
 
 	a := s.gatewayAdmission
-	bearer, err := rpcauth.Bearer(r.Header.Values("Authorization"))
+	bearer, err := auth.ParseBearerHeaders(r.Header.Values("Authorization"))
 	if err == nil {
 		var scoped context.Context
 		scoped, err = a.admit(ctx, bearer, namespace)
@@ -127,16 +102,16 @@ func (s resolvedSettings) admitGatewayHTTP(w http.ResponseWriter, r *http.Reques
 		}
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	code := http.StatusServiceUnavailable
-	switch status.Code(err) {
-	case codes.Unauthenticated:
+	code, message := http.StatusServiceUnavailable, "Access admission unavailable"
+	switch {
+	case errors.Is(err, auth.ErrUnauthenticated), errors.Is(err, access.ErrUnauthenticated):
 		w.Header().Set("WWW-Authenticate", "Bearer")
-		code = http.StatusUnauthorized
-	case codes.PermissionDenied:
-		code = http.StatusForbidden
-	case codes.InvalidArgument:
-		code = http.StatusBadRequest
+		code, message = http.StatusUnauthorized, auth.ErrUnauthenticated.Error()
+	case errors.Is(err, access.ErrPermissionDenied):
+		code, message = http.StatusForbidden, identity.ErrNamespaceDenied.Error()
+	case errors.Is(err, access.ErrInvalidArgument):
+		code, message = http.StatusBadRequest, identity.ErrInvalidNamespace.Error()
 	}
-	http.Error(w, status.Convert(err).Message(), code)
+	http.Error(w, message, code)
 	return nil, false
 }

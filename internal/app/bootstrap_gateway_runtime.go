@@ -4,12 +4,11 @@ import (
 	"crypto/tls"
 	"net/http"
 
-	accessv1 "github.com/miinhho/agent-board/gen/go/access/v1"
 	gatewayv1 "github.com/miinhho/agent-board/gen/go/gateway/v1"
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/gateway/a2ahttp"
 	"github.com/miinhho/agent-board/internal/platform/directhttp"
-	"github.com/miinhho/agent-board/internal/platform/rpcauth"
+	"github.com/miinhho/agent-board/internal/platform/identity"
 	grpctransport "github.com/miinhho/agent-board/internal/transport/grpc"
 	"google.golang.org/grpc"
 )
@@ -21,7 +20,7 @@ type installedGatewayRuntime struct {
 	push                *a2ahttp.PushTransport
 }
 
-func newInstalledGateway(config *bootstrapGatewayReady, rpcTLS *tls.Config, store gateway.DirectStore, admission *gatewayAdmission, tel *telemetry) (*installedGatewayRuntime, error) {
+func newInstalledGateway(config *bootstrapGatewayReady, rpcTLS *tls.Config, svc *gateway.Service, admission *gatewayAdmission, commands *commandRouter, tel *telemetry) (*installedGatewayRuntime, error) {
 	upstream := directhttp.NewTransport()
 	upstream.TLSClientConfig = &tls.Config{RootCAs: config.roots, MinVersion: tls.VersionTLS12}
 	discovery := newCardDiscoveryTransport().Transport
@@ -30,7 +29,6 @@ func newInstalledGateway(config *bootstrapGatewayReady, rpcTLS *tls.Config, stor
 	if err != nil {
 		return nil, err
 	}
-	svc := gateway.NewDirectService(store, rpcauth.IsOperator)
 	runtime := &installedGatewayRuntime{upstream: upstream, discovery: discovery}
 	if config.http.address != "" {
 		settings := resolvedSettings{serviceSettings: serviceSettings{Gateway: &config.routes}, gatewayAdmission: admission}
@@ -43,7 +41,7 @@ func newInstalledGateway(config *bootstrapGatewayReady, rpcTLS *tls.Config, stor
 				return nil, err
 			}
 		}
-		handler, err := gatewayHTTPHandler(settings, svc, nil, protocols, relay)
+		handler, err := gatewayHTTPHandler(settings, svc, commands, protocols, relay)
 		if err != nil {
 			runtime.closeTransports()
 			return nil, err
@@ -53,8 +51,8 @@ func newInstalledGateway(config *bootstrapGatewayReady, rpcTLS *tls.Config, stor
 	unary, stream := grpctransport.LiveNamespace(admission.admit)
 	srv := roleGRPC(rpcTLS, append(tel.serverOptions(), grpc.WaitForHandlers(true), grpc.UnaryInterceptor(unary), grpc.StreamInterceptor(stream))...)
 	cards := gateway.NewCardRegistrar(svc, config.routes.A2ACardTargets, discovery)
-	gatewayv1.RegisterGatewayServiceServer(srv, grpctransport.NewGatewayServer(svc, nil, protocols.mcp, cards))
-	accessv1.RegisterAccessServiceServer(srv, accessRPC{admission: admission})
+	gatewayv1.RegisterGatewayServiceServer(srv, grpctransport.NewGatewayServer(svc, commands, protocols.mcp, cards))
+	registerAccessCaller(srv, identity.Namespaces{}, admission)
 	runtime.public = srv
 	return runtime, nil
 }

@@ -239,7 +239,9 @@ func seedWorkspaceInspection(t *testing.T, cfg serviceSettings, owner identity.A
 	t.Helper()
 	settings, err := resolveSettings(Config{Role: Workspace, Listen: "127.0.0.1:0", ConfigFile: writeTestSettings(t, cfg)})
 	mustWork(t, err)
-	store, err := settings.openWorkspaceStore(t.Context())
+	db, err := settings.prepareDatabase(Workspace)
+	mustWork(t, err)
+	store, err := openConfiguredWorkspaceStore(t.Context(), db)
 	mustWork(t, err)
 	defer func() { mustWork(t, store.Close()) }()
 	for _, recordID := range []string{id, pendingID} {

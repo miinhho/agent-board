@@ -7,31 +7,40 @@ import (
 
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/platform/identity"
+	"github.com/miinhho/agent-board/internal/toolruntime"
 )
 
 type bootstrapGatewayManifest struct {
-	Database    bootstrapDatabase      `json:"database"`
-	HTTP        *bootstrapTLSListener  `json:"http"`
-	UpstreamCA  string                 `json:"upstream_ca"`
-	MCP         map[string]mcpRoute    `json:"mcp_paths"`
-	A2A         map[string]a2aRoute    `json:"a2a_paths"`
-	Cards       gateway.CardTargets    `json:"a2a_card_targets"`
-	A2AOperator *a2aOperatorSettings   `json:"a2a_operator"`
-	Push        *bootstrapPushManifest `json:"a2a_push"`
+	Database                 bootstrapDatabase            `json:"database"`
+	HTTP                     *bootstrapTLSListener        `json:"http"`
+	UpstreamCA               string                       `json:"upstream_ca"`
+	MCP                      map[string]mcpRoute          `json:"mcp_paths"`
+	A2A                      map[string]a2aRoute          `json:"a2a_paths"`
+	Cards                    gateway.CardTargets          `json:"a2a_card_targets"`
+	A2AOperator              *a2aOperatorSettings         `json:"a2a_operator"`
+	Push                     *bootstrapPushManifest       `json:"a2a_push"`
+	WorkspaceCommandBindings []toolruntime.Binding        `json:"workspace_command_bindings"`
+	RegisteredRuntimes       []registeredRuntimeSettings  `json:"registered_runtimes"`
+	RuntimeCredentials       map[string]toolruntime.Grant `json:"runtime_credentials"`
 }
 
 type bootstrapGatewayPlan struct {
-	upstreamCA string
-	http       *bootstrapTLSListener
-	routes     gatewaySettings
-	push       *bootstrapPushPlan
+	upstreamCA         string
+	http               *bootstrapTLSListener
+	routes             gatewaySettings
+	push               *bootstrapPushPlan
+	workspaceBindings  map[commandApprovalKey]struct{}
+	registeredRuntimes []registeredRuntimeSettings
+	runtimeCredentials map[string]toolruntime.Grant
 }
 
 type bootstrapGatewayReady struct {
-	http   bootstrapListenerReady
-	roots  *x509.CertPool
-	routes gatewaySettings
-	push   *bootstrapPushReady
+	http              bootstrapListenerReady
+	roots             *x509.CertPool
+	routes            gatewaySettings
+	push              *bootstrapPushReady
+	workspaceBindings map[commandApprovalKey]struct{}
+	runtimes          []resolvedRuntime
 }
 
 func (m *bootstrapGatewayManifest) plan(dir string) (*bootstrapGatewayPlan, error) {
@@ -87,7 +96,17 @@ func (m *bootstrapGatewayManifest) plan(dir string) (*bootstrapGatewayPlan, erro
 	if err := routes.validateA2AOperator(occupied); err != nil {
 		return nil, fmt.Errorf("%w: %s", errBootstrapManifest, err)
 	}
-	return &bootstrapGatewayPlan{upstreamCA: resolvePath(dir, m.UpstreamCA), http: m.HTTP, routes: routes, push: push}, nil
+	bindings, err := planBootstrapCommandBindings(m.WorkspaceCommandBindings)
+	if err != nil {
+		return nil, err
+	}
+	if err := planBootstrapRuntimeFiles(dir, m.RegisteredRuntimes, m.RuntimeCredentials); err != nil {
+		return nil, err
+	}
+	return &bootstrapGatewayPlan{
+		upstreamCA: resolvePath(dir, m.UpstreamCA), http: m.HTTP, routes: routes, push: push,
+		workspaceBindings: bindings, registeredRuntimes: m.RegisteredRuntimes, runtimeCredentials: m.RuntimeCredentials,
+	}, nil
 }
 
 func (p *bootstrapGatewayPlan) preflight(keys *bootstrapTLSKeys) (*bootstrapGatewayReady, error) {
@@ -95,7 +114,7 @@ func (p *bootstrapGatewayPlan) preflight(keys *bootstrapTLSKeys) (*bootstrapGate
 	if err != nil {
 		return nil, fmt.Errorf("gateway.upstream_ca: %w", err)
 	}
-	ready := &bootstrapGatewayReady{roots: roots, routes: p.routes}
+	ready := &bootstrapGatewayReady{roots: roots, routes: p.routes, workspaceBindings: p.workspaceBindings}
 	if p.http != nil {
 		ready.http, err = p.http.preflight(keys)
 		if err != nil {
@@ -107,6 +126,10 @@ func (p *bootstrapGatewayPlan) preflight(keys *bootstrapTLSKeys) (*bootstrapGate
 		if err != nil {
 			return nil, fmt.Errorf("gateway.a2a_push: %w", err)
 		}
+	}
+	ready.runtimes, err = preflightBootstrapRuntimes(p.registeredRuntimes, p.runtimeCredentials, p.workspaceBindings)
+	if err != nil {
+		return nil, err
 	}
 	return ready, nil
 }

@@ -65,6 +65,21 @@ environment variables from the installed service process. Configure the
 MySQL account to require a password and your chosen client certificate policy.
 Use a dedicated fresh database for a first install.
 
+### Publish an approved command from a manifest
+
+For a Workspace command, run Gateway and Workspace in the same deployment.
+Declare the approved command in [Workspace's manifest section](../internal/app/bootstrap_workspace.go)
+and bind it to the exact namespace and capability revision in
+[Gateway's manifest section](../internal/app/bootstrap_gateway.go). For a
+WebAssembly command, register the pinned artifact and exact capability revision
+in Gateway. If the guest needs an upstream credential, grant it a broker
+operation and reference the credential file; do not pass a bearer to the guest.
+
+Run the offline check before startup. Then publish the capability and its
+versioned tool alias, grant use to the intended caller, and invoke it. Revoke
+the caller's credential and verify that both the Gateway RPC and MCP route
+refuse another invocation.
+
 ### Enroll the first Access administrator
 
 On Linux, have the deployment administrator provision

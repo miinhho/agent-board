@@ -12,19 +12,19 @@ type shardGuard struct {
 }
 
 func resolveShard(cfg ShardConfig, settings resolvedSettings) (shardGuard, error) {
-	if len(settings.roles) != 1 || (cfg.Mode != "new" && cfg.Mode != "resume") || strings.TrimSpace(cfg.ID) == "" || strings.ContainsAny(cfg.ID, "\x00\n\r") {
+	if len(settings.Roles) != 1 || (cfg.Mode != "new" && cfg.Mode != "resume") || strings.TrimSpace(cfg.ID) == "" || strings.ContainsAny(cfg.ID, "\x00\n\r") {
 		return shardGuard{}, errors.New("shard guard requires one role, new or resume, and a shard ID")
 	}
-	role := settings.roles[0]
-	target := settings.storage[role]
-	if target.driver != "sqlite" {
+	role := settings.Roles[0]
+	target := settings.Databases[role]
+	if target.SQLite == "" {
 		return shardGuard{}, errors.New("SQLite shard guard cannot start a server-backed role; use agent-board directly")
 	}
-	if target.address != settings.database(string(role)) {
+	if target.SQLite != settings.database(string(role)) {
 		return shardGuard{}, errors.New("shard database does not match the selected role")
 	}
-	guard := shardGuard{mode: cfg.Mode, id: cfg.ID, database: target.address,
-		lock: filepath.Join(filepath.Dir(target.address), "."+string(role)+".writer.lock")}
+	guard := shardGuard{mode: cfg.Mode, id: cfg.ID, database: target.SQLite,
+		lock: filepath.Join(filepath.Dir(target.SQLite), "."+string(role)+".writer.lock")}
 	return guard, guard.check()
 }
 

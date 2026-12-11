@@ -126,13 +126,9 @@ type bootstrapServerDatabasePlan struct {
 	destination bootstrapDatabaseDestination
 }
 
-type bootstrapDatabaseReady struct {
-	sqlite string
-	server *serverdb.Connector
-}
+type bootstrapDatabaseReady = config.Database
 
-func (d bootstrapDatabasePlan) selected() bool  { return d.sqlite != "" || d.server != nil }
-func (d bootstrapDatabaseReady) selected() bool { return d.sqlite != "" || d.server != nil }
+func (d bootstrapDatabasePlan) selected() bool { return d.sqlite != "" || d.server != nil }
 
 func (d bootstrapDatabase) plan(dir string, role Role) (bootstrapDatabasePlan, error) {
 	if d.Server == nil {
@@ -154,7 +150,7 @@ func (d bootstrapDatabase) plan(dir string, role Role) (bootstrapDatabasePlan, e
 
 func (d bootstrapDatabasePlan) preflight(keys *bootstrapTLSKeys) (bootstrapDatabaseReady, error) {
 	if d.server == nil {
-		return bootstrapDatabaseReady{sqlite: d.sqlite}, nil
+		return bootstrapDatabaseReady{SQLite: d.sqlite}, nil
 	}
 	prepared, err := d.server.preflight(keys)
 	if err != nil {
@@ -164,7 +160,7 @@ func (d bootstrapDatabasePlan) preflight(keys *bootstrapTLSKeys) (bootstrapDatab
 	if err != nil {
 		return bootstrapDatabaseReady{}, err
 	}
-	return bootstrapDatabaseReady{server: &connector}, nil
+	return bootstrapDatabaseReady{Server: &connector}, nil
 }
 
 func (s bootstrapServerDatabasePlan) preflight(keys *bootstrapTLSKeys) (*serverdb.Prepared, error) {

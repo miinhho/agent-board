@@ -9,6 +9,8 @@ import (
 	"github.com/miinhho/agent-board/internal/transport/grpc/wire/decisionv1"
 	"github.com/miinhho/agent-board/internal/transport/grpc/wire/executiondecisionv1"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 type accessPairSource interface {
@@ -91,11 +93,26 @@ func (c *AccessPairClient) AdmitExecutionPair(ctx context.Context, bearer, names
 		Namespace: namespace, OwnerId: owner, ExpectedWorkloadId: workload,
 	}, grpc.MaxCallSendMsgSize(2048), grpc.MaxCallRecvMsgSize(2048))
 	if err != nil {
-		return access.ExecutionPairAdmission{}, err
+		return access.ExecutionPairAdmission{}, DecodeAccessDecisionError(err)
 	}
 	if res.GetAuthorityId() != c.authority || res.GetNamespace() != namespace ||
 		res.GetOwnerId() != owner || res.GetWorkloadId() != workload {
 		return access.ExecutionPairAdmission{}, errAccessUnavailable
 	}
 	return access.ExecutionPairAdmission{AuthorityID: c.authority, Namespace: namespace, OwnerID: owner, WorkloadID: workload}, nil
+}
+
+// DecodeAccessDecisionError converts known negative wire decisions back into
+// the same typed errors returned by the local authority.
+func DecodeAccessDecisionError(err error) error {
+	switch status.Code(err) {
+	case codes.Unauthenticated:
+		return access.ErrUnauthenticated
+	case codes.PermissionDenied:
+		return access.ErrPermissionDenied
+	case codes.InvalidArgument:
+		return access.ErrInvalidArgument
+	default:
+		return err
+	}
 }

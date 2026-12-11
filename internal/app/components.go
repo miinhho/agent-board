@@ -14,7 +14,6 @@ import (
 	"github.com/miinhho/agent-board/internal/platform/rpcauth"
 	grpctransport "github.com/miinhho/agent-board/internal/transport/grpc"
 
-	accessv1 "github.com/miinhho/agent-board/gen/go/access/v1"
 	gatewayv1 "github.com/miinhho/agent-board/gen/go/gateway/v1"
 	inboxv1 "github.com/miinhho/agent-board/gen/go/inbox/v1"
 	workspacev1 "github.com/miinhho/agent-board/gen/go/workspace/v1"
@@ -26,7 +25,6 @@ import (
 	"github.com/miinhho/agent-board/internal/platform/directhttp"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/miinhho/agent-board/internal/workspace"
-	"github.com/miinhho/agent-board/internal/workspace/opensandbox"
 	"go.uber.org/fx"
 	"google.golang.org/grpc"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
@@ -37,7 +35,7 @@ func configuredOptions(cfg Config) (fx.Option, error) {
 	if err != nil {
 		return nil, err
 	}
-	programs, err := compileRuntimePrograms(context.Background(), settings.runtimes, len(settings.remoteCommands))
+	programs, err := compileRuntimePrograms(context.Background(), settings.runtimes)
 	if err != nil {
 		return nil, err
 	}
@@ -46,7 +44,7 @@ func configuredOptions(cfg Config) (fx.Option, error) {
 
 func resolvedOptions(cfg Config, settings resolvedSettings, programs runtimePrograms) (fx.Option, error) {
 	if settings.gatewayAdmission != nil {
-		if len(settings.roles) != 1 || settings.roles[0] != Gateway || settings.Gateway == nil ||
+		if len(settings.Roles) != 1 || settings.Roles[0] != Gateway || settings.Gateway == nil ||
 			settings.gatewayAdmission.authority == "" || settings.gatewayAdmission.source == nil || settings.gatewayAdmission.caller == nil {
 			return nil, errors.Join(errors.New("direct admission requires Gateway-only settings and an Access authority"), programs.close(context.Background()))
 		}
@@ -55,7 +53,7 @@ func resolvedOptions(cfg Config, settings resolvedSettings, programs runtimeProg
 			return nil, errors.Join(errors.New("direct Gateway admission does not support push or command delegation"), programs.close(context.Background()))
 		}
 	}
-	modules := make(map[Role]fx.Option, len(settings.roles))
+	modules := make(map[Role]fx.Option, len(settings.Roles))
 	if settings.serves(Gateway) {
 		modules[Gateway] = gatewayModule(settings, programs)
 	}
@@ -85,12 +83,12 @@ func resolvedOptions(cfg Config, settings resolvedSettings, programs runtimeProg
 		fx.Decorate(func(tel *telemetry) *grpc.Server {
 			if admission := settings.gatewayAdmission; admission != nil {
 				unary, stream := grpctransport.LiveNamespace(admission.admit)
-				return roleGRPC(settings.tlsConfig, append(tel.serverOptions(), grpc.ChainUnaryInterceptor(unary), grpc.ChainStreamInterceptor(stream))...)
+				return roleGRPC(settings.RPCTLS, append(tel.serverOptions(), grpc.ChainUnaryInterceptor(unary), grpc.ChainStreamInterceptor(stream))...)
 			}
-			return configuredGRPC(settings.tlsConfig, settings.credentials, settings.identity, tel.serverOptions()...)
+			return configuredGRPC(settings.RPCTLS, settings.credentials, settings.identity, tel.serverOptions()...)
 		}),
 		fx.Invoke(resources.useLifecycle, registerReadiness, func(server *grpc.Server) {
-			accessv1.RegisterAccessServiceServer(server, accessRPC{policy: settings.identity, admission: settings.gatewayAdmission})
+			registerAccessCaller(server, settings.identity, settings.gatewayAdmission)
 		}),
 	), nil
 }
@@ -109,7 +107,7 @@ func registerReadiness(lifecycle fx.Lifecycle, transport *transport) {
 }
 
 func gatewayModule(settings resolvedSettings, programs runtimePrograms) fx.Option {
-	return fx.Module("gateway",
+	return fx.Options(
 		fx.Provide(func(lc fx.Lifecycle) runtimePrograms {
 			if len(settings.runtimes) != 0 {
 				lc.Append(fx.Hook{OnStop: programs.close})
@@ -119,17 +117,22 @@ func gatewayModule(settings resolvedSettings, programs runtimePrograms) fx.Optio
 		fx.Provide(func(lifecycle fx.Lifecycle, resources *buildResources, timeout databaseStartupTimeout, _ runtimePrograms) (*gateway.Service, error) {
 			ctx, cancel := timeout.context()
 			defer cancel()
-			store, err := settings.openGatewayStore(ctx)
+			db, err := settings.prepareDatabase(Gateway)
 			if err != nil {
-				return nil, fmt.Errorf("open Gateway database: %w", err)
+				return nil, err
+			}
+			operator := gateway.OperatorPolicy(func(_ context.Context, actor identity.Actor) bool {
+				return settings.identity.IsOperator(actor)
+			})
+			if settings.gatewayAdmission != nil {
+				operator = rpcauth.IsOperator
+			}
+			service, store, err := buildGateway(ctx, db, operator, nil)
+			if err != nil {
+				return nil, err
 			}
 			resources.own(lifecycle, func(context.Context) error { return store.Close() })
-			if settings.gatewayAdmission != nil {
-				return gateway.NewService(store, rpcauth.IsOperator), nil
-			}
-			return gateway.NewService(store, func(_ context.Context, actor identity.Actor) bool {
-				return settings.identity.IsOperator(actor)
-			}), nil
+			return service, nil
 		}),
 		fx.Provide(func(in commandRouterInputs, programs runtimePrograms) (*commandRouter, error) {
 			return newCommandRouter(in, settings, programs)
@@ -258,7 +261,7 @@ func newGatewayHTTP(shutdown fx.Shutdowner, settings resolvedSettings, service *
 	if err != nil {
 		return nil, err
 	}
-	server := gatewayHTTPServer(settings.tlsConfig, handler)
+	server := gatewayHTTPServer(settings.RPCTLS, handler)
 	bound := new(gatewayHTTP)
 	bound.Hook = fx.Hook{
 		OnStart: func(ctx context.Context) error {
@@ -317,30 +320,19 @@ func startComponents(components componentStarts) {
 
 func workspaceModule(settings resolvedSettings) fx.Option {
 	cfg := settings.Workspace
-	return fx.Module("workspace",
+	return fx.Options(
 		fx.Provide(func(lifecycle fx.Lifecycle, resources *buildResources, timeout databaseStartupTimeout) (*workspace.Service, *workspaceCommands, error) {
-			provider, err := opensandbox.New(settings.workspaceProvider)
+			ctx, cancel := timeout.context()
+			defer cancel()
+			db, err := settings.prepareDatabase(Workspace)
 			if err != nil {
 				return nil, nil, err
 			}
-			ctx, cancel := timeout.context()
-			defer cancel()
-			store, err := settings.openWorkspaceStore(ctx)
+			service, _, store, err := buildWorkspace(ctx, db, settings.workspaceProvider, settings.workspaceConfig, nil)
 			if err != nil {
-				return nil, nil, fmt.Errorf("open Workspace database: %w", err)
+				return nil, nil, err
 			}
-			service, err := workspace.NewService(store, provider, settings.workspaceConfig)
-			if err != nil {
-				return nil, nil, errors.Join(err, store.Close())
-			}
-			commands := &workspaceCommands{
-				svc: service, delegation: settings.commandDelegation, policy: settings.identity, commands: settings.workspaceCommands,
-			}
-			err = store.SetProvider(ctx, workspaceProviderName)
-			if err != nil {
-				service.StopObservers()
-				return nil, nil, errors.Join(fmt.Errorf("pin Workspace provider: %w", err), store.Close())
-			}
+			commands := newWorkspaceCommands(service, settings.workspaceCommands)
 			resources.own(lifecycle, func(context.Context) error {
 				service.StopObservers()
 				return store.Close()
@@ -350,24 +342,24 @@ func workspaceModule(settings resolvedSettings) fx.Option {
 		fx.Invoke(func(server *grpc.Server, service *workspace.Service, commands *workspaceCommands) {
 			workspacev1.RegisterWorkspaceServiceServer(server, grpctransport.NewWorkspaceServer(service, settings.workspaceDelegation, settings.identity))
 			if len(cfg.Commands) != 0 {
-				workspacev1.RegisterApprovedCommandServiceServer(server, commands)
+				workspacev1.RegisterApprovedCommandServiceServer(server, grpctransport.NewApprovedCommandServer(commands.invoke, settings.commandDelegation, settings.identity))
 			}
 		}),
 	)
 }
 
 func inboxModule(settings resolvedSettings) fx.Option {
-	return fx.Module("inbox",
+	return fx.Options(
 		fx.Provide(func(lifecycle fx.Lifecycle, resources *buildResources, timeout databaseStartupTimeout) (*inbox.Service, error) {
 			ctx, cancel := timeout.context()
 			defer cancel()
-			store, err := settings.openInboxStore(ctx)
+			db, err := settings.prepareDatabase(Inbox)
 			if err != nil {
-				return nil, fmt.Errorf("open Inbox database: %w", err)
+				return nil, err
 			}
-			service, err := inbox.NewService(store, settings.inboxLease, settings.identity)
+			service, _, store, err := buildInbox(ctx, db, settings.inboxLease, settings.identity, nil)
 			if err != nil {
-				return nil, errors.Join(err, store.Close())
+				return nil, err
 			}
 			resources.own(lifecycle, func(context.Context) error { return store.Close() })
 			return service, nil
@@ -393,7 +385,7 @@ type executionProcess struct {
 }
 
 func executionModule(settings resolvedSettings) fx.Option {
-	return fx.Module("execution",
+	return fx.Options(
 		fx.Provide(func(targets executionTargets, timeout databaseStartupTimeout) (*executionProcess, error) {
 			cfg := settings.Execution
 			tel := targets.Telemetry
@@ -458,10 +450,14 @@ func executionModule(settings resolvedSettings) fx.Option {
 			}
 			ctx, cancel := timeout.context()
 			defer cancel()
-			service, err := settings.openExecutionService(ctx, execution.Config{
-				Runner: runner, InboxFor: inboxFor, DecodeSignal: decodeSignal, MaxConcurrent: cfg.MaxConcurrent,
+			db, err := settings.prepareDatabase(Execution)
+			if err != nil {
+				return nil, errors.Join(err, closeConnections())
+			}
+			service, _, err := buildExecution(ctx, db, execution.Config{
+				Runner: runner, InboxFor: inboxFor, DecodeSignal: execution.DecodeInboxSignal, MaxConcurrent: cfg.MaxConcurrent,
 				Tracer: tracer, ObserveSignal: observeSignal,
-			})
+			}, nil)
 			if err != nil {
 				return nil, errors.Join(fmt.Errorf("open Execution database: %w", err), closeConnections())
 			}

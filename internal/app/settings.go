@@ -4,10 +4,10 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
-	"net"
 	"path/filepath"
 	"time"
 
+	"github.com/miinhho/agent-board/internal/app/config"
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/gateway/a2ahttp"
 	"github.com/miinhho/agent-board/internal/platform/auth"
@@ -151,15 +151,6 @@ func parseConfiguredDuration(value string, defaultValue time.Duration) (time.Dur
 	return parsed, nil
 }
 
-func loopback(address string) bool {
-	host, _, err := net.SplitHostPort(address)
-	if err != nil {
-		return false
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
-}
-
 func configuredGRPC(tlsConfig *tls.Config, secured *auth.Credentials, policy identity.Namespaces, telemetryOptions ...grpc.ServerOption) *grpc.Server {
 	unary, stream := grpctransport.ConfiguredNamespace(policy)
 	return roleGRPC(tlsConfig, append(telemetryOptions,
@@ -178,7 +169,7 @@ func roleGRPC(tlsConfig *tls.Config, options ...grpc.ServerOption) *grpc.Server 
 // dialService permits plaintext only with an explicit loopback address. A TLS
 // target uses system trust and hostname validation, not a supplied bearer token.
 func dialService(address string, options ...grpc.DialOption) (*grpc.ClientConn, error) {
-	target, secure, err := peerTarget(address)
+	target, secure, err := config.PeerTarget(address)
 	if err != nil {
 		return nil, err
 	}

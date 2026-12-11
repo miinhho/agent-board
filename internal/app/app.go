@@ -67,19 +67,27 @@ func options(cfg Config, components map[Role]fx.Option) (fx.Option, error) {
 		return nil, fmt.Errorf("gRPC listen address must not be empty")
 	}
 
-	options := []fx.Option{fx.Supply(cfg), transportModule}
+	base := []fx.Option{fx.Supply(cfg), transportModule}
 	for _, role := range roles {
-		module, ok := components[role]
-		if !ok {
+		if _, ok := components[role]; !ok {
 			if cfg.Role == All {
 				continue
 			}
 			return nil, fmt.Errorf("role %q has no component registered", role)
 		}
-		options = append(options, module)
 	}
 	// Register resource cleanup before fallible binds, then start consumers before serving gRPC.
-	return fx.Options(append(options, fx.Invoke(reserveTransport, startComponents, registerTransport))...), nil
+	base = assembleRoles(roles, components, base)
+	return fx.Options(append(base, fx.Invoke(reserveTransport, startComponents, registerTransport))...), nil
+}
+
+func assembleRoles(roles []Role, components map[Role]fx.Option, base []fx.Option) []fx.Option {
+	for _, role := range roles {
+		if module := components[role]; module != nil {
+			base = append(base, fx.Module(string(role), module))
+		}
+	}
+	return base
 }
 
 func Run(cfg Config) error {
@@ -103,7 +111,7 @@ func Run(cfg Config) error {
 			}
 		}
 		ctx := context.Background()
-		programs, err := compileRuntimePrograms(ctx, settings.runtimes, len(settings.remoteCommands))
+		programs, err := compileRuntimePrograms(ctx, settings.runtimes)
 		if err != nil {
 			return err
 		}

@@ -9,10 +9,7 @@ import (
 	"github.com/miinhho/agent-board/internal/platform/auth"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/miinhho/agent-board/internal/platform/rpcauth"
-	grpctransport "github.com/miinhho/agent-board/internal/transport/grpc"
 	"github.com/miinhho/agent-board/internal/workspace"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 )
 
 type executionPairAdmission interface {
@@ -30,8 +27,8 @@ func admitInstalledPair(ctx context.Context, source executionPairAdmission, auth
 		return execution.ErrAssignmentAuthorityUnavailable
 	}
 	if err != nil {
-		switch status.Code(grpctransport.AccessAdmissionError(ctx, err)) {
-		case codes.Unauthenticated, codes.PermissionDenied, codes.InvalidArgument:
+		switch {
+		case errors.Is(err, access.ErrUnauthenticated), errors.Is(err, access.ErrPermissionDenied), errors.Is(err, access.ErrInvalidArgument):
 			return execution.ErrUnauthorized
 		default:
 			return execution.ErrAssignmentAuthorityUnavailable

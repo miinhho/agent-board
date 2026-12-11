@@ -186,15 +186,34 @@ func (s registryReader) ResolveRevision(ctx context.Context, p identity.Actor, i
 }
 
 func (s registryReader) GetManagedCommandTarget(ctx context.Context, namespace, id, revision string) (gateway.CommandTarget, error) {
-	switch s.driver {
+	return getManagedCommandTarget(ctx, s.db, s.driver, namespace, id, revision)
+}
+
+func allowCommandPublication(ctx context.Context, tx *sql.Tx, driver, namespace string, b gateway.ToolBinding, unrestricted bool, approve gateway.CommandApproval) (bool, error) {
+	if unrestricted || approve == nil || b.Revision == "" {
+		return unrestricted, nil
+	}
+	target, err := getManagedCommandTarget(ctx, tx, driver, namespace, b.CapabilityID, b.Revision)
+	if errors.Is(err, gateway.ErrNotFound) {
+		// The insert may still bind an upstream revision, but not a command.
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return approve(namespace, gateway.CommandBinding{CapabilityID: b.CapabilityID, CapabilityRevision: b.Revision, Target: target}), nil
+}
+
+func getManagedCommandTarget(ctx context.Context, db sqlitegen.DBTX, driver, namespace, id, revision string) (gateway.CommandTarget, error) {
+	switch driver {
 	case "sqlite":
-		row, err := sqlitegen.New(s.db).GetManagedCommandTarget(ctx, sqlitegen.GetManagedCommandTargetParams{Namespace: namespace, ID: id, PublicRevision: revision})
+		row, err := sqlitegen.New(db).GetManagedCommandTarget(ctx, sqlitegen.GetManagedCommandTargetParams{Namespace: namespace, ID: id, PublicRevision: revision})
 		return gateway.CommandTarget{ID: row.CommandID, Revision: row.CommandRevision}, classifyLookup(err)
 	case "mysql":
-		row, err := mysqlgen.New(s.db).GetManagedCommandTarget(ctx, mysqlgen.GetManagedCommandTargetParams{Namespace: namespace, ID: id, PublicRevision: revision})
+		row, err := mysqlgen.New(db).GetManagedCommandTarget(ctx, mysqlgen.GetManagedCommandTargetParams{Namespace: namespace, ID: id, PublicRevision: revision})
 		return gateway.CommandTarget{ID: row.CommandID, Revision: row.CommandRevision}, classifyLookup(err)
 	default:
-		row, err := postgresgen.New(s.db).GetManagedCommandTarget(ctx, postgresgen.GetManagedCommandTargetParams{Namespace: namespace, ID: id, PublicRevision: revision})
+		row, err := postgresgen.New(db).GetManagedCommandTarget(ctx, postgresgen.GetManagedCommandTargetParams{Namespace: namespace, ID: id, PublicRevision: revision})
 		return gateway.CommandTarget{ID: row.CommandID, Revision: row.CommandRevision}, classifyLookup(err)
 	}
 }

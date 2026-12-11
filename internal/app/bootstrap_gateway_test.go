@@ -211,8 +211,8 @@ func testInstalledGateway(t *testing.T, split bool) {
 	}
 	accessAddress, gatewayAddress, httpAddress := addr(), addr(), addr()
 	accessTLS, gatewayTLS, httpTLS := server(leaf(2, x509.ExtKeyUsageServerAuth)), server(leaf(3, x509.ExtKeyUsageServerAuth)), server(leaf(4, x509.ExtKeyUsageServerAuth))
-	accessReady := bootstrapReady{listen: accessAddress, listenerTLS: accessTLS, access: bootstrapAccessReady{authorityID: authority},
-		databases: map[Role]bootstrapDatabaseReady{bootstrapAccessRole: {sqlite: accessDB}}}
+	accessReady := bootstrapReady{deploymentPlan: deploymentPlan{Roles: []Role{bootstrapAccessRole}, Listen: accessAddress, RPCTLS: accessTLS,
+		Databases: map[Role]bootstrapDatabaseReady{bootstrapAccessRole: {SQLite: accessDB}}}, access: bootstrapAccessReady{authorityID: authority}}
 	config := &bootstrapGatewayReady{http: bootstrapListenerReady{address: httpAddress, tls: httpTLS}, roots: upstreamRoots,
 		routes: gatewaySettings{
 			A2A: map[string]a2aRoute{"/agent": {Namespace: ns, CapabilityID: "agent"}},
@@ -221,8 +221,8 @@ func testInstalledGateway(t *testing.T, split bool) {
 				CardURL: upstream.URL + "/card", ApprovedEndpoints: []string{upstream.URL + "/a2a"}, RequireStreaming: true,
 			}}},
 		}}
-	gatewayReady := bootstrapReady{listen: gatewayAddress, listenerTLS: gatewayTLS, gateway: config, telemetry: tel,
-		databases: map[Role]bootstrapDatabaseReady{Gateway: {sqlite: bootstrapStatePath(t, dir, "gateway")}}}
+	gatewayReady := bootstrapReady{deploymentPlan: deploymentPlan{Roles: []Role{Gateway}, Listen: gatewayAddress, RPCTLS: gatewayTLS,
+		Databases: map[Role]bootstrapDatabaseReady{Gateway: {SQLite: bootstrapStatePath(t, dir, "gateway")}}}, gateway: config, telemetry: tel}
 	start := func(ready bootstrapReady) func() {
 		life, end := context.WithCancel(ctx)
 		result := make(chan error, 1)
@@ -253,7 +253,8 @@ func testInstalledGateway(t *testing.T, split bool) {
 		assertInboxCode(t, err, codes.Unimplemented)
 	} else {
 		accessReady.gateway, accessReady.telemetry = config, tel
-		accessReady.databases[Gateway] = gatewayReady.databases[Gateway]
+		accessReady.Roles = append(accessReady.Roles, Gateway)
+		accessReady.Databases[Gateway] = gatewayReady.Databases[Gateway]
 		accessReady.gatewayListener = bootstrapListenerReady{address: gatewayAddress, tls: gatewayTLS}
 		stopGateway = start(accessReady)
 	}
@@ -425,15 +426,15 @@ func TestBootstrapLastListenerConflictDoesNotActivateTelemetryOrStores(t *testin
 	mustWork(t, err)
 	address := root.Addr().String()
 	mustWork(t, root.Close())
-	ready := bootstrapReady{listen: address,
+	ready := bootstrapReady{deploymentPlan: deploymentPlan{Roles: []Role{bootstrapAccessRole, Gateway}, Listen: address,
+		Databases: map[Role]bootstrapDatabaseReady{bootstrapAccessRole: {SQLite: filepath.Join(t.TempDir(), "state", "access.sqlite")},
+			Gateway: {SQLite: filepath.Join(t.TempDir(), "state", "gateway.sqlite")}}},
 		gatewayListener: bootstrapListenerReady{address: "127.0.0.1:0"}, gateway: &bootstrapGatewayReady{
 			http: bootstrapListenerReady{address: httpSocket.Addr().String()}},
-		databases: map[Role]bootstrapDatabaseReady{bootstrapAccessRole: {sqlite: filepath.Join(t.TempDir(), "state", "access.sqlite")},
-			Gateway: {sqlite: filepath.Join(t.TempDir(), "state", "gateway.sqlite")}},
 		telemetry: &bootstrapOTLPReady{signals: parseBootstrapOTLPSignals([]string{"traces"}),
 			endpoints: [3]string{collector.URL + "/v1/traces"}, tls: &tls.Config{RootCAs: roots, ServerName: "127.0.0.1", MinVersion: tls.VersionTLS12}}}
 	err = serveManifest(t.Context(), ready)
-	for _, path := range []string{ready.databases[bootstrapAccessRole].sqlite, ready.databases[Gateway].sqlite} {
+	for _, path := range []string{ready.Databases[bootstrapAccessRole].SQLite, ready.Databases[Gateway].SQLite} {
 		if _, err := os.Stat(filepath.Dir(path)); !os.IsNotExist(err) {
 			t.Fatalf("reserved storage before all binds succeeded: %v", err)
 		}

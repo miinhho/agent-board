@@ -104,7 +104,7 @@ func TestSelectedSplitInboxRedeliveryAfterLostExecutionAck(t *testing.T) {
 		client := inboxv1.NewInboxServiceClient(conn)
 		executionStore, err := executionstorage.OpenSQLiteStore(ctx, executionPath)
 		mustWork(t, err)
-		svc, err = execution.NewService(executionStore, execution.Config{Runner: selectedFixtureRunner{}, DecodeSignal: decodeSignal,
+		svc, err = execution.NewService(executionStore, execution.Config{Runner: selectedFixtureRunner{}, DecodeSignal: execution.DecodeInboxSignal,
 			InboxFor: func(a identity.Actor) execution.Inbox {
 				if a != owner || committedAck.Load() {
 					return nil

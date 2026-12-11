@@ -234,7 +234,7 @@ func TestBootstrapWorkspacePreflightBindsCredentialAndSeparateTrustOffline(t *te
 				if err == nil || tc.want != nil && !errors.Is(err, tc.want) || tc.message != "" && !strings.Contains(err.Error(), tc.message) || strings.Contains(err.Error(), providerFixtureKey) {
 					t.Fatalf("expected a sanitized preflight rejection, got %v", err)
 				}
-				if ready.workspace != nil || ready.access.clients != nil || ready.databases[Inbox].selected() {
+				if ready.workspace != nil || ready.access.clients != nil || ready.Databases[Inbox].Selected() {
 					t.Fatal("preflight returned partially prepared settings after rejection")
 				}
 			} else {
@@ -242,7 +242,7 @@ func TestBootstrapWorkspacePreflightBindsCredentialAndSeparateTrustOffline(t *te
 				if len(ready.access.clients) != len(roles) {
 					t.Fatal("preflight prepared a client outside the selected split roles")
 				}
-				if !slices.Contains(roles, "inbox") && ready.databases[Inbox].selected() || slices.Contains(roles, "inbox") && ready.databases[Inbox].sqlite != filepath.Join(dir, "state", "inbox.sqlite") {
+				if !slices.Contains(roles, "inbox") && ready.Databases[Inbox].Selected() || slices.Contains(roles, "inbox") && ready.Databases[Inbox].SQLite != filepath.Join(dir, "state", "inbox.sqlite") {
 					t.Fatal("preflight prepared a store outside the selected Inbox scope")
 				}
 				if !wantWorkspace {
@@ -251,7 +251,7 @@ func TestBootstrapWorkspacePreflightBindsCredentialAndSeparateTrustOffline(t *te
 					}
 				} else {
 					work := ready.workspace
-					if work == nil || ready.databases[Workspace].sqlite != filepath.Join(dir, "workspace-state", "workspace.sqlite") || work.limits == nil || work.origin != origin || work.apiKey != providerFixtureKey {
+					if work == nil || ready.Databases[Workspace].SQLite != filepath.Join(dir, "workspace-state", "workspace.sqlite") || work.limits == nil || work.origin != origin || work.apiKey != providerFixtureKey {
 						t.Fatal("expected managed Workspace and destination-bound credential")
 					}
 					if strings.Contains(fmt.Sprintf("%#v %#v", ready, work), providerFixtureKey) {

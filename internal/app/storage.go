@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -11,13 +10,13 @@ import (
 
 	"github.com/miinhho/agent-board/internal/access"
 	accessstorage "github.com/miinhho/agent-board/internal/access/storage"
+	"github.com/miinhho/agent-board/internal/app/config"
 	"github.com/miinhho/agent-board/internal/execution"
 	executionstorage "github.com/miinhho/agent-board/internal/execution/storage"
 	"github.com/miinhho/agent-board/internal/gateway"
 	gatewaystorage "github.com/miinhho/agent-board/internal/gateway/storage"
 	"github.com/miinhho/agent-board/internal/inbox"
 	inboxstorage "github.com/miinhho/agent-board/internal/inbox/storage"
-	"github.com/miinhho/agent-board/internal/platform/serverdb"
 	"github.com/miinhho/agent-board/internal/workspace"
 	workspacestorage "github.com/miinhho/agent-board/internal/workspace/storage"
 )
@@ -36,42 +35,37 @@ type databaseSettings struct {
 }
 
 // Resolve only selected roles without touching database files.
-func (s serviceSettings) storage(role Role, db *databaseSettings) (driver, address string, err error) {
-	if db != nil {
-		switch db.Driver {
-		case "mysql", "postgres":
-			if err := serverdb.ValidateDSN(db.Driver, db.DSN); err != nil {
-				return "", "", fmt.Errorf("%s.database: %w", role, err)
-			}
-			return db.Driver, db.DSN, nil
-		case "sqlite":
-			if db.DSN != "" {
-				return "", "", fmt.Errorf("%s.database: SQLite uses data_dir, not a DSN", role)
-			}
-		default:
-			return "", "", fmt.Errorf("%s.database.driver must be sqlite, mysql or postgres", role)
-		}
+func (s serviceSettings) storage(role Role, input *databaseSettings) (config.Database, error) {
+	driver, dsn := "sqlite", ""
+	if input != nil {
+		driver, dsn = input.Driver, input.DSN
 	}
-	if s.DataDir == "" {
-		return "", "", fmt.Errorf("%s requires data_dir for SQLite", role)
+	var path string
+	if s.DataDir != "" {
+		path = s.database(string(role))
 	}
-	return "sqlite", s.database(string(role)), nil
+	target, err := config.ConfiguredDatabase(driver, dsn, path)
+	if err != nil {
+		return config.Database{}, fmt.Errorf("%s.database: %w", role, err)
+	}
+	return target, nil
 }
 
 type gatewayStore interface {
 	gateway.Store
+	gateway.DirectStore
 	io.Closer
 }
 
-func (s resolvedSettings) openGatewayStore(ctx context.Context) (gatewayStore, error) {
-	driver, address, err := s.target(Gateway)
-	if err != nil {
-		return nil, err
+func openGatewayStore(ctx context.Context, db config.Database) (gatewayStore, error) {
+	switch {
+	case db.Server != nil:
+		return gatewaystorage.OpenInstalledServer(ctx, *db.Server)
+	case db.SQLite != "":
+		return gatewaystorage.OpenSQLite(ctx, db.SQLite)
+	default:
+		return gatewaystorage.OpenServerStore(ctx, db.Driver, db.DSN)
 	}
-	if driver == "sqlite" {
-		return gatewaystorage.OpenSQLite(ctx, address)
-	}
-	return gatewaystorage.OpenServerStore(ctx, driver, address)
 }
 
 type workspaceStore interface {
@@ -80,15 +74,11 @@ type workspaceStore interface {
 	SetProvider(context.Context, string) error
 }
 
-func (s resolvedSettings) openWorkspaceStore(ctx context.Context) (workspaceStore, error) {
-	driver, address, err := s.target(Workspace)
-	if err != nil {
-		return nil, err
+func openConfiguredWorkspaceStore(ctx context.Context, db config.Database) (workspaceStore, error) {
+	if db.SQLite != "" {
+		return workspacestorage.OpenSQLite(ctx, db.SQLite)
 	}
-	if driver == "sqlite" {
-		return workspacestorage.OpenSQLite(ctx, address)
-	}
-	return workspacestorage.OpenServerStore(ctx, driver, address)
+	return workspacestorage.OpenServerStore(ctx, db.Driver, db.DSN)
 }
 
 type inboxStore interface {
@@ -96,53 +86,39 @@ type inboxStore interface {
 	io.Closer
 }
 
-func (s resolvedSettings) openInboxStore(ctx context.Context) (inboxStore, error) {
-	driver, address, err := s.target(Inbox)
-	if err != nil {
-		return nil, err
+func openInboxStore(ctx context.Context, db config.Database) (inboxStore, error) {
+	switch {
+	case db.Server != nil:
+		return inboxstorage.OpenInstalledServer(ctx, *db.Server)
+	case db.SQLite != "":
+		return inboxstorage.OpenSQLite(ctx, db.SQLite)
+	default:
+		return inboxstorage.OpenServerStore(ctx, db.Driver, db.DSN)
 	}
-	if driver == "sqlite" {
-		return inboxstorage.OpenSQLite(ctx, address)
-	}
-	return inboxstorage.OpenServerStore(ctx, driver, address)
 }
 
-func (s resolvedSettings) openExecutionService(ctx context.Context, cfg execution.Config) (*execution.Service, error) {
-	driver, address, err := s.target(Execution)
-	if err != nil {
-		return nil, err
+func openConfiguredExecutionStore(ctx context.Context, db config.Database) (execution.Store, error) {
+	if db.SQLite != "" {
+		return executionstorage.OpenSQLiteStore(ctx, db.SQLite)
 	}
-	var store execution.Store
-	if driver == "sqlite" {
-		store, err = executionstorage.OpenSQLiteStore(ctx, address)
-	} else {
-		store, err = executionstorage.OpenServerStore(ctx, driver, address)
-	}
-	if err != nil {
-		return nil, err
-	}
-	service, err := execution.NewService(store, cfg)
-	if err != nil {
-		return nil, errors.Join(err, store.Close())
-	}
-	return service, nil
+	return executionstorage.OpenServerStore(ctx, db.Driver, db.DSN)
 }
 
-func (s resolvedSettings) target(role Role) (string, string, error) {
-	target := s.storage[role]
-	if target.driver == "sqlite" {
-		if err := os.MkdirAll(filepath.Dir(target.address), 0o700); err != nil {
-			return "", "", err
+func (s resolvedSettings) prepareDatabase(role Role) (config.Database, error) {
+	target := s.Databases[role]
+	if target.SQLite != "" {
+		if err := os.MkdirAll(filepath.Dir(target.SQLite), 0o700); err != nil {
+			return config.Database{}, err
 		}
 	}
-	return target.driver, target.address, nil
+	return target, nil
 }
 
 func openInstalledAccess(ctx context.Context, db bootstrapDatabaseReady, authority string) (*access.Store, error) {
-	if db.server != nil {
-		return accessstorage.OpenInstalledServer(ctx, *db.server, authority)
+	if db.Server != nil {
+		return accessstorage.OpenInstalledServer(ctx, *db.Server, authority)
 	}
-	return accessstorage.OpenInstalledSQLite(ctx, db.sqlite, authority)
+	return accessstorage.OpenInstalledSQLite(ctx, db.SQLite, authority)
 }
 
 // TransferAccess copies a stopped SQLite authority into the fresh server
@@ -152,7 +128,7 @@ func TransferAccess(ctx context.Context, source, manifest string) string {
 	if err != nil {
 		return bootstrapFailureCategory(err)
 	}
-	target := ready.databases[bootstrapAccessRole].server
+	target := ready.Databases[bootstrapAccessRole].Server
 	if target == nil {
 		return "access-server-database-required"
 	}
@@ -162,40 +138,21 @@ func TransferAccess(ctx context.Context, source, manifest string) string {
 	return ""
 }
 
-func openInstalledInbox(ctx context.Context, db bootstrapDatabaseReady) (inboxStore, error) {
-	if db.server != nil {
-		return inboxstorage.OpenInstalledServer(ctx, *db.server)
-	}
-	return inboxstorage.OpenSQLite(ctx, db.sqlite)
-}
-
 type installedWorkspaceStore interface {
 	workspace.PolicyStore
 	workspaceStore
 }
 
 func openInstalledWorkspace(ctx context.Context, db bootstrapDatabaseReady) (installedWorkspaceStore, error) {
-	if db.server != nil {
-		return workspacestorage.OpenInstalledServer(ctx, *db.server)
+	if db.Server != nil {
+		return workspacestorage.OpenInstalledServer(ctx, *db.Server)
 	}
-	return workspacestorage.OpenSQLiteWithCreatePolicy(ctx, db.sqlite)
+	return workspacestorage.OpenSQLiteWithCreatePolicy(ctx, db.SQLite)
 }
 
 func openInstalledExecution(ctx context.Context, db bootstrapDatabaseReady) (*executionstorage.WorkloadAssignmentStore, error) {
-	if db.server != nil {
-		return executionstorage.OpenInstalledServer(ctx, *db.server)
+	if db.Server != nil {
+		return executionstorage.OpenInstalledServer(ctx, *db.Server)
 	}
-	return executionstorage.OpenInstalledSQLite(ctx, db.sqlite)
-}
-
-type installedGatewayStore interface {
-	gateway.DirectStore
-	io.Closer
-}
-
-func openInstalledGateway(ctx context.Context, db bootstrapDatabaseReady) (installedGatewayStore, error) {
-	if db.server != nil {
-		return gatewaystorage.OpenInstalledServer(ctx, *db.server)
-	}
-	return gatewaystorage.OpenSQLite(ctx, db.sqlite)
+	return executionstorage.OpenInstalledSQLite(ctx, db.SQLite)
 }

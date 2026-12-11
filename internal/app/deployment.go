@@ -10,6 +10,7 @@ import (
 )
 
 var errBootstrapState = errors.New("SQLite state unavailable")
+var errManifestRuntime = errors.New("invalid manifest registered runtime")
 
 // StartManifest opens only the services selected by the admitted manifest.
 func StartManifest(ctx context.Context, path string) string {
@@ -22,6 +23,8 @@ func StartManifest(ctx context.Context, path string) string {
 		return ""
 	case errors.Is(err, access.ErrAuthorityMismatch):
 		return "authority-mismatch"
+	case errors.Is(err, errManifestRuntime):
+		return "preflight-input"
 	case errors.Is(err, access.ErrBootstrapHistory), errors.Is(err, access.ErrBootstrapRequired):
 		return "enrollment-required"
 	case errors.Is(err, errBootstrapState):
@@ -34,6 +37,11 @@ func StartManifest(ctx context.Context, path string) string {
 func serveManifest(ctx context.Context, ready bootstrapReady) error {
 	openCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	programs, err := ready.compilePrograms(openCtx)
+	if err != nil {
+		return errors.Join(errManifestRuntime, err)
+	}
+	defer func() { _ = programs.close(context.Background()) }()
 	exports, err := newBootstrapOTLPExporters(openCtx, ready.telemetry)
 	if err != nil {
 		return err
@@ -56,8 +64,8 @@ func serveManifest(ctx context.Context, ready bootstrapReady) error {
 		return err
 	}
 
-	for _, role := range bootstrapDatabaseRoles {
-		path := ready.databases[role].sqlite
+	for _, role := range ready.Roles {
+		path := ready.Databases[role].SQLite
 		if path == "" {
 			continue
 		}
@@ -71,7 +79,7 @@ func serveManifest(ctx context.Context, ready bootstrapReady) error {
 
 	var components installedComponents
 	defer components.close()
-	if err := components.mount(openCtx, ready, &sockets, tel); err != nil {
+	if err := components.mount(openCtx, ready, &sockets, programs, tel); err != nil {
 		return err
 	}
 	return sockets.serve(ctx, openCtx, cancel, components.workers, components.stopObservers)

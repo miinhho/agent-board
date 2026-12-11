@@ -5,7 +5,6 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 
-	accessv1 "github.com/miinhho/agent-board/gen/go/access/v1"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/miinhho/agent-board/internal/transport/grpc/wire/decisionv1"
 	"google.golang.org/grpc"
@@ -36,10 +35,6 @@ func NewSelectedGatewayAdmissionServer(source accessGatewaySource, config *tls.C
 	decisionv1.RegisterGatewayAdmissionServer(rpc, server)
 	decisionv1.RegisterGatewayPushDecisionServer(rpc, server)
 	return &AccessReceiver{rpc: rpc}, nil
-}
-
-func (s *accessGatewayServer) GetCaller(ctx context.Context, _ *accessv1.GetCallerRequest) (*accessv1.GetCallerResponse, error) {
-	return ReadAccessCaller(ctx, s.source, accessCredential(ctx))
 }
 
 func (s *accessGatewayServer) Admit(ctx context.Context, req *decisionv1.AdmitRequest) (*decisionv1.AdmitResponse, error) {
@@ -75,10 +70,6 @@ func NewGatewayAdmissionClient(target, authority string, config *tls.Config) (*G
 		accessScopeClient: accessScopeClient{accessDecisionClient: link, admit: rpc.Admit},
 		rpc:               rpc, push: decisionv1.NewGatewayPushDecisionClient(link.conn),
 	}, nil
-}
-
-func (c *GatewayAdmissionClient) GetCaller(ctx context.Context, bearer string) (*accessv1.GetCallerResponse, error) {
-	return c.rpc.GetCaller(c.requestContext(ctx, bearer), &accessv1.GetCallerRequest{})
 }
 
 func (c *GatewayAdmissionClient) CheckPushCredential(ctx context.Context, authority string, owner identity.Actor, credentialID string) error {

@@ -39,11 +39,8 @@ func IsOperator(ctx context.Context, actor identity.Actor) bool {
 }
 
 func Bearer(headers []string) (string, error) {
-	if len(headers) != 1 {
-		return "", status.Error(codes.Unauthenticated, auth.ErrUnauthenticated.Error())
-	}
-	bearer, err := auth.ParseBearer(headers[0])
-	if err != nil || len(bearer) > 256 || auth.ValidateBearerToken(bearer) != nil {
+	bearer, err := auth.ParseBearerHeaders(headers)
+	if err != nil {
 		return "", status.Error(codes.Unauthenticated, auth.ErrUnauthenticated.Error())
 	}
 	return bearer, nil

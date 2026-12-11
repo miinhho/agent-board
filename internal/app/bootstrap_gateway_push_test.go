@@ -170,10 +170,10 @@ func testInstalledPush(t *testing.T, split bool) {
 	push, err := plan.preflight()
 	mustWork(t, err)
 	config := &bootstrapGatewayReady{http: bootstrapListenerReady{address: webAddr, tls: serverTLS(4)}, roots: roots, routes: gatewaySettings{A2A: routes}, push: push}
-	accessReady := bootstrapReady{listen: accessAddr, listenerTLS: serverTLS(5), access: bootstrapAccessReady{authorityID: authority},
-		databases: map[Role]bootstrapDatabaseReady{bootstrapAccessRole: {sqlite: accessPath}}}
-	gatewayReady := bootstrapReady{listen: gatewayAddr, listenerTLS: serverTLS(6), gateway: config,
-		databases: map[Role]bootstrapDatabaseReady{Gateway: {sqlite: gatewayPath}}}
+	accessReady := bootstrapReady{deploymentPlan: deploymentPlan{Roles: []Role{bootstrapAccessRole}, Listen: accessAddr, RPCTLS: serverTLS(5),
+		Databases: map[Role]bootstrapDatabaseReady{bootstrapAccessRole: {SQLite: accessPath}}}, access: bootstrapAccessReady{authorityID: authority}}
+	gatewayReady := bootstrapReady{deploymentPlan: deploymentPlan{Roles: []Role{Gateway}, Listen: gatewayAddr, RPCTLS: serverTLS(6),
+		Databases: map[Role]bootstrapDatabaseReady{Gateway: {SQLite: gatewayPath}}}, gateway: config}
 	start := func(ready bootstrapReady) func() {
 		life, end := context.WithCancel(ctx)
 		result := make(chan error, 1)
@@ -195,9 +195,10 @@ func testInstalledPush(t *testing.T, split bool) {
 		gatewayReady.access = bootstrapAccessReady{authorityID: authority, gatewayTarget: privateAddr, clients: map[Role]*tls.Config{Gateway: client}}
 		stopAccess = start(accessReady)
 	} else {
-		gatewayReady.gatewayListener = bootstrapListenerReady{address: gatewayAddr, tls: gatewayReady.listenerTLS}
-		gatewayReady.listen, gatewayReady.listenerTLS, gatewayReady.access = accessAddr, accessReady.listenerTLS, accessReady.access
-		gatewayReady.databases[bootstrapAccessRole] = accessReady.databases[bootstrapAccessRole]
+		gatewayReady.gatewayListener = bootstrapListenerReady{address: gatewayAddr, tls: gatewayReady.RPCTLS}
+		gatewayReady.Listen, gatewayReady.RPCTLS, gatewayReady.access = accessAddr, accessReady.RPCTLS, accessReady.access
+		gatewayReady.Roles = []Role{bootstrapAccessRole, Gateway}
+		gatewayReady.Databases[bootstrapAccessRole] = accessReady.Databases[bootstrapAccessRole]
 	}
 	gconn, err := dialInstalledPeer(gatewayAddr, trusted)
 	mustWork(t, err)

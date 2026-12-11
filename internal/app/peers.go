@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/tls"
 
-	accessv1 "github.com/miinhho/agent-board/gen/go/access/v1"
 	inboxv1 "github.com/miinhho/agent-board/gen/go/inbox/v1"
 	"github.com/miinhho/agent-board/internal/access"
 	"github.com/miinhho/agent-board/internal/execution"
@@ -107,15 +106,19 @@ func (p installedPeers) pairAuthority(role Role) (installedExecutionAuthority, e
 
 func (p installedPeers) gatewayAdmission() (*gatewayAdmission, error) {
 	if p.localAccess != nil {
-		return &gatewayAdmission{authority: p.access.authorityID, source: p.localAccess, pushCredential: p.localAccess.CheckPushCredential,
-			caller: func(ctx context.Context, bearer string) (*accessv1.GetCallerResponse, error) {
-				return grpctransport.ReadAccessCaller(ctx, p.localAccess, bearer)
-			}}, nil
+		return &gatewayAdmission{
+			authority: p.access.authorityID, source: p.localAccess,
+			caller: p.localAccess.GetCaller, pushCredential: p.localAccess.CheckPushCredential,
+		}, nil
 	}
 	client, err := grpctransport.NewGatewayAdmissionClient(p.access.gatewayTarget, p.access.authorityID, p.access.clients[Gateway])
 	if err != nil {
 		return nil, err
 	}
 	p.own(client.Close)
-	return &gatewayAdmission{authority: p.access.authorityID, source: client, caller: client.GetCaller, pushCredential: client.CheckPushCredential}, nil
+	return &gatewayAdmission{authority: p.access.authorityID, source: client, caller: client.GetCaller,
+		pushCredential: func(ctx context.Context, authority string, owner identity.Actor, id string) error {
+			return grpctransport.DecodeAccessDecisionError(client.CheckPushCredential(ctx, authority, owner, id))
+		},
+	}, nil
 }

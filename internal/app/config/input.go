@@ -44,12 +44,29 @@ func DecodeDeploymentJSON[T any](data []byte, dst *T) bool {
 	}
 	keys := json.NewDecoder(bytes.NewReader(data))
 	keys.UseNumber()
-	return CheckJSONKeys(keys, reflect.TypeFor[T](), true) == nil && json.Unmarshal(data, dst) == nil
+	return checkJSONKeys(keys, reflect.TypeFor[T](), true) == nil && json.Unmarshal(data, dst) == nil
+}
+
+func DecodeConfiguredJSON[T any](data []byte, dst *T) error {
+	keys := json.NewDecoder(bytes.NewReader(data))
+	keys.UseNumber()
+	if err := checkJSONKeys(keys, reflect.TypeFor[T](), false); err != nil {
+		return errors.New("invalid or ambiguous configuration JSON")
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return errors.New("configuration has an unknown field, invalid type, or malformed value")
+	}
+	if err := dec.Decode(new(any)); !errors.Is(err, io.EOF) {
+		return errors.New("configuration must contain exactly one JSON object")
+	}
+	return nil
 }
 
 // Struct field names are exact. Map keys and embedded schemas retain their
 // case-sensitive meanings rather than being folded like Go struct fields.
-func CheckJSONKeys(dec *json.Decoder, shape reflect.Type, rejectNull bool) error {
+func checkJSONKeys(dec *json.Decoder, shape reflect.Type, rejectNull bool) error {
 	if shape != nil && shape.Kind() == reflect.Pointer {
 		shape = shape.Elem()
 	}
@@ -104,7 +121,7 @@ func CheckJSONKeys(dec *json.Decoder, shape reflect.Type, rejectNull bool) error
 					return errors.New("unknown configuration field")
 				}
 			}
-			if err := CheckJSONKeys(dec, member, rejectNull); err != nil {
+			if err := checkJSONKeys(dec, member, rejectNull); err != nil {
 				return err
 			}
 		}
@@ -115,7 +132,7 @@ func CheckJSONKeys(dec *json.Decoder, shape reflect.Type, rejectNull bool) error
 			member = shape.Elem()
 		}
 		for dec.More() {
-			if err := CheckJSONKeys(dec, member, rejectNull); err != nil {
+			if err := checkJSONKeys(dec, member, rejectNull); err != nil {
 				return err
 			}
 		}

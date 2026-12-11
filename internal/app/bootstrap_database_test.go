@@ -69,10 +69,10 @@ func TestBootstrapDatabaseCredentialsRequireExactDestination(t *testing.T) {
 								t.Fatalf("preflight accepted ambient PostgreSQL: %q", category)
 							}
 						}
-						if ready.server == nil || strings.Contains(fmt.Sprintf("%#v", ready), canary) {
+						if ready.Server == nil || strings.Contains(fmt.Sprintf("%#v", ready), canary) {
 							t.Fatal("database preflight did not return a redacted server plan")
 						}
-					} else if err == nil || ready.selected() || want != nil && !errors.Is(err, want) || strings.Contains(err.Error(), canary) {
+					} else if err == nil || ready.Selected() || want != nil && !errors.Is(err, want) || strings.Contains(err.Error(), canary) {
 						t.Fatalf("invalid secret accepted, not classified, or leaked: %v", err)
 					}
 				})

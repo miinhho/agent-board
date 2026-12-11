@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/toolruntime"
@@ -26,10 +27,31 @@ type resolvedRuntime struct {
 	prepared *toolruntime.Registration
 }
 
+func (item registeredRuntimeSettings) resolve(namespaces map[string]namespaceSettings, grants map[string]toolruntime.Grant) (resolvedRuntime, error) {
+	policy, err := compileCommandPolicy(item.Policy, namespaces)
+	if err != nil {
+		return resolvedRuntime{}, err
+	}
+	if _, ok := policy.allowed[item.Namespace]; !ok || len(policy.allowed) != 1 ||
+		gateway.ValidateID(item.CapabilityID) != nil || gateway.ValidateID(item.CapabilityRevision) != nil {
+		return resolvedRuntime{}, errors.New("registered runtime requires one allowed namespace and a valid capability revision")
+	}
+	timeout, err := parseConfiguredDuration(item.Timeout, 30*time.Second)
+	if err != nil || timeout > 5*time.Minute {
+		return resolvedRuntime{}, errors.New("registered runtime timeout must be positive and at most 5m")
+	}
+	binding := runtimeBinding(item.Namespace, gateway.CommandBinding{CapabilityID: item.CapabilityID, CapabilityRevision: item.CapabilityRevision, Target: policy.target})
+	prepared, err := toolruntime.PrepareRegistration(binding, item.Artifact, grants, timeout, maxCommandInput, maxCommandOutput)
+	if err != nil {
+		return resolvedRuntime{}, err
+	}
+	return resolvedRuntime{commandPolicy: policy, prepared: prepared}, nil
+}
+
 type runtimePrograms map[gateway.CommandTarget]commandBackend
 
-func compileRuntimePrograms(ctx context.Context, runtimes []resolvedRuntime, remoteCount int) (runtimePrograms, error) {
-	size := len(runtimes) + remoteCount
+func compileRuntimePrograms(ctx context.Context, runtimes []resolvedRuntime) (runtimePrograms, error) {
+	size := len(runtimes)
 	if size == 0 {
 		return nil, nil
 	}

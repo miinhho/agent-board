@@ -18,6 +18,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -87,9 +88,7 @@ func TestDirectGatewayAdmission(t *testing.T) {
 			mustWork(t, err)
 
 			source := grpctransport.ScopeSource(store)
-			readCaller := func(ctx context.Context, bearer string) (*accessv1.GetCallerResponse, error) {
-				return grpctransport.ReadAccessCaller(ctx, store, bearer)
-			}
+			readCaller := store.GetCaller
 			var wrongRole *grpctransport.GatewayAdmissionClient
 			var stopAccess func()
 			if split {
@@ -166,8 +165,16 @@ func TestDirectGatewayAdmission(t *testing.T) {
 				t.Fatalf("wrong discovery for unassigned Access principal: %v", discovery)
 			}
 			discovery = discover(issued.Bearer, codes.OK)
-			if discovery.GetSubjectId() != operator.SubjectID || len(discovery.GetAdmissions()) != 2 {
+			admissions := discovery.GetAdmissions()
+			if discovery.GetSubjectId() != operator.SubjectID || discovery.GetPrincipalKind() != string(operator.Kind) ||
+				discovery.GetAuthorityId() != store.AuthorityID() || discovery.GetAccessAdmin() ||
+				!slices.Equal(discovery.GetNamespaces(), []string{"blue", "red"}) || len(admissions) != 2 ||
+				admissions[0].GetNamespace() != "blue" || admissions[0].GetRole() != accessv1.NamespaceRole_NAMESPACE_ROLE_MEMBER ||
+				admissions[1].GetNamespace() != "red" || admissions[1].GetRole() != accessv1.NamespaceRole_NAMESPACE_ROLE_OPERATOR {
 				t.Fatalf("wrong discovery projection for admitted Access caller: %v", discovery)
+			}
+			if discovery := discover(adminBearer, codes.OK); discovery.GetSubjectId() != admin.SubjectID || !discovery.GetAccessAdmin() {
+				t.Fatalf("wrong discovery projection for Access administrator: %v", discovery)
 			}
 			discover(legacyBearer, codes.Unauthenticated)
 			streams := make(chan admissionStream, 1)

@@ -188,20 +188,20 @@ func TestBootstrapPreflightPinsScopedSourcesWithoutActivation(t *testing.T) {
 			ready, err := prepareDeployment(filepath.Join(dir, "deployment.json"))
 			if failure == "" {
 				mustWork(t, err)
-				if ready.databases[Inbox].sqlite != filepath.Join(dir, "state", "inbox.sqlite") || ready.inboxLease != 20*time.Second {
+				if ready.Databases[Inbox].SQLite != filepath.Join(dir, "state", "inbox.sqlite") || ready.inboxLease != 20*time.Second {
 					t.Fatal("preflight did not prepare the selected Inbox storage and lease")
 				}
-				if ready.listen != bind.Addr().String() || ready.access.target != peer.Addr().String() || ready.access.authorityID != testAuthorityID {
+				if ready.Listen != bind.Addr().String() || ready.access.target != peer.Addr().String() || ready.access.authorityID != testAuthorityID {
 					t.Fatal("preflight did not preserve the distinct bind and Access authority")
 				}
 				accessTLS := ready.access.clients[Inbox]
-				if accessTLS == nil || !ready.listenerTLS.Certificates[0].Leaf.Equal(listener.Leaf) || !accessTLS.Certificates[0].Leaf.Equal(caller.Leaf) {
+				if accessTLS == nil || !ready.RPCTLS.Certificates[0].Leaf.Equal(listener.Leaf) || !accessTLS.Certificates[0].Leaf.Equal(caller.Leaf) {
 					t.Fatal("preflight did not prepare the selected TLS pairs")
 				}
 				for _, pair := range []struct {
 					cert  tls.Certificate
 					usage x509.ExtKeyUsage
-				}{{ready.listenerTLS.Certificates[0], x509.ExtKeyUsageServerAuth}, {accessTLS.Certificates[0], x509.ExtKeyUsageClientAuth}} {
+				}{{ready.RPCTLS.Certificates[0], x509.ExtKeyUsageServerAuth}, {accessTLS.Certificates[0], x509.ExtKeyUsageClientAuth}} {
 					if len(pair.cert.Certificate) != 2 {
 						t.Fatal("preflight lost part of the configured certificate chain")
 					}
