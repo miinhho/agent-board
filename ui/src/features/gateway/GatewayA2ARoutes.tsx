@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ApiResult } from "../../server/session.server";
 import type { A2ARejected, A2ARoute, A2AVerification } from "./a2a-types";
 import { runA2AVerification } from "./gateway.functions";
+import { ConfiguredGrantsLink, grantSourceHeading } from "./GatewayConfiguredGrants";
 import { GatewayLink, Problem, gatewayStyles as styles, useGatewayAction } from "./gateway-ui";
 
 export function GatewayA2ARoutes({
@@ -12,11 +13,13 @@ export function GatewayA2ARoutes({
   namespace,
   path,
   refresh,
+  showGrantLink,
 }: {
   routes: ApiResult<A2ARoute[]>;
   namespace: string;
   path?: string;
   refresh: () => void;
+  showGrantLink: boolean;
 }) {
   const list = { namespace, area: "a2a" } as const;
   const pane = useRef<HTMLElement>(null);
@@ -51,10 +54,17 @@ export function GatewayA2ARoutes({
           <GatewayLink search={list}>All A2A routes</GatewayLink>
         </nav>
         <header {...stylex.props(styles.wrap)}>
-          <Heading level={2}>{path}</Heading>
+          <Heading level={2} id={grantSourceHeading} tabIndex={-1}>
+            {path}
+          </Heading>
         </header>
         {selected ? (
-          <A2ARouteDetail key={selected.path} route={selected} namespace={namespace} />
+          <A2ARouteDetail
+            key={selected.path}
+            route={selected}
+            namespace={namespace}
+            showGrantLink={showGrantLink}
+          />
         ) : (
           <p role="alert" {...stylex.props(styles.error)}>
             This exact path is not mounted in this namespace.
@@ -92,7 +102,15 @@ export function GatewayA2ARoutes({
   );
 }
 
-function A2ARouteDetail({ route: selected, namespace }: { route: A2ARoute; namespace: string }) {
+function A2ARouteDetail({
+  route: selected,
+  namespace,
+  showGrantLink,
+}: {
+  route: A2ARoute;
+  namespace: string;
+  showGrantLink: boolean;
+}) {
   // Metadata revalidation cannot replace the selection the operator opened.
   const [route] = useState(selected);
   const { pending, result, send } = useGatewayAction<A2AVerification>();
@@ -112,6 +130,12 @@ function A2ARouteDetail({ route: selected, namespace }: { route: A2ARoute; names
         <dt>Ingress version</dt>
         <dd>{route.version}</dd>
       </dl>
+      {showGrantLink && (
+        <ConfiguredGrantsLink
+          namespace={namespace}
+          source={{ kind: "a2a", path: route.path, capability: route.capabilityId }}
+        />
+      )}
       {route.eligible ? (
         <section {...stylex.props(styles.row)}>
           <Button

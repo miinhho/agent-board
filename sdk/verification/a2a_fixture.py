@@ -151,6 +151,10 @@ def operator_config(origin, namespace, target):
             AGENT_PATH: {"namespace": namespace, "capability_id": "console-a2a"},
             MESSAGE_PATH: {"namespace": namespace, "capability_id": "console-a2a-message"},
             "/__verify/unresolved": {"namespace": namespace, "capability_id": "unregistered-a2a"},
+            "/__verify/grants-route": {
+                "namespace": namespace,
+                "capability_id": "console-a2a-message" if target == "replacement" else "console-a2a",
+            },
         },
         "a2a_operator": {"index_path": INDEX_PATH, "fixtures": {
             AGENT_PATH: {"upstream_id": f"fixture-{target}", "endpoint": f"{origin}/provider/{target}"},

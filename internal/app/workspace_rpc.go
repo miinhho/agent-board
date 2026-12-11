@@ -176,5 +176,5 @@ func workspaceError(err error) error {
 	return publicError(err,
 		errorCode{workspace.ErrUnauthorized, codes.PermissionDenied}, errorCode{workspace.ErrNotFound, codes.NotFound},
 		errorCode{workspace.ErrInvalidArgument, codes.InvalidArgument}, errorCode{workspace.ErrCreateConflict, codes.AlreadyExists},
-		errorCode{workspace.ErrCreateRejected, codes.Unavailable})
+		errorCode{workspace.ErrCreateRejected, codes.Unavailable}, errorCode{workspace.ErrCreatePolicyUnavailable, codes.FailedPrecondition})
 }

@@ -10,6 +10,41 @@ import (
 	"github.com/miinhho/agent-board/internal/platform/identity"
 )
 
+type InboxAdmission struct {
+	AuthorityID string
+	Actor       identity.Actor
+	Role        Role
+}
+
+func (s *Store) AdmitInbox(ctx context.Context, bearer, namespace string) (InboxAdmission, error) {
+	admitted, err := s.Admit(ctx, bearer, namespace)
+	if err != nil {
+		return InboxAdmission{}, err
+	}
+	return InboxAdmission{AuthorityID: admitted.AuthorityID, Actor: identity.Actor{Namespace: admitted.Namespace, Principal: admitted.Principal}, Role: admitted.Role}, nil
+}
+
+type InboxCaller struct {
+	AuthorityID string
+	Principal   identity.Principal
+	Namespaces  []string
+}
+
+func (s *Store) GetInboxCaller(ctx context.Context, bearer string) (InboxCaller, error) {
+	caller, err := s.GetCaller(ctx, bearer)
+	if err != nil {
+		return InboxCaller{}, err
+	}
+	out := InboxCaller{AuthorityID: caller.AuthorityID, Principal: caller.Principal}
+	if len(caller.Assignments) > 0 {
+		out.Namespaces = make([]string, len(caller.Assignments))
+		for i, a := range caller.Assignments {
+			out.Namespaces[i] = a.Namespace
+		}
+	}
+	return out, nil
+}
+
 const inboxWorkloads = `SELECT a.subject_id
 FROM access_assignments a JOIN access_principals p ON (p.kind, p.subject_id) = (a.kind, a.subject_id)
 WHERE a.namespace = ? AND a.kind = 'workload' AND p.enabled = 1`

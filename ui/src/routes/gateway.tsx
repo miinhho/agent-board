@@ -5,9 +5,14 @@ import { Link, createFileRoute, useRouter, useRouterState } from "@tanstack/reac
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AgentBoardShell } from "../components/AgentBoardShell";
 import { focusBoardWork } from "../components/board-work-focus";
+import { useRevealFocusOnResize } from "../components/use-reveal-focus-on-resize";
 import { useRouteRetry } from "../components/use-route-retry";
 import { gatewayWorkspaces } from "../features/gateway/gateway-workspaces";
 import { GatewayA2ARoutes } from "../features/gateway/GatewayA2ARoutes";
+import {
+  GatewayConfiguredGrants,
+  useConfiguredGrantFocus,
+} from "../features/gateway/GatewayConfiguredGrants";
 import {
   GrantConfiguration,
   RevisionConfiguration,
@@ -43,6 +48,8 @@ export const Route = createFileRoute("/gateway")({
       search.area === "upstreams" && search.upstream !== undefined
         ? search.usesPageToken
         : undefined,
+    grantSource: search.area === "grants" ? search.grantSource : undefined,
+    grantPageToken: search.area === "grants" ? search.grantPageToken : undefined,
   }),
   loader: async ({ deps, abortController }) => {
     try {
@@ -55,6 +62,8 @@ export const Route = createFileRoute("/gateway")({
       } as const;
     }
   },
+  shouldReload: ({ deps }) =>
+    deps.grantSource !== undefined || deps.grantPageToken !== undefined ? true : undefined,
   gcTime: 0,
   preload: false,
   headers: () => privateHeaders,
@@ -88,6 +97,9 @@ function Gateway() {
   const navigate = Route.useNavigate();
   const router = useRouter();
   const origin = useRouterState({ select: (state) => state.location.href });
+  const originEntry = useRouterState({ select: (state) => state.location.state.__TSR_key });
+  const work = useRef<HTMLElement>(null);
+  useRevealFocusOnResize(work, '[id^="configured-grants-"]');
   const settled = useRouterState({
     select: (state) =>
       state.status === "idle" &&
@@ -136,12 +148,24 @@ function Gateway() {
   function refresh() {
     if (router.latestLocation.href === origin) void router.invalidate();
   }
+  function refreshGrant() {
+    const latest = router.latestLocation;
+    if (latest.href === origin && latest.state.__TSR_key === originEntry) {
+      rememberGrantRetryFocus();
+      void router.invalidate({ filter: (match) => match.routeId === "/gateway" });
+    }
+  }
   const subject = session.state === "signed-in" ? session.user.subject : undefined;
   const signOut = useGatewaySignOut(result, subject);
   const canShowTrace = settled && !signOut.pending;
   useUpstreamTraceFocus(
     search,
     active !== null && view?.area === "upstream-uses" && canShowTrace,
+    settled,
+  );
+  const rememberGrantRetryFocus = useConfiguredGrantFocus(
+    search,
+    active !== null && !signOut.pending,
     settled,
   );
   const { editor, confirmDiscard } = usePublicationEditor({
@@ -197,46 +221,61 @@ function Gateway() {
         if (checked?.loaderData) signOut.verified(checked.loaderData.result);
       }}
     >
-      <Heading level={1}>Gateway</Heading>
-      {!result.ok ? (
-        <>
-          {operatorWorkspace && <Heading level={2}>{gatewayWorkspaces[area].label}</Heading>}
-          <Problem
-            reason={result.reason}
-            retry={result.reason === "unavailable" ? refresh : undefined}
-          />
-        </>
-      ) : view?.area === "upstream-uses" ? (
-        active &&
-        canShowTrace && (
-          <GatewayUpstreamUses view={view} namespace={active} search={search} retry={refresh} />
-        )
-      ) : (
-        active &&
-        view && (
+      <section ref={work} {...stylex.props(styles.stack)}>
+        <Heading level={1}>Gateway</Heading>
+        {!result.ok ? (
           <>
-            <GatewayContent
-              key={JSON.stringify([
-                session.generation,
-                active,
-                operatorWorkspace ? area : "caller",
-              ])}
-              editor={editor}
+            {operatorWorkspace && <Heading level={2}>{gatewayWorkspaces[area].label}</Heading>}
+            <Problem
+              reason={result.reason}
+              retry={result.reason === "unavailable" ? refresh : undefined}
+            />
+          </>
+        ) : view?.area === "upstream-uses" ? (
+          active &&
+          canShowTrace && (
+            <GatewayUpstreamUses view={view} namespace={active} search={search} retry={refresh} />
+          )
+        ) : view?.area === "configured-grants" ? (
+          active &&
+          (canShowTrace ? (
+            <GatewayConfiguredGrants
               view={view}
               namespace={active}
               search={search}
-              subject={session.user.subject}
-              refresh={refresh}
+              retry={refreshGrant}
             />
-            {!operatorWorkspace && !view.access.ok && view.access.reason !== "denied" && (
-              <section {...stylex.props(styles.row)}>
-                <p {...stylex.props(styles.note)}>Could not verify Gateway operator access.</p>
-                <Button label="Check access again" onClick={refresh} />
-              </section>
-            )}
-          </>
-        )
-      )}
+          ) : (
+            <output>Loading configured grants…</output>
+          ))
+        ) : (
+          active &&
+          view && (
+            <>
+              <GatewayContent
+                key={JSON.stringify([
+                  session.generation,
+                  active,
+                  operatorWorkspace ? area : "caller",
+                ])}
+                editor={editor}
+                view={view}
+                namespace={active}
+                search={search}
+                subject={session.user.subject}
+                refresh={refresh}
+                showGrantLinks={canShowTrace}
+              />
+              {!operatorWorkspace && !view.access.ok && view.access.reason !== "denied" && (
+                <section {...stylex.props(styles.row)}>
+                  <p {...stylex.props(styles.note)}>Could not verify Gateway operator access.</p>
+                  <Button label="Check access again" onClick={refresh} />
+                </section>
+              )}
+            </>
+          )
+        )}
+      </section>
     </AgentBoardShell>
   );
 }
@@ -255,6 +294,8 @@ function gatewayAdmissionError(result: ApiResult<GatewayView>) {
       return view.access.reason;
     case "upstream-uses":
       return view.page.ok ? undefined : view.page.reason;
+    case "configured-grants":
+      return view.access.ok ? undefined : view.access.reason;
     case "publication":
       return view.snapshot.ok ? undefined : view.snapshot.reason;
     case "create-publication":
@@ -324,13 +365,15 @@ function GatewayContent({
   search,
   subject,
   refresh,
+  showGrantLinks,
 }: {
-  view: Exclude<GatewayView, { area: "upstream-uses" }>;
+  view: Exclude<GatewayView, { area: "upstream-uses" | "configured-grants" }>;
   namespace: string;
   editor: ReactNode;
   subject: string;
   search: GatewaySearch;
   refresh: () => void;
+  showGrantLinks: boolean;
 }) {
   switch (view.area) {
     case "tools":
@@ -343,6 +386,7 @@ function GatewayContent({
           namespace={namespace}
           path={search.a2aPath}
           refresh={refresh}
+          showGrantLink={showGrantLinks}
         />
       );
     case "blocked":
@@ -364,7 +408,13 @@ function GatewayContent({
     case "commands":
     case "command":
       return (
-        <RegisteredCommands view={view} namespace={namespace} subject={subject} retry={refresh} />
+        <RegisteredCommands
+          view={view}
+          namespace={namespace}
+          subject={subject}
+          retry={refresh}
+          showGrantLink={showGrantLinks}
+        />
       );
     case "grants":
       return <GrantConfiguration namespace={namespace} grants={view.grants} refresh={refresh} />;

@@ -1,15 +1,17 @@
-import type { AgentBoard, JsonObject } from "@agent-board/sdk";
+import { RpcError, RpcStatus, type AgentBoard, type JsonObject } from "@agent-board/sdk";
 import { createServerOnlyFn } from "@tanstack/react-start";
 import { getRequest } from "@tanstack/react-start/server";
 import {
   rpcResult,
   withScopedApi,
+  withScopedUser,
   type ApiResult,
   type SubjectGuard,
 } from "../../server/session.server";
-import { loadA2ARoutes } from "./a2a.server";
-import type { GatewaySearch, ValidatedChange } from "./gateway-input";
+import { loadA2AConfiguredGrants, loadA2ARoutes } from "./a2a.server";
+import type { ConfiguredGrantSource, GatewaySearch, ValidatedChange } from "./gateway-input";
 import type {
+  ConfiguredGrantResult,
   GatewayResult,
   GatewayView,
   Invocation,
@@ -29,6 +31,8 @@ type GatewaySelection = Pick<
   | "revision"
   | "upstream"
   | "usesPageToken"
+  | "grantSource"
+  | "grantPageToken"
 >;
 
 const operatorAccess = { ok: true, value: null } as const;
@@ -60,6 +64,55 @@ async function loadPublication(
   return snapshot.ok ? { ok: true, value: { ...snapshot.value, targets } } : snapshot;
 }
 
+function configuredGrantsView(
+  source: ConfiguredGrantSource | "invalid",
+  page: ConfiguredGrantResult,
+): GatewayView {
+  const access: ApiResult<null> =
+    source === "invalid"
+      ? { ok: false, reason: "invalid" }
+      : page.ok
+        ? operatorAccess
+        : page.reason === "denied" ||
+            page.reason === "signed-out" ||
+            page.reason === "unavailable" ||
+            page.reason === "namespace-required"
+          ? { ok: false, reason: page.reason }
+          : operatorAccess;
+  return { area: "configured-grants", source, page, access };
+}
+
+async function configuredGrantPage(
+  grants: AgentBoard["gateway"]["admin"]["grants"],
+  source: Exclude<ConfiguredGrantSource, { kind: "a2a" }>,
+  options: { signal: AbortSignal; pageToken?: string },
+): Promise<ConfiguredGrantResult> {
+  try {
+    const value =
+      source.kind === "binding"
+        ? await grants.forSavedBinding(
+            source.publication,
+            {
+              alias: source.alias,
+              capabilityId: source.capability,
+              revision: source.revision,
+            },
+            options,
+          )
+        : await grants.forCommandRevision(source.capability, source.revision, options);
+    return { ok: true, value };
+  } catch (error) {
+    if (error instanceof RpcError) {
+      if (error.code === RpcStatus.FAILED_PRECONDITION)
+        return { ok: false, reason: "source-changed" };
+      if (error.code === RpcStatus.ABORTED) return { ok: false, reason: "page-changed" };
+    }
+    return rpcResult(() => {
+      throw error;
+    });
+  }
+}
+
 export const loadGateway = createServerOnlyFn(async (selection: GatewaySelection) => {
   const {
     namespace,
@@ -70,7 +123,46 @@ export const loadGateway = createServerOnlyFn(async (selection: GatewaySelection
     revision,
     upstream,
     usesPageToken,
+    grantSource,
+    grantPageToken,
   } = selection;
+  if (area === "grants" && (grantSource !== undefined || grantPageToken !== undefined)) {
+    if (!grantSource || grantSource === "invalid") {
+      return withScopedUser<GatewayView, never>(namespace, async () => ({
+        ok: true,
+        value: configuredGrantsView("invalid", { ok: false, reason: "invalid" }),
+      }));
+    }
+    if (grantSource.kind === "a2a") {
+      const { session, result: page } = await loadA2AConfiguredGrants(
+        namespace,
+        grantSource,
+        grantPageToken,
+      );
+      if (session.state !== "signed-in") {
+        return { session, result: { ok: false, reason: session.state } as const };
+      }
+      if (!namespace || !session.user.namespaces.includes(namespace)) {
+        return {
+          session,
+          result: { ok: false, reason: namespace ? "denied" : "namespace-required" } as const,
+        };
+      }
+      return {
+        session,
+        result: { ok: true, value: configuredGrantsView(grantSource, page) } as const,
+      };
+    }
+    return scoped(namespace, async ({ admin }, signal) =>
+      configuredGrantsView(
+        grantSource,
+        await configuredGrantPage(admin.grants, grantSource, {
+          signal,
+          pageToken: grantPageToken,
+        }),
+      ),
+    );
+  }
   if (area === "a2a") {
     const [{ session, result: routes }, admission] = await Promise.all([
       loadA2ARoutes(namespace),

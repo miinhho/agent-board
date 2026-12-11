@@ -19,6 +19,8 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
+	InboxAdmission_AdmitNamespace_FullMethodName    = "/agentboard.internal.access.inboxdecision.v1.InboxAdmission/AdmitNamespace"
+	InboxAdmission_GetInboxCaller_FullMethodName    = "/agentboard.internal.access.inboxdecision.v1.InboxAdmission/GetInboxCaller"
 	InboxAdmission_ListWorkloads_FullMethodName     = "/agentboard.internal.access.inboxdecision.v1.InboxAdmission/ListWorkloads"
 	InboxAdmission_AdmitRegistration_FullMethodName = "/agentboard.internal.access.inboxdecision.v1.InboxAdmission/AdmitRegistration"
 )
@@ -27,6 +29,8 @@ const (
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 type InboxAdmissionClient interface {
+	AdmitNamespace(ctx context.Context, in *AdmitNamespaceRequest, opts ...grpc.CallOption) (*AdmitNamespaceResponse, error)
+	GetInboxCaller(ctx context.Context, in *GetInboxCallerRequest, opts ...grpc.CallOption) (*GetInboxCallerResponse, error)
 	ListWorkloads(ctx context.Context, in *ListWorkloadsRequest, opts ...grpc.CallOption) (*ListWorkloadsResponse, error)
 	AdmitRegistration(ctx context.Context, in *AdmitRegistrationRequest, opts ...grpc.CallOption) (*AdmitRegistrationResponse, error)
 }
@@ -37,6 +41,26 @@ type inboxAdmissionClient struct {
 
 func NewInboxAdmissionClient(cc grpc.ClientConnInterface) InboxAdmissionClient {
 	return &inboxAdmissionClient{cc}
+}
+
+func (c *inboxAdmissionClient) AdmitNamespace(ctx context.Context, in *AdmitNamespaceRequest, opts ...grpc.CallOption) (*AdmitNamespaceResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AdmitNamespaceResponse)
+	err := c.cc.Invoke(ctx, InboxAdmission_AdmitNamespace_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *inboxAdmissionClient) GetInboxCaller(ctx context.Context, in *GetInboxCallerRequest, opts ...grpc.CallOption) (*GetInboxCallerResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetInboxCallerResponse)
+	err := c.cc.Invoke(ctx, InboxAdmission_GetInboxCaller_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (c *inboxAdmissionClient) ListWorkloads(ctx context.Context, in *ListWorkloadsRequest, opts ...grpc.CallOption) (*ListWorkloadsResponse, error) {
@@ -63,6 +87,8 @@ func (c *inboxAdmissionClient) AdmitRegistration(ctx context.Context, in *AdmitR
 // All implementations must embed UnimplementedInboxAdmissionServer
 // for forward compatibility.
 type InboxAdmissionServer interface {
+	AdmitNamespace(context.Context, *AdmitNamespaceRequest) (*AdmitNamespaceResponse, error)
+	GetInboxCaller(context.Context, *GetInboxCallerRequest) (*GetInboxCallerResponse, error)
 	ListWorkloads(context.Context, *ListWorkloadsRequest) (*ListWorkloadsResponse, error)
 	AdmitRegistration(context.Context, *AdmitRegistrationRequest) (*AdmitRegistrationResponse, error)
 	mustEmbedUnimplementedInboxAdmissionServer()
@@ -75,6 +101,12 @@ type InboxAdmissionServer interface {
 // pointer dereference when methods are called.
 type UnimplementedInboxAdmissionServer struct{}
 
+func (UnimplementedInboxAdmissionServer) AdmitNamespace(context.Context, *AdmitNamespaceRequest) (*AdmitNamespaceResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method AdmitNamespace not implemented")
+}
+func (UnimplementedInboxAdmissionServer) GetInboxCaller(context.Context, *GetInboxCallerRequest) (*GetInboxCallerResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetInboxCaller not implemented")
+}
 func (UnimplementedInboxAdmissionServer) ListWorkloads(context.Context, *ListWorkloadsRequest) (*ListWorkloadsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListWorkloads not implemented")
 }
@@ -100,6 +132,42 @@ func RegisterInboxAdmissionServer(s grpc.ServiceRegistrar, srv InboxAdmissionSer
 		t.testEmbeddedByValue()
 	}
 	s.RegisterService(&InboxAdmission_ServiceDesc, srv)
+}
+
+func _InboxAdmission_AdmitNamespace_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AdmitNamespaceRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(InboxAdmissionServer).AdmitNamespace(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: InboxAdmission_AdmitNamespace_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(InboxAdmissionServer).AdmitNamespace(ctx, req.(*AdmitNamespaceRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _InboxAdmission_GetInboxCaller_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetInboxCallerRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(InboxAdmissionServer).GetInboxCaller(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: InboxAdmission_GetInboxCaller_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(InboxAdmissionServer).GetInboxCaller(ctx, req.(*GetInboxCallerRequest))
+	}
+	return interceptor(ctx, in, info, handler)
 }
 
 func _InboxAdmission_ListWorkloads_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
@@ -145,6 +213,14 @@ var InboxAdmission_ServiceDesc = grpc.ServiceDesc{
 	ServiceName: "agentboard.internal.access.inboxdecision.v1.InboxAdmission",
 	HandlerType: (*InboxAdmissionServer)(nil),
 	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "AdmitNamespace",
+			Handler:    _InboxAdmission_AdmitNamespace_Handler,
+		},
+		{
+			MethodName: "GetInboxCaller",
+			Handler:    _InboxAdmission_GetInboxCaller_Handler,
+		},
 		{
 			MethodName: "ListWorkloads",
 			Handler:    _InboxAdmission_ListWorkloads_Handler,

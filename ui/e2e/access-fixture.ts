@@ -1,6 +1,7 @@
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { connect, createServer, type AddressInfo, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -38,12 +39,51 @@ export type AccessFixture = {
   ca: string;
   url: string;
   control: (command: "stop" | "start") => Promise<void>;
+  setWorkbenchAvailable: (available: boolean) => void;
 };
+
+async function withWorkbenchLink(
+  provide: (address: string, setAvailable: (available: boolean) => void) => Promise<void>,
+) {
+  const target = new URL(`https://${fixtureValue("AGENT_BOARD_SDK_ENDPOINT")}`);
+  let available = true;
+  const clients = new Set<Socket>();
+  const relay = createServer((client) => {
+    if (!available) {
+      client.destroy();
+      return;
+    }
+    const upstream = connect(Number(target.port), target.hostname);
+    clients.add(client);
+    client.on("error", () => upstream.destroy());
+    upstream.on("error", () => client.destroy());
+    client.on("close", () => {
+      clients.delete(client);
+      upstream.destroy();
+    });
+    upstream.on("close", () => client.destroy());
+    client.pipe(upstream).pipe(client);
+  });
+  relay.listen(0, "127.0.0.1");
+  await once(relay, "listening");
+  try {
+    await provide(`localhost:${(relay.address() as AddressInfo).port}`, (next) => {
+      available = next;
+      if (!next) for (const client of clients) client.destroy();
+    });
+  } finally {
+    for (const client of clients) client.destroy();
+    const closed = once(relay, "close");
+    relay.close();
+    await closed;
+  }
+}
 
 async function withWebApp(
   ca: string,
   provide: (url: string) => Promise<void>,
-  access?: Pick<AccessFixture, "address" | "authorityId">,
+  access?: { address: string; authorityId?: string },
+  authenticationAddress?: string,
 ) {
   const domain = fixtureValue("AGENT_BOARD_SDK_ENDPOINT");
   const app = spawn(process.execPath, [".output/server/index.mjs"], {
@@ -54,7 +94,8 @@ async function withWebApp(
           ([name]) => !/^(?:AGENT_BOARD_|NITRO_SSL_)|^TEST$/.test(name),
         ),
       ),
-      AGENT_BOARD_ADDRESS: domain,
+      AGENT_BOARD_ADDRESS: authenticationAddress ?? domain,
+      AGENT_BOARD_GATEWAY_ADDRESS: domain,
       AGENT_BOARD_EXECUTION_ADDRESS: process.env.AGENT_BOARD_SDK_EXECUTION_ENDPOINT ?? domain,
       AGENT_BOARD_INBOX_ADDRESS: fixtureValue("AGENT_BOARD_SDK_INBOX_ENDPOINT"),
       ...(access && {
@@ -93,11 +134,18 @@ export const accessBrowser = (receiverPath?: string) =>
     {
       accessFixture: AccessFixture;
       unconfiguredURL: string;
+      partialAccessURL: string;
     }
   >({
     unconfiguredURL: [
       // oxlint-disable-next-line eslint/no-empty-pattern -- Playwright parses the destructured fixture dependencies.
       async ({}, provide) => withWebApp(fixtureValue("AGENT_BOARD_SDK_CA"), provide),
+      { scope: "worker", timeout: 15_000 },
+    ],
+    partialAccessURL: [
+      // oxlint-disable-next-line eslint/no-empty-pattern -- Playwright parses the destructured fixture dependencies.
+      async ({}, provide) =>
+        withWebApp(fixtureValue("AGENT_BOARD_SDK_CA"), provide, { address: "localhost:1" }),
       { scope: "worker", timeout: 15_000 },
     ],
     accessFixture: [
@@ -120,29 +168,34 @@ export const accessBrowser = (receiverPath?: string) =>
           try {
             const ready = await readyWithin("Access fixture", messages.next(), authorityClosed);
             if (!ready || ready.done) throw new Error("Access fixture did not start");
-            const fixture: Omit<AccessFixture, "url" | "control"> = JSON.parse(ready.value);
+            const fixture: Omit<AccessFixture, "url" | "control" | "setWorkbenchAvailable"> =
+              JSON.parse(ready.value);
             const ca = join(dir, "roots.pem");
             const domainRoot = await readFile(fixtureValue("AGENT_BOARD_SDK_CA"), "utf8");
             const accessRoot = await readFile(fixture.ca, "utf8");
             await writeFile(ca, `${domainRoot.trimEnd()}\n${accessRoot}`);
-            await withWebApp(
-              ca,
-              (url) =>
-                provide({
-                  ...fixture,
-                  url,
-                  async control(command) {
-                    authority.stdin.write(`${command}\n`);
-                    const response = await messages.next();
-                    if (
-                      response.done ||
-                      response.value !== (command === "stop" ? "stopped" : "started")
-                    ) {
-                      throw new Error("Access fixture did not acknowledge listener transition");
-                    }
-                  },
-                }),
-              fixture,
+            await withWorkbenchLink((address, setWorkbenchAvailable) =>
+              withWebApp(
+                ca,
+                (url) =>
+                  provide({
+                    ...fixture,
+                    url,
+                    setWorkbenchAvailable,
+                    async control(command) {
+                      authority.stdin.write(`${command}\n`);
+                      const response = await messages.next();
+                      if (
+                        response.done ||
+                        response.value !== (command === "stop" ? "stopped" : "started")
+                      ) {
+                        throw new Error("Access fixture did not acknowledge listener transition");
+                      }
+                    },
+                  }),
+                fixture,
+                address,
+              ),
             );
           } finally {
             authority.stdin.end();

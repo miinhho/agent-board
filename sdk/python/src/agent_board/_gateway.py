@@ -250,6 +250,19 @@ class Grant:
     permission: str
 
 
+@dataclass(frozen=True)
+class ConfiguredGrantPrincipal:
+    principal_kind: str
+    subject_id: str
+
+
+@dataclass(frozen=True)
+class ConfiguredGrantPage:
+    permission: str
+    principals: tuple[ConfiguredGrantPrincipal, ...]
+    next_page_token: str
+
+
 class Tools:
     def __init__(self, role: _Role[GatewayServiceStub]) -> None:
         self._role = role
@@ -517,6 +530,71 @@ class Grants:
         return tuple(
             Grant(item.principal_kind, item.subject_id, item.permission)
             for item in reply.grants
+        )
+
+    def for_saved_binding(
+        self,
+        publication_id: str,
+        binding: ToolBinding,
+        *,
+        page_token: str = "",
+        page_size: int = 0,
+    ) -> ConfiguredGrantPage:
+        """Inspect an exact saved alias; an empty revision is unversioned."""
+        return self._read_configured(
+            wire.ConfiguredGrantSource(
+                binding=wire.ConfiguredGrantBinding(
+                    publication_id=publication_id,
+                    alias=binding.alias,
+                    capability_id=binding.capability_id,
+                    public_revision=binding.revision,
+                )
+            ),
+            page_token,
+            page_size,
+        )
+
+    def for_command_revision(
+        self,
+        capability_id: str,
+        revision: str,
+        *,
+        page_token: str = "",
+        page_size: int = 0,
+    ) -> ConfiguredGrantPage:
+        """Inspect the public capability revision, not the provider revision."""
+        return self._read_configured(
+            wire.ConfiguredGrantSource(
+                command=wire.ConfiguredGrantCommand(
+                    capability_id=capability_id,
+                    public_revision=revision,
+                )
+            ),
+            page_token,
+            page_size,
+        )
+
+    def _read_configured(
+        self, source: wire.ConfiguredGrantSource, page_token: str, page_size: int
+    ) -> ConfiguredGrantPage:
+        role = self._role
+        reply = role.rpc.ReadConfiguredGrantContext(
+            wire.ReadConfiguredGrantContextRequest(
+                namespace=role.namespace,
+                source=source,
+                page_token=page_token,
+                page_size=page_size,
+            ),
+            metadata=role.metadata,
+            timeout=role.timeout,
+        )
+        return ConfiguredGrantPage(
+            reply.permission,
+            tuple(
+                ConfiguredGrantPrincipal(p.principal_kind, p.subject_id)
+                for p in reply.principals
+            ),
+            reply.next_page_token,
         )
 
     def _set_grant(self, grant: Grant, allowed: bool) -> None:

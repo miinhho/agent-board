@@ -11,6 +11,7 @@ service GatewayService {
   rpc SetGrant(SetGrantRequest) returns (SetGrantResponse);
   rpc PutVirtualServer(PutVirtualServerRequest) returns (PutVirtualServerResponse);
   rpc ListGrants(ListGrantsRequest) returns (ListGrantsResponse);
+  rpc ReadConfiguredGrantContext(ReadConfiguredGrantContextRequest) returns (ReadConfiguredGrantContextResponse);
   rpc ListManagedVirtualServers(ListManagedVirtualServersRequest) returns (ListManagedVirtualServersResponse);
   rpc GetManagedVirtualServer(GetManagedVirtualServerRequest) returns (GetManagedVirtualServerResponse);
   rpc ListManagedMcpTargets(ListManagedMcpTargetsRequest) returns (ListManagedMcpTargetsResponse);
@@ -104,6 +105,42 @@ message ListGrantsRequest {
 }
 message ListGrantsResponse {
   repeated Grant grants = 1;
+}
+message ConfiguredGrantBinding {
+  string publication_id = 1;
+  string alias = 2;
+  string capability_id = 3;
+  // Must be present. Empty identifies the exact unversioned capability.
+  optional string public_revision = 4;
+}
+message ConfiguredGrantCommand {
+  string capability_id = 1;
+  // Must be present and nonempty. This is not the provider's command revision.
+  optional string public_revision = 2;
+}
+message ConfiguredGrantSource {
+  oneof selector {
+    ConfiguredGrantBinding binding = 1;
+    ConfiguredGrantCommand command = 2;
+  }
+}
+message ConfiguredGrantPrincipal {
+  string principal_kind = 1;
+  string subject_id = 2;
+}
+message ReadConfiguredGrantContextRequest {
+  string namespace = 100;
+  ConfiguredGrantSource source = 1;
+  // Zero uses the default. Explicit page sizes are 1 through 100.
+  int32 page_size = 2;
+  string page_token = 3;
+}
+message ReadConfiguredGrantContextResponse {
+  ConfiguredGrantSource source = 1;
+  // Configured permission and principal grants, not an invocation decision.
+  string permission = 2;
+  repeated ConfiguredGrantPrincipal principals = 3;
+  string next_page_token = 4;
 }
 message ListManagedVirtualServersRequest {
   string namespace = 100;
