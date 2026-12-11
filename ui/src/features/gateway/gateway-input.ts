@@ -5,6 +5,20 @@ const namespace = z.string().min(1).max(63);
 const registryId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/);
 const toolName = z.string().regex(/^[A-Za-z0-9_.-]{1,128}$/);
 const protocol = z.enum(["mcp", "a2a"]);
+const revisionKey = z.union([registryId, z.literal("")]);
+const usesPageToken = z.string().max(1200);
+const traceOrigin = z.object({
+  upstream: registryId,
+  pageToken: usesPageToken.optional(),
+  capability: registryId,
+  revision: revisionKey,
+});
+const traceFocus = z.object({
+  capability: registryId,
+  revision: revisionKey,
+  publication: registryId,
+  alias: toolName,
+});
 
 export const gatewaySearch = z.object({
   namespace: namespace.optional().catch(undefined),
@@ -18,6 +32,10 @@ export const gatewaySearch = z.object({
   tool: toolName.optional().catch(undefined),
   a2aPath: z.string().startsWith("/").optional().catch(undefined),
   create: z.literal(true).optional().catch(undefined),
+  upstream: z.string().max(128).optional().catch(""),
+  usesPageToken: usesPageToken.optional().catch("!"),
+  traceOrigin: traceOrigin.optional().catch(undefined),
+  traceFocus: traceFocus.optional().catch(undefined),
 });
 
 export type GatewaySearch = z.infer<typeof gatewaySearch>;

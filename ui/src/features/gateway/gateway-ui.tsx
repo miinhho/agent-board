@@ -6,6 +6,7 @@ import {
   spacingVars,
 } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
+import type { HistoryState } from "@tanstack/history";
 import { Link } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import type { ReactNode } from "react";
@@ -125,18 +126,24 @@ export function Problem({ reason, retry }: { reason: GatewayFailure; retry?: () 
 }
 
 export function GatewayLink({
+  id,
   search,
+  state,
   children,
   selected,
 }: {
+  id?: string;
   search: GatewaySearch;
+  state?: HistoryState;
   children: ReactNode;
   selected?: boolean;
 }) {
   return (
     <Link
+      id={id}
       to="/gateway"
       search={search}
+      state={state}
       preload={false}
       activeOptions={{ exact: true, explicitUndefined: true }}
       aria-current={selected ? "page" : undefined}

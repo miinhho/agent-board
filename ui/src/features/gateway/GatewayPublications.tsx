@@ -8,6 +8,7 @@ import { useBlocker, useRouter } from "@tanstack/react-router";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Dispatch, FormEvent, RefObject, SetStateAction } from "react";
 import type { ApiResult } from "../../server/session.server";
+import { followedUpstreamBinding } from "./GatewayUpstreamUses";
 import { getManagedPublication, writeGateway } from "./gateway.functions";
 import { bindingInput, gatewaySearch, publicationInput, replacementInput } from "./gateway-input";
 import type { GatewaySearch } from "./gateway-input";
@@ -93,13 +94,12 @@ function editorKey(search: GatewaySearch) {
   }
 }
 
-function openEditor(source: Extract<PublicationSource, { ok: true }>, selectedAlias?: string) {
+function openEditor(source: Extract<PublicationSource, { ok: true }>, search: GatewaySearch) {
   const snapshot = "snapshot" in source.value ? source.value.snapshot : undefined;
   const draft = snapshot?.virtualServer.tools ?? [];
-  const binding = bindingFields(
-    selectedAlias ?? "",
-    draft.find((row) => row.alias === selectedAlias),
-  );
+  const saved = draft.find((row) => row.alias === search.tool);
+  const alias = saved ? saved.alias : followedUpstreamBinding(search) ? "" : (search.tool ?? "");
+  const binding = bindingFields(alias, saved);
   return { snapshot, draft, binding, bindingBase: binding, id: "" };
 }
 
@@ -157,6 +157,7 @@ export function usePublicationEditor({
 }) {
   const key = editorKey(search);
   const source = publicationSource(result);
+  const follow = followedUpstreamBinding(search);
   const [session, setSession] = useState<EditorSession | null>(null);
   let current = session;
   // An unavailable loader does not decide admission; keep state without rendering the editor.
@@ -169,7 +170,7 @@ export function usePublicationEditor({
   ) {
     current =
       key && subject && source?.ok
-        ? { identity: { key, subject }, state: openEditor(source, search.tool) }
+        ? { identity: { key, subject }, state: openEditor(source, search) }
         : null;
   }
   if (current !== session) setSession(current);
@@ -177,6 +178,9 @@ export function usePublicationEditor({
   const state = current?.state;
 
   const { snapshot, binding, bindingBase, id, writeResult } = state ?? {};
+  const savedTraceBinding =
+    follow && snapshot?.virtualServer.tools.find((row) => row.alias === follow.focus.alias);
+  const traceRemoved = !!follow && !!snapshot && !savedTraceBinding;
   const confirmedTools = writeResult?.ok ? writeResult.value : snapshot?.virtualServer.tools;
   const savedBindings = useMemo(
     () => new Map(confirmedTools?.map((row) => [row.alias, row])),
@@ -189,7 +193,7 @@ export function usePublicationEditor({
     (bindingDirty ||
       (!snapshot && !writeResult?.ok && !!id) ||
       bindingChanges(state.draft, savedBindings));
-  const admitted = !!source?.ok && !!state;
+  const admitted = !!source?.ok && !!state && !traceRemoved;
   const departure = usePublicationDeparture(key, dirty);
   const persistence = usePublicationPersistence({
     current,
@@ -202,27 +206,64 @@ export function usePublicationEditor({
 
   const lost = current?.lost;
   const problem = lost ?? (source && !source.ok ? source.reason : undefined);
-  const editor = problem ? (
-    <Problem reason={problem} retry={problem === "unavailable" ? retry : undefined} />
-  ) : signOut.quarantined ? (
-    <output>Checking publication access…</output>
-  ) : source?.ok && state && search.namespace ? (
-    <PublicationDraftEditor
-      key={key}
-      namespace={search.namespace}
-      state={state}
-      targets={"targets" in source.value ? source.value.targets : undefined}
-      departurePending={signOut.pending || departure.pending}
-      canEdit={persistence.canEdit}
-      needsRead={persistence.needsRead}
-      dirty={dirty}
-      bindingDirty={bindingDirty}
-      savedBindings={savedBindings}
-      update={persistence.update}
-      save={persistence.save}
-      read={persistence.read}
-    />
-  ) : null;
+  const sourceMissing = problem === "not-found" && result.ok && result.value.access.ok;
+  const editor =
+    follow &&
+    (sourceMissing || (!problem && source?.ok && traceRemoved)) &&
+    !signOut.quarantined ? (
+      <section {...stylex.props(styles.stack)}>
+        <Heading level={2}>Saved binding no longer exists</Heading>
+        <GatewayLink search={follow.returnSearch}>Return to uses for {follow.upstream}</GatewayLink>
+        {!sourceMissing && (
+          <GatewayLink
+            search={{
+              namespace: search.namespace,
+              area: "publications",
+              publication: search.publication,
+            }}
+          >
+            Open publication
+          </GatewayLink>
+        )}
+      </section>
+    ) : problem ? (
+      <Problem reason={problem} retry={problem === "unavailable" ? retry : undefined} />
+    ) : signOut.quarantined ? (
+      <output>Checking publication access…</output>
+    ) : source?.ok && state && search.namespace ? (
+      <>
+        {follow && (
+          <section aria-label="Upstream relationship" {...stylex.props(styles.stack)}>
+            <GatewayLink search={follow.returnSearch}>
+              Return to uses for {follow.upstream}
+            </GatewayLink>
+            {savedTraceBinding &&
+              (savedTraceBinding.capabilityId !== follow.focus.capability ||
+                savedTraceBinding.revision !== follow.focus.revision) && (
+                <output>
+                  This saved binding changed. It now points to {savedTraceBinding.capabilityId} /{" "}
+                  {savedTraceBinding.revision || "Unversioned"}.
+                </output>
+              )}
+          </section>
+        )}
+        <PublicationDraftEditor
+          key={key}
+          namespace={search.namespace}
+          state={state}
+          targets={"targets" in source.value ? source.value.targets : undefined}
+          departurePending={signOut.pending || departure.pending}
+          canEdit={persistence.canEdit}
+          needsRead={persistence.needsRead}
+          dirty={dirty}
+          bindingDirty={bindingDirty}
+          savedBindings={savedBindings}
+          update={persistence.update}
+          save={persistence.save}
+          read={persistence.read}
+        />
+      </>
+    ) : null;
   return {
     editor,
     confirmDiscard: departure.confirmDiscard,
@@ -335,7 +376,9 @@ function usePublicationPersistence({
       const selection =
         nextDraft.find((row) => row.alias === bindingBase?.alias) ??
         nextDraft.find((row) => row.alias === search.tool);
-      const fields = bindingFields(selection?.alias ?? search.tool ?? "", selection);
+      const alias =
+        selection?.alias ?? (followedUpstreamBinding(search) ? "" : (search.tool ?? ""));
+      const fields = bindingFields(alias, selection);
       finish(result, {
         snapshot: value,
         draft: nextDraft,
