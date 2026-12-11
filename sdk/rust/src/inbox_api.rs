@@ -22,6 +22,12 @@ pub struct SubscriptionSummary {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubscriptionWorkloadPage {
+    pub workload_ids: Vec<String>,
+    pub next_page_token: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SubscriptionPage {
     pub subscriptions: Vec<SubscriptionSummary>,
     pub next_after_subscription_id: Option<String>,
@@ -288,6 +294,35 @@ impl Inbox {
                 },
             )
             .await
+    }
+
+    /// Requires an Access-backed namespace operator.
+    pub async fn list_subscription_workloads(
+        &self,
+        page_token: Option<&str>,
+        page_size: i32,
+    ) -> Result<SubscriptionWorkloadPage> {
+        let reply = self
+            .0
+            .call(
+                None,
+                wire::ListSubscriptionWorkloadsRequest {
+                    namespace: self.0.namespace().to_owned(),
+                    page_token: page_token.unwrap_or_default().into(),
+                    page_size,
+                },
+                |channel, request| async move {
+                    InboxServiceClient::new(channel)
+                        .list_subscription_workloads(request)
+                        .await
+                },
+            )
+            .await?;
+        let next_page_token = (!reply.next_page_token.is_empty()).then_some(reply.next_page_token);
+        Ok(SubscriptionWorkloadPage {
+            workload_ids: reply.workload_ids,
+            next_page_token,
+        })
     }
 
     pub async fn list_subscriptions(

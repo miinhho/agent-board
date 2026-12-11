@@ -34,6 +34,7 @@ class InboxServiceStub:
     Publish: _grpc.UnaryUnaryMultiCallable[_inbox_pb2.PublishRequest, _inbox_pb2.PublishResponse]
     Subscribe: _grpc.UnaryUnaryMultiCallable[_inbox_pb2.SubscribeRequest, _inbox_pb2.SubscribeResponse]
     RegisterSubscription: _grpc.UnaryUnaryMultiCallable[_inbox_pb2.RegisterSubscriptionRequest, _inbox_pb2.RegisterSubscriptionResponse]
+    ListSubscriptionWorkloads: _grpc.UnaryUnaryMultiCallable[_inbox_pb2.ListSubscriptionWorkloadsRequest, _inbox_pb2.ListSubscriptionWorkloadsResponse]
     ListSubscriptions: _grpc.UnaryUnaryMultiCallable[_inbox_pb2.ListSubscriptionsRequest, _inbox_pb2.ListSubscriptionsResponse]
     SearchSubscriptions: _grpc.UnaryUnaryMultiCallable[_inbox_pb2.SearchSubscriptionsRequest, _inbox_pb2.SearchSubscriptionsResponse]
     ListDeliveries: _grpc.UnaryUnaryMultiCallable[_inbox_pb2.ListDeliveriesRequest, _inbox_pb2.ListDeliveriesResponse]
@@ -50,6 +51,7 @@ class InboxServiceAsyncStub(InboxServiceStub):
     Publish: _aio.UnaryUnaryMultiCallable[_inbox_pb2.PublishRequest, _inbox_pb2.PublishResponse]  # type: ignore[assignment]
     Subscribe: _aio.UnaryUnaryMultiCallable[_inbox_pb2.SubscribeRequest, _inbox_pb2.SubscribeResponse]  # type: ignore[assignment]
     RegisterSubscription: _aio.UnaryUnaryMultiCallable[_inbox_pb2.RegisterSubscriptionRequest, _inbox_pb2.RegisterSubscriptionResponse]  # type: ignore[assignment]
+    ListSubscriptionWorkloads: _aio.UnaryUnaryMultiCallable[_inbox_pb2.ListSubscriptionWorkloadsRequest, _inbox_pb2.ListSubscriptionWorkloadsResponse]  # type: ignore[assignment]
     ListSubscriptions: _aio.UnaryUnaryMultiCallable[_inbox_pb2.ListSubscriptionsRequest, _inbox_pb2.ListSubscriptionsResponse]  # type: ignore[assignment]
     SearchSubscriptions: _aio.UnaryUnaryMultiCallable[_inbox_pb2.SearchSubscriptionsRequest, _inbox_pb2.SearchSubscriptionsResponse]  # type: ignore[assignment]
     ListDeliveries: _aio.UnaryUnaryMultiCallable[_inbox_pb2.ListDeliveriesRequest, _inbox_pb2.ListDeliveriesResponse]  # type: ignore[assignment]
@@ -81,6 +83,13 @@ class InboxServiceServicer(metaclass=_abc_1.ABCMeta):
         request: _inbox_pb2.RegisterSubscriptionRequest,
         context: _ServicerContext,
     ) -> _typing.Union[_inbox_pb2.RegisterSubscriptionResponse, _abc.Awaitable[_inbox_pb2.RegisterSubscriptionResponse]]: ...
+
+    @_abc_1.abstractmethod
+    def ListSubscriptionWorkloads(
+        self,
+        request: _inbox_pb2.ListSubscriptionWorkloadsRequest,
+        context: _ServicerContext,
+    ) -> _typing.Union[_inbox_pb2.ListSubscriptionWorkloadsResponse, _abc.Awaitable[_inbox_pb2.ListSubscriptionWorkloadsResponse]]: ...
 
     @_abc_1.abstractmethod
     def ListSubscriptions(

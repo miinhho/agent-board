@@ -21,7 +21,7 @@ func TestInboxWorkloadSelectionUsesCurrentScope(t *testing.T) {
 	addInboxAssignment(t, s, admin, "blue", identity.Workload, "worker-c", Member)
 	last := addInboxAssignment(t, s, admin, "red", identity.Workload, "worker-z", Operator)
 	target := addInboxAssignment(t, s, admin, "red", identity.Workload, "worker-d", Member)
-	first := addInboxAssignment(t, s, admin, "red", identity.Workload, "worker-a", Member)
+	first := addInboxAssignment(t, s, admin, "red", identity.Workload, "worker-a 한글%/+?", Member)
 	_, err := s.DisablePrincipal(ctx, admin, "disable-worker", disabled)
 	mustOK(t, err)
 	_, err = s.SetAssignment(ctx, admin, "operator-empty", operator, "empty", Operator)
@@ -32,12 +32,15 @@ func TestInboxWorkloadSelectionUsesCurrentScope(t *testing.T) {
 
 	page, err := s.ListInboxWorkloads(ctx, credential.Bearer, "red", PageRequest[string]{Size: 1})
 	mustOK(t, err)
-	if !slices.Equal(page.Items, []string{first.SubjectID}) || page.Next != first.SubjectID {
+	if !slices.Equal(page.Items, []string{first.SubjectID}) || page.Next == "" {
 		t.Fatalf("first page: %+v", page)
 	}
+	token := page.Next
+	_, err = s.ListInboxWorkloads(ctx, credential.Bearer, "empty", PageRequest[string]{After: token})
+	wantError(t, err, ErrInvalidArgument)
 	_, err = s.RemoveAssignment(ctx, admin, "remove-page-anchor", first, "red")
 	mustOK(t, err)
-	page, err = s.ListInboxWorkloads(ctx, credential.Bearer, "red", PageRequest[string]{After: page.Next, Size: 2})
+	page, err = s.ListInboxWorkloads(ctx, credential.Bearer, "red", PageRequest[string]{After: token, Size: 2})
 	mustOK(t, err)
 	if !slices.Equal(page.Items, []string{target.SubjectID, last.SubjectID}) || page.Next != "" {
 		t.Fatalf("seek after a removed anchor: %+v", page)
@@ -49,7 +52,7 @@ func TestInboxWorkloadSelectionUsesCurrentScope(t *testing.T) {
 	}
 
 	for _, denied := range []string{admin, memberToken, workloadToken} {
-		page, err = s.ListInboxWorkloads(ctx, denied, "red", PageRequest[string]{Size: 101})
+		page, err = s.ListInboxWorkloads(ctx, denied, "red", PageRequest[string]{After: "malformed"})
 		wantError(t, err, ErrPermissionDenied)
 		if page.Items != nil || page.Next != "" {
 			t.Fatalf("denied list disclosed results: %+v", page)
@@ -80,7 +83,7 @@ func TestInboxWorkloadSelectionUsesCurrentScope(t *testing.T) {
 	wantError(t, err, ErrPermissionDenied)
 	_, err = s.SetAssignment(ctx, admin, "downgrade-operator", operator, "red", Member)
 	mustOK(t, err)
-	_, err = s.ListInboxWorkloads(ctx, credential.Bearer, "red", PageRequest[string]{After: first.SubjectID, Size: 1})
+	_, err = s.ListInboxWorkloads(ctx, credential.Bearer, "red", PageRequest[string]{After: token, Size: 1})
 	wantError(t, err, ErrPermissionDenied)
 	_, err = s.AdmitInboxRegistration(ctx, credential.Bearer, "red", last.SubjectID)
 	wantError(t, err, ErrPermissionDenied)

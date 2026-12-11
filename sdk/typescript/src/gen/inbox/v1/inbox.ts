@@ -66,6 +66,20 @@ export interface SubscriptionReceipt {
   subscriptionId: string;
 }
 
+export interface ListSubscriptionWorkloadsRequest {
+  /** Opaque seek token from a preceding page in this namespace. */
+  pageToken: string;
+  /** Zero selects the default (50); maximum 100. */
+  pageSize: number;
+  namespace: string;
+}
+
+export interface ListSubscriptionWorkloadsResponse {
+  /** Enabled workloads currently assigned to this namespace, not evidence of liveness. */
+  workloadIds: string[];
+  nextPageToken: string;
+}
+
 export interface SubscriptionSummary {
   subscriptionId: string;
   topic: string;
@@ -757,6 +771,160 @@ export const SubscriptionReceipt: MessageFns<SubscriptionReceipt> = {
   fromPartial<I extends Exact<DeepPartial<SubscriptionReceipt>, I>>(object: I): SubscriptionReceipt {
     const message = createBaseSubscriptionReceipt();
     message.subscriptionId = object.subscriptionId ?? "";
+    return message;
+  },
+};
+
+function createBaseListSubscriptionWorkloadsRequest(): ListSubscriptionWorkloadsRequest {
+  return { pageToken: "", pageSize: 0, namespace: "" };
+}
+
+export const ListSubscriptionWorkloadsRequest: MessageFns<ListSubscriptionWorkloadsRequest> = {
+  encode(message: ListSubscriptionWorkloadsRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.pageToken !== "") {
+      writer.uint32(10).string(message.pageToken);
+    }
+    if (message.pageSize !== 0) {
+      writer.uint32(16).int32(message.pageSize);
+    }
+    if (message.namespace !== "") {
+      writer.uint32(802).string(message.namespace);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ListSubscriptionWorkloadsRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseListSubscriptionWorkloadsRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.pageToken = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.pageSize = reader.int32();
+            continue;
+          }
+          case 100: {
+            if (tag !== 802) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ListSubscriptionWorkloadsRequest>, I>>(
+    base?: I,
+  ): ListSubscriptionWorkloadsRequest {
+    return ListSubscriptionWorkloadsRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ListSubscriptionWorkloadsRequest>, I>>(
+    object: I,
+  ): ListSubscriptionWorkloadsRequest {
+    const message = createBaseListSubscriptionWorkloadsRequest();
+    message.pageToken = object.pageToken ?? "";
+    message.pageSize = object.pageSize ?? 0;
+    message.namespace = object.namespace ?? "";
+    return message;
+  },
+};
+
+function createBaseListSubscriptionWorkloadsResponse(): ListSubscriptionWorkloadsResponse {
+  return { workloadIds: [], nextPageToken: "" };
+}
+
+export const ListSubscriptionWorkloadsResponse: MessageFns<ListSubscriptionWorkloadsResponse> = {
+  encode(message: ListSubscriptionWorkloadsResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.workloadIds) {
+      writer.uint32(10).string(v!);
+    }
+    if (message.nextPageToken !== "") {
+      writer.uint32(18).string(message.nextPageToken);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ListSubscriptionWorkloadsResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseListSubscriptionWorkloadsResponse();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.workloadIds.push(reader.string());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.nextPageToken = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ListSubscriptionWorkloadsResponse>, I>>(
+    base?: I,
+  ): ListSubscriptionWorkloadsResponse {
+    return ListSubscriptionWorkloadsResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ListSubscriptionWorkloadsResponse>, I>>(
+    object: I,
+  ): ListSubscriptionWorkloadsResponse {
+    const message = createBaseListSubscriptionWorkloadsResponse();
+    message.workloadIds = object.workloadIds?.map((e) => e) || [];
+    message.nextPageToken = object.nextPageToken ?? "";
     return message;
   },
 };
@@ -2697,6 +2865,19 @@ export const InboxServiceService = {
       Buffer.from(RegisterSubscriptionResponse.encode(value).finish()),
     responseDeserialize: (value: Buffer): RegisterSubscriptionResponse => RegisterSubscriptionResponse.decode(value),
   },
+  listSubscriptionWorkloads: {
+    path: "/inbox.v1.InboxService/ListSubscriptionWorkloads" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: ListSubscriptionWorkloadsRequest): Buffer =>
+      Buffer.from(ListSubscriptionWorkloadsRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): ListSubscriptionWorkloadsRequest =>
+      ListSubscriptionWorkloadsRequest.decode(value),
+    responseSerialize: (value: ListSubscriptionWorkloadsResponse): Buffer =>
+      Buffer.from(ListSubscriptionWorkloadsResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): ListSubscriptionWorkloadsResponse =>
+      ListSubscriptionWorkloadsResponse.decode(value),
+  },
   listSubscriptions: {
     path: "/inbox.v1.InboxService/ListSubscriptions" as const,
     requestStream: false as const,
@@ -2796,6 +2977,7 @@ export interface InboxServiceServer extends UntypedServiceImplementation {
   publish: handleUnaryCall<PublishRequest, PublishResponse>;
   subscribe: handleUnaryCall<SubscribeRequest, SubscribeResponse>;
   registerSubscription: handleUnaryCall<RegisterSubscriptionRequest, RegisterSubscriptionResponse>;
+  listSubscriptionWorkloads: handleUnaryCall<ListSubscriptionWorkloadsRequest, ListSubscriptionWorkloadsResponse>;
   listSubscriptions: handleUnaryCall<ListSubscriptionsRequest, ListSubscriptionsResponse>;
   searchSubscriptions: handleUnaryCall<SearchSubscriptionsRequest, SearchSubscriptionsResponse>;
   listDeliveries: handleUnaryCall<ListDeliveriesRequest, ListDeliveriesResponse>;
@@ -2852,6 +3034,21 @@ export interface InboxServiceClient extends Client {
     metadata: Metadata,
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: RegisterSubscriptionResponse) => void,
+  ): ClientUnaryCall;
+  listSubscriptionWorkloads(
+    request: ListSubscriptionWorkloadsRequest,
+    callback: (error: ServiceError | null, response: ListSubscriptionWorkloadsResponse) => void,
+  ): ClientUnaryCall;
+  listSubscriptionWorkloads(
+    request: ListSubscriptionWorkloadsRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: ListSubscriptionWorkloadsResponse) => void,
+  ): ClientUnaryCall;
+  listSubscriptionWorkloads(
+    request: ListSubscriptionWorkloadsRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: ListSubscriptionWorkloadsResponse) => void,
   ): ClientUnaryCall;
   listSubscriptions(
     request: ListSubscriptionsRequest,

@@ -63,6 +63,18 @@ func (s *Service) RegisterSubscription(ctx context.Context, actor identity.Actor
 	return s.store.Subscribe(ctx, owner, req)
 }
 
+// RegisterAdmittedSubscription stores a subscription for an owner verified by
+// the current receiving authority, without consulting legacy membership.
+func (s *Service) RegisterAdmittedSubscription(ctx context.Context, owner identity.Actor, req SubscribeRequest) error {
+	if !validWorkload(owner) {
+		return ErrPermissionDenied
+	}
+	if !validSubscriptionID(req.SubscriptionID) || req.Topic == "" {
+		return ErrInvalidArgument
+	}
+	return s.store.Subscribe(ctx, owner, req)
+}
+
 func (s *Service) ListSubscriptions(ctx context.Context, actor identity.Actor, after string, size int) ([]SubscriptionSummary, string, error) {
 	return s.SearchSubscriptions(ctx, actor, after, size, SubscriptionFilter{})
 }
