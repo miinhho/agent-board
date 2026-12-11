@@ -559,6 +559,10 @@ class Runs:
                     raise RunSizeLimitError(run_id, max_bytes)
                 data.write(chunk)
             snapshot = wire.Run.FromString(data.getvalue())
+        if snapshot.id and snapshot.id != run_id:
+            raise RuntimeError(
+                "Execution returned a full Run snapshot with the wrong ID"
+            )
         return Run._from_wire(snapshot)
 
     def wait(

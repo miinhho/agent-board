@@ -410,6 +410,9 @@ func (e *Runs) readSnapshot(ctx context.Context, id string, maximum int) (*Run, 
 	if err := proto.Unmarshal(data, &run); err != nil {
 		return nil, status.Errorf(codes.Internal, "invalid Run snapshot: %v", err)
 	}
+	if got := run.GetId(); got != "" && got != id {
+		return nil, status.Error(codes.DataLoss, "full Run snapshot has the wrong ID")
+	}
 	return runValue(&run)
 }
 

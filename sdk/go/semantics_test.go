@@ -78,7 +78,11 @@ func (s *overflowingRun) ReadRun(req *execution.ReadRunRequest, stream grpc.Serv
 	if req.GetRunId() == "waiting" {
 		state = "waiting"
 	}
-	data, err := proto.Marshal(&execution.Run{Id: req.GetRunId(), State: state, Input: s.input, ExitCode: proto.Int32(0)})
+	id := req.GetRunId()
+	if id == "mismatched" {
+		id = "another-run"
+	}
+	data, err := proto.Marshal(&execution.Run{Id: id, State: state, Input: s.input, ExitCode: proto.Int32(0)})
 	if err != nil {
 		return err
 	}
@@ -119,6 +123,7 @@ func TestWaitRequiresCompleteSnapshotWithoutCancelingRun(t *testing.T) {
 	}{
 		{"complete", len(peer.input), codes.ResourceExhausted},
 		{"failed-stream", 0, codes.DataLoss},
+		{"mismatched", 0, codes.DataLoss},
 		{"missing", 0, codes.NotFound},
 	} {
 		got, err := app.Execution.Runs.Wait(ctx, tc.id, agentboard.WaitOptions{MaxSnapshotBytes: tc.limit})
