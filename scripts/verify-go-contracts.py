@@ -35,6 +35,7 @@ COMMON = {
         "TestNamespaceWakeIsolation/{}",
         "TestExecutionRefusesLegacyServerSchema/{}",
         "TestServerLeaseClockRechecksLockedRows/{}",
+        "TestManagedTaskSelectionSurvivesServerRestart/{}",
         "TestServerWorkloadAssignments/{}/restart_and_scope",
         "TestServerWorkloadAssignments/{}/interleaved_writes",
         "TestServerWorkloadAssignments/{}/namespace_gate",

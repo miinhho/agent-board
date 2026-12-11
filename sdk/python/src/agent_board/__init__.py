@@ -79,6 +79,10 @@ from ._workspaces import (
     Workspaces,
     WorkspaceSummary,
 )
+from .execution.v1.workload_assignment_pb2 import (
+    WorkloadAssignment,
+    WorkloadAssignmentReceipt,
+)
 
 __all__ = [
     "A2ACardReceipt",
@@ -128,6 +132,8 @@ __all__ = [
     "SubscriptionReceipt",
     "SubscriptionSummary",
     "ScheduleKind",
+    "WorkloadAssignment",
+    "WorkloadAssignmentReceipt",
     "Task",
     "TaskListItem",
     "TaskPage",

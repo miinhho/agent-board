@@ -79,6 +79,29 @@ class ReportTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("TestUnrelated", result.stderr)
 
+    def test_managed_task_runtime_requires_both_backend_restart_results(self):
+        name = "TestManagedTaskSelectionSurvivesServerRestart"
+        cases = CONTRACTS["required"]("mysql") | CONTRACTS["required"]("postgres")
+        complete = [event("pass", pkg, test) for pkg, test in sorted(cases)]
+        complete += [event("pass", pkg) for pkg in sorted({pkg for pkg, _ in cases})]
+        complete.append(event("pass", "execution", name))
+        self.assertEqual(self.run_report(complete, "--database-only").returncode, 0)
+        pattern = execute(REPORT, "--database-pattern")
+        self.assertEqual(pattern.returncode, 0)
+        self.assertRegex(name, pattern.stdout.strip())
+        for driver in ("mysql", "postgres"):
+            leaf = f"{name}/{driver}"
+            passed = event("pass", "execution", leaf)
+            incomplete = [row for row in complete if row != passed]
+            for state, report in (
+                ("missing", incomplete),
+                ("skipped", incomplete + [event("skip", "execution", leaf)]),
+            ):
+                with self.subTest(driver=driver, state=state):
+                    result = self.run_report(report, "--database-only")
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(f"execution.{leaf}", result.stderr)
+
     def test_malformed_report_fails_with_location(self):
         self.report.write_text('{"Action":"run","Test":false}\n', encoding="utf-8")
         result = execute(REPORT, self.report)
