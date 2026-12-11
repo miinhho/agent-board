@@ -1,0 +1,100 @@
+name: Native Vault Writer Qualification
+
+on:
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: read
+
+jobs:
+  linux_vault_writer_qualification:
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.action == 'labeled' &&
+      github.event.label.name == 'vault-linux-writer-root-approved' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'qualification/vault-linux-writer' &&
+      github.event.pull_request.base.ref == 'main' &&
+      format('{0}', github.event.pull_request.user.id) == github.repository_owner_id &&
+      format('{0}', github.event.sender.id) == github.repository_owner_id &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      vars.VAULT_WRITER_SOURCE_SHA != '' &&
+      vars.VAULT_WRITER_GATE_SHA != '' &&
+      github.event.pull_request.head.sha == vars.VAULT_WRITER_GATE_SHA
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GOTOOLCHAIN: local
+      CGO_ENABLED: '0'
+      GOENV: 'off'
+      GOWORK: 'off'
+      GOSUMDB: sum.golang.org
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Assert both reviewed pins and native prerequisites
+        shell: bash
+        env:
+          APPROVED_GATE: ${{ vars.VAULT_WRITER_GATE_SHA }}
+          APPROVED_SOURCE: ${{ vars.VAULT_WRITER_SOURCE_SHA }}
+        run: |
+          set -euo pipefail
+          [[ "$APPROVED_GATE" =~ ^[0-9a-f]{40}$ && "$APPROVED_SOURCE" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$APPROVED_GATE"
+          test "$(git rev-parse HEAD^)" = "$APPROVED_SOURCE"
+          test "$(git diff --name-only "$APPROVED_SOURCE" "$APPROVED_GATE")" = '.github/workflows/vault-writer-qualification.yml'
+          test "$(uname -m)" = x86_64
+          kernel=$(uname -r)
+          IFS=. read -r major minor _ <<< "$kernel"
+          (( major > 6 || (major == 6 && minor >= 13) ))
+          printf 'runner image=%s revision=%s kernel=%s\n' "${ImageOS:-unknown}" "${ImageVersion:-unknown}" "$kernel"
+          for tool in sudo timeout unshare mount mkfs.ext4 setpriv jq; do
+            command -v "$tool"
+          done
+          sudo -n true
+      - name: Build and run the exact native writer fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          scratch=$(mktemp -d "$RUNNER_TEMP/vault-writer.XXXXXXXX")
+          archive="$scratch/go1.26.10.linux-amd64.tar.gz"
+          curl --fail --silent --show-error --location --proto '=https' \
+            https://go.dev/dl/go1.26.10.linux-amd64.tar.gz --output "$archive"
+          printf '%s  %s\n' ccfe7ae822d2c2f41f4fe7c956199967a4dac22d0ee0d2b2bfdb440aab3b20c5 "$archive" | sha256sum --check
+          tar -xzf "$archive" -C "$scratch"
+          export GOROOT="$scratch/go" GOMODCACHE="$scratch/mod" GOCACHE="$scratch/build"
+          mkdir -m 0700 "$GOMODCACHE" "$GOCACHE"
+          binary="$scratch/vault-writer.fixture"
+          report="$scratch/vault-writer-fixture.jsonl"
+          "$GOROOT/bin/go" test -mod=readonly -c -tags 'vault_linux_fixture vault_linux_writer_fixture' -o "$binary" ./internal/platform/vault
+          git diff --exit-code -- go.mod go.sum
+          "$GOROOT/bin/go" tool test2json -t -p ./internal/platform/vault \
+            sudo -n /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C \
+              timeout --signal=KILL 110s unshare --pid --fork --kill-child --mount --net --propagation private -- \
+              /bin/sh -eu -c '
+                test "$$" -eq 1
+                # The inherited procfs must still show the runner init at /proc/1.
+                for ns in pid mnt net; do
+                  self=$(readlink "/proc/self/ns/$ns")
+                  host=$(readlink "/proc/1/ns/$ns")
+                  test "$self" != "$host"
+                  printf "fixture %s=%s runner init %s=%s\n" "$ns" "$self" "$ns" "$host"
+                done
+                exec "$@"
+              ' vault-writer "$binary" -test.run '^TestLinuxVaultWriterRealFixture$' \
+                -test.v=test2json -test.timeout=90s -vault-linux-writer-fixture-approved \
+            | tee "$report"
+          jq -es '
+            all(.[]; .Action != "skip" and .Action != "fail") and
+            ([.[] | select(.Action == "pass" and .Test != null) | .Test] | sort) ==
+            (["TestLinuxVaultWriterRealFixture",
+              "TestLinuxVaultWriterRealFixture/staging_provenance_and_real_account_dac",
+              "TestLinuxVaultWriterRealFixture/reservation_failure_and_durable_cancel",
+              "TestLinuxVaultWriterRealFixture/final_barrier_failure_and_exact_epoch_recovery"] | sort)
+          ' "$report"
