@@ -51,6 +51,7 @@ func run() error {
 	cmd := exec.CommandContext(ctx, os.Args[1], os.Args[2:]...)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	cmd.Env = append(os.Environ(),
+		"AGENT_BOARD_POLICY_VERIFY=1",
 		"AGENT_BOARD_POLICY_ADDRESS="+net.JoinHostPort("localhost", port),
 		"AGENT_BOARD_POLICY_NAMESPACE="+workspacepolicy.Namespace,
 		"AGENT_BOARD_POLICY_OPERATOR="+fixture.OperatorToken,

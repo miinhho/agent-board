@@ -24,6 +24,10 @@ import (
 func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
+	if os.Getenv("AGENT_BOARD_POLICY_VERIFY") == "1" {
+		verifyWorkspaceCreatePolicy(ctx)
+		return
+	}
 	endpoint := agentboard.Endpoint{
 		Target: os.Getenv("AGENT_BOARD_SDK_ENDPOINT"), Token: os.Getenv("AGENT_BOARD_SDK_TOKEN"),
 		TLS: agentboard.TLS{RootCAPEM: must(os.ReadFile(os.Getenv("AGENT_BOARD_SDK_CA")))},
@@ -56,6 +60,44 @@ func main() {
 	remaining := must(app.Workspaces.List(ctx, agentboard.WorkspaceListOptions{}))
 	require(len(remaining.Workspaces) == 1 && remaining.Workspaces[0].ID == os.Getenv("AGENT_BOARD_SDK_WORKSPACE") &&
 		remaining.NextAfterWorkspaceID == "", "Workspace list after deletion: %+v", remaining)
+}
+
+func verifyWorkspaceCreatePolicy(ctx context.Context) {
+	namespace := os.Getenv("AGENT_BOARD_POLICY_NAMESPACE")
+	client := func(ns, tokenKey string) *agentboard.AgentBoard {
+		return must(agentboard.New(agentboard.Config{Namespace: ns, Endpoint: agentboard.Endpoint{
+			Target: os.Getenv("AGENT_BOARD_POLICY_ADDRESS"), Token: os.Getenv(tokenKey),
+			TLS: agentboard.TLS{RootCAPEM: []byte(os.Getenv("AGENT_BOARD_POLICY_CA"))},
+		}}))
+	}
+	operator := client(namespace, "AGENT_BOARD_POLICY_OPERATOR")
+	defer operator.Close()
+	guest := client(namespace, "AGENT_BOARD_POLICY_GUEST")
+	defer guest.Close()
+	other := client("east", "AGENT_BOARD_POLICY_OPERATOR")
+	defer other.Close()
+	initial := agentboard.WorkspaceCreatePolicySpec{
+		DefaultImage: "policy:old", AllowedImages: []string{"policy:old"}, DefaultTTL: time.Minute, MaxTTL: time.Minute,
+	}
+	updated := agentboard.WorkspaceCreatePolicySpec{
+		DefaultImage: "policy:new", AllowedImages: []string{"policy:new"}, DefaultTTL: 2 * time.Minute, MaxTTL: 2 * time.Minute,
+	}
+	w := operator.Workspaces
+	require(must(w.GetCreatePolicy(ctx)) == nil, "expected no initial Workspace creation policy")
+	_, err := guest.Workspaces.SetCreatePolicy(ctx, "denied", 0, updated)
+	require(status.Code(err) == codes.PermissionDenied, "guest policy mutation status: %v", err)
+	_, err = other.Workspaces.SetCreatePolicy(ctx, "wrong-namespace", 0, updated)
+	require(status.Code(err) == codes.PermissionDenied, "cross-namespace policy mutation status: %v", err)
+	require(must(w.GetCreatePolicy(ctx)) == nil, "guest mutation changed the policy")
+
+	first := must(w.SetCreatePolicy(ctx, "initialize", 0, initial))
+	require(first.Namespace == namespace && first.RequestID == "initialize" && first.ExpectedRevision == 0 &&
+		first.Policy.Revision == 1 && reflect.DeepEqual(first.Policy.Spec, initial), "wrong initial policy receipt: %+v", first)
+	second := must(w.SetCreatePolicy(ctx, "update", first.Policy.Revision, updated))
+	require(second.Policy.Revision == 2 && reflect.DeepEqual(second.Policy.Spec, updated), "wrong updated policy: %+v", second)
+	require(reflect.DeepEqual(must(w.SetCreatePolicy(ctx, "initialize", 0, initial)), first), "policy replay returned the latest state instead of the original receipt")
+	require(reflect.DeepEqual(must(w.GetCreatePolicy(ctx)), &second.Policy), "policy replay changed the current revision")
+	log.Print("Installed Go SDK: Workspace policy authorization, no-write, and exact replay verified")
 }
 
 func gateway(ctx context.Context, gateway *agentboard.Gateway, endpoint agentboard.Endpoint) {

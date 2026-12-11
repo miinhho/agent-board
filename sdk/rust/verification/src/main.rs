@@ -14,8 +14,8 @@ use agent_board_sdk::{
     ManagedMcpTargetKind, ManagedMcpUpstreamUse, Protocol, RunPart, Runs, Schedule, ScheduleKind,
     SearchDeliveriesOptions, SearchSubscriptionsOptions, SignalPublisher, TaskSpec, TemporaryError,
     Timestamp, TlsOptions, ToolBinding, Upstream, VirtualServer, WaitOptions,
-    WorkspaceInspectOptions, WorkspaceListOptions, WorkspaceProviderObservationStatus,
-    WorkspaceSummary, Workspaces,
+    WorkspaceCreatePolicySpec, WorkspaceInspectOptions, WorkspaceListOptions,
+    WorkspaceProviderObservationStatus, WorkspaceSummary, Workspaces,
 };
 use futures_util::TryStreamExt;
 use serde_json::{Value, json};
@@ -890,8 +890,83 @@ async fn verify_execution(
     Ok(())
 }
 
+async fn verify_workspace_create_policy() -> Check {
+    let namespace = env::var("AGENT_BOARD_POLICY_NAMESPACE")?;
+    let endpoint = format!("https://{}", env::var("AGENT_BOARD_POLICY_ADDRESS")?);
+    let ca = env::var("AGENT_BOARD_POLICY_CA")?.into_bytes();
+    let client = |ns: &str, key| -> Result<AgentBoard, Box<dyn Error + Send + Sync>> {
+        let mut config = ConnectionOptions::new(endpoint.clone(), env::var(key)?);
+        config.tls = TlsOptions::custom_ca(ca.clone());
+        config.timeout = Duration::from_secs(5);
+        Ok(AgentBoard::new(ns, config)?)
+    };
+    let operator = client(&namespace, "AGENT_BOARD_POLICY_OPERATOR")?;
+    let guest = client(&namespace, "AGENT_BOARD_POLICY_GUEST")?;
+    let other = client("east", "AGENT_BOARD_POLICY_OPERATOR")?;
+    let spec = |image: &str, seconds| WorkspaceCreatePolicySpec {
+        default_image: image.into(),
+        allowed_images: vec![image.into()],
+        default_ttl: Duration::from_secs(seconds),
+        max_ttl: Duration::from_secs(seconds),
+    };
+    let initial = spec("policy:old", 60);
+    let updated = spec("policy:new", 120);
+    let workspaces = operator.workspaces();
+    assert_eq!(workspaces.get_create_policy().await?, None);
+    assert_eq!(
+        guest
+            .workspaces()
+            .set_create_policy("denied", 0, updated.clone())
+            .await
+            .unwrap_err()
+            .code(),
+        Some(Code::PermissionDenied)
+    );
+    assert_eq!(
+        other
+            .workspaces()
+            .set_create_policy("wrong-namespace", 0, updated.clone())
+            .await
+            .unwrap_err()
+            .code(),
+        Some(Code::PermissionDenied)
+    );
+    assert_eq!(
+        workspaces.get_create_policy().await?,
+        None,
+        "denied mutation changed policy"
+    );
+    let first = workspaces
+        .set_create_policy("initialize", 0, initial.clone())
+        .await?;
+    assert_eq!(first.namespace, namespace);
+    assert_eq!(first.request_id, "initialize");
+    assert_eq!(first.expected_revision, 0);
+    assert_eq!(first.policy.revision, 1);
+    assert_eq!(first.policy.spec, initial);
+    let second = workspaces
+        .set_create_policy("update", first.policy.revision, updated.clone())
+        .await?;
+    assert_eq!(second.policy.revision, 2);
+    assert_eq!(second.policy.spec, updated);
+    assert_eq!(
+        workspaces
+            .set_create_policy("initialize", 0, initial)
+            .await?,
+        first
+    );
+    assert_eq!(workspaces.get_create_policy().await?, Some(second.policy));
+    println!(
+        "Installed Rust SDK: Workspace policy authorization, no-write, and exact replay verified"
+    );
+    Ok(())
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Check {
+    if env::var("AGENT_BOARD_POLICY_VERIFY").as_deref() == Ok("1") {
+        return verify_workspace_create_policy().await;
+    }
     let mut config = ConnectionOptions::new(
         format!("https://{}", env::var("AGENT_BOARD_SDK_ENDPOINT")?),
         env::var("AGENT_BOARD_SDK_TOKEN")?,

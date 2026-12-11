@@ -7,6 +7,7 @@ if not __debug__:
 
 import json
 import os
+from datetime import timedelta
 from pathlib import Path
 from time import monotonic, sleep
 from urllib.parse import urlencode
@@ -33,6 +34,7 @@ from agent_board import (
     ToolBinding,
     Upstream,
     VirtualServer,
+    WorkspaceCreatePolicySpec,
     WorkspaceProviderObservationStatus,
     WorkspaceSummary,
 )
@@ -46,6 +48,64 @@ def expect_status(expected, rpc, *args, **options):
             raise
     else:
         raise AssertionError(f"RPC succeeded; expected {expected.name}")
+
+
+def verify_workspace_create_policy() -> None:
+    namespace = os.environ["AGENT_BOARD_POLICY_NAMESPACE"]
+    address = os.environ["AGENT_BOARD_POLICY_ADDRESS"]
+    ca = os.environ["AGENT_BOARD_POLICY_CA"].encode()
+
+    def client(ns: str, token_key: str) -> AgentBoard:
+        return AgentBoard(
+            address,
+            os.environ[token_key],
+            namespace=ns,
+            root_certificates=ca,
+            timeout=5,
+        )
+
+    initial = WorkspaceCreatePolicySpec(
+        "policy:old", ("policy:old",), timedelta(minutes=1), timedelta(minutes=1)
+    )
+    updated = WorkspaceCreatePolicySpec(
+        "policy:new", ("policy:new",), timedelta(minutes=2), timedelta(minutes=2)
+    )
+    with (
+        client(namespace, "AGENT_BOARD_POLICY_OPERATOR") as operator,
+        client(namespace, "AGENT_BOARD_POLICY_GUEST") as guest,
+        client("east", "AGENT_BOARD_POLICY_OPERATOR") as other,
+    ):
+        workspaces = operator.workspaces
+        assert workspaces.get_create_policy() is None
+        expect_status(
+            grpc.StatusCode.PERMISSION_DENIED,
+            guest.workspaces.set_create_policy,
+            "denied",
+            0,
+            updated,
+        )
+        expect_status(
+            grpc.StatusCode.PERMISSION_DENIED,
+            other.workspaces.set_create_policy,
+            "wrong-namespace",
+            0,
+            updated,
+        )
+        assert workspaces.get_create_policy() is None, "denied mutation changed policy"
+        first = workspaces.set_create_policy("initialize", 0, initial)
+        assert (first.namespace, first.request_id, first.expected_revision) == (
+            namespace,
+            "initialize",
+            0,
+        )
+        assert first.policy.revision == 1 and first.policy.spec == initial
+        second = workspaces.set_create_policy("update", first.policy.revision, updated)
+        assert second.policy.revision == 2 and second.policy.spec == updated
+        assert workspaces.set_create_policy("initialize", 0, initial) == first
+        assert workspaces.get_create_policy() == second.policy
+    print(
+        "Installed Python SDK: Workspace policy authorization, no-write, and exact replay verified"
+    )
 
 
 def verify_gateway(agent: AgentBoard, consumer: AgentBoard, prefix: str) -> None:
@@ -506,4 +566,7 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    if os.environ.get("AGENT_BOARD_POLICY_VERIFY") == "1":
+        verify_workspace_create_policy()
+    else:
+        main()
