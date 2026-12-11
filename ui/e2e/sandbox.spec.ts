@@ -141,12 +141,19 @@ test("Sandbox: preserve the inventory and exact lookup through reflow and Back",
 }) => {
   const workspace = fixtureValue("AGENT_BOARD_SDK_WORKSPACE");
   const after = workspace.slice(0, -1);
-  await page.setViewportSize({ width: 1440, height: 960 });
+  await page.setViewportSize({ width: 1920, height: 1000 });
   await signIn(page, consoleURL);
   await page.goto(consolePath(consoleURL, "/sandbox", { after }));
   const comparison = page.getByRole("region", { name: "Sandbox comparison" });
   const row = link(comparison, workspace);
   await expect(row).toBeVisible();
+  const table = comparison.getByRole("table", { name: "Recorded sandboxes" });
+  const expandedWidth = await table.evaluate((node) => node.getBoundingClientRect().width);
+  await button(page, "Collapse navigation").click();
+  await expect
+    .poll(() => table.evaluate((node) => node.getBoundingClientRect().width))
+    .toBeGreaterThan(expandedWidth + 100);
+  await button(page, "Expand navigation").click();
   const scrollHint = text(comparison, "Scroll horizontally to see all columns.");
   await expect(scrollHint).toBeHidden();
   const overflow = (element: HTMLElement) => element.scrollWidth - element.clientWidth;

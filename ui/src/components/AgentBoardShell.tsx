@@ -34,7 +34,6 @@ const styles = stylex.create({
   account: { flexShrink: 0, marginInlineStart: "auto" },
   content: { minWidth: 0, padding: spacingVars["--spacing-6"] },
   narrowContent: { padding: spacingVars["--spacing-4"] },
-  boundedContent: { maxInlineSize: "68rem", marginInline: "auto" },
 });
 
 const railStorageKey = "agent-board:navigation-collapsed";
@@ -88,13 +87,7 @@ function WorkArea({
   return (
     <VStack
       gap={4}
-      xstyle={[
-        area !== "/admin/access" && [
-          styles.content,
-          isMobile && styles.narrowContent,
-          area !== "/" && styles.boundedContent,
-        ],
-      ]}
+      xstyle={area !== "/admin/access" && [styles.content, isMobile && styles.narrowContent]}
       data-board-gateway-work={area === "/gateway" || undefined}
     >
       {children}
