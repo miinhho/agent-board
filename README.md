@@ -3,8 +3,7 @@
 Agent Board is a backend for applications that need controlled access to tools
 and other agents, durable messaging, or scheduled work in sandboxes. Your
 application decides what to do; Agent Board provides the services that carry
-out those operations. It does not provide a chat UI or choose models, prompts,
-or next steps.
+out those operations. 
 
 **Get started:** [Deliver a message with Inbox](docs/quickstart.md) using one
 local service, SQLite, and the Python SDK. No sandbox is needed.
