@@ -52,13 +52,14 @@ type Store interface {
 }
 
 type Service struct {
-	store     Store
-	config    Config
-	now       func() time.Time
-	wake      chan struct{}
-	lifecycle sync.Mutex
-	stop      context.CancelFunc
-	done      chan struct{}
+	store        Store
+	managedInbox *managedTaskStore
+	config       Config
+	now          func() time.Time
+	wake         chan struct{}
+	lifecycle    sync.Mutex
+	stop         context.CancelFunc
+	done         chan struct{}
 }
 
 // NewService binds the consumers to a store. Close this service after Stop
@@ -72,11 +73,20 @@ func NewService(store Store, config Config) (*Service, error) {
 		return nil, err
 	}
 	s.store = store
+	if config.ManagedInboxFor != nil {
+		var ok bool
+		s.managedInbox, ok = store.(*managedTaskStore)
+		if !ok {
+			return nil, ErrInvalid
+		}
+	}
 	return s, nil
 }
 
 func newService(config Config) (*Service, error) {
-	if config.Runner == nil || config.MaxConcurrent < 0 || config.PollInterval < 0 || (config.InboxFor == nil) != (config.DecodeSignal == nil) {
+	hasInbox := config.InboxFor != nil || config.ManagedInboxFor != nil
+	if config.Runner == nil || config.MaxConcurrent < 0 || config.PollInterval < 0 ||
+		hasInbox != (config.DecodeSignal != nil) || (config.InboxFor != nil && config.ManagedInboxFor != nil) {
 		return nil, ErrInvalid
 	}
 	if config.MaxConcurrent == 0 {

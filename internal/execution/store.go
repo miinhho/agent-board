@@ -26,6 +26,9 @@ type sqlStore struct {
 
 // Open opens the configured SQLite file without starting consumers.
 func Open(ctx context.Context, config Config) (*Service, error) {
+	if config.ManagedInboxFor != nil {
+		return nil, ErrInvalid
+	}
 	s, err := newService(config)
 	if err != nil {
 		return nil, err
