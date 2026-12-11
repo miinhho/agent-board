@@ -51,6 +51,38 @@ try {
 		(await gateway.tools.list("sdk-tools")).map(({ alias }) => alias).sort(),
 		["echo", "fail"],
 	);
+	const firstUse = await gateway.admin.upstreams.listUses("sdk-upstream", {
+		pageSize: 1,
+	});
+	assert.deepEqual(firstUse.uses, [
+		{
+			capabilityId: "echo",
+			revision: "r1",
+			upstreamTool: "echo",
+			publicationId: "sdk-tools",
+			alias: "echo",
+		},
+	]);
+	assert.ok(firstUse.nextPageToken && !firstUse.unused);
+	assert.deepEqual(
+		await gateway.admin.upstreams.listUses("sdk-upstream", {
+			pageSize: 1,
+			pageToken: firstUse.nextPageToken,
+		}),
+		{
+			uses: [
+				{
+					capabilityId: "fail",
+					revision: "r1",
+					upstreamTool: "fail",
+					publicationId: "sdk-tools",
+					alias: "fail",
+				},
+			],
+			nextPageToken: "",
+			unused: false,
+		},
+	);
 	const echoed = await gateway.tools.call("sdk-tools", "echo", { text: "ts" });
 	assert.equal(echoed.isError, false);
 	assert.deepEqual(echoed.structuredContent, { text: "ts" });

@@ -52,6 +52,7 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(self.run_report(complete).returncode, 0)
         for row in (
             event("pass", "app", "TestServerDatabaseRestartAfterLostAck/postgres/restart"),
+            event("pass", "gateway", "TestManagedMcpUpstreamUses/mysql"),
             event("pass", "execution", "TestExecutionModel"),
             event("pass", "app"),
         ):

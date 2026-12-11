@@ -53,8 +53,27 @@ type ProgramRunner interface {
 	Run(context.Context, AttemptInput) (Outcome, error)
 }
 
-// ProgramStopper reports confirmation only for the specified attempt. An
-// unavailable stopper leaves the durable request pending for another CancelRun.
+// AttemptNotSubmitted may be returned directly by a trusted runner only when
+// it did not send the launch or verified Workspace's exact no-start proof.
+// Transport errors and undifferentiated status codes are not proof.
+type AttemptNotSubmitted struct {
+	Owner                         identity.Actor
+	RunID, WorkspaceID, AttemptID string
+	Reason                        AttemptReason
+}
+
+func (e *AttemptNotSubmitted) Error() string { return string(e.Reason) }
+
+func (e *AttemptNotSubmitted) matches(in AttemptInput) bool {
+	return (e.Reason == AttemptAdmissionDenied || e.Reason == AttemptAdmissionUnavailable) &&
+		e.Owner == in.Run.Owner && e.RunID == in.Run.ID &&
+		e.WorkspaceID == in.Spec.WorkspaceID && e.AttemptID == in.Attempt.ID
+}
+
+// ProgramStopper receives the exact target from an already-authorized durable
+// stop. It must report confirmation only for that target. An unavailable
+// stopper leaves the request pending for reconciliation, independent of the
+// user's connection.
 type ProgramStopper interface {
 	StopAttempt(ctx context.Context, owner identity.Actor, workspaceID, attemptID string) (confirmed bool, err error)
 }

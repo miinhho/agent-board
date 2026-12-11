@@ -21,6 +21,8 @@ from agent_board import (
     DeliveryDetail,
     DeliverySummary,
     Grant,
+    ManagedMcpUpstreamUse,
+    ManagedMcpUpstreamUsesPage,
     Protocol,
     Publisher,
     RoleOptions,
@@ -72,6 +74,17 @@ def verify_gateway(agent: AgentBoard, consumer: AgentBoard, prefix: str) -> None
         "fail",
     }
     assert {item.id for item in gateway.admin.capabilities.list()} >= {"echo", "fail"}
+    first_use = gateway.admin.upstreams.list_uses("sdk-upstream", page_size=1)
+    assert first_use.uses == (
+        ManagedMcpUpstreamUse("echo", "r1", "echo", "sdk-tools", "echo"),
+    )
+    assert first_use.next_page_token and not first_use.unused
+    next_use = gateway.admin.upstreams.list_uses(
+        "sdk-upstream", page_token=first_use.next_page_token, page_size=1
+    )
+    assert next_use == ManagedMcpUpstreamUsesPage(
+        (ManagedMcpUpstreamUse("fail", "r1", "fail", "sdk-tools", "fail"),), "", False
+    )
     upstream = Upstream(
         f"{prefix}-upstream", "https://example.invalid/mcp", Protocol.MCP
     )

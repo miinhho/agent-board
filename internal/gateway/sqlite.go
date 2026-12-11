@@ -13,6 +13,9 @@ import (
 	sqlite3 "modernc.org/sqlite/lib"
 )
 
+const sqlitePublishedRevisionIndex = `CREATE INDEX gateway_published_revision
+    ON gateway_publications(namespace, capability_id, public_revision)`
+
 const sqliteSchema = `
 CREATE TABLE IF NOT EXISTS gateway_upstreams (
     namespace TEXT NOT NULL,
@@ -78,7 +81,7 @@ CREATE TABLE gateway_publications (
     FOREIGN KEY (namespace, server_id) REFERENCES gateway_virtual_servers(namespace, id),
     FOREIGN KEY (namespace, capability_id, public_revision) REFERENCES gateway_tool_revisions(namespace, id, public_revision)
 );
-`
+` + sqlitePublishedRevisionIndex + `;`
 
 type SQLiteStore struct {
 	registryReader
@@ -92,7 +95,53 @@ func OpenSQLite(ctx context.Context, path string) (*SQLiteStore, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := ensureSQLitePublishedRevisionIndex(ctx, db); err != nil {
+		return nil, errors.Join(fmt.Errorf("prepare gateway publication index: %w", err), db.Close())
+	}
 	return &SQLiteStore{registryReader{db: db}}, nil
+}
+
+func ensureSQLitePublishedRevisionIndex(ctx context.Context, db *sql.DB) error {
+	found, err := inspectSQLitePublishedRevisionIndex(ctx, db)
+	if found || err != nil {
+		return err
+	}
+
+	// The role's SQLite pool starts write transactions with BEGIN IMMEDIATE.
+	// Another opener may have installed the index since the first check.
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	found, err = inspectSQLitePublishedRevisionIndex(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if !found {
+		if _, err := tx.ExecContext(ctx, sqlitePublishedRevisionIndex); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func inspectSQLitePublishedRevisionIndex(ctx context.Context, conn schemainit.Conn) (bool, error) {
+	var found, matches bool
+	err := conn.QueryRowContext(ctx, `
+SELECT EXISTS (
+    SELECT 1 FROM main.sqlite_schema WHERE type='index' AND name='gateway_published_revision' COLLATE NOCASE
+), EXISTS (
+    SELECT 1 FROM pragma_index_list('gateway_publications', 'main') i
+    WHERE i.name='gateway_published_revision' COLLATE NOCASE AND i."unique"=0 AND i.partial=0
+      AND (SELECT group_concat(COALESCE(name || ':' || upper(coll) || ':' || "desc", '?'), ',' ORDER BY seqno)
+           FROM pragma_index_xinfo(i.name, 'main') WHERE "key"=1)
+          = 'namespace:BINARY:0,capability_id:BINARY:0,public_revision:BINARY:0'
+)`).Scan(&found, &matches)
+	if err == nil && found && !matches {
+		err = fmt.Errorf("%w: unexpected gateway_published_revision definition", schemainit.ErrIncompatible)
+	}
+	return found, err
 }
 
 const putUpstreamSQL = `INSERT INTO gateway_upstreams(namespace, id, protocol, endpoint) VALUES (?, ?, ?, ?)

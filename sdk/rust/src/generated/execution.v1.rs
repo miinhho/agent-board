@@ -492,6 +492,8 @@ pub enum AttemptReason {
     LeaseExpired = 4,
     RunDeadline = 5,
     Canceled = 6,
+    AdmissionDenied = 7,
+    AdmissionUnavailable = 8,
 }
 impl AttemptReason {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -507,6 +509,8 @@ impl AttemptReason {
             Self::LeaseExpired => "ATTEMPT_REASON_LEASE_EXPIRED",
             Self::RunDeadline => "ATTEMPT_REASON_RUN_DEADLINE",
             Self::Canceled => "ATTEMPT_REASON_CANCELED",
+            Self::AdmissionDenied => "ATTEMPT_REASON_ADMISSION_DENIED",
+            Self::AdmissionUnavailable => "ATTEMPT_REASON_ADMISSION_UNAVAILABLE",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -519,6 +523,8 @@ impl AttemptReason {
             "ATTEMPT_REASON_LEASE_EXPIRED" => Some(Self::LeaseExpired),
             "ATTEMPT_REASON_RUN_DEADLINE" => Some(Self::RunDeadline),
             "ATTEMPT_REASON_CANCELED" => Some(Self::Canceled),
+            "ATTEMPT_REASON_ADMISSION_DENIED" => Some(Self::AdmissionDenied),
+            "ATTEMPT_REASON_ADMISSION_UNAVAILABLE" => Some(Self::AdmissionUnavailable),
             _ => None,
         }
     }

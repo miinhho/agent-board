@@ -22,12 +22,15 @@ func (s *Service) Start(ctx context.Context) error {
 	s.stop, s.done = cancel, done
 	go func() {
 		defer close(done)
-		var inbox sync.WaitGroup
+		var consumers sync.WaitGroup
 		if s.config.InboxFor != nil {
-			inbox.Go(func() { s.inboxLoop(life) })
+			consumers.Go(func() { s.inboxLoop(life) })
+		}
+		if stopper, ok := s.config.Runner.(ProgramStopper); ok {
+			consumers.Go(func() { s.commandStopLoop(life, stopper) })
 		}
 		s.runLoop(life)
-		inbox.Wait()
+		consumers.Wait()
 	}()
 	return nil
 }

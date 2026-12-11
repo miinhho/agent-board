@@ -16,6 +16,36 @@ import {
 
 const localSandbox = "Uses the loopback OpenSandbox-compatible fixture, not a real container.";
 
+test("Execution: distinguish denied and unavailable launch admission in attempt history", async ({
+  page,
+  consoleURL,
+  operator,
+}) => {
+  await signIn(page, consoleURL);
+  for (const [fixture, reason, label] of [
+    [
+      "DENIED",
+      AttemptReason.ATTEMPT_REASON_ADMISSION_DENIED,
+      "Launch admission denied before submission",
+    ],
+    [
+      "UNAVAILABLE",
+      AttemptReason.ATTEMPT_REASON_ADMISSION_UNAVAILABLE,
+      "Launch admission unavailable before submission",
+    ],
+  ] as const) {
+    const run = fixtureValue(`AGENT_BOARD_VERIFY_ADMISSION_${fixture}`);
+    const attempts = await operator.execution.runs.listAttempts(run);
+    expect(attempts).toHaveLength(1);
+    expect(attempts[0]).toMatchObject({ reason, state: "canceled", retriedAsAttempt: 0 });
+    await page.goto(consolePath(consoleURL, "/", { run }));
+    const table = page.getByRole("region", { name: "Attempts" }).getByRole("table");
+    const row = table.getByRole("row").filter({ hasText: attempts[0].id });
+    await expect(text(row, label)).toBeVisible();
+    await expect(text(row, "Reason not recorded")).toHaveCount(0);
+  }
+});
+
 test(
   "Execution: compare named Task runs and inspect one without losing the comparison",
   {
@@ -120,7 +150,10 @@ test(
     await expect(text(page, runId)).toBeVisible();
     await expect(text(page, "Canceled").and(page.getByRole("definition"))).toBeVisible();
     await expect(text(page, "Remote command stop")).toBeVisible();
-    await link(page, "Back to Task").click();
+    await link(
+      page.getByRole("navigation", { name: "Execution breadcrumbs" }),
+      "sdk-cancel",
+    ).click();
     await expect(page).toHaveURL(
       (url) => url.searchParams.get("task") === task.id && !url.searchParams.has("run"),
     );
@@ -196,7 +229,10 @@ test("Execution: a direct Run URL keeps its actual parent distinct from the comp
   );
   const detail = page.getByRole("region", { name: "Run", exact: true });
   await expect(heading(detail, "Run: sdk-finish")).toBeVisible();
-  const actualParent = link(detail, "sdk-finish");
+  const actualParent = link(
+    page.getByRole("navigation", { name: "Execution breadcrumbs" }),
+    "sdk-finish",
+  );
   await expect(actualParent).toHaveAttribute(
     "href",
     new RegExp(`task=${fixtureValue("AGENT_BOARD_SDK_TASK")}`),

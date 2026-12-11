@@ -1,7 +1,7 @@
 import type { Duration, Timestamp } from "@agent-board/sdk";
 import { Button } from "@astryxdesign/core/Button";
 import { Text } from "@astryxdesign/core/Text";
-import { colorVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
+import { colorVars, focusVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
 import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
@@ -60,6 +60,10 @@ export const executionStyles = stylex.create({
     color: colorVars["--color-text-accent"],
     textDecoration: "underline",
     overflowWrap: "anywhere",
+    outlineColor: { default: null, ":focus-visible": focusVars["--focus-outline-color"] },
+    outlineStyle: { default: null, ":focus-visible": focusVars["--focus-outline-style"] },
+    outlineWidth: { default: null, ":focus-visible": focusVars["--focus-outline-width"] },
+    outlineOffset: { default: null, ":focus-visible": focusVars["--focus-outline-offset"] },
   },
   error: { color: colorVars["--color-text-error"], margin: 0 },
   timestamp: { whiteSpace: "normal", fontVariantNumeric: "tabular-nums" },

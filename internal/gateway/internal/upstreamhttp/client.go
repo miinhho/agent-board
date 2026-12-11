@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/miinhho/agent-board/internal/platform/directhttp"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -24,7 +25,8 @@ func NewClient(transport http.RoundTripper) *http.Client {
 
 // The client has no cookie jar and never follows redirects.
 var defaultClient = &http.Client{
-	Timeout: Timeout,
+	Transport: directhttp.NewTransport(),
+	Timeout:   Timeout,
 	CheckRedirect: func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	},

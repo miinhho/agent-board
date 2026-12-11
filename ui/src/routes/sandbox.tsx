@@ -3,7 +3,7 @@ import { Heading } from "@astryxdesign/core/Heading";
 import * as stylex from "@stylexjs/stylex";
 import { Link, createFileRoute, useRouter, useRouterState } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
-import { ConsoleFrame } from "../components/ConsoleFrame";
+import { AgentBoardShell } from "../components/AgentBoardShell";
 import { useRouteRetry } from "../components/use-route-retry";
 import { SandboxCreate } from "../features/sandbox/SandboxCreate";
 import { SandboxDetails } from "../features/sandbox/SandboxDetails";
@@ -115,9 +115,10 @@ function Sandbox() {
     );
   }
   return (
-    <ConsoleFrame
+    <AgentBoardShell
       area="/sandbox"
       user={session.user}
+      generation={session.generation}
       namespace={active}
       onNamespaceChange={(next) => void navigate({ search: next ? { namespace: next } : {} })}
     >
@@ -184,6 +185,6 @@ function Sandbox() {
           )}
         </section>
       )}
-    </ConsoleFrame>
+    </AgentBoardShell>
   );
 }

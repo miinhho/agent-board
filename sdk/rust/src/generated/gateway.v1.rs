@@ -224,6 +224,48 @@ pub struct ListManagedMcpTargetsResponse {
 }
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ListManagedMcpUpstreamUsesRequest {
+    #[prost(string, tag = "100")]
+    pub namespace: ::prost::alloc::string::String,
+    #[prost(string, tag = "1")]
+    pub upstream_id: ::prost::alloc::string::String,
+    /// Zero uses the default. Explicit page sizes are 1 through 100.
+    #[prost(int32, tag = "2")]
+    pub page_size: i32,
+    /// Opaque continuation from the same namespace and upstream.
+    #[prost(string, tag = "3")]
+    pub page_token: ::prost::alloc::string::String,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ManagedMcpUpstreamUse {
+    #[prost(string, tag = "1")]
+    pub capability_id: ::prost::alloc::string::String,
+    /// Empty identifies the exact unversioned capability, never the latest revision.
+    #[prost(string, tag = "2")]
+    pub revision: ::prost::alloc::string::String,
+    #[prost(string, tag = "3")]
+    pub upstream_tool: ::prost::alloc::string::String,
+    /// Both fields are empty only when the revision has no saved publication binding.
+    #[prost(string, tag = "4")]
+    pub publication_id: ::prost::alloc::string::String,
+    #[prost(string, tag = "5")]
+    pub alias: ::prost::alloc::string::String,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct ListManagedMcpUpstreamUsesResponse {
+    /// These saved relationships do not establish reachability or caller visibility.
+    #[prost(message, repeated, tag = "1")]
+    pub uses: ::prost::alloc::vec::Vec<ManagedMcpUpstreamUse>,
+    #[prost(string, tag = "2")]
+    pub next_page_token: ::prost::alloc::string::String,
+    /// True only on an initial page for a registered upstream with no uses.
+    #[prost(bool, tag = "3")]
+    pub unused: bool,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct InspectCommandRevisionRequest {
     #[prost(string, tag = "100")]
     pub namespace: ::prost::alloc::string::String,
@@ -753,6 +795,35 @@ pub mod gateway_service_client {
             req.extensions_mut()
                 .insert(
                     GrpcMethod::new("gateway.v1.GatewayService", "ListManagedMcpTargets"),
+                );
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn list_managed_mcp_upstream_uses(
+            &mut self,
+            request: impl tonic::IntoRequest<super::ListManagedMcpUpstreamUsesRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::ListManagedMcpUpstreamUsesResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/gateway.v1.GatewayService/ListManagedMcpUpstreamUses",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new(
+                        "gateway.v1.GatewayService",
+                        "ListManagedMcpUpstreamUses",
+                    ),
                 );
             self.inner.unary(req, path, codec).await
         }

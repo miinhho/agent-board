@@ -3,10 +3,12 @@ import {
   button,
   consolePath,
   expect,
+  expectAccount,
   guest,
   heading,
   link,
   signIn,
+  signOut,
   test,
   text,
   unique,
@@ -273,11 +275,14 @@ test("Inbox receipt: replays a dropped publication exactly and retries only veri
   const replacement = await page.context().newPage();
   try {
     await replacement.goto(consolePath(consoleURL, "/"));
-    await button(replacement, "Sign out").click();
+    await signOut(replacement);
     await expect(heading(replacement, "Sign in to Agent Board")).toBeVisible();
     await signIn(replacement, consoleURL, guest);
     await link(region, "Back to Inbox").press("Enter");
-    await expect(text(page.getByRole("banner"), guest)).toBeVisible();
+    await expect(page.getByRole("alert")).toHaveText(
+      "This Inbox search has expired. Enter the filters again.",
+    );
+    await expectAccount(page, guest);
     await expect(receipt).toHaveCount(0);
     await expect(inspect).toHaveCount(0);
     await expect(topicFilter).toHaveValue("");

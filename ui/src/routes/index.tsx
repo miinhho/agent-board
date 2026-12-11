@@ -7,7 +7,7 @@ import * as stylex from "@stylexjs/stylex";
 import { createFileRoute, useRouter, useRouterState } from "@tanstack/react-router";
 import { useState } from "react";
 import type { FormEvent } from "react";
-import { ConsoleFrame } from "../components/ConsoleFrame";
+import { AgentBoardShell } from "../components/AgentBoardShell";
 import { useRouteRetry } from "../components/use-route-retry";
 import { signIn } from "../features/auth/session.functions";
 import { ExecutionConsole } from "../features/execution/ExecutionConsole";
@@ -52,7 +52,7 @@ function HomeLoadError() {
   return (
     <main {...stylex.props(styles.entry)}>
       <h1>Agent Board</h1>
-      <p role="alert">The console could not load. Try again.</p>
+      <p role="alert">Agent Board could not load.</p>
       <Button label="Try again" onClick={retry} />
     </main>
   );
@@ -73,15 +73,16 @@ function Home() {
 
   if (session.state === "signed-in") {
     return (
-      <ConsoleFrame
+      <AgentBoardShell
         area="/"
         user={session.user}
+        generation={session.generation}
         namespace={active}
         onNamespaceChange={(next) => void navigate({ search: next ? { namespace: next } : {} })}
       >
         {active ? (
           <ExecutionConsole
-            key={JSON.stringify([session.user.subject, active])}
+            key={JSON.stringify([session.generation, active])}
             subject={session.user.subject}
             namespace={active}
             result={result}
@@ -106,7 +107,7 @@ function Home() {
             ) : null}
           </section>
         )}
-      </ConsoleFrame>
+      </AgentBoardShell>
     );
   }
 

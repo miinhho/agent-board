@@ -96,6 +96,14 @@ func gateway(ctx context.Context, gateway *agentboard.Gateway, endpoint agentboa
 	require(slices.ContainsFunc(must(gateway.Admin.Capabilities.List(ctx)), func(c agentboard.Capability) bool {
 		return c.ID == "echo" && c.Revision == "r1" && c.InputSchema["type"] == "object"
 	}), "Gateway omitted an authorized capability or its schema")
+	firstUse := must(gateway.Admin.Upstreams.ListUses(ctx, "sdk-upstream", "", 1))
+	require(slices.Equal(firstUse.Uses, []agentboard.ManagedMcpUpstreamUse{
+		{CapabilityID: "echo", Revision: "r1", UpstreamTool: "echo", PublicationID: "sdk-tools", Alias: "echo"},
+	}) && firstUse.NextPageToken != "" && !firstUse.Unused, "first configured upstream use: %+v", firstUse)
+	nextUse := must(gateway.Admin.Upstreams.ListUses(ctx, "sdk-upstream", firstUse.NextPageToken, 1))
+	require(slices.Equal(nextUse.Uses, []agentboard.ManagedMcpUpstreamUse{
+		{CapabilityID: "fail", Revision: "r1", UpstreamTool: "fail", PublicationID: "sdk-tools", Alias: "fail"},
+	}) && nextUse.NextPageToken == "" && !nextUse.Unused, "next configured upstream use: %+v", nextUse)
 	upstream := agentboard.Upstream{ID: "go-consumer", Endpoint: "https://example.invalid/mcp", Protocol: agentboard.ProtocolMCP}
 	check(gateway.Admin.Upstreams.Put(ctx, upstream))
 	require(slices.Contains(must(gateway.Admin.Upstreams.List(ctx)), upstream), "Gateway did not persist upstream")

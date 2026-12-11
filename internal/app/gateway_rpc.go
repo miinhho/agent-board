@@ -166,6 +166,27 @@ func (r *gatewayRPC) ListManagedMcpTargets(ctx context.Context, _ *gatewayv1.Lis
 	return &gatewayv1.ListManagedMcpTargetsResponse{Targets: values}, nil
 }
 
+func (r *gatewayRPC) ListManagedMcpUpstreamUses(ctx context.Context, request *gatewayv1.ListManagedMcpUpstreamUsesRequest) (*gatewayv1.ListManagedMcpUpstreamUsesResponse, error) {
+	actor, err := actorFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	page, err := r.svc.ListManagedMcpUpstreamUses(ctx, actor, request.GetUpstreamId(), int(request.GetPageSize()), request.GetPageToken())
+	if err != nil {
+		return nil, gatewayError(err)
+	}
+	uses := make([]*gatewayv1.ManagedMcpUpstreamUse, len(page.Uses))
+	for i, use := range page.Uses {
+		uses[i] = &gatewayv1.ManagedMcpUpstreamUse{
+			CapabilityId: use.CapabilityID, Revision: use.Revision, UpstreamTool: use.UpstreamTool,
+			PublicationId: use.PublicationID, Alias: use.Alias,
+		}
+	}
+	return &gatewayv1.ListManagedMcpUpstreamUsesResponse{
+		Uses: uses, NextPageToken: page.NextPageToken, Unused: page.Unused,
+	}, nil
+}
+
 func (r *gatewayRPC) InspectCommandRevision(ctx context.Context, request *gatewayv1.InspectCommandRevisionRequest) (*gatewayv1.InspectCommandRevisionResponse, error) {
 	actor, err := actorFrom(ctx)
 	if err != nil {

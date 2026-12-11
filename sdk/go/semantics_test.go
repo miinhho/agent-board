@@ -24,6 +24,39 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
+type attemptReasonPeer struct {
+	execution.UnimplementedExecutionServiceServer
+}
+
+func (attemptReasonPeer) ListAttempts(_ context.Context, req *execution.ListAttemptsRequest) (*execution.ListAttemptsResponse, error) {
+	if req.GetRunId() != "run" || req.GetNamespace() != "test" {
+		return nil, status.Error(codes.InvalidArgument, "wrong run or namespace")
+	}
+	return &execution.ListAttemptsResponse{Attempts: []*execution.Attempt{
+		{Id: "canceled", Reason: 6},
+		{Id: "denied", Reason: 7},
+		{Id: "unavailable", Reason: 8},
+	}}, nil
+}
+
+func TestListAttemptsPreservesAdmissionReasons(t *testing.T) {
+	server := grpc.NewServer()
+	execution.RegisterExecutionServiceServer(server, attemptReasonPeer{})
+	app := newBoard(t, agentboard.Config{Namespace: "test", Execution: localRole(servePeer(t, server))})
+	got, err := app.Execution.Runs.ListAttempts(t.Context(), "run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []agentboard.Attempt{
+		{ID: "canceled", Reason: agentboard.AttemptReasonCanceled},
+		{ID: "denied", Reason: agentboard.AttemptReasonAdmissionDenied},
+		{ID: "unavailable", Reason: agentboard.AttemptReasonAdmissionUnavailable},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("attempts = %+v, want %+v", got, want)
+	}
+}
+
 type overflowingRun struct {
 	execution.UnimplementedExecutionServiceServer
 	input   []byte

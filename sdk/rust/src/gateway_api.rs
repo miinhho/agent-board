@@ -137,6 +137,23 @@ impl TryFrom<wire::ManagedMcpTarget> for ManagedMcpTarget {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ManagedMcpUpstreamUse {
+    pub capability_id: String,
+    /// Empty identifies the exact unversioned capability.
+    pub revision: String,
+    pub upstream_tool: String,
+    pub publication_id: String,
+    pub alias: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ManagedMcpUpstreamUsesPage {
+    pub uses: Vec<ManagedMcpUpstreamUse>,
+    pub next_page_token: Option<String>,
+    pub unused: bool,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Capability {
     pub id: String,
@@ -376,6 +393,47 @@ impl Upstreams {
                 protocol: upstream.protocol.into(),
             })
             .collect())
+    }
+
+    /// Reads saved MCP relationships, not live exposure. This requires operator access.
+    pub async fn list_uses(
+        &self,
+        upstream_id: &str,
+        page_token: Option<&str>,
+        page_size: i32,
+    ) -> Result<ManagedMcpUpstreamUsesPage> {
+        let reply = self
+            .0
+            .call(
+                None,
+                wire::ListManagedMcpUpstreamUsesRequest {
+                    namespace: self.0.namespace().to_owned(),
+                    upstream_id: upstream_id.into(),
+                    page_token: page_token.unwrap_or_default().into(),
+                    page_size,
+                },
+                |channel, request| async move {
+                    GatewayServiceClient::new(channel)
+                        .list_managed_mcp_upstream_uses(request)
+                        .await
+                },
+            )
+            .await?;
+        Ok(ManagedMcpUpstreamUsesPage {
+            uses: reply
+                .uses
+                .into_iter()
+                .map(|item| ManagedMcpUpstreamUse {
+                    capability_id: item.capability_id,
+                    revision: item.revision,
+                    upstream_tool: item.upstream_tool,
+                    publication_id: item.publication_id,
+                    alias: item.alias,
+                })
+                .collect(),
+            next_page_token: (!reply.next_page_token.is_empty()).then_some(reply.next_page_token),
+            unused: reply.unused,
+        })
     }
 }
 

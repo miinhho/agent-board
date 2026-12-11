@@ -157,22 +157,15 @@ func (s *sqlStore) CancelRun(ctx context.Context, actor identity.Actor, id strin
 		if err != nil {
 			return err
 		}
-		expired := !now.Before(r.Deadline)
-		if r.ActiveAttemptID != "" {
-			// Capture the tracked target before either terminal transition clears it.
-			// Untracked commands keep the existing cancellation-only evidence.
-			if _, err := tx.ExecContext(ctx, `INSERT INTO execution_command_stops (run_id, attempt_id, state)
-				SELECT run_id, id, CASE WHEN command_tracked THEN 'pending' ELSE 'unconfirmed' END
-				FROM execution_attempts WHERE id = ? AND (command_tracked OR ?)`, tx.value(r.ActiveAttemptID), !expired); err != nil {
-				return err
-			}
-			target = r.ActiveAttemptID
-		}
-		if expired {
+		target = r.ActiveAttemptID
+		if !now.Before(r.Deadline) {
 			if err := expireRun(ctx, tx, r, now); err != nil {
 				return err
 			}
 		} else {
+			if err := recordCommandStop(ctx, tx, r.ActiveAttemptID, true); err != nil {
+				return err
+			}
 			if err := finishAttempt(ctx, tx, r.ActiveAttemptID, AttemptCanceled, now, nil, string(AttemptRunCanceled)); err != nil {
 				return err
 			}
@@ -193,22 +186,15 @@ func (s *sqlStore) CancelRun(ctx context.Context, actor identity.Actor, id strin
 	return out, target, nil
 }
 
-func (s *sqlStore) ConfirmCommandStop(ctx context.Context, actor identity.Actor, runID, attemptID string) error {
-	const target = ` WHERE run_id = ? AND attempt_id = ?
-		AND EXISTS (SELECT 1 FROM execution_runs r JOIN execution_tasks t ON t.id = r.task_id
-		WHERE r.id = execution_command_stops.run_id AND t.namespace = ? AND t.owner = ?)`
-	args := []any{s.value(runID), s.value(attemptID), s.value(actor.Namespace), s.value(actor.SubjectID)}
-	res, err := s.ExecContext(ctx, `UPDATE execution_command_stops SET state = 'confirmed'`+target+` AND state = 'pending'`, args...)
-	if err != nil {
-		return err
+func recordCommandStop(ctx context.Context, tx queries, attemptID string, includeUntracked bool) error {
+	if attemptID == "" {
+		return nil
 	}
-	n, err := res.RowsAffected()
-	if err != nil || n != 0 {
-		return err
-	}
-	// Confirmed is terminal; an exact replay succeeds even if another worker won.
-	var found int
-	return asNotFound(s.QueryRowContext(ctx, `SELECT 1 FROM execution_command_stops`+target+` AND state = 'confirmed'`, args...).Scan(&found))
+	// Capture the target before the terminal transition removes its active lease.
+	_, err := tx.ExecContext(ctx, `INSERT INTO execution_command_stops (run_id, attempt_id, state)
+		SELECT run_id, id, CASE WHEN command_tracked THEN 'pending' ELSE 'unconfirmed' END
+		FROM execution_attempts WHERE id = ? AND (command_tracked OR ?)`, tx.value(attemptID), includeUntracked)
+	return err
 }
 
 func finishAttempt(ctx context.Context, tx queries, id string, status AttemptStatus, now time.Time, exit *int, reason string) error {
@@ -227,6 +213,9 @@ func finishRun(ctx context.Context, tx queries, id string, status RunStatus, now
 
 func expireRun(ctx context.Context, tx queries, r storedRun, now time.Time) error {
 	const reason = string(AttemptRunDeadline)
+	if err := recordCommandStop(ctx, tx, r.ActiveAttemptID, false); err != nil {
+		return err
+	}
 	if err := finishAttempt(ctx, tx, r.ActiveAttemptID, AttemptExpired, now, nil, reason); err != nil {
 		return err
 	}
@@ -254,6 +243,23 @@ func (s *sqlStore) failure(ctx context.Context, tx queries, r storedRun, spec Ta
 	return err
 }
 
+// Back off this Run, not the dispatcher or the owner, so other runnable
+// work can take the released slot immediately.
+const launchAdmissionCooldown = time.Second
+
+func deferLaunch(ctx context.Context, tx queries, r storedRun, id string, now time.Time, reason AttemptReason) error {
+	if err := finishAttempt(ctx, tx, id, AttemptCanceled, now, nil, string(reason)); err != nil {
+		return err
+	}
+	due := now.Add(launchAdmissionCooldown)
+	if r.Deadline.Before(due) {
+		due = r.Deadline
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE execution_runs SET status = 'queued', ready_at = ?, active_attempt = '',
+		attempt_ends = 0, error = ? WHERE id = ?`, micros(due), string(reason), tx.value(r.ID))
+	return err
+}
+
 func (s *sqlStore) CompleteAttempt(ctx context.Context, input AttemptInput, result Outcome, runErr error) (RunTrace, error) {
 	var parked RunTrace
 	err := s.write(ctx, func(tx queries) error {
@@ -268,6 +274,9 @@ func (s *sqlStore) CompleteAttempt(ctx context.Context, input AttemptInput, resu
 		id := input.Attempt.ID
 		if !active(r, id, now) {
 			return ErrStaleAttempt
+		}
+		if rejected, ok := runErr.(*AttemptNotSubmitted); ok && rejected.matches(input) {
+			return deferLaunch(ctx, tx, r, id, now, rejected.Reason)
 		}
 		if runErr == nil && result.Wait != nil {
 			if result.ExitCode == 0 && result.Wait.Key != "" {

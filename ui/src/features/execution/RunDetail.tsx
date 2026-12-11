@@ -8,10 +8,8 @@ import * as stylex from "@stylexjs/stylex";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ApiFailure, ApiResult } from "../../server/session.server";
 import { getCheckpointPreview, requestRunCancel } from "./execution.functions";
-import type { ExecutionSearch } from "./execution-search";
 import type { AttemptView, CheckpointPreview } from "./execution.server";
 import {
-  ExecutionLink,
   Fact,
   Problem,
   Time,
@@ -238,16 +236,12 @@ type RunAction = "cancel" | "retryStop";
 export function RunDetail({
   run,
   attempts,
-  taskName,
   namespace,
-  search,
   refresh,
 }: {
   run: RunSummary;
   attempts: ApiResult<AttemptView[]>;
-  taskName?: string;
   namespace: string;
-  search: ExecutionSearch;
   refresh: () => void;
 }) {
   const [receipt, setReceipt] = useState<{
@@ -312,7 +306,7 @@ export function RunDetail({
 
   return (
     <>
-      <RunStatus state={runStateLabel(shown.state)} commandStop={shown.commandStop} />
+      <RunStatus state={shown.state} commandStop={shown.commandStop} />
       <dl {...stylex.props(executionStyles.facts)}>
         <Fact label="Run elapsed since creation">
           {runElapsed(run.createdAt, shown.finishedAt)}
@@ -385,11 +379,7 @@ export function RunDetail({
       )}
       <dl {...stylex.props(executionStyles.facts)}>
         <Fact label="Run ID">{run.id}</Fact>
-        <Fact label="Task">
-          <ExecutionLink search={{ ...search, task: run.taskId, run: undefined }}>
-            {taskName || run.taskId}
-          </ExecutionLink>
-        </Fact>
+        <Fact label="Task ID">{run.taskId}</Fact>
         <Fact label="Deadline">
           <Time value={run.deadline} />
         </Fact>

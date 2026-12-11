@@ -22,6 +22,9 @@ const attemptReasons: Partial<Record<AttemptReason, string>> = {
   [AttemptReason.ATTEMPT_REASON_LEASE_EXPIRED]: "Attempt lease expired",
   [AttemptReason.ATTEMPT_REASON_RUN_DEADLINE]: "Run deadline exceeded",
   [AttemptReason.ATTEMPT_REASON_CANCELED]: "Run canceled",
+  [AttemptReason.ATTEMPT_REASON_ADMISSION_DENIED]: "Launch admission denied before submission",
+  [AttemptReason.ATTEMPT_REASON_ADMISSION_UNAVAILABLE]:
+    "Launch admission unavailable before submission",
 };
 
 function attemptView({ reason, ...attempt }: Attempt): AttemptView {
