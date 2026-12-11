@@ -63,6 +63,10 @@ func writerFixture(t *testing.T) (w *LinuxVaultWriter, identities vaultDir, allo
 		return value
 	}
 	book, cells, identities := makeDir(control), makeDir(locations), makeDir(custody)
+	// The custodian has its own profile in production. Only the writer's
+	// profile should see the fault hooks installed by the test.
+	custodyProfile := *fs
+	identities.profile = &custodyProfile
 	binding := Binding{ScopeID: "writer-test", Roles: []string{"inbox"}}
 	if err := book.installLock(); err != nil {
 		t.Fatal(err)
