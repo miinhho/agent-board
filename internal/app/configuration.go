@@ -46,7 +46,7 @@ type resolvedSettings struct {
 
 // Struct field names are exact. Map keys and embedded schemas retain their
 // case-sensitive meanings rather than being folded like Go struct fields.
-func checkConfigKeys(dec *json.Decoder, shape reflect.Type) error {
+func checkConfigKeys(dec *json.Decoder, shape reflect.Type, rejectNull bool) error {
 	if shape != nil && shape.Kind() == reflect.Pointer {
 		shape = shape.Elem()
 	}
@@ -56,6 +56,9 @@ func checkConfigKeys(dec *json.Decoder, shape reflect.Type) error {
 	token, err := dec.Token()
 	if err != nil {
 		return err
+	}
+	if rejectNull && token == nil {
+		return errors.New("null configuration value")
 	}
 	switch token {
 	case json.Delim('{'):
@@ -98,7 +101,7 @@ func checkConfigKeys(dec *json.Decoder, shape reflect.Type) error {
 					return errors.New("unknown configuration field")
 				}
 			}
-			if err := checkConfigKeys(dec, member); err != nil {
+			if err := checkConfigKeys(dec, member, rejectNull); err != nil {
 				return err
 			}
 		}
@@ -109,7 +112,7 @@ func checkConfigKeys(dec *json.Decoder, shape reflect.Type) error {
 			member = shape.Elem()
 		}
 		for dec.More() {
-			if err := checkConfigKeys(dec, member); err != nil {
+			if err := checkConfigKeys(dec, member, rejectNull); err != nil {
 				return err
 			}
 		}
@@ -138,7 +141,7 @@ func resolveSettings(cfg Config) (resolvedSettings, error) {
 	r := resolvedSettings{roles: roles, storage: make(map[Role]storageTarget, len(roles))}
 	tokens := json.NewDecoder(bytes.NewReader(data))
 	tokens.UseNumber()
-	if err := checkConfigKeys(tokens, reflect.TypeFor[serviceSettings]()); err != nil {
+	if err := checkConfigKeys(tokens, reflect.TypeFor[serviceSettings](), false); err != nil {
 		return resolvedSettings{}, errors.New("invalid or ambiguous configuration JSON")
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))

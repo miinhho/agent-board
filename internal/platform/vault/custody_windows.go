@@ -1,7 +1,11 @@
 package vault
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -33,11 +37,23 @@ type WindowsCustody struct {
 	CustodianSID   string
 }
 
+// WindowsVaultPins bind the exact immutable ciphertext and private identity
+// bytes to an enrollment. The identity pin is restricted enrollment metadata.
+type WindowsVaultPins struct{ ciphertext, identity [sha256.Size]byte }
+
+func NewWindowsVaultPins(ciphertext, identity [sha256.Size]byte) WindowsVaultPins {
+	return WindowsVaultPins{ciphertext: ciphertext, identity: identity}
+}
+
+func (WindowsVaultPins) Format(out fmt.State, _ rune) {
+	_, _ = io.WriteString(out, "[redacted Windows vault pins]")
+}
+
 // ReadWindowsLocalX25519 reads one immutable pair selected by a trusted deployment
 // revision. This internal reader accepts fixed local NTFS only, not projected
 // mounts. It checks the current ACLs; it cannot attest previous key exposure or
 // a deployment's account and group provisioning. It does not publish anything.
-func ReadWindowsLocalX25519(bundlePath, identityPath string, custody WindowsCustody, expected Binding) (*Snapshot, error) {
+func ReadWindowsLocalX25519(bundlePath, identityPath string, custody WindowsCustody, pins WindowsVaultPins, expected Binding) (*Snapshot, error) {
 	provisioner, daemon, custodian, err := custody.accounts()
 	if err != nil {
 		return nil, err
@@ -56,7 +72,20 @@ func ReadWindowsLocalX25519(bundlePath, identityPath string, custody WindowsCust
 	if rootsOverlap(bundleDir, identityDir) {
 		return nil, ErrWindowsCustody
 	}
-	return ReadX25519(bundle, identity, expected)
+	ciphertext, err := io.ReadAll(&boundedReader{src: bundle, remaining: maxCiphertextBytes})
+	if err != nil {
+		return nil, err
+	}
+	var private [maxIdentityBytes + 1]byte
+	defer clear(private[:])
+	key, err := readIdentityBytes(identity, &private)
+	if err != nil {
+		return nil, err
+	}
+	if sha256.Sum256(ciphertext) != pins.ciphertext || sha256.Sum256(key) != pins.identity {
+		return nil, ErrWindowsCustody
+	}
+	return readX25519(bytes.NewReader(ciphertext), key, expected)
 }
 
 func (c WindowsCustody) accounts() (provisioner, daemon, custodian *windows.SID, err error) {
@@ -69,13 +98,13 @@ func (c WindowsCustody) accounts() (provisioner, daemon, custodian *windows.SID,
 		return nil, nil, nil, ErrWindowsCustody
 	}
 	daemon, err = windows.StringToSid(c.DaemonSID)
-	if err != nil || !namedWinSID(daemon) || daemon.Equals(provisioner) || daemon.Equals(custodian) || hostTrustedSID(daemon) {
+	if err != nil || !IsWindowsNamedSID(daemon) || daemon.Equals(provisioner) || daemon.Equals(custodian) || IsWindowsSupervisorSID(daemon) {
 		return nil, nil, nil, ErrWindowsCustody
 	}
 	return provisioner, daemon, custodian, nil
 }
 
-func namedWinSID(sid *windows.SID) bool {
+func IsWindowsNamedSID(sid *windows.SID) bool {
 	// Exclude blanket principals such as Everyone, Authenticated Users, and
 	// BUILTIN groups. The trusted deployment assigns the remaining account or
 	// per-service SID; this offline check doesn't resolve group membership.
@@ -84,9 +113,20 @@ func namedWinSID(sid *windows.SID) bool {
 		strings.HasPrefix(id, "S-1-5-80-") && strings.Count(id, "-") == 8
 }
 
-func hostTrustedSID(sid *windows.SID) bool {
+func IsWindowsSupervisorSID(sid *windows.SID) bool {
 	return sid.IsWellKnown(windows.WinLocalSystemSid) || sid.IsWellKnown(windows.WinBuiltinAdministratorsSid) ||
 		sid.String() == "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464" // TrustedInstaller
+}
+
+// OpenWindowsSupervisorInput pins a deployment manifest or public trust file
+// owned by the trusted supervisor. The caller must validate the content pin
+// against these same opened bytes before use.
+func OpenWindowsSupervisorInput(path string, supervisor, daemon *windows.SID) (*os.File, error) {
+	if !IsWindowsSupervisorSID(supervisor) || !IsWindowsNamedSID(daemon) || IsWindowsSupervisorSID(daemon) {
+		return nil, ErrWindowsCustody
+	}
+	file, _, err := openWinVaultInput(path, supervisor, daemon)
+	return file, err
 }
 
 func openWinVaultInput(path string, owner, daemon *windows.SID) (*os.File, string, error) {
@@ -319,7 +359,7 @@ func isWinVaultObject(h windows.Handle, directory, ancestor bool, owner, daemon 
 		return false
 	}
 	actualOwner, _, err := sd.Owner()
-	if err != nil || actualOwner == nil || !owner.Equals(actualOwner) && (!ancestor || !hostTrustedSID(actualOwner)) {
+	if err != nil || actualOwner == nil || !owner.Equals(actualOwner) && (!ancestor || !IsWindowsSupervisorSID(actualOwner)) {
 		return false
 	}
 	acl, _, err := sd.DACL()
@@ -339,7 +379,7 @@ func isWinVaultObject(h windows.Handle, directory, ancestor bool, owner, daemon 
 				continue // Descendant handles are checked independently.
 			}
 			sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
-			if owner.Equals(sid) || hostTrustedSID(sid) {
+			if owner.Equals(sid) || IsWindowsSupervisorSID(sid) {
 				continue
 			}
 			allowed := windows.ACCESS_MASK(0)

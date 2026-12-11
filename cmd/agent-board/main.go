@@ -9,6 +9,10 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "config" {
+		os.Exit(runConfigCommand(os.Args[2:], os.Stdout, os.Stderr))
+	}
+
 	role := flag.String("role", "all", "deployment roles: all or a comma-separated list of gateway, workspace, inbox, execution")
 	listen := flag.String("listen", "127.0.0.1:8080", "gRPC listen address")
 	config := flag.String("config", "", "service configuration JSON; unset starts only bootstrap health")
