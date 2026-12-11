@@ -3,6 +3,7 @@ import { useSyncExternalStore } from "react";
 import { focusBoardWork } from "../../components/board-work-focus";
 import { clearInboxQueries } from "../inbox/inbox-location";
 import { readSession, signOut } from "./session.functions";
+import { notifyWorkbenchSessionChanged } from "./workbench-session-events";
 
 export type BoardSignOut = {
   confirmSignOut?: () => boolean;
@@ -37,6 +38,7 @@ export function useBoardSignOut({
   }
 
   async function finishSignOut() {
+    notifyWorkbenchSessionChanged();
     clearSessionWork();
     const destination = { to: "/", search: {}, replace: true, ignoreBlocker: true } as const;
     try {
@@ -86,6 +88,7 @@ export function useBoardSignOut({
       } else {
         router.publishAdminWorkbench(session);
         if (session.state === "signed-out" || session.generation !== generation) {
+          notifyWorkbenchSessionChanged();
           clearSessionWork();
           attempt.clear();
         } else {
@@ -104,6 +107,7 @@ export function useBoardSignOut({
       return;
     }
     if (session.generation !== generation) {
+      notifyWorkbenchSessionChanged();
       clearSessionWork();
       await router.invalidate({ sync: true });
       attempt.clear();

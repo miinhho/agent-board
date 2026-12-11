@@ -4,7 +4,7 @@ import { getRequest } from "@tanstack/react-start/server";
 import {
   rpcResult,
   withScopedApi,
-  withScopedUser,
+  withScopedSession,
   type ApiResult,
   type SubjectGuard,
 } from "../../server/session.server";
@@ -46,7 +46,7 @@ function scoped<T, Mismatch extends string = never>(
   return withScopedApi(
     namespace,
     { role: "gateway", address: process.env.AGENT_BOARD_GATEWAY_ADDRESS || undefined },
-    (api) => action(api.gateway, signal),
+    (gateway) => action(gateway, signal),
     subjectGuard,
   );
 }
@@ -128,7 +128,7 @@ export const loadGateway = createServerOnlyFn(async (selection: GatewaySelection
   } = selection;
   if (area === "grants" && (grantSource !== undefined || grantPageToken !== undefined)) {
     if (!grantSource || grantSource === "invalid") {
-      return withScopedUser<GatewayView, never>(namespace, async () => ({
+      return withScopedSession<GatewayView, never>(namespace, async () => ({
         ok: true,
         value: configuredGrantsView("invalid", { ok: false, reason: "invalid" }),
       }));

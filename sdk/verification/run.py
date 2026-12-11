@@ -605,11 +605,16 @@ def main(command, *, console=False):
         execution_db = execution_data / "execution.sqlite"
         console_fixtures = {}
         if console:
+            # Compile before the browser's fixture trust replaces the ambient CA settings.
+            inbox_browser_fixture = directory / ("inbox-fixture.exe" if os.name == "nt" else "inbox-fixture")
+            subprocess.run(["go", "test", "-c", "-o", str(inbox_browser_fixture), "./internal/app"],
+                           cwd=ROOT, env=build_env, check=True)
             execution_data.mkdir()
             console_fixtures = json.loads(subprocess.check_output(
                 [str(seed), "--admission-history", str(execution_db)],
                 env=build_env, timeout=15,
             ))
+            console_fixtures["AGENT_BOARD_VERIFY_SELECTED_INBOX_BINARY"] = str(inbox_browser_fixture)
             install_manual_stop_hold(execution_db)
         started, disconnected = threading.Event(), threading.Event()
         with sandbox_fixture(

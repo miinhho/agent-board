@@ -1,10 +1,11 @@
 import type { ParsedLocation, RegisteredRouter } from "@tanstack/react-router";
 import type { ApiResult } from "../../server/session.server";
+import { readSession } from "../auth/session.functions";
 import { inboxLocation } from "./inbox-input";
 import type { InboxChange, InboxLocation } from "./inbox-input";
 import { publicationInboxLocation } from "./inbox-location";
-import { getInbox, writeInbox } from "./inbox.functions";
-import type { InboxResult } from "./inbox.server";
+import { getInbox, getInboxWorkloads, writeInbox } from "./inbox.functions";
+import type { InboxResult, InboxWorkloadResult } from "./inbox.server";
 
 export type InboxWriteReceipt =
   | { action: "register"; subscriptionId: string }
@@ -14,11 +15,24 @@ export const privateInboxFetch: typeof fetch = (input, options) =>
   fetch(input, { ...options, referrerPolicy: "origin" });
 
 type InboxAccount =
-  | { state: "signed-in"; subject: string; generation: string; admitted: boolean }
+  | {
+      state: "signed-in";
+      subject: string;
+      generation: string;
+      inboxBinding?: string;
+      admitted: boolean;
+    }
   | { state: "signed-out" | "unavailable" };
+
+type ScopeCheck = "current" | "session-changed" | "unavailable" | "denied";
 
 export type InboxReceiptActions = {
   commit: (change: InboxChange) => Promise<ApiResult<InboxWriteReceipt> | undefined>;
+  readWorkloads?: (
+    pageToken: string | undefined,
+    signal: AbortSignal,
+  ) => Promise<InboxWorkloadResult>;
+  recheckSession?: (signal: AbortSignal) => Promise<ScopeCheck>;
   refresh: () => void;
   verifyPublication: (messageId: string) => Promise<ApiResult<InboxLocation | null> | undefined>;
 };
@@ -44,6 +58,7 @@ export function inboxReceiptActions(
       (account.state !== "signed-in" ||
         (current.state === "signed-in" &&
           current.generation === account.generation &&
+          current.inboxBinding === account.inboxBinding &&
           current.user.subject === account.subject &&
           (!account.admitted ||
             (namespace !== undefined && current.user.namespaces.includes(namespace)))))
@@ -91,14 +106,73 @@ export function inboxReceiptActions(
     }
   }
 
+  async function confirmSelectedSession(signal?: AbortSignal): Promise<ScopeCheck> {
+    if (account.state !== "signed-in" || !matchesScope()) return "session-changed";
+    const live = await readSession({ signal, fetch: privateInboxFetch }).catch(
+      () => ({ state: "unavailable" }) as const,
+    );
+    if (signal?.aborted) return "session-changed";
+    if (live.state === "unavailable") return "unavailable";
+    if (
+      live.state !== "signed-in" ||
+      live.generation !== account.generation ||
+      live.user.subject !== account.subject ||
+      live.inboxBinding !== account.inboxBinding
+    ) {
+      invalidate();
+      return "session-changed";
+    }
+    if (!namespace || !live.user.namespaces.includes(namespace)) {
+      invalidate();
+      return "denied";
+    }
+    return matchesScope() ? "current" : "session-changed";
+  }
+
+  async function readWorkloads(
+    pageToken: string | undefined,
+    signal: AbortSignal,
+  ): Promise<InboxWorkloadResult> {
+    if (account.state !== "signed-in" || !account.inboxBinding || !namespace)
+      return { ok: false, reason: "session-changed" };
+    const { subject, generation, inboxBinding } = account;
+    const result = await runInScope(() =>
+      getInboxWorkloads({
+        data: { namespace, subject, generation, binding: inboxBinding, pageToken },
+        fetch: privateInboxFetch,
+        signal,
+      }).catch<InboxWorkloadResult>(() => ({ ok: false, reason: "unavailable" })),
+    );
+    if (!result || signal.aborted) return { ok: false, reason: "session-changed" };
+    const current = await confirmSelectedSession(signal);
+    return current === "current" ? result : { ok: false, reason: current };
+  }
+
+  async function fenceSelectedResult<Result extends { ok: boolean }>(
+    result: Result | undefined,
+  ): Promise<Result | { ok: false; reason: "unavailable" | "denied" } | undefined> {
+    if (!result || account.state !== "signed-in" || account.inboxBinding === undefined)
+      return result;
+    const current = await confirmSelectedSession();
+    if (current === "session-changed") return;
+    return current === "current" ? result : { ok: false, reason: current };
+  }
+
   async function commit(change: InboxChange) {
     if (account.state !== "signed-in" || !account.admitted || change.namespace !== namespace)
       return;
-    const result = await runInScope(() =>
-      writeInbox({
-        data: { change, generation: account.generation },
-        fetch: privateInboxFetch,
-      }).catch<ApiResult<InboxWriteReceipt>>(() => ({ ok: false, reason: "unavailable" })),
+    const result = await fenceSelectedResult(
+      await runInScope(() =>
+        writeInbox({
+          data: {
+            change,
+            generation: account.generation,
+            subject: account.subject,
+            binding: account.inboxBinding,
+          },
+          fetch: privateInboxFetch,
+        }).catch<ApiResult<InboxWriteReceipt>>(() => ({ ok: false, reason: "unavailable" })),
+      ),
     );
     if (result?.ok) invalidate();
     return result;
@@ -109,13 +183,15 @@ export function inboxReceiptActions(
   ): Promise<ApiResult<InboxLocation | null> | undefined> {
     if (account.state !== "signed-in" || !account.admitted || !namespace) return;
     const generation = account.generation;
-    const result = await runInScope(() =>
-      getInbox({
-        data: { namespace, publicationId: messageId, generation },
-        fetch: privateInboxFetch,
-      })
-        .then(({ result }) => result)
-        .catch<InboxResult>(() => ({ ok: false, reason: "unavailable" })),
+    const result = await fenceSelectedResult(
+      await runInScope(() =>
+        getInbox({
+          data: { namespace, publicationId: messageId, generation },
+          fetch: privateInboxFetch,
+        })
+          .then(({ result }) => result)
+          .catch<InboxResult>(() => ({ ok: false, reason: "unavailable" })),
+      ),
     );
     if (!result) return;
     if (!result.ok) {
@@ -139,5 +215,13 @@ export function inboxReceiptActions(
     };
   }
 
-  return { commit, refresh, verifyPublication };
+  const selected = account.state === "signed-in" && account.inboxBinding !== undefined;
+
+  return {
+    commit,
+    readWorkloads: selected ? readWorkloads : undefined,
+    recheckSession: selected ? confirmSelectedSession : undefined,
+    refresh,
+    verifyPublication,
+  };
 }

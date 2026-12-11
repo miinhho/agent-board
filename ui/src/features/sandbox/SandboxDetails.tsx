@@ -330,6 +330,7 @@ export function SandboxDetails({
           <label {...stylex.props(styles.check)}>
             <input
               type="checkbox"
+              {...stylex.props(styles.reviewCheckbox)}
               checked={reviewConfirmed}
               disabled={!canReview || pending}
               onChange={(event) =>
