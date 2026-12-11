@@ -29,7 +29,6 @@ jobs:
         language: [go, python, typescript, rust]
     env:
       GOTOOLCHAIN: local
-      AGENT_BOARD_SDK_REQUIRE_SPLIT: '1'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -43,13 +42,13 @@ jobs:
       - name: Check Go SDK formatting and vet, then run race tests
         if: matrix.language == 'go'
         run: |
-          test -z "$(gofmt -l sdk/go/*.go sdk/verification/*.go)"
+          test -z "$(gofmt -l sdk/go/*.go)"
           go vet ./sdk/go
           go test -race -count=1 ./sdk/go
 
-      - name: Test the Go SDK module ZIP over split TLS
+      - name: Test the installed Go module ZIP against SDK service endpoints
         if: matrix.language == 'go'
-        run: python sdk/verification/run.py
+        run: python sdk/go/test-installed.py
 
       - name: Check Python format and lint, then run pytest
         if: matrix.language == 'python'
@@ -62,7 +61,7 @@ jobs:
           ruff check
           python -m pytest
 
-      - name: Test installed Python wheel types, wire format, and split TLS
+      - name: Test Python wheel types, wire format, and SDK service scenarios
         if: matrix.language == 'python'
         run: |
           python -m venv "$RUNNER_TEMP/consumer"
@@ -70,11 +69,14 @@ jobs:
           python -m pip wheel --no-deps --wheel-dir "$RUNNER_TEMP" ./sdk/python
           wheel=("$RUNNER_TEMP"/agent_board-*.whl)
           python -m pip install -c sdk/python/requirements-codegen.txt "${wheel[0]}[typing]" \
-            types-grpcio==1.85.0.20261122 typing-extensions mypy==2.4.1
-          cp sdk/python/verification/verify_installed.py "$RUNNER_TEMP/"
-          (cd "$RUNNER_TEMP" && python -I -m mypy --strict verify_installed.py)
-          python -I sdk/python/verification/verify_installed.py
-          python sdk/verification/run.py python -I sdk/python/verification/verify_live.py
+            types-grpcio==1.85.0.20261122 typing-extensions mypy==2.4.1 'pytest>=9,<10'
+          cp sdk/python/tests/installed_consumer.py "$RUNNER_TEMP/"
+          (cd "$RUNNER_TEMP" && python -I -m mypy --strict installed_consumer.py)
+          python -I sdk/python/tests/installed_consumer.py
+          export AGENT_BOARD_SDK_CONSUMER_COMMAND
+          AGENT_BOARD_SDK_CONSUMER_COMMAND=$(python -c 'import json, sys; print(json.dumps(sys.argv[1:]))' \
+            "$RUNNER_TEMP/consumer/bin/python" -I -m pytest -v "$PWD/sdk/python/tests/installed_e2e.py")
+          go test -v -count=1 -run '^TestInstalledSDKServices$' ./internal/app
 
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         if: matrix.language == 'typescript'
@@ -92,7 +94,7 @@ jobs:
           npm run typecheck
           npm test
 
-      - name: Test installed TypeScript tarball wire format and split TLS
+      - name: Run the installed TypeScript tarball suites with Vitest
         if: matrix.language == 'typescript'
         working-directory: sdk/typescript
         run: |
@@ -116,12 +118,16 @@ jobs:
           cargo clippy --locked --all-targets -- -D warnings
           cargo test --locked --lib
 
-      - name: Test the packaged Rust crate wire format and split TLS
+      - name: Test the packaged Rust crate wire format and SDK service scenarios
         if: matrix.language == 'rust'
         working-directory: sdk/rust
         run: |
           cargo package --locked
-          cargo test --locked --manifest-path target/package/agent-board-sdk-0.1.0/Cargo.toml --test wire
-          cp Cargo.lock verification/Cargo.lock
-          cargo build --offline --manifest-path verification/Cargo.toml
-          python "$GITHUB_WORKSPACE/sdk/verification/run.py" "$CARGO_TARGET_DIR/debug/agent-board-sdk-live"
+          manifest="$PWD/target/package/agent-board-sdk-0.1.0/Cargo.toml"
+          cargo test --locked --manifest-path "$manifest" --test wire
+          cargo test --locked --manifest-path "$manifest" --test sdk_e2e --no-run
+          export AGENT_BOARD_SDK_CONSUMER_COMMAND
+          AGENT_BOARD_SDK_CONSUMER_COMMAND=$(python -c 'import json, sys; print(json.dumps(sys.argv[1:]))' \
+            cargo test --locked --manifest-path "$manifest" --test sdk_e2e -- --ignored)
+          cd ../..
+          go test -v -count=1 -run '^TestInstalledSDKServices$' ./internal/app

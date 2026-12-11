@@ -1,4 +1,3 @@
-import assert from "node:assert/strict";
 import { promises as dns } from "node:dns";
 import { readFileSync } from "node:fs";
 import {
@@ -22,6 +21,7 @@ import {
 	RevokeCredentialRequest,
 	SetAssignmentIfCurrentRequest,
 } from "@agent-board/sdk/access/v1";
+import { assert, expect, test } from "vitest";
 
 function env(name: string): string {
 	const value = process.env[name];
@@ -33,17 +33,18 @@ function statusIs(code: RpcError["code"]) {
 	return (error: unknown) => error instanceof RpcError && error.code === code;
 }
 
-const options = {
-	address: env("AB_ACCESS_ADDRESS"),
-	token: env("AB_ACCESS_TOKEN"),
-	authorityId: env("AB_ACCESS_AUTHORITY"),
-	tls: readFileSync(env("AB_ACCESS_CA")),
-	timeoutMs: 2500,
-	expectedPrincipal: {
-		kind: PrincipalKind.PRINCIPAL_KIND_USER,
-		subjectId: env("AB_ACCESS_SUBJECT"),
-	},
-} satisfies AccessAuthorityOptions;
+const connectionOptions = () =>
+	({
+		address: env("AB_ACCESS_ADDRESS"),
+		token: env("AB_ACCESS_TOKEN"),
+		authorityId: env("AB_ACCESS_AUTHORITY"),
+		tls: readFileSync(env("AB_ACCESS_CA")),
+		timeoutMs: 2500,
+		expectedPrincipal: {
+			kind: PrincipalKind.PRINCIPAL_KIND_USER,
+			subjectId: env("AB_ACCESS_SUBJECT"),
+		},
+	}) satisfies AccessAuthorityOptions;
 const clients: AccessAuthority[] = [];
 function connect(settings: AccessAuthorityOptions) {
 	const client = new AccessAuthority(settings);
@@ -51,30 +52,30 @@ function connect(settings: AccessAuthorityOptions) {
 	return client;
 }
 
-async function currentReceiver() {
+async function currentReceiver(options: ReturnType<typeof connectionOptions>) {
 	const admin = connect(options);
 	const caller = await admin.getCaller();
-	assert.ok(caller.authorityId === options.authorityId);
-	assert.equal(caller.subjectId, options.expectedPrincipal.subjectId);
-	assert.equal(caller.accessAdmin, true);
+	assert.strictEqual(caller.authorityId, options.authorityId);
+	assert.strictEqual(caller.subjectId, options.expectedPrincipal.subjectId);
+	assert.strictEqual(caller.accessAdmin, true);
 	assert.deepEqual(caller.namespaces, []);
 	assert.deepEqual(caller.admissions, []);
 
 	const wrongPin = connect({ ...options, authorityId: "different-authority" });
-	await assert.rejects(wrongPin.getCaller(), statusIs(RpcStatus.UNAVAILABLE));
-	await assert.rejects(
+	await expect(wrongPin.getCaller()).rejects.toSatisfy(
+		statusIs(RpcStatus.UNAVAILABLE),
+	);
+	await expect(
 		wrongPin.createNamespace({
 			requestId: "wrong-pin",
 			namespace: "wrong-pin",
 		}),
-		statusIs(RpcStatus.UNAVAILABLE),
-	);
+	).rejects.toSatisfy(statusIs(RpcStatus.UNAVAILABLE));
 	const unbound = connect({ ...options, expectedPrincipal: undefined });
-	assert.equal((await unbound.getCaller()).subjectId, caller.subjectId);
-	await assert.rejects(
+	assert.strictEqual((await unbound.getCaller()).subjectId, caller.subjectId);
+	await expect(
 		unbound.listPrincipals(ListPrincipalsRequest.fromPartial({})),
-		statusIs(RpcStatus.FAILED_PRECONDITION),
-	);
+	).rejects.toSatisfy(statusIs(RpcStatus.FAILED_PRECONDITION));
 	const otherPrincipal = {
 		kind: PrincipalKind.PRINCIPAL_KIND_USER,
 		subjectId: "other-admin",
@@ -95,32 +96,29 @@ async function currentReceiver() {
 			label: "Other admin",
 		}),
 	);
-	assert.ok(otherCredential.bearer);
+	assert(otherCredential.bearer);
 	const other = connect({
 		...options,
 		token: otherCredential.bearer,
 		expectedPrincipal: otherPrincipal,
 	});
-	assert.equal((await other.getCaller()).accessAdmin, true);
+	assert.strictEqual((await other.getCaller()).accessAdmin, true);
 	const wrongBearer = connect({ ...options, token: otherCredential.bearer });
-	await assert.rejects(
+	await expect(
 		wrongBearer.createNamespace({
 			requestId: "wrong-before-check",
 			namespace: "wrong-before-check",
 		}),
+	).rejects.toSatisfy(statusIs(RpcStatus.UNAVAILABLE));
+	await expect(wrongBearer.getCaller()).rejects.toSatisfy(
 		statusIs(RpcStatus.UNAVAILABLE),
 	);
-	await assert.rejects(
-		wrongBearer.getCaller(),
-		statusIs(RpcStatus.UNAVAILABLE),
-	);
-	await assert.rejects(
+	await expect(
 		wrongBearer.createNamespace({
 			requestId: "wrong-after-check",
 			namespace: "wrong-after-check",
 		}),
-		statusIs(RpcStatus.UNAVAILABLE),
-	);
+	).rejects.toSatisfy(statusIs(RpcStatus.UNAVAILABLE));
 
 	const alternateBearer = otherCredential.bearer;
 	let tokenReads = 0;
@@ -132,28 +130,32 @@ async function currentReceiver() {
 			return ++tokenReads <= 2 ? options.token : alternateBearer;
 		},
 	});
-	assert.equal((await rotating.getCaller()).subjectId, caller.subjectId);
+	assert.strictEqual((await rotating.getCaller()).subjectId, caller.subjectId);
 	const attributed = await rotating.createPrincipal({
 		requestId: "snapshot-credential",
 		principal: { ...otherPrincipal, subjectId: "snapshot-target" },
 	});
-	assert.equal(attributed.receipt?.event?.actor?.subjectId, caller.subjectId);
-	assert.equal(
+	assert.strictEqual(
+		attributed.receipt?.event?.actor?.subjectId,
+		caller.subjectId,
+	);
+	assert.strictEqual(
 		attributed.receipt?.event?.actorCredentialId,
 		"sdk-fixture-admin",
 	);
-	assert.equal(tokenReads, 1);
+	assert.strictEqual(tokenReads, 1);
 
 	const legacyOptions = { ...options, address: env("AB_LEGACY_ADDRESS") };
 	const legacyCaller = await getCaller(legacyOptions);
-	assert.equal(legacyCaller.subjectId, caller.subjectId);
+	assert.strictEqual(legacyCaller.subjectId, caller.subjectId);
 	assert.deepEqual(legacyCaller.namespaces, ["legacy"]);
 	const legacy = connect(legacyOptions);
-	await assert.rejects(legacy.getCaller(), statusIs(RpcStatus.UNAVAILABLE));
-	await assert.rejects(
-		legacy.listPrincipals(ListPrincipalsRequest.fromPartial({})),
+	await expect(legacy.getCaller()).rejects.toSatisfy(
 		statusIs(RpcStatus.UNAVAILABLE),
 	);
+	await expect(
+		legacy.listPrincipals(ListPrincipalsRequest.fromPartial({})),
+	).rejects.toSatisfy(statusIs(RpcStatus.UNAVAILABLE));
 
 	const principal = {
 		kind: PrincipalKind.PRINCIPAL_KIND_USER,
@@ -171,19 +173,22 @@ async function currentReceiver() {
 		}),
 	);
 	const exactKey = assigned.receipt?.event?.key;
-	assert.ok(exactKey);
+	assert(exactKey);
 	const exact = await admin.getManagementReceipt({ key: exactKey });
 	assert.deepEqual(exact.receipt, assigned.receipt);
-	assert.equal(exact.receipt?.event?.actorCredentialId, "sdk-fixture-admin");
-	assert.equal(
+	assert.strictEqual(
+		exact.receipt?.event?.actorCredentialId,
+		"sdk-fixture-admin",
+	);
+	assert.strictEqual(
 		exact.receipt?.event?.result?.previousAssignment,
 		AssignmentState.ASSIGNMENT_STATE_UNASSIGNED,
 	);
-	assert.equal(
+	assert.strictEqual(
 		exact.receipt?.event?.result?.resultingAssignment,
 		AssignmentState.ASSIGNMENT_STATE_OPERATOR,
 	);
-	assert.equal(
+	assert.strictEqual(
 		(
 			await admin.listPrincipals(
 				ListPrincipalsRequest.fromPartial({
@@ -206,11 +211,11 @@ async function currentReceiver() {
 		label: "Alice CLI",
 	});
 	const issued = await admin.issueCredential(issue);
-	assert.ok(issued.bearer);
+	assert(issued.bearer);
 	const issuedId = issued.receipt?.event?.result?.credential?.id;
-	assert.ok(issuedId);
+	assert(issuedId);
 	const replay = await admin.issueCredential(issue);
-	assert.ok(replay.bearer === undefined);
+	assert.isUndefined(replay.bearer);
 	assert.deepEqual(replay.receipt, issued.receipt);
 	const operator = connect({
 		...options,
@@ -223,16 +228,14 @@ async function currentReceiver() {
 			role: NamespaceRole.NAMESPACE_ROLE_OPERATOR,
 		},
 	]);
-	await assert.rejects(
+	await expect(
 		operator.getPrincipal(GetPrincipalRequest.fromPartial({ principal })),
-		statusIs(RpcStatus.PERMISSION_DENIED),
-	);
-	await assert.rejects(
+	).rejects.toSatisfy(statusIs(RpcStatus.PERMISSION_DENIED));
+	await expect(
 		operator.getManagementReceipt(
 			GetManagementReceiptRequest.fromPartial({ key: exactKey }),
 		),
-		statusIs(RpcStatus.PERMISSION_DENIED),
-	);
+	).rejects.toSatisfy(statusIs(RpcStatus.PERMISSION_DENIED));
 	await admin.removeAssignment({
 		requestId: "remove-red",
 		principal,
@@ -255,17 +258,16 @@ async function currentReceiver() {
 			expectedCurrentRole: AssignmentState.ASSIGNMENT_STATE_UNASSIGNED,
 		}),
 	);
-	await assert.rejects(
+	await expect(
 		admin.getManagementReceipt({
 			key: { ...exactKey, requestId: stale.requestId },
 		}),
-		statusIs(RpcStatus.NOT_FOUND),
-	);
+	).rejects.toSatisfy(statusIs(RpcStatus.NOT_FOUND));
 	const restored = await operator.getCaller();
 	assert.deepEqual(restored.admissions, [
 		{ namespace: "red", role: NamespaceRole.NAMESPACE_ROLE_OPERATOR },
 	]);
-	assert.ok(explicit.receipt?.event?.sequence !== undefined);
+	assert(explicit.receipt?.event?.sequence !== undefined);
 	assert.deepEqual(
 		(
 			await admin.listAudit(
@@ -283,13 +285,11 @@ async function currentReceiver() {
 			credentialId: issuedId,
 		}),
 	);
-	await assert.rejects(
-		operator.getCaller(),
+	await expect(operator.getCaller()).rejects.toSatisfy(
 		statusIs(RpcStatus.UNAUTHENTICATED),
 	);
 	admin.close();
-	await assert.rejects(
-		admin.getCaller(),
+	await expect(admin.getCaller()).rejects.toSatisfy(
 		statusIs(RpcStatus.FAILED_PRECONDITION),
 	);
 }
@@ -334,18 +334,17 @@ async function rejectWithoutResolverPolicy(
 	};
 	try {
 		const witness = connect(options);
-		await assert.rejects(
-			witness.setAssignmentIfCurrent(stale),
+		await expect(witness.setAssignmentIfCurrent(stale)).rejects.toSatisfy(
 			statusIs(RpcStatus.FAILED_PRECONDITION),
 		);
-		assert.equal(
+		assert.strictEqual(
 			offered,
 			0,
 			"pinned client must not consult DNS service policy",
 		);
 		// The ordinary endpoint is a positive control for the resolver fixture.
 		await getCaller(legacy);
-		assert.ok(
+		assert(
 			offered > 0,
 			"ordinary transport did not consult the fixture resolver",
 		);
@@ -354,9 +353,9 @@ async function rejectWithoutResolverPolicy(
 	}
 }
 
-async function previousReceiver() {
+async function previousReceiver(options: ReturnType<typeof connectionOptions>) {
 	const admin = connect(options);
-	assert.equal((await admin.getCaller()).accessAdmin, true);
+	assert.strictEqual((await admin.getCaller()).accessAdmin, true);
 	const principal = {
 		kind: PrincipalKind.PRINCIPAL_KIND_USER,
 		subjectId: "previous-alice",
@@ -374,9 +373,9 @@ async function previousReceiver() {
 		role: NamespaceRole.NAMESPACE_ROLE_OPERATOR,
 	});
 	const exactKey = assigned.receipt?.event?.key;
-	assert.ok(exactKey);
+	assert(exactKey);
 	const detail = GetNamespaceRequest.fromPartial({ namespace });
-	assert.equal(
+	assert.strictEqual(
 		(await admin.getNamespace(detail)).assignments[0]?.role,
 		NamespaceRole.NAMESPACE_ROLE_OPERATOR,
 	);
@@ -385,9 +384,9 @@ async function previousReceiver() {
 		principal,
 		namespace,
 	});
-	assert.ok(removed.receipt?.event?.sequence !== undefined);
+	assert(removed.receipt?.event?.sequence !== undefined);
 	const requestId = "previous-stale-downgrade";
-	await assert.rejects(
+	await expect(
 		admin.setAssignmentIfCurrent({
 			requestId,
 			principal,
@@ -395,13 +394,11 @@ async function previousReceiver() {
 			role: NamespaceRole.NAMESPACE_ROLE_MEMBER,
 			expectedCurrentRole: AssignmentState.ASSIGNMENT_STATE_OPERATOR,
 		}),
-		statusIs(RpcStatus.UNIMPLEMENTED),
-	);
+	).rejects.toSatisfy(statusIs(RpcStatus.UNIMPLEMENTED));
 	assert.deepEqual((await admin.getNamespace(detail)).assignments, []);
-	await assert.rejects(
+	await expect(
 		admin.getManagementReceipt({ key: { ...exactKey, requestId } }),
-		statusIs(RpcStatus.NOT_FOUND),
-	);
+	).rejects.toSatisfy(statusIs(RpcStatus.NOT_FOUND));
 	assert.deepEqual(
 		(
 			await admin.listAudit(
@@ -414,9 +411,15 @@ async function previousReceiver() {
 	);
 }
 
-try {
-	if (process.env.AB_ACCESS_PRE_CAS === "1") await previousReceiver();
-	else await currentReceiver();
-} finally {
-	for (const client of clients) client.close();
-}
+const preCAS = process.env.AB_ACCESS_PRE_CAS === "1";
+test(preCAS
+	? "Access against a pre-CAS receiver"
+	: "Access against the current receiver", async () => {
+	const options = connectionOptions();
+	try {
+		if (preCAS) await previousReceiver(options);
+		else await currentReceiver(options);
+	} finally {
+		for (const client of clients) client.close();
+	}
+}, 15_000);

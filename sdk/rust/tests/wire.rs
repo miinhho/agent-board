@@ -191,3 +191,4 @@ async fn inbox_claim_preserves_wire_values_and_status() {
 }
 
 mod run_stream;
+mod workspace_cleanup;
