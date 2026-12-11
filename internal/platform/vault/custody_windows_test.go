@@ -1,12 +1,16 @@
 package vault
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"encoding/binary"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"unicode/utf16"
 
+	"filippo.io/age"
 	"golang.org/x/sys/windows"
 )
 
@@ -147,7 +151,7 @@ func requireNoWinRootOpen(t *testing.T, drive string, query func(string) string)
 func TestWindowsLocalVaultCustody(t *testing.T) {
 	t.Parallel()
 	fixture := newWinVaultFixture(t)
-	snapshot, err := ReadWindowsLocalX25519(fixture.bundle, fixture.key, fixture.custody, binding())
+	snapshot, err := ReadWindowsLocalX25519(fixture.bundle, fixture.key, fixture.custody, fixture.pins, binding())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,14 +162,16 @@ func TestWindowsLocalVaultCustody(t *testing.T) {
 
 	t.Run("wrong explicit key", func(t *testing.T) {
 		wrong := filepath.Join(filepath.Dir(fixture.key), "wrong.txt")
-		fixture.write(t, wrong, []byte(newIdentity(t).String()))
-		got, err := ReadWindowsLocalX25519(fixture.bundle, wrong, fixture.custody, binding())
+		key := []byte(newIdentity(t).String())
+		fixture.write(t, wrong, key)
+		pins := NewWindowsVaultPins(fixture.pins.ciphertext, sha256.Sum256(key))
+		got, err := ReadWindowsLocalX25519(fixture.bundle, wrong, fixture.custody, pins, binding())
 		requireRejected(t, got, err, ErrUnlock)
 	})
 	t.Run("same custody root", func(t *testing.T) {
 		same := filepath.Join(filepath.Dir(fixture.bundle), "key.txt")
 		fixture.write(t, same, []byte(fixture.keyText))
-		got, err := ReadWindowsLocalX25519(fixture.bundle, same, fixture.custody, binding())
+		got, err := ReadWindowsLocalX25519(fixture.bundle, same, fixture.custody, fixture.pins, binding())
 		requireRejected(t, got, err, ErrWindowsCustody)
 	})
 	t.Run("hard-linked key", func(t *testing.T) {
@@ -174,20 +180,20 @@ func TestWindowsLocalVaultCustody(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = os.Remove(alias) })
-		got, err := ReadWindowsLocalX25519(fixture.bundle, fixture.key, fixture.custody, binding())
+		got, err := ReadWindowsLocalX25519(fixture.bundle, fixture.key, fixture.custody, fixture.pins, binding())
 		requireRejected(t, got, err, ErrWindowsCustody)
 	})
 	t.Run("opened identity has unrelated reader", func(t *testing.T) {
 		setWinTestDACL(t, fixture.key, fixture.custody.CustodianSID, "(A;;FR;;;WD)")
 		t.Cleanup(func() { setWinTestDACL(t, fixture.key, fixture.custody.CustodianSID, "") })
-		got, err := ReadWindowsLocalX25519(fixture.bundle, fixture.key, fixture.custody, binding())
+		got, err := ReadWindowsLocalX25519(fixture.bundle, fixture.key, fixture.custody, fixture.pins, binding())
 		requireRejected(t, got, err, ErrWindowsCustody)
 	})
 	t.Run("daemon can delete through vault parent", func(t *testing.T) {
 		parent := filepath.Dir(fixture.bundle)
 		setWinTestDACL(t, parent, fixture.custody.ProvisionerSID, "(A;;0x40;;;"+fixtureDaemon+")") // FILE_DELETE_CHILD
 		t.Cleanup(func() { setWinTestDACL(t, parent, fixture.custody.ProvisionerSID, "") })
-		got, err := ReadWindowsLocalX25519(fixture.bundle, fixture.key, fixture.custody, binding())
+		got, err := ReadWindowsLocalX25519(fixture.bundle, fixture.key, fixture.custody, fixture.pins, binding())
 		requireRejected(t, got, err, ErrWindowsCustody)
 	})
 	t.Run("inherited delete-child on earlier ancestor", func(t *testing.T) {
@@ -206,13 +212,63 @@ func TestWindowsLocalVaultCustody(t *testing.T) {
 		}
 		bundle := filepath.Join(vault, "vault.age")
 		fixture.write(t, bundle, data)
-		got, err := ReadWindowsLocalX25519(bundle, fixture.key, fixture.custody, binding())
+		got, err := ReadWindowsLocalX25519(bundle, fixture.key, fixture.custody, fixture.pins, binding())
 		requireRejected(t, got, err, ErrWindowsCustody)
 		setWinTestDACL(t, ancestor, fixture.custody.ProvisionerSID, "")
-		if _, err := ReadWindowsLocalX25519(bundle, fixture.key, fixture.custody, binding()); err != nil {
+		if _, err := ReadWindowsLocalX25519(bundle, fixture.key, fixture.custody, fixture.pins, binding()); err != nil {
 			t.Fatal("removing the inherited grant did not restore access to the protected pair")
 		}
 	})
+}
+
+func TestWindowsLocalVaultPinsExactContents(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"ciphertext", "identity"} {
+		t.Run(name, func(t *testing.T) {
+			f := newWinVaultFixture(t)
+			ciphertext, err := os.ReadFile(f.bundle)
+			if err != nil {
+				t.Fatal(err)
+			}
+			path, key, want := f.key, []byte(f.keyText+"\r\n"), "pass"
+			replacement := key
+			if name == "ciphertext" {
+				identity, err := age.ParseX25519Identity(f.keyText)
+				if err != nil {
+					t.Fatal("invalid fixture identity")
+				}
+				path, key, want = f.bundle, []byte(f.keyText), "different"
+				document := strings.Replace(validJSON, "cGFzcw==", "ZGlmZmVyZW50", 1)
+				ciphertext = encryptFixture(t, []byte(document), identity.Recipient())
+				replacement = ciphertext
+			}
+			control, err := ReadX25519(bytes.NewReader(ciphertext), bytes.NewReader(key), binding())
+			if err != nil {
+				t.Fatal("replacement did not decrypt under the enrolled scope")
+			}
+			value, err := control.Resolve(Ref{ID: entryID, Type: DatabasePassword})
+			if err != nil || string(value) != want {
+				t.Fatal("replacement did not yield the expected value")
+			}
+			before, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, replacement, 0600); err != nil {
+				t.Fatal(err)
+			}
+			after, err := os.Stat(path)
+			if err != nil || !os.SameFile(before, after) {
+				t.Fatal("fixture did not replace bytes on the same opened file ID")
+			}
+			got, err := ReadWindowsLocalX25519(f.bundle, f.key, f.custody, f.pins, binding())
+			requireRejected(t, got, err, ErrWindowsCustody)
+			reselected := NewWindowsVaultPins(sha256.Sum256(ciphertext), sha256.Sum256(key))
+			if _, err := ReadWindowsLocalX25519(f.bundle, f.key, f.custody, reselected, binding()); err != nil {
+				t.Fatal("fixture changed custody, not just the admitted bytes")
+			}
+		})
+	}
 }
 
 func TestWindowsLocalVaultRefusesAlternateNames(t *testing.T) {
@@ -226,12 +282,12 @@ func TestWindowsLocalVaultRefusesAlternateNames(t *testing.T) {
 		fixture.bundle + ".",
 		filepath.Dir(fixture.bundle) + `\..\bundle\vault.age`,
 	} {
-		got, err := ReadWindowsLocalX25519(path, fixture.key, fixture.custody, binding())
+		got, err := ReadWindowsLocalX25519(path, fixture.key, fixture.custody, fixture.pins, binding())
 		requireRejected(t, got, err, ErrWindowsCustody)
 	}
 	link := filepath.Join(fixture.root, "redirect")
 	makeWinTestJunction(t, link, filepath.Dir(fixture.bundle))
-	got, err := ReadWindowsLocalX25519(filepath.Join(link, "vault.age"), fixture.key, fixture.custody, binding())
+	got, err := ReadWindowsLocalX25519(filepath.Join(link, "vault.age"), fixture.key, fixture.custody, fixture.pins, binding())
 	requireRejected(t, got, err, ErrWindowsCustody)
 }
 
@@ -241,6 +297,7 @@ type winVaultFixture struct {
 	key     string
 	keyText string
 	custody WindowsCustody
+	pins    WindowsVaultPins
 }
 
 func newWinVaultFixture(t *testing.T) winVaultFixture {
@@ -280,8 +337,11 @@ func newWinVaultFixture(t *testing.T) winVaultFixture {
 		root: root, bundle: filepath.Join(root, "outer", "bundle", "vault.age"), key: filepath.Join(root, "identity", "key.txt"), keyText: identity.String(),
 		custody: WindowsCustody{ProvisionerSID: owner, CustodianSID: owner, DaemonSID: fixtureDaemon},
 	}
-	fixture.write(t, fixture.bundle, encryptFixture(t, []byte(validJSON), identity.Recipient()))
-	fixture.write(t, fixture.key, []byte(fixture.keyText))
+	ciphertext := encryptFixture(t, []byte(validJSON), identity.Recipient())
+	key := []byte(fixture.keyText)
+	fixture.pins = NewWindowsVaultPins(sha256.Sum256(ciphertext), sha256.Sum256(key))
+	fixture.write(t, fixture.bundle, ciphertext)
+	fixture.write(t, fixture.key, key)
 	return fixture
 }
 
