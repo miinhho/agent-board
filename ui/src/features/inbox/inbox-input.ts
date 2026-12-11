@@ -75,5 +75,20 @@ export const inboxChange = z.discriminatedUnion("action", [
 
 export type InboxChange = z.infer<typeof inboxChange>;
 
-export const inboxWrite = z.object({ change: inboxChange, generation: sessionGeneration });
+const inboxBinding = z.string().length(22);
+export const inboxWorkloadRequest = z.object({
+  namespace,
+  subject: identity,
+  generation: sessionGeneration,
+  binding: inboxBinding,
+  pageToken: z.string().min(1).max(1024).optional(),
+});
+export type InboxWorkloadRequest = z.infer<typeof inboxWorkloadRequest>;
+
+export const inboxWrite = z.object({
+  change: inboxChange,
+  generation: sessionGeneration,
+  subject: identity.optional(),
+  binding: inboxBinding.optional(),
+});
 export type InboxWrite = z.infer<typeof inboxWrite>;

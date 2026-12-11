@@ -1,4 +1,4 @@
-import { observeTabReturn } from "./observe-tab-return";
+import { observeTabReturn } from "../auth/observe-tab-return";
 
 let accessSessionChannel: BroadcastChannel | undefined;
 

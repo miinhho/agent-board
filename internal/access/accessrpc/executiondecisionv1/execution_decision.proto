@@ -1,0 +1,22 @@
+syntax = "proto3";
+
+package access.executiondecision.v1;
+
+option go_package = "github.com/miinhho/agent-board/internal/access/accessrpc/executiondecisionv1";
+
+service ExecutionAdmission {
+  rpc AdmitPair(AdmitPairRequest) returns (AdmitPairResponse);
+}
+
+message AdmitPairRequest {
+  string namespace = 1;
+  string owner_id = 2;
+  string expected_workload_id = 3;
+}
+
+message AdmitPairResponse {
+  string authority_id = 1;
+  string namespace = 2;
+  string owner_id = 3;
+  string workload_id = 4;
+}

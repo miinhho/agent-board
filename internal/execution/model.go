@@ -37,6 +37,9 @@ type Config struct {
 	Logger        *slog.Logger
 	Tracer        trace.Tracer
 	ObserveSignal func(ctx context.Context, runID, outcome string, linked bool)
+	// ManagedInboxFor binds the exact durable consumer on a managed Task store.
+	// It cannot be combined with the legacy owner-only InboxFor.
+	ManagedInboxFor func(context.Context, InboxBinding, string) (ManagedInboxConsumer, error)
 }
 
 type ScheduleKind string

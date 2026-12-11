@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { createServerOnlyFn } from "@tanstack/react-start";
 import { getRequest } from "@tanstack/react-start/server";
 import { z } from "zod";
-import { withScopedUser, type ApiResult } from "../../server/session.server";
+import { withLegacyGatewayUser, type ApiResult } from "../../server/session.server";
 import type { A2ARejected, A2ARoute, A2AVerification } from "./a2a-types";
 import type { ConfiguredGrantSource } from "./gateway-input";
 import type { ConfiguredGrantResult, ConfiguredGrantFailure } from "./gateway-types";
@@ -175,7 +175,7 @@ async function inspect(cfg: Config | undefined, scope: Scope): Promise<ApiResult
 }
 
 export const loadA2ARoutes = createServerOnlyFn((namespace: string | undefined) =>
-  withScopedUser(namespace, (scope) => inspect(config(), scope)),
+  withLegacyGatewayUser(namespace, (scope) => inspect(config(), scope)),
 );
 
 const grantPage = z.object({
@@ -202,7 +202,7 @@ export const loadA2AConfiguredGrants = createServerOnlyFn(
     source: Extract<ConfiguredGrantSource, { kind: "a2a" }>,
     pageToken?: string,
   ) =>
-    withScopedUser(namespace, async (scope): Promise<ConfiguredGrantResult> => {
+    withLegacyGatewayUser(namespace, async (scope): Promise<ConfiguredGrantResult> => {
       const cfg = config();
       if (!cfg) return { ok: false, reason: "unavailable" };
       const url = new URL(cfg.indexPath, cfg.origin);
@@ -364,10 +364,13 @@ async function verify(scope: Scope, path: string, originalTag: string): Promise<
 
 export const verifyA2ARoute = createServerOnlyFn(
   async (namespace: string, path: string, tag: string) => {
-    const { result } = await withScopedUser<A2AVerification, never>(namespace, async (scope) => ({
-      ok: true as const,
-      value: await verify(scope, path, tag),
-    }));
+    const { result } = await withLegacyGatewayUser<A2AVerification, never>(
+      namespace,
+      async (scope) => ({
+        ok: true as const,
+        value: await verify(scope, path, tag),
+      }),
+    );
     return result;
   },
 );

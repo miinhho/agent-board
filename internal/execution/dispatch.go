@@ -23,7 +23,7 @@ func (s *Service) Start(ctx context.Context) error {
 	go func() {
 		defer close(done)
 		var consumers sync.WaitGroup
-		if s.config.InboxFor != nil {
+		if s.managedInbox != nil || s.config.InboxFor != nil {
 			consumers.Go(func() { s.inboxLoop(life) })
 		}
 		if stopper, ok := s.config.Runner.(ProgramStopper); ok {

@@ -8,7 +8,7 @@ import { ErrorCode, ListToolsResultSchema, McpError } from "@modelcontextprotoco
 import { createServerOnlyFn } from "@tanstack/react-start";
 import { getRequest } from "@tanstack/react-start/server";
 import { z } from "zod";
-import { withScopedUser, type ApiFailure } from "../../server/session.server";
+import { withLegacyGatewayUser, type ApiFailure } from "../../server/session.server";
 
 const timeoutMs = 6000;
 const byteLimit = 4 * 1024 * 1024;
@@ -126,38 +126,41 @@ async function withPublication<T>(
   publicationId: string,
   action: (client: Client, signal: AbortSignal) => Promise<T>,
 ): Promise<McpResult<T>> {
-  const { result } = await withScopedUser(namespace, async ({ token }): Promise<McpResult<T>> => {
-    try {
-      const endpoint = configuredEndpoint(namespace, publicationId);
-      if (!endpoint) return { ok: false, reason: "route-unconfigured" };
-      const signal = AbortSignal.any([AbortSignal.timeout(timeoutMs), getRequest().signal]);
-      const transport = new StreamableHTTPClientTransport(endpoint, {
-        fetch: pinnedFetch(endpoint, token, signal),
-        requestInit: { redirect: "error" },
-        reconnectionOptions: {
-          initialReconnectionDelay: 0,
-          maxReconnectionDelay: 0,
-          reconnectionDelayGrowFactor: 1,
-          maxRetries: 0,
-        },
-      });
-      const client = new Client({ name: "agent-board-console", version: "1" });
+  const { result } = await withLegacyGatewayUser(
+    namespace,
+    async ({ token }): Promise<McpResult<T>> => {
       try {
-        await client.connect(transport, { signal });
-        return { ok: true, value: await action(client, signal) };
-      } finally {
+        const endpoint = configuredEndpoint(namespace, publicationId);
+        if (!endpoint) return { ok: false, reason: "route-unconfigured" };
+        const signal = AbortSignal.any([AbortSignal.timeout(timeoutMs), getRequest().signal]);
+        const transport = new StreamableHTTPClientTransport(endpoint, {
+          fetch: pinnedFetch(endpoint, token, signal),
+          requestInit: { redirect: "error" },
+          reconnectionOptions: {
+            initialReconnectionDelay: 0,
+            maxReconnectionDelay: 0,
+            reconnectionDelayGrowFactor: 1,
+            maxRetries: 0,
+          },
+        });
+        const client = new Client({ name: "agent-board-console", version: "1" });
         try {
-          if (transport.sessionId && !signal.aborted) await transport.terminateSession();
-        } catch {
-          // Session cleanup must not change the outcome of a completed tool call.
+          await client.connect(transport, { signal });
+          return { ok: true, value: await action(client, signal) };
         } finally {
-          await client.close();
+          try {
+            if (transport.sessionId && !signal.aborted) await transport.terminateSession();
+          } catch {
+            // Session cleanup must not change the outcome of a completed tool call.
+          } finally {
+            await client.close();
+          }
         }
+      } catch (error) {
+        return { ok: false, reason: failureReason(error) };
       }
-    } catch (error) {
-      return { ok: false, reason: failureReason(error) };
-    }
-  });
+    },
+  );
   return result;
 }
 
