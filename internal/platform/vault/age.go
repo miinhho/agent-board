@@ -45,6 +45,10 @@ func ReadX25519(src, identitySrc io.Reader, expected Binding) (*Snapshot, error)
 	if err != nil {
 		return nil, err
 	}
+	return readX25519Capture(src, key, expected)
+}
+
+func readX25519Capture(src io.Reader, key []byte, expected Binding) (*Snapshot, error) {
 	if line, found := bytes.CutSuffix(key, []byte("\n")); found {
 		key, _ = bytes.CutSuffix(line, []byte("\r"))
 	}

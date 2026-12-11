@@ -8,10 +8,11 @@ import (
 )
 
 type vaultWriterOwner struct {
-	mu       sync.Mutex
-	lock     *os.File
-	ready    bool
-	poisoned bool
+	mu           sync.Mutex
+	lock         *os.File
+	ready        bool
+	poisoned     bool
+	launchFenced bool
 }
 
 // Hold the scope lock on an independent CLOEXEC descriptor for the lifetime
@@ -31,6 +32,9 @@ func (w *LinuxVaultWriter) Close() error {
 	o := w.owner
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	if o.launchFenced {
+		return ErrWriterIndeterminate
+	}
 	if o.lock == nil {
 		return nil
 	}
@@ -70,7 +74,7 @@ func (w *LinuxVaultWriter) inspectAdmission(action func(vaultAdmission) error) e
 	o := w.owner
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if o.lock == nil {
+	if o.lock == nil || o.launchFenced {
 		return ErrWriterState
 	}
 	a, err := w.loadAdmission()

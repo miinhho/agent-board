@@ -24,6 +24,11 @@ const writerDeployment EntryID = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 // does not assert that its mount, same-UID accounts or failure hook are qualified.
 func writerFixture(t *testing.T) (w *LinuxVaultWriter, identities vaultDir, allow *atomic.Bool) {
 	t.Helper()
+	return writerFixtureWithPolicy(t, func(LinuxVaultCustodyRequest) bool { return true })
+}
+
+func writerFixtureWithPolicy(t *testing.T, authorized func(LinuxVaultCustodyRequest) bool) (w *LinuxVaultWriter, identities vaultDir, allow *atomic.Bool) {
+	t.Helper()
 	dir := func(name string) *os.File {
 		t.Helper()
 		path := filepath.Join(t.TempDir(), name)
@@ -102,7 +107,7 @@ func writerFixture(t *testing.T) (w *LinuxVaultWriter, identities vaultDir, allo
 	go func() {
 		defer closeWriterHandle(server)
 		done <- serveLinuxVaultCustody(identities, server, func(req LinuxVaultCustodyRequest) bool {
-			return req.Scope == binding.ScopeID && allow.Load()
+			return req.Scope == binding.ScopeID && allow.Load() && authorized(req)
 		})
 	}()
 	t.Cleanup(func() {

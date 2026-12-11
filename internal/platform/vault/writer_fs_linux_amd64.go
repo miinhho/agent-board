@@ -203,13 +203,19 @@ type vaultDir struct {
 	owner, gid uint32
 }
 
-type vaultObjectID struct {
+// LinuxVaultIdentityObject identifies an approved ext4 object, not its contents.
+// It does not confer permission to open the object.
+type LinuxVaultIdentityObject struct {
 	Filesystem [2]int32 `json:"filesystem"`
 	HandleType int32    `json:"handle_type"`
 	Handle     string   `json:"handle"`
 }
 
-func writerIdentityID(file *os.File) (vaultObjectID, error) {
+func (o LinuxVaultIdentityObject) valid() bool {
+	return len(o.Handle) >= 2 && len(o.Handle) <= 256 && len(o.Handle)%2 == 0 && isLowerHex(o.Handle)
+}
+
+func writerIdentityID(file *os.File) (LinuxVaultIdentityObject, error) {
 	// AT_HANDLE_FID (Linux >=6.5) identifies the already held object and
 	// does not grant open-by-handle privileges. ext4 encodes inode generation.
 	const handleFID = 0x200
@@ -217,9 +223,9 @@ func writerIdentityID(file *os.File) (vaultObjectID, error) {
 	handle, _, err := unix.NameToHandleAt(fd, "", unix.AT_EMPTY_PATH|handleFID)
 	var fs unix.Statfs_t
 	if err != nil || handle.Size() == 0 || handle.Size() > 128 || unix.Fstatfs(fd, &fs) != nil || fs.Type != unix.EXT4_SUPER_MAGIC {
-		return vaultObjectID{}, ErrWriterCustody
+		return LinuxVaultIdentityObject{}, ErrWriterCustody
 	}
-	return vaultObjectID{Filesystem: fs.Fsid.Val, HandleType: handle.Type(), Handle: hex.EncodeToString(handle.Bytes())}, nil
+	return LinuxVaultIdentityObject{Filesystem: fs.Fsid.Val, HandleType: handle.Type(), Handle: hex.EncodeToString(handle.Bytes())}, nil
 }
 
 func verifyWriterProfile(profile LinuxVaultWriteProfile, actor uint32) (*vaultWriterFS, error) {
