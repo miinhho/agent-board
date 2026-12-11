@@ -24,7 +24,7 @@ type Server struct {
 // an endpoint or provide an authorization fallback.
 func New(service *workspace.PolicyService, subject func(context.Context) (identity.Principal, error)) (*Server, error) {
 	if service == nil || subject == nil {
-		return nil, errors.New("Workspace policy RPC requires a managed service and a verified subject source")
+		return nil, errors.New("workspace policy RPC requires a managed service and a verified subject source")
 	}
 	return &Server{service: service, subject: subject}, nil
 }
