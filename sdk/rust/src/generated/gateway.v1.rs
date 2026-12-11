@@ -150,6 +150,79 @@ pub struct ListGrantsResponse {
 }
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ConfiguredGrantBinding {
+    #[prost(string, tag = "1")]
+    pub publication_id: ::prost::alloc::string::String,
+    #[prost(string, tag = "2")]
+    pub alias: ::prost::alloc::string::String,
+    #[prost(string, tag = "3")]
+    pub capability_id: ::prost::alloc::string::String,
+    /// Must be present. Empty identifies the exact unversioned capability.
+    #[prost(string, optional, tag = "4")]
+    pub public_revision: ::core::option::Option<::prost::alloc::string::String>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ConfiguredGrantCommand {
+    #[prost(string, tag = "1")]
+    pub capability_id: ::prost::alloc::string::String,
+    /// Must be present and nonempty. This is not the provider's command revision.
+    #[prost(string, optional, tag = "2")]
+    pub public_revision: ::core::option::Option<::prost::alloc::string::String>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ConfiguredGrantSource {
+    #[prost(oneof = "configured_grant_source::Selector", tags = "1, 2")]
+    pub selector: ::core::option::Option<configured_grant_source::Selector>,
+}
+/// Nested message and enum types in `ConfiguredGrantSource`.
+pub mod configured_grant_source {
+    #[allow(clippy::all)]
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+    pub enum Selector {
+        #[prost(message, tag = "1")]
+        Binding(super::ConfiguredGrantBinding),
+        #[prost(message, tag = "2")]
+        Command(super::ConfiguredGrantCommand),
+    }
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ConfiguredGrantPrincipal {
+    #[prost(string, tag = "1")]
+    pub principal_kind: ::prost::alloc::string::String,
+    #[prost(string, tag = "2")]
+    pub subject_id: ::prost::alloc::string::String,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ReadConfiguredGrantContextRequest {
+    #[prost(string, tag = "100")]
+    pub namespace: ::prost::alloc::string::String,
+    #[prost(message, optional, tag = "1")]
+    pub source: ::core::option::Option<ConfiguredGrantSource>,
+    /// Zero uses the default. Explicit page sizes are 1 through 100.
+    #[prost(int32, tag = "2")]
+    pub page_size: i32,
+    #[prost(string, tag = "3")]
+    pub page_token: ::prost::alloc::string::String,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct ReadConfiguredGrantContextResponse {
+    #[prost(message, optional, tag = "1")]
+    pub source: ::core::option::Option<ConfiguredGrantSource>,
+    /// Configured permission and principal grants, not an invocation decision.
+    #[prost(string, tag = "2")]
+    pub permission: ::prost::alloc::string::String,
+    #[prost(message, repeated, tag = "3")]
+    pub principals: ::prost::alloc::vec::Vec<ConfiguredGrantPrincipal>,
+    #[prost(string, tag = "4")]
+    pub next_page_token: ::prost::alloc::string::String,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ListManagedVirtualServersRequest {
     #[prost(string, tag = "100")]
     pub namespace: ::prost::alloc::string::String,
@@ -712,6 +785,35 @@ pub mod gateway_service_client {
             let mut req = request.into_request();
             req.extensions_mut()
                 .insert(GrpcMethod::new("gateway.v1.GatewayService", "ListGrants"));
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn read_configured_grant_context(
+            &mut self,
+            request: impl tonic::IntoRequest<super::ReadConfiguredGrantContextRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::ReadConfiguredGrantContextResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/gateway.v1.GatewayService/ReadConfiguredGrantContext",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new(
+                        "gateway.v1.GatewayService",
+                        "ReadConfiguredGrantContext",
+                    ),
+                );
             self.inner.unary(req, path, codec).await
         }
         pub async fn list_managed_virtual_servers(
