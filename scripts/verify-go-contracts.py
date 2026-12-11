@@ -89,6 +89,15 @@ MODELS = {
     ("execution", "TestRecurringScheduleModel"),
     ("execution", "TestNamespaceReservationModel"),
 }
+MYSQL_TLS_PACKAGE = "platform/serverdb"
+MYSQL_TLS_FIXTURE = "TestMySQLExplicitTLSFixture"
+MYSQL_EXPLICIT_TLS = {
+    (MYSQL_TLS_PACKAGE, f"{MYSQL_TLS_FIXTURE}/{case}")
+    for case in (
+        "trace_control", "password", "mutual_tls", "wrong_password", "wrong_ca", "wrong_name",
+        "missing_client_cert", "wrong_client_cert", "plaintext_control", "plaintext_rejected",
+    )
+}
 
 
 def required(engine):
@@ -132,12 +141,17 @@ def read_report(path):
             yield event
 
 
-def verify(events, *, database_only=False):
-    suites = {label: required(label) for label in ("mysql", "postgres")}
-    if not database_only:
-        suites["Rapid domain models"] = MODELS
-    remaining = set.union(*suites.values())
+def verify(events, *, database_only=False, mysql_tls_only=False):
+    if mysql_tls_only:
+        suites = {"MySQL explicit TLS": MYSQL_EXPLICIT_TLS}
+    else:
+        suites = {label: required(label) for label in ("mysql", "postgres")}
+        if not database_only:
+            suites["Rapid domain models"] = MODELS
+    expected = set.union(*suites.values())
+    remaining = expected.copy()
     skipped, failures = set(), set()
+    invalid_native_results = set()
     packages = {pkg for pkg, _ in remaining}
     for event in events:
         pkg = event.get("Package", "").removeprefix(PACKAGE_PREFIX)
@@ -145,13 +159,21 @@ def verify(events, *, database_only=False):
         test = event.get("Test")
         if action in {"fail", "build-fail"}:
             failures.add((pkg, test or "(package)"))
+        if mysql_tls_only and pkg == MYSQL_TLS_PACKAGE:
+            if test is None and action == "pass" and pkg not in packages:
+                invalid_native_results.add(f"Duplicate successful package completion: {pkg}")
+            if test and test.startswith(f"{MYSQL_TLS_FIXTURE}/") and action in {"pass", "skip", "fail"}:
+                if (pkg, test) not in expected:
+                    invalid_native_results.add(f"Unexpected native proof result: {pkg}.{test}")
+                elif action == "pass" and (pkg, test) not in remaining:
+                    invalid_native_results.add(f"Duplicate native proof pass: {pkg}.{test}")
         if test is None:
             if action == "pass":
                 packages.discard(pkg)
             continue
         if action == "pass":
             remaining.discard((pkg, test))
-        elif action == "skip" and {"mysql", "postgres"}.intersection(test.split("/")):
+        elif action == "skip" and ((pkg, test) in expected or {"mysql", "postgres"}.intersection(test.split("/"))):
             skipped.add((pkg, test))
     for label, cases in suites.items():
         print(f"{label}: {len(cases - remaining)}/{len(cases)} required contracts passed")
@@ -161,7 +183,9 @@ def verify(events, *, database_only=False):
         print(f"Failed test or package: {package}.{test}", file=sys.stderr)
     for package in sorted(packages):
         print(f"Missing successful package completion: {package}", file=sys.stderr)
-    return int(bool(remaining or skipped or failures or packages))
+    for result in sorted(invalid_native_results):
+        print(result, file=sys.stderr)
+    return int(bool(remaining or skipped or failures or packages or invalid_native_results))
 
 
 def collect_rapid(events, output, root):
@@ -202,6 +226,7 @@ def main():
     mode.add_argument("--collect-rapid", type=Path, metavar="DIRECTORY")
     mode.add_argument("--database-only", action="store_true")
     mode.add_argument("--database-pattern", action="store_true")
+    mode.add_argument("--mysql-explicit-tls", action="store_true")
     args = parser.parse_args()
     if args.database_pattern:
         if args.report is not None:
@@ -215,7 +240,7 @@ def main():
         events = read_report(args.report)
         if args.collect_rapid is not None:
             return collect_rapid(events, args.collect_rapid, Path.cwd().resolve())
-        return verify(events, database_only=args.database_only)
+        return verify(events, database_only=args.database_only, mysql_tls_only=args.mysql_explicit_tls)
     except (OSError, ValueError) as exc:
         parser.exit(1, f"{exc}\n")
 

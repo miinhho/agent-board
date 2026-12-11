@@ -38,11 +38,13 @@ type fixture struct {
 	port                network.Port
 	containerEnv        map[string]string
 	dsnKey, dsnTemplate string
+	cmd                 []string
+	files               []testcontainers.ContainerFile
 	id                  string
 	createAttempted     bool
 }
 
-func withDatabases(ctx context.Context, run func([]string) error) (err error) {
+func withDatabases(ctx context.Context, mysqlTLS bool, run func([]string) error) (err error) {
 	invocation := strings.ToLower(rand.Text())
 	// Set this before the first Testcontainers API call, which caches its config.
 	// A default Ryuk session can be shared by processes with the same parent.
@@ -90,15 +92,47 @@ func withDatabases(ctx context.Context, run func([]string) error) (err error) {
 			dsnTemplate:  "postgres://postgres:local-test@%s/postgres?sslmode=disable",
 		},
 	}
+	var tlsFixture *mysqlTLSFixture
+	if mysqlTLS {
+		tlsFixture, err = newMySQLTLSFixture(invocation)
+		if err != nil {
+			return err
+		}
+		fixtures[0].cmd = tlsFixture.serverArgs()
+		fixtures[0].files = tlsFixture.serverFiles()
+		noTLS := fixtures[0]
+		noTLS.name += "-plaintext"
+		noTLS.cmd = []string{"--tls-version="}
+		noTLS.files = tlsFixture.plaintextFiles()
+		fixtures = append(fixtures, noTLS)
+	}
 	defer func() { err = errors.Join(err, cleanFixtures(docker.Client, invocation, fixtures)) }()
-	env := make([]string, 0, len(fixtures))
+	env := make([]string, 0, 3)
+	var tlsDSN, plaintextDSN string
 	for i := range fixtures {
 		f := &fixtures[i]
 		dsn, err := f.start(startup, invocation)
 		if err != nil {
 			return fmt.Errorf("start %s fixture: %w", f.image, err)
 		}
+		if tlsFixture != nil {
+			switch i {
+			case 0:
+				tlsDSN = dsn
+			case len(fixtures) - 1:
+				plaintextDSN = dsn
+				continue
+			}
+		}
 		env = append(env, f.dsnKey+"="+dsn)
+	}
+	if tlsFixture != nil {
+		path, err := tlsFixture.writeConfig(tlsDSN, plaintextDSN)
+		if err != nil {
+			return err
+		}
+		defer func() { err = errors.Join(err, os.Remove(path)) }()
+		env = append(env, "AGENT_BOARD_TEST_MYSQL_TLS_FIXTURE="+path)
 	}
 	cancel()
 	// Do not propagate this runner's Ryuk ownership to the arbitrary child.
@@ -139,6 +173,8 @@ func (f *fixture) start(ctx context.Context, invocation string) (string, error) 
 			Image:        f.image,
 			Name:         f.name,
 			Env:          f.containerEnv,
+			Cmd:          f.cmd,
+			Files:        f.files,
 			Labels:       map[string]string{fixtureLabel: invocation},
 			ExposedPorts: []string{f.port.String()},
 			HostConfigModifier: func(cfg *container.HostConfig) {

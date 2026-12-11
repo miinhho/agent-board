@@ -19,8 +19,9 @@ func main() {
 func exit() int {
 	flags := flag.NewFlagSet("database", flag.ContinueOnError)
 	timeout := flags.Duration("timeout", 0, "limit for the child command (0 leaves it unbounded)")
+	mysqlTLS := flags.Bool("mysql-explicit-tls", false, "provision the MySQL TLS qualification fixtures")
 	flags.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: database [-timeout duration] -- <command> [args...]")
+		fmt.Fprintln(os.Stderr, "usage: database [-timeout duration] [-mysql-explicit-tls] -- <command> [args...]")
 		flags.PrintDefaults()
 	}
 	if err := flags.Parse(os.Args[1:]); err != nil {
@@ -41,7 +42,7 @@ func exit() int {
 
 	ctx, stop := signal.NotifyContext(context.Background(), shutdownSignals...)
 	defer stop()
-	err := withDatabases(ctx, func(env []string) error {
+	err := withDatabases(ctx, *mysqlTLS, func(env []string) error {
 		childCtx := ctx
 		if *timeout > 0 {
 			var cancel context.CancelFunc

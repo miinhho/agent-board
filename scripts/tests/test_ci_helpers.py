@@ -90,6 +90,32 @@ class ReportTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("TestUnrelated", result.stderr)
 
+    def test_mysql_explicit_tls_requires_native_proof_leaves(self):
+        package = "platform/serverdb"
+        root = "TestMySQLExplicitTLSFixture"
+        leaves = [event("pass", pkg, test) for pkg, test in sorted(CONTRACTS["MYSQL_EXPLICIT_TLS"])]
+        package_pass = event("pass", package)
+        self.assertEqual(self.run_report(leaves + [package_pass], "--mysql-explicit-tls").returncode, 0)
+        for leaf in ("trace_control", "mutual_tls", "plaintext_control", "plaintext_rejected"):
+            with self.subTest(leaf=leaf):
+                proof = f"{root}/{leaf}"
+                missing = [row for row in leaves if row["Test"] != proof]
+                result = self.run_report(missing + [event("skip", package, proof), package_pass], "--mysql-explicit-tls")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(proof, result.stderr)
+        self.assertNotEqual(self.run_report([event("pass", package, root), package_pass], "--mysql-explicit-tls").returncode, 0)
+        self.assertNotEqual(self.run_report(leaves, "--mysql-explicit-tls").returncode, 0)
+        for extra in (
+            event("pass", package),
+            event("pass", package, f"{root}/password"),
+            event("pass", package, f"{root}/unexpected"),
+            event("skip", package, f"{root}/unexpected"),
+        ):
+            with self.subTest(extra=extra):
+                result = self.run_report(leaves + [package_pass, extra], "--mysql-explicit-tls")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(extra.get("Test", package), result.stderr)
+
     def test_managed_task_runtime_requires_both_backend_restart_results(self):
         self.assert_required_backend_results("execution", "TestManagedTaskSelectionSurvivesServerRestart")
 
