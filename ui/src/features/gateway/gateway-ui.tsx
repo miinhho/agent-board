@@ -125,16 +125,19 @@ export function Problem({ reason, retry }: { reason: GatewayFailure; retry?: () 
 }
 
 export function GatewayLink({
+  id,
   search,
   children,
   selected,
 }: {
+  id?: string;
   search: GatewaySearch;
   children: ReactNode;
   selected?: boolean;
 }) {
   return (
     <Link
+      id={id}
       to="/gateway"
       search={search}
       preload={false}

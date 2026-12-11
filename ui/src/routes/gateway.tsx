@@ -16,6 +16,10 @@ import {
 import { PublicationList, usePublicationEditor } from "../features/gateway/GatewayPublications";
 import { RegisteredCommands } from "../features/gateway/RegisteredCommands";
 import { GatewayTools } from "../features/gateway/GatewayTools";
+import {
+  GatewayUpstreamUses,
+  useUpstreamTraceFocus,
+} from "../features/gateway/GatewayUpstreamUses";
 import { getGateway } from "../features/gateway/gateway.functions";
 import { gatewaySearch } from "../features/gateway/gateway-input";
 import type { GatewaySearch } from "../features/gateway/gateway-input";
@@ -26,13 +30,19 @@ import { privateHeaders } from "../server/private-response";
 
 export const Route = createFileRoute("/gateway")({
   validateSearch: gatewaySearch,
-  loaderDeps: ({ search: { namespace, area, publication, create, capability, revision } }) => ({
-    namespace,
-    area,
-    publication: area === "mcp" || area === "publications" ? publication : undefined,
-    create: area === "publications" ? create : undefined,
-    capability: area === "commands" ? capability : undefined,
-    revision: area === "commands" ? revision : undefined,
+  loaderDeps: ({ search }) => ({
+    namespace: search.namespace,
+    area: search.area,
+    publication:
+      search.area === "mcp" || search.area === "publications" ? search.publication : undefined,
+    create: search.area === "publications" ? search.create : undefined,
+    capability: search.area === "commands" ? search.capability : undefined,
+    revision: search.area === "commands" ? search.revision : undefined,
+    upstream: search.area === "upstreams" ? search.upstream : undefined,
+    usesPageToken:
+      search.area === "upstreams" && search.upstream !== undefined
+        ? search.usesPageToken
+        : undefined,
   }),
   loader: async ({ deps, abortController }) => {
     try {
@@ -128,6 +138,12 @@ function Gateway() {
   }
   const subject = session.state === "signed-in" ? session.user.subject : undefined;
   const signOut = useGatewaySignOut(result, subject);
+  const canShowTrace = settled && !signOut.pending;
+  useUpstreamTraceFocus(
+    search,
+    active !== null && view?.area === "upstream-uses" && canShowTrace,
+    settled,
+  );
   const { editor, confirmDiscard } = usePublicationEditor({
     search,
     subject,
@@ -190,6 +206,11 @@ function Gateway() {
             retry={result.reason === "unavailable" ? refresh : undefined}
           />
         </>
+      ) : view?.area === "upstream-uses" ? (
+        active &&
+        canShowTrace && (
+          <GatewayUpstreamUses view={view} namespace={active} search={search} retry={refresh} />
+        )
       ) : (
         active &&
         view && (
@@ -232,6 +253,8 @@ function gatewayAdmissionError(result: ApiResult<GatewayView>) {
   switch (view.area) {
     case "blocked":
       return view.access.reason;
+    case "upstream-uses":
+      return view.page.ok ? undefined : view.page.reason;
     case "publication":
       return view.snapshot.ok ? undefined : view.snapshot.reason;
     case "create-publication":
@@ -302,7 +325,7 @@ function GatewayContent({
   subject,
   refresh,
 }: {
-  view: GatewayView;
+  view: Exclude<GatewayView, { area: "upstream-uses" }>;
   namespace: string;
   editor: ReactNode;
   subject: string;

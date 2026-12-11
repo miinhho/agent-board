@@ -12,7 +12,7 @@ import type { ApiResult } from "../../server/session.server";
 import { registerGatewayA2ACard, writeGateway } from "./gateway.functions";
 import { approvedCardInput, configureInput, maxJsonLength } from "./gateway-input";
 import type { ConfigChange } from "./gateway-input";
-import { Problem, gatewayStyles as styles, useGatewayAction } from "./gateway-ui";
+import { GatewayLink, Problem, gatewayStyles as styles, useGatewayAction } from "./gateway-ui";
 
 const protocols = [
   { value: "mcp", label: "MCP" },
@@ -43,7 +43,20 @@ export function UpstreamConfiguration({
       ) : (
         <ConfigTable label="Registered upstreams" columns={["ID", "Protocol", "Endpoint"]}>
           {upstreams.map(({ id, protocol: entryProtocol, endpoint }) => (
-            <ConfigRow key={id} cells={[id, entryProtocol.toUpperCase(), endpoint]} />
+            <ConfigRow
+              key={id}
+              cells={[
+                entryProtocol === "mcp" ? (
+                  <GatewayLink key="uses" search={{ namespace, area: "upstreams", upstream: id }}>
+                    {id}
+                  </GatewayLink>
+                ) : (
+                  id
+                ),
+                entryProtocol.toUpperCase(),
+                endpoint,
+              ]}
+            />
           ))}
         </ConfigTable>
       )}
