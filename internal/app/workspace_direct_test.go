@@ -290,11 +290,15 @@ func verifyDirectWorkspace(t *testing.T, split bool) {
 	fresh, err := spaces.CreateWorkspace(ownerCtx, &workspacev1.CreateWorkspaceRequest{Namespace: ns, OperationId: "rejected"})
 	mustWork(t, err)
 	counts.creates++
-	witness.requireCreations(t, directCreation{id: "provider-" + id, image: oldImage, ttl: 180},
-		directCreation{id: "provider-" + fresh.GetWorkspace().GetId(), image: newImage, ttl: 60})
+	target, decoy := "provider-"+id, "provider-"+fresh.GetWorkspace().GetId()
+	if target == decoy {
+		t.Fatal("expected distinct bindings for the same owner")
+	}
+	witness.requireCreations(t, directCreation{id: target, image: oldImage, ttl: 180},
+		directCreation{id: decoy, image: newImage, ttl: 60})
 
 	run := &workspacev1.RunCommandRequest{Namespace: ns, WorkspaceId: id, Argv: []string{"program"}}
-	workspaceStatus(t, witness.heldRun(t, ctx, func() { remove("revoke-at-resolution") }, func() error {
+	workspaceStatus(t, witness.heldRun(t, ctx, target, func() { remove("revoke-at-resolution") }, func() error {
 		_, err := spaces.RunCommand(ownerCtx, run)
 		return err
 	}), codes.PermissionDenied)
@@ -314,7 +318,7 @@ func verifyDirectWorkspace(t *testing.T, split bool) {
 	counts.resolves++
 	counts.submits++
 	witness.requireCounts(t, counts)
-	workspaceStatus(t, witness.heldRun(t, ctx, loseAuthority, func() error {
+	workspaceStatus(t, witness.heldRun(t, ctx, target, loseAuthority, func() error {
 		_, err := spaces.RunCommand(ownerCtx, run)
 		return err
 	}), codes.Unavailable)
@@ -322,6 +326,7 @@ func verifyDirectWorkspace(t *testing.T, split bool) {
 	_, err = spaces.CreateWorkspace(ownerCtx, create)
 	workspaceStatus(t, err, codes.Unavailable)
 	witness.requireCounts(t, counts)
+	witness.requireSubmissions(t, target, decoy, "program", "lost-response")
 }
 
 func workspaceStatus(t *testing.T, err error, want codes.Code) {
@@ -375,7 +380,12 @@ type directCreation struct {
 	image string
 	ttl   int
 }
-type directResolution struct{ entered, release chan struct{} }
+type directResolution struct {
+	entered chan string
+	release chan struct{}
+}
+
+type directSubmission struct{ binding, program string }
 
 type directWorkspaceProvider struct {
 	server            *httptest.Server
@@ -383,6 +393,8 @@ type directWorkspaceProvider struct {
 	mu                sync.Mutex
 	counts            directProviderCounts
 	creations         []directCreation
+	rawSubmissions    []string
+	submissions       []directSubmission
 	hold              *directResolution
 }
 
@@ -433,9 +445,10 @@ func newDirectWorkspaceProvider(t *testing.T) *directWorkspaceProvider {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("GET /v1/sandboxes/{id}/endpoints/44772", func(w http.ResponseWriter, r *http.Request) {
+		binding := r.PathValue("id")
 		p.mu.Lock()
 		p.counts.resolves++
-		found := p.hasBinding(r.PathValue("id"))
+		found := p.hasBinding(binding)
 		hold := p.hold
 		p.hold = nil
 		p.mu.Unlock()
@@ -445,26 +458,32 @@ func newDirectWorkspaceProvider(t *testing.T) *directWorkspaceProvider {
 			return
 		}
 		if hold != nil {
-			close(hold.entered)
+			hold.entered <- binding
 			select {
 			case <-hold.release:
 			case <-r.Context().Done():
 				return
 			}
 		}
-		if err := json.NewEncoder(w).Encode(map[string]string{"endpoint": r.Host + "/execd"}); err != nil {
+		if err := json.NewEncoder(w).Encode(map[string]string{"endpoint": r.Host + "/execd/" + binding}); err != nil {
 			t.Error(err)
 		}
 	})
-	mux.HandleFunc("POST /execd/command", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /execd/{id}/command", func(w http.ResponseWriter, r *http.Request) {
+		binding := r.PathValue("id")
 		p.mu.Lock()
 		p.counts.submits++
+		p.rawSubmissions = append(p.rawSubmissions, binding)
+		found := p.hasBinding(binding)
 		p.mu.Unlock()
 		var in struct{ Argv []string }
-		if json.NewDecoder(r.Body).Decode(&in) != nil || len(in.Argv) != 1 || r.Header.Get("OPEN-SANDBOX-API-KEY") != "" {
+		if !found || json.NewDecoder(r.Body).Decode(&in) != nil || len(in.Argv) != 1 || r.Header.Get("OPEN-SANDBOX-API-KEY") != "" {
 			http.Error(w, "bad command request", http.StatusBadRequest)
 			return
 		}
+		p.mu.Lock()
+		p.submissions = append(p.submissions, directSubmission{binding: binding, program: in.Argv[0]})
+		p.mu.Unlock()
 		w.Header().Set("Content-Type", "text/event-stream")
 		if in.Argv[0] == "lost-response" {
 			// Provider has accepted the exact submission but sends no exit frame.
@@ -494,6 +513,23 @@ func (p *directWorkspaceProvider) requireCounts(t *testing.T, want directProvide
 	}
 }
 
+func (p *directWorkspaceProvider) requireSubmissions(t *testing.T, target, decoy string, programs ...string) {
+	t.Helper()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if slices.Contains(p.rawSubmissions, decoy) {
+		t.Fatalf("same-owner decoy %q received a raw command POST", decoy)
+	}
+	if len(p.rawSubmissions) != len(programs) || len(p.submissions) != len(programs) {
+		t.Fatalf("raw bindings %v, accepted submissions %+v, want %d requests", p.rawSubmissions, p.submissions, len(programs))
+	}
+	for i, program := range programs {
+		if p.rawSubmissions[i] != target || p.submissions[i] != (directSubmission{binding: target, program: program}) {
+			t.Fatalf("submission %d: raw binding %q, accepted %+v, want %q on %q", i, p.rawSubmissions[i], p.submissions[i], program, target)
+		}
+	}
+}
+
 func (p *directWorkspaceProvider) requireCreations(t *testing.T, old, updated directCreation) {
 	t.Helper()
 	p.mu.Lock()
@@ -503,9 +539,9 @@ func (p *directWorkspaceProvider) requireCreations(t *testing.T, old, updated di
 	}
 }
 
-func (p *directWorkspaceProvider) heldRun(t *testing.T, ctx context.Context, change func(), run func() error) error {
+func (p *directWorkspaceProvider) heldRun(t *testing.T, ctx context.Context, target string, change func(), run func() error) error {
 	t.Helper()
-	hold := &directResolution{entered: make(chan struct{}), release: make(chan struct{})}
+	hold := &directResolution{entered: make(chan string, 1), release: make(chan struct{})}
 	release := sync.OnceFunc(func() { close(hold.release) })
 	defer release()
 	p.mu.Lock()
@@ -514,7 +550,10 @@ func (p *directWorkspaceProvider) heldRun(t *testing.T, ctx context.Context, cha
 	out := make(chan error, 1)
 	go func() { out <- run() }()
 	select {
-	case <-hold.entered:
+	case binding := <-hold.entered:
+		if binding != target {
+			t.Fatalf("command resolved provider binding %q, want %q", binding, target)
+		}
 	case err := <-out:
 		t.Fatalf("command ended before provider resolution: %v", err)
 	case <-ctx.Done():
