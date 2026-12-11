@@ -1,0 +1,266 @@
+name: Native LaunchFD Kernel Qualification
+
+on:
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: read
+
+jobs:
+  launchfd_native:
+    if: >-
+      github.event.action == 'labeled' &&
+      github.event.label.name == 'launchfd-native-root-approved' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'qualification/linux-launchfd-native' &&
+      github.event.pull_request.base.ref == 'main' &&
+      format('{0}', github.event.pull_request.user.id) == github.repository_owner_id &&
+      format('{0}', github.event.sender.id) == github.repository_owner_id &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      vars.LAUNCHFD_NATIVE_SOURCE_SHA != '' &&
+      github.event.pull_request.head.sha == vars.LAUNCHFD_NATIVE_GATE_SHA
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CGO_ENABLED: '0'
+      GOENV: 'off'
+      GOFLAGS: ''
+      GOTOOLCHAIN: local
+      GOWORK: 'off'
+      GONOPROXY: ''
+      GONOSUMDB: ''
+      GOPRIVATE: ''
+      GOPROXY: https://proxy.golang.org
+      GOSUMDB: sum.golang.org
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify the exact reviewed source and gate
+        env:
+          SOURCE: ${{ vars.LAUNCHFD_NATIVE_SOURCE_SHA }}
+          GATE: ${{ vars.LAUNCHFD_NATIVE_GATE_SHA }}
+        run: |
+          set -euo pipefail
+          test "$SOURCE" = 05796f4f960bc5661b8a1eeadd1b7cc690628cf9
+          [[ "$GATE" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$GATE"
+          test "$(git show -s --format=%P HEAD)" = "$SOURCE"
+          test "$(git diff --name-only "$SOURCE" "$GATE")" = '.github/workflows/launchfd-native-qualification.yml'
+          test "$(uname -m)" = x86_64
+          kernel=$(uname -r)
+          [[ "$kernel" =~ ^7\.0\.[0-9]+-.*$ ]]
+          test "$(findmnt -n -o FSTYPE -T /sys/fs/cgroup)" = cgroup2
+          for tool in curl gcc make mkfs.ext4 mount python3 sudo timeout unshare; do
+            command -v "$tool"
+          done
+          printf 'source=%s gate=%s runner=%s/%s kernel=%s\n' \
+            "$SOURCE" "$GATE" "${ImageOS:-unknown}" "${ImageVersion:-unknown}" "$kernel"
+      - name: Attribute birth placement and verify fixture cleanup
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          scratch=$(mktemp -d "$RUNNER_TEMP/launchfd-native.XXXXXXXX")
+          cleanup() {
+            local status=$? cleanup_status=0
+            if [[ -d "$scratch/mod" ]] &&
+              ! GOMODCACHE="$scratch/mod" "$scratch/go/bin/go" -C "$scratch" clean -modcache; then
+              cleanup_status=1
+            fi
+            if ! rm -rf -- "$scratch" || [[ -e "$scratch" ]]; then
+              cleanup_status=1
+            fi
+            if (( status != 0 )); then
+              exit "$status"
+            fi
+            exit "$cleanup_status"
+          }
+          trap cleanup EXIT
+
+          go_archive="$scratch/go.tar.gz"
+          trace_archive="$scratch/strace.tar.xz"
+          curl --fail --silent --show-error --location --proto '=https' \
+            https://go.dev/dl/go1.26.10.linux-amd64.tar.gz --output "$go_archive"
+          curl --fail --silent --show-error --location --proto '=https' \
+            https://github.com/strace/strace/releases/download/v6.19/strace-6.19.tar.xz --output "$trace_archive"
+          printf '%s  %s\n' \
+            ccfe7ae822d2c2f41f4fe7c956199967a4dac22d0ee0d2b2bfdb440aab3b20c5 "$go_archive" \
+            e076c851eec0972486ec842164fdc54547f9d17abd3d1449de8b120f5d299143 "$trace_archive" \
+            | sha256sum --check
+          tar -xzf "$go_archive" -C "$scratch"
+          tar -xJf "$trace_archive" -C "$scratch"
+          strace="$scratch/strace-6.19/src/strace"
+          (
+            cd "$scratch/strace-6.19"
+            ./configure --enable-mpers=no
+            make -j2
+          ) > "$scratch/strace-build.log" 2>&1 || { tail -60 "$scratch/strace-build.log"; exit 1; }
+          "$strace" --version
+          export GOROOT="$scratch/go" GOMODCACHE="$scratch/mod" GOCACHE="$scratch/build"
+          "$GOROOT/bin/go" version
+          binary="$scratch/launchfd.fixture"
+          report="$scratch/launchfd.jsonl"
+          trace="$scratch/birth.trace"
+          : > "$trace"
+          "$GOROOT/bin/go" test -mod=readonly -c -tags launchfd_native_fixture \
+            -o "$binary" ./internal/platform/launchfd
+          git diff --exit-code -- go.mod go.sum
+
+          # Refuse a nonempty baseline; only the disposable fixture may own these names.
+          fixture_absent() {
+            local leftovers loops
+            leftovers=$(sudo -n find /run /sys/fs/cgroup -maxdepth 1 -name 'agent-board-launchfd-*' -print) || return 2
+            loops=$(sudo -n losetup -l -n -O BACK-FILE) || return 2
+            [[ -z "$leftovers" && "$loops" != *'/run/agent-board-launchfd-'* ]]
+          }
+          fixture_absent
+          sudo -n /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C \
+            /bin/sh -eu -c '
+              test "$(id -u)" -eq 0
+              for ns in user pid; do
+                test "$(readlink "/proc/self/ns/$ns")" = "$(readlink "/proc/1/ns/$ns")"
+              done
+              awk "/^(CapEff|Seccomp|NoNewPrivs):/" /proc/self/status
+              cat /proc/self/attr/current
+            '
+
+          # The fixture and the independent tracer have separate witnesses.
+          set +e
+          sudo -n /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C \
+            AGENT_BOARD_NATIVE_LAUNCHFD_FIXTURE=disposable-vm \
+            /usr/bin/timeout --kill-after=7s 95s \
+            /usr/bin/unshare --mount --net --propagation private -- \
+            "$strace" --kill-on-exit -f -v -e trace=clone,clone3 -o "$trace" \
+            "$binary" -test.run '^TestNativeKernelStageFixture$' \
+              -test.v=test2json -test.count=1 -test.timeout=75s \
+            | "$GOROOT/bin/go" tool test2json -t -p ./internal/platform/launchfd > "$report"
+          statuses=("${PIPESTATUS[@]}")
+          set -e
+          inventory=0
+          fixture_absent || inventory=$?
+          if (( inventory == 2 )); then
+            cat "$report"
+            printf '%s\n' 'Unable to verify teardown; no cleanup path was authorized by inventory.' >&2
+            exit 1
+          fi
+          if (( inventory != 0 )); then
+            cat "$report"
+            printf '%s\n' 'The fixture did not remove its owned mount, loop, work or cgroup state.' >&2
+            # The disposable runner was empty before the measured command.
+            # Attempt recovery only for fixture-owned paths; never qualify it.
+            sudo -n /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C /bin/bash -c '
+              failed=0
+              for group in /sys/fs/cgroup/agent-board-launchfd-*; do
+                [[ "$group" =~ ^/sys/fs/cgroup/agent-board-launchfd-[0-9]+$ && -d "$group" && ! -L "$group" ]] || continue
+                if [[ -d "$group/worker" ]]; then
+                  printf 1 > "$group/worker/cgroup.kill" && rmdir -- "$group/worker" || failed=1
+                fi
+                rmdir -- "$group" || failed=1
+              done
+              for work in /run/agent-board-launchfd-*; do
+                [[ "$work" =~ ^/run/agent-board-launchfd-[0-9]+$ && -d "$work" && ! -L "$work" ]] || continue
+                if mountpoint -q "$work/volume"; then umount -- "$work/volume" || { failed=1; continue; }; fi
+                if [[ -f "$work/volume.img" && ! -L "$work/volume.img" ]]; then
+                  loops=$(losetup -j "$work/volume.img" -l -n -O NAME) || { failed=1; continue; }
+                  for loop in $loops; do
+                    [[ "$loop" =~ ^/dev/loop[0-9]+$ ]] && losetup -d "$loop" || failed=1
+                  done
+                fi
+                rm -rf -- "$work" || failed=1
+              done
+              exit "$failed"
+            ' || printf '%s\n' 'Residual fixture recovery also failed.' >&2
+            exit 1
+          fi
+          if (( statuses[0] != 0 || statuses[1] != 0 )); then
+            cat "$report"
+            printf 'native exit=%s converter exit=%s\n' "${statuses[@]}" >&2
+            exit 1
+          fi
+
+          python3 - "$report" "$trace" <<'PY'
+          import json
+          import re
+          import sys
+          from pathlib import Path
+
+          root = "TestNativeKernelStageFixture"
+          events = [json.loads(line) for line in Path(sys.argv[1]).read_text().splitlines()]
+
+          def require(condition, detail):
+              if not condition:
+                  raise SystemExit(detail)
+
+          require(not any(e["Action"] in {"fail", "skip"} for e in events), "native fail/skip")
+          require([e.get("Test") for e in events if e["Action"] == "run"] == [root], "wrong test set")
+          passes = [e.get("Test") for e in events if e["Action"] == "pass"]
+          require(passes == [root, None], "exact fixture and package passes required")
+          markers = {}
+          for event in events:
+              output = event.get("Output", "")
+              if "LAUNCHFD_PLACEMENT" not in output:
+                  continue
+              match = re.search(r"LAUNCHFD_PLACEMENT (first|orphan|replacement) parent=(\d+) child=(\d+) "
+                                r"cgroupfd=(\d+) target=(/sys/fs/cgroup/agent-board-launchfd-\d+/worker)\n$", output)
+              require(event.get("Test") == root and match is not None, "unexpected placement record")
+              label, parent, child, fd, target = match.groups()
+              require(label not in markers and int(child) > 1 and int(parent) > 1 and int(fd) > 2,
+                      "duplicate or invalid placement record")
+              markers[label] = (parent, child, fd, target)
+          require(set(markers) == {"first", "orphan", "replacement"}, "missing placement record")
+          require(len({row[1] for row in markers.values()}) == 3 and len({row[3] for row in markers.values()}) == 1,
+                  "expected three children in one enrolled leaf")
+
+          pending = {}
+          births = {}
+          for line in Path(sys.argv[2]).read_text().splitlines():
+              prefix = re.match(r"^\s*(\d+)\s+(.*)$", line)
+              if not prefix:
+                  continue
+              tid, entry = prefix.groups()
+              unfinished = re.fullmatch(r"(clone3?)\(.*<unfinished \.\.\.>", entry)
+              if unfinished:
+                  require(tid not in pending, "overlapping clone trace")
+                  pending[tid] = (unfinished[1], entry.removesuffix("<unfinished ...>").rstrip())
+                  continue
+              resumed = re.fullmatch(r"<\.\.\. (clone3?) resumed>(.*)", entry)
+              if resumed:
+                  require(tid in pending and pending[tid][0] == resumed[1], "uncorrelated clone completion")
+                  entry = pending.pop(tid)[1] + resumed[2]
+              completed = re.fullmatch(r"(clone3?)\((.*)\)\s+= ([1-9]\d*)", entry)
+              if not completed:
+                  continue
+              syscall, args, child = completed.groups()
+              flags = re.search(r"\bflags=([^,}]+)", args)
+              require(child not in births and flags is not None, "ambiguous successful clone trace")
+              cgroup = re.search(r"\bcgroup=(\d+)(?:[,}])", args)
+              # The last clone3 field precedes the closing brace; clone has no cgroup field.
+              if cgroup is None:
+                  cgroup = re.search(r"\bcgroup=(\d+)\s*$", args)
+              births[child] = (tid, syscall, set(flags[1].split("|")), cgroup[1] if cgroup else None)
+
+          roots = {row[0] for row in births.values()} - births.keys()
+          require(len(roots) == 1, "trace does not identify one initial fixture process")
+
+          def thread_group(tid):
+              visited = set()
+              while tid in births and "CLONE_THREAD" in births[tid][2]:
+                  require(tid not in visited, "cyclic thread creation trace")
+                  visited.add(tid)
+                  tid = births[tid][0]
+              return tid
+
+          for label, (parent, child, fd, _) in markers.items():
+              require(child in births, f"{label}: missing successful clone3")
+              tid, syscall, flags, cgroup = births[child]
+              require(syscall == "clone3" and {"CLONE_INTO_CGROUP", "CLONE_PIDFD"} <= flags
+                      and "CLONE_THREAD" not in flags and cgroup == fd and thread_group(tid) == parent,
+                      f"{label}: clone3 did not create the tracked child from the exact parent in the pinned cgroup")
+              print(f"qualified placement: {label}")
+          print("native kernel stage and owned fixture cleanup passed")
+          PY
