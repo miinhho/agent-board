@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -94,14 +95,15 @@ func TestMountedNativeKernelFixture(t *testing.T) {
 
 func runNativeActor(t *testing.T, executable, name, dir, parentMount string, source unix.Stat_t) string {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, executable, "-test.run=^TestMountedNativeActor$", "-test.count=1", "-mounted-native-actor=prepare", "--",
+	cmd := exec.CommandContext(ctx, executable, "-test.run=^TestMountedNativeActor$", "-test.count=1", "-mounted-native-actor=watch", "--",
 		name, dir, parentMount, strconv.FormatUint(source.Dev, 10), strconv.FormatUint(source.Ino, 10))
 	cmd.Env = []string{nativeOptIn}
-	cmd.SysProcAttr = &unix.SysProcAttr{Cloneflags: unix.CLONE_NEWNS | unix.CLONE_NEWPID | unix.CLONE_NEWNET, Pdeathsig: unix.SIGKILL}
-	cmd.WaitDelay = time.Second
-	// Pdeathsig belongs to the starting thread until the child is reaped.
+	cmd.SysProcAttr = &unix.SysProcAttr{Pdeathsig: unix.SIGTERM}
+	cmd.Cancel = func() error { return cmd.Process.Signal(unix.SIGTERM) }
+	cmd.WaitDelay = 2 * time.Second
+	// Keep the watchdog's parent thread alive until it reaps the actor.
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	out, err := cmd.CombinedOutput()
@@ -122,23 +124,46 @@ func TestMountedNativeActor(t *testing.T) {
 	}
 	requireNativeOptIn(t)
 	args := flag.Args()
-	if len(args) == 0 || !slices.Contains(nativeLeaves[:], args[0]) || os.Getpid() != 1 {
-		t.Fatal("expected an isolated fixture PID 1 and a known leaf")
+	if len(args) == 0 || !slices.Contains(nativeLeaves[:], args[0]) {
+		t.Fatal("expected a known fixture leaf")
 	}
 	switch *nativeActor {
+	case "watch":
+		if len(args) != 5 || os.Geteuid() != 0 || os.Getpid() == 1 {
+			t.Fatal("expected the root watchdog outside the actor PID namespace")
+		}
+		watchNativeActor(t, args)
 	case "prepare":
-		if len(args) != 5 || os.Geteuid() != 0 {
-			t.Fatal("expected privileged child setup arguments")
+		if len(args) != 5 || os.Geteuid() != 0 || os.Getpid() != 1 {
+			t.Fatal("expected privileged child setup as isolated PID 1")
 		}
 		prepareNativeActor(t, args)
 	case "probe":
-		if len(args) != 3 {
-			t.Fatal("expected read probe arguments")
+		if len(args) != 3 || os.Getpid() != 1 {
+			t.Fatal("expected the read probe as isolated PID 1")
 		}
 		probeNativeActor(t, args[0], args[1], args[2])
 	default:
 		t.Fatal("unexpected native fixture stage")
 	}
+}
+
+func watchNativeActor(t *testing.T, args []string) {
+	t.Helper()
+	// Linux clears Pdeathsig on the actor's credential drop. The watchdog
+	// stays outside the actor's namespaces and never changes credentials.
+	ctx, stop := signal.NotifyContext(t.Context(), unix.SIGTERM)
+	defer stop()
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	executable, err := os.Executable()
+	nativeMust(t, err)
+	cmd := exec.CommandContext(ctx, executable, append([]string{"-test.run=^TestMountedNativeActor$", "-test.count=1", "-mounted-native-actor=prepare", "--"}, args...)...)
+	cmd.Env = []string{nativeOptIn}
+	cmd.SysProcAttr = &unix.SysProcAttr{Cloneflags: unix.CLONE_NEWNS | unix.CLONE_NEWPID | unix.CLONE_NEWNET}
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	// CommandContext kills the isolated PID 1 on cancellation; Run reaps it.
+	nativeMust(t, cmd.Run())
 }
 
 func prepareNativeActor(t *testing.T, args []string) {
