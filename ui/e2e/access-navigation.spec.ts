@@ -161,6 +161,7 @@ test("Access navigation discards a scoped return after Workbench is replaced in 
     // If the host did not background the original document, the Back action must still reverify.
     await button(page, "Back to Workbench").or(link(page, "Agent Board")).press("Enter");
     await expect(page).toHaveURL(`${fixture.url}/`);
+    await expect(heading(page, "Execution")).toBeVisible();
     await expectAccount(page, guest);
     await expect(heading(page, "Upstreams")).toHaveCount(0);
   } finally {
@@ -267,6 +268,7 @@ test("Access navigation separates outage from a cross-tab Access revocation", as
     const confirming = await context.newPage();
     try {
       await confirming.goto(fixture.url + person);
+      await expect(heading(confirming, "Person: alice")).toBeFocused();
       await button(confirming, "Downgrade to member in red").press("Enter");
       await expect(confirming.getByRole("alertdialog")).toBeVisible();
       await sibling.goto(fixture.url + person);
@@ -329,26 +331,19 @@ test("Access navigation respects an unsaved Workbench publication draft", async 
 });
 
 test("Access navigation without native entry proof returns to the canonical scoped Workbench route", async ({
-  browser,
+  page,
   accessFixture: fixture,
 }) => {
-  const withoutNavigation = await browser
-    .browserType()
-    .launch({ args: ["--disable-blink-features=NavigationAPI"] });
-  try {
-    const page = await withoutNavigation.newPage({ viewport: { width: 390, height: 844 } });
-    await signIn(page, fixture.url);
-    const work = consolePath(fixture.url, "/gateway", { area: "upstreams" });
-    await page.goto(work);
-    expect(await page.evaluate(() => window.navigation === undefined)).toBe(true);
-    await enterAccessFromAccount(page, "Sign in to Access");
-    await submitAccessToken(page, fixture.adminToken);
-    await openPerson(page);
-    await button(page, "Back to Workbench").click();
-    await expect(page).toHaveURL(work);
-    await expect(heading(page, "Upstreams")).toBeVisible();
-    await expect(button(page, "Account")).toBeFocused();
-  } finally {
-    await withoutNavigation.close();
-  }
+  // Exercise a browser without navigation-entry proof; leave its real History API intact.
+  await page.addInitScript(() => Object.defineProperty(window, "navigation", { value: undefined }));
+  await signIn(page, fixture.url);
+  const work = consolePath(fixture.url, "/gateway", { area: "upstreams" });
+  await page.goto(work);
+  await enterAccessFromAccount(page, "Sign in to Access");
+  await submitAccessToken(page, fixture.adminToken);
+  await openPerson(page);
+  await button(page, "Back to Workbench").click();
+  await expect(page).toHaveURL(work);
+  await expect(heading(page, "Upstreams")).toBeVisible();
+  await expect(button(page, "Account")).toBeFocused();
 });
