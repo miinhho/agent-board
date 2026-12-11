@@ -118,6 +118,10 @@ test("Access navigation returns to the exact duplicate Workbench entry across dr
   await expect(page.locator("body")).toHaveCSS("background-color", "rgb(29, 38, 52)");
 
   await openPerson(page);
+  await expect(link(page, "Back to people and workloads")).not.toHaveAttribute(
+    "aria-current",
+    "page",
+  );
   await link(page, "Back to people and workloads").press("Enter");
   await expect(link(page, "Person: alice")).toBeFocused();
   await openPerson(page);
@@ -206,7 +210,7 @@ test("Access navigation keeps its loader and content across a genuine Workbench 
   await expect(page).toHaveURL(fixture.url + person);
 });
 
-test("Access navigation hides an unavailable or revoked separate session after foregrounding", async ({
+test("Access navigation separates outage from a cross-tab Access revocation", async ({
   page,
   context,
   accessFixture: fixture,
@@ -238,23 +242,14 @@ test("Access navigation hides an unavailable or revoked separate session after f
     await button(page, "Back to Workbench").click();
     await expect(page).toHaveURL(consolePath(fixture.url, "/"));
     await expect(heading(page, "Execution")).toBeVisible();
-    await button(page, "Open navigation").press("Enter");
-    await button(page, "Admin").click();
-    await expect(link(page, "Access")).toBeVisible();
-    await link(page, "Access").press("Shift+Tab");
-    await expect(button(page, "Admin")).toBeFocused();
-
-    await sibling.bringToFront();
     await fixture.control("stop");
     try {
-      await page.bringToFront();
-      await expect(button(page, "Admin")).toHaveCount(0);
-      await expect(button(page, "Open navigation")).toBeFocused();
       await enterAccessFromAccount(page, "Open Access");
       await expect(page.getByRole("alert")).toHaveText(
         "Access is unavailable. Retry without signing in again.",
       );
       await expect(page.getByLabel("Access user token")).toHaveCount(0);
+      await expect(button(page, "Admin")).toHaveCount(0);
     } finally {
       await fixture.control("start");
     }
@@ -263,19 +258,97 @@ test("Access navigation hides an unavailable or revoked separate session after f
     await button(page, "Back to Workbench").click();
     await expect(page).toHaveURL(consolePath(fixture.url, "/"));
     await expectAccount(page, owner);
-    await sibling.bringToFront();
+    await button(page, "Open navigation").press("Enter");
+    await button(page, "Admin").click();
+    await expect(link(page, "Access")).toBeVisible();
+    await link(page, "Access").press("Shift+Tab");
+    await expect(button(page, "Admin")).toBeFocused();
+
+    const confirming = await context.newPage();
+    try {
+      await confirming.goto(fixture.url + person);
+      await button(confirming, "Downgrade to member in red").press("Enter");
+      await expect(confirming.getByRole("alertdialog")).toBeVisible();
+      await sibling.goto(fixture.url + person);
+      await expect(heading(sibling, "Person: alice")).toBeVisible();
+      await button(sibling, "Sign out of Access").click();
+      await expect(sibling.getByLabel("Access user token")).toBeVisible();
+      await expect(confirming.getByLabel("Access user token")).toBeVisible();
+      await expect(confirming.getByRole("alertdialog")).toHaveCount(0);
+      await expect(heading(confirming, "Access")).toBeFocused();
+    } finally {
+      await confirming.close();
+    }
+    await expect(button(page, "Admin")).toHaveCount(0);
+    await expect(button(page, "Open navigation")).toBeFocused();
+    await expectAccount(page, owner);
+
+    await enterAccessFromAccount(page, "Sign in to Access");
+    await submitAccessToken(page, issued.bearer);
     await authority.revokeCredential(
       RevokeCredentialRequest.fromPartial({ requestId: randomUUID(), principal, credentialId }),
     );
-    await page.bringToFront();
-    await button(page, "Account").press("Enter");
-    await expect(link(account(page), "Sign in to Access")).toBeVisible();
-    await expect(account(page).getByText(owner, { exact: true })).toBeVisible();
-    await page.keyboard.press("Escape");
-    await button(page, "Open navigation").press("Enter");
-    await expect(button(page, "Admin")).toHaveCount(0);
+    await page.goto(fixture.url + person);
+    await expect(page.getByLabel("Access user token")).toBeVisible();
+    await expect(heading(page, "Person: alice")).toHaveCount(0);
+    await expectAccount(page, owner);
   } finally {
     await sibling.close();
     authority.close();
+  }
+});
+
+test("Access navigation respects an unsaved Workbench publication draft", async ({
+  page,
+  accessFixture: fixture,
+}) => {
+  await signIn(page, fixture.url);
+  const work = consolePath(fixture.url, "/gateway", {
+    area: "publications",
+    publication: "console-mcp-legacy",
+  });
+  await page.goto(work);
+  const alias = page.getByRole("textbox", { name: /^Alias\b/ });
+  await alias.fill("keep-this-publication-draft");
+  await button(page, "Account").press("Enter");
+  const entry = link(account(page), "Sign in to Access");
+  const confirmation = page.waitForEvent("dialog");
+  const departure = entry.press("Enter");
+  const dialog = await confirmation;
+  try {
+    expect(dialog.message()).toBe("Discard unsaved changes to this publication?");
+  } finally {
+    await dialog.dismiss();
+  }
+  await departure;
+  await expect(page).toHaveURL(work);
+  await expect(entry).toBeFocused();
+  await button(account(page), "Close account").press("Enter");
+  await expect(alias).toHaveValue("keep-this-publication-draft");
+  await expect(alias).toBeEditable();
+});
+
+test("Access navigation without native entry proof returns to the canonical scoped Workbench route", async ({
+  browser,
+  accessFixture: fixture,
+}) => {
+  const withoutNavigation = await browser
+    .browserType()
+    .launch({ args: ["--disable-blink-features=NavigationAPI"] });
+  try {
+    const page = await withoutNavigation.newPage({ viewport: { width: 390, height: 844 } });
+    await signIn(page, fixture.url);
+    const work = consolePath(fixture.url, "/gateway", { area: "upstreams" });
+    await page.goto(work);
+    expect(await page.evaluate(() => window.navigation === undefined)).toBe(true);
+    await enterAccessFromAccount(page, "Sign in to Access");
+    await submitAccessToken(page, fixture.adminToken);
+    await openPerson(page);
+    await button(page, "Back to Workbench").click();
+    await expect(page).toHaveURL(work);
+    await expect(heading(page, "Upstreams")).toBeVisible();
+    await expect(button(page, "Account")).toBeFocused();
+  } finally {
+    await withoutNavigation.close();
   }
 });

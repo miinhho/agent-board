@@ -318,9 +318,6 @@ export function AgentBoardShell({
                         {user.subject}
                       </Text>
                     )}
-                    {!adminArea && showWorkbench && (
-                      <AccessEntryLink state={() => origin("account")} />
-                    )}
                     {phase === "unconfirmed" || phase === "checking" ? (
                       <>
                         {phase === "checking" && <output>Checking session…</output>}
@@ -340,6 +337,9 @@ export function AgentBoardShell({
                         isLoading={busy}
                         onClick={() => void handleSignOut(false)}
                       />
+                    )}
+                    {!adminArea && showWorkbench && (
+                      <AccessEntryLink state={() => origin("account")} />
                     )}
                     {canDismissAccount && (
                       <Button

@@ -84,7 +84,7 @@ export function useBoardSignOut({
       if (session.state === "unavailable") {
         attempt.update("unconfirmed");
       } else {
-        router.adminWorkbenchChange?.(session);
+        router.publishAdminWorkbench(session);
         if (session.state === "signed-out" || session.generation !== generation) {
           clearSessionWork();
           attempt.clear();

@@ -6,7 +6,7 @@ import { Link, useRouterState } from "@tanstack/react-router";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { readAccessNavigation } from "../auth/session.functions";
 import type { AccessEntryState } from "./access-return";
-import { observeTabReturn } from "./observe-tab-return";
+import { observeAccessSession } from "./access-session-events";
 
 const AccessNavigation = createContext<AccessState>("not-configured");
 type AccessState = Awaited<ReturnType<typeof readAccessNavigation>> | "pending";
@@ -20,39 +20,36 @@ export function AccessNavigationProvider({
   configured: boolean;
   children: ReactNode;
 }) {
-  const { key, pathname } = useRouterState({
-    select: ({ location }) => ({ key: location.state.__TSR_key, pathname: location.pathname }),
-    structuralSharing: true,
-  });
-  const [check, setCheck] = useState<{ key: typeof key; state: AccessState }>();
+  const location = useRouterState({ select: (state) => state.location });
+  const [check, setCheck] = useState<{ location: typeof location; state: AccessState }>();
   useEffect(() => {
-    if (!configured || pathname === "/admin/access") return;
+    if (!configured || location.pathname === "/admin/access") return;
     let request: AbortController | undefined;
     function refresh() {
       request?.abort();
       const next = new AbortController();
       request = next;
-      setCheck({ key, state: "pending" });
+      setCheck({ location, state: "pending" });
       void readAccessNavigation({ signal: next.signal }).then(
         (state) => {
-          if (!next.signal.aborted) setCheck({ key, state });
+          if (!next.signal.aborted) setCheck({ location, state });
         },
         () => {
-          if (!next.signal.aborted) setCheck({ key, state: "unavailable" });
+          if (!next.signal.aborted) setCheck({ location, state: "unavailable" });
         },
       );
     }
     refresh();
-    const stop = observeTabReturn(refresh);
+    const stop = observeAccessSession(refresh);
     return () => {
       stop();
       request?.abort();
     };
-  }, [configured, key, pathname]);
+  }, [configured, location]);
 
   const state = !configured
     ? "not-configured"
-    : check?.key === key && check
+    : check?.location === location
       ? check.state
       : "pending";
   return <AccessNavigation.Provider value={state}>{children}</AccessNavigation.Provider>;

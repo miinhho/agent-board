@@ -89,7 +89,7 @@ export function loadAccess(search: AccessSearch): Promise<AccessLoadResult> {
         nextPrincipal: list.nextPrincipal && principal(list.nextPrincipal),
       };
     });
-    if (!result.ok && result.reason === "denied") {
+    if (!result.ok && (result.reason === "denied" || result.reason === "not-found")) {
       return { ...result, generation: actor.generation };
     }
     return result;

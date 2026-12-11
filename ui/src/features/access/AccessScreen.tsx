@@ -8,7 +8,14 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { borderVars, colorVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import { AccessSignIn, AccessSignOut } from "./AccessSession";
 import { CredentialIssuer } from "./CredentialIssuer";
 import { changeAccess, getAccessOutcome } from "./access.functions";
@@ -236,6 +243,14 @@ export function AccessScreen({
   const [masked, setMasked] = useState(false);
   const { kind, subject, afterKind, afterSubject } = search;
   const sessionState = result.ok ? "admin" : result.reason;
+  const confirmationAllowed = result.ok && !refreshing && !masked;
+  const { hide: dismissConfirmation, isOpen: confirmationOpen } = confirmation;
+
+  useLayoutEffect(() => {
+    if (confirmationAllowed || !confirmationOpen) return;
+    dismissConfirmation();
+    heading.current?.focus();
+  }, [confirmationAllowed, confirmationOpen, dismissConfirmation]);
 
   useEffect(() => {
     if (kind && subject) {
@@ -379,6 +394,7 @@ export function AccessScreen({
               <Link
                 to="/admin/access"
                 search={{ afterKind, afterSubject }}
+                activeOptions={{ exact: true, includeSearch: true }}
                 preload={false}
                 {...stylex.props(styles.link)}
               >
@@ -406,6 +422,7 @@ export function AccessScreen({
               <Link
                 to="/admin/access"
                 search={{ afterKind, afterSubject }}
+                activeOptions={{ exact: true, includeSearch: true }}
                 preload={false}
                 {...stylex.props(styles.link)}
               >
@@ -673,7 +690,7 @@ export function AccessScreen({
             </section>
           </>
         )}
-        {confirmation.element}
+        {confirmationAllowed && confirmation.element}
       </VStack>
     </section>
   );
