@@ -97,7 +97,7 @@ func (w *LinuxVaultWriter) inspectAdmission(action func(vaultAdmission) error) e
 // outstanding reservation, use exact ResumePublication or CancelPublication.
 // For unassigned/pristine/recovering without any published revision, intent
 // must be nil and expected must identify that explicitly known enrollment.
-func (w *LinuxVaultWriter) RecoverAuthority(expected VaultEnrollment, intent *VaultIntent, unlock LinuxVaultUnlock) error {
+func (w *LinuxVaultWriter) RecoverAuthority(expected VaultEnrollment, intent *VaultIntent, unlock VaultUnlock) error {
 	return w.ownerOperation(true, func(a vaultAdmission) error {
 		if a.Location != expected || a.Reservation != (VaultRevision{}) {
 			return ErrWriterConflict

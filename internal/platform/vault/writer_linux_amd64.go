@@ -6,22 +6,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"math"
 	"os"
-
-	"filippo.io/age"
-)
-
-var (
-	ErrWriterProfile       = errors.New("unqualified vault writer profile")
-	ErrWriterState         = errors.New("vault writer requires enrolled, healthy control state")
-	ErrWriterBusy          = errors.New("vault writer is busy")
-	ErrWriterConflict      = errors.New("vault revision or enrollment changed")
-	ErrWriterCustody       = errors.New("cannot establish vault identity custody")
-	ErrWriterStorage       = errors.New("vault storage operation failed before active publication")
-	ErrWriterIndeterminate = errors.New("vault publication outcome is indeterminate")
 )
 
 const (
@@ -36,40 +23,6 @@ const (
 	unassigned     = "unassigned"
 	identityMode   = "identity"
 	passphraseMode = "passphrase"
-)
-
-// VaultEnrollment identifies one supervisor-approved, unique location within a scope.
-type VaultEnrollment struct {
-	Location   EntryID `json:"location"`
-	Deployment EntryID `json:"deployment"`
-}
-
-// VaultRevision selects immutable leaves within one enrollment. The bundle leaf
-// uses ID; Identity is empty only for explicitly selected passphrase mode.
-type VaultRevision struct {
-	ID               EntryID `json:"id"`
-	Generation       uint64  `json:"generation"`
-	Mode             string  `json:"mode"`
-	Identity         EntryID `json:"identity,omitempty"`
-	CiphertextSHA256 string  `json:"ciphertext_sha256"`
-}
-
-// VaultIntent contains no unlock material. Retain it before calling Activate.
-// An empty Original is valid only for pristine enrollment or explicit recovery.
-type VaultIntent struct {
-	Enrollment VaultEnrollment `json:"enrollment"`
-	Original   VaultRevision   `json:"original"`
-	Proposed   VaultRevision   `json:"proposed"`
-}
-
-// VaultSelection reports the selection now, not a durability receipt for a past call.
-type VaultSelection string
-
-const (
-	VaultProposedSelected VaultSelection = "proposed selected"
-	VaultOriginalSelected VaultSelection = "original selected"
-	VaultSelectionMissing VaultSelection = "no active revision"
-	VaultOtherSelected    VaultSelection = "other revision selected; original outcome unknown"
 )
 
 type vaultAdmission struct {
@@ -100,19 +53,6 @@ type vaultCurrent struct {
 	Scope      string          `json:"scope"`
 	Enrollment VaultEnrollment `json:"enrollment"`
 	Revision   VaultRevision   `json:"revision"`
-}
-
-// LinuxVaultUnlock is populated only by the trusted maintenance caller. A
-// passphrase comes from its protected prompt; a recipient is public. Identity
-// authorization is obtained over the supervisor's authenticated custody channel.
-type LinuxVaultUnlock struct {
-	Passphrase []byte
-	Recipient  *age.X25519Recipient
-	Identity   EntryID
-}
-
-func (u LinuxVaultUnlock) Format(out fmt.State, _ rune) {
-	_, _ = io.WriteString(out, "[redacted vault unlock material]")
 }
 
 // LinuxVaultWriter is single-host and offline. The private lock and admission
@@ -172,7 +112,7 @@ func (w *LinuxVaultWriter) BeginRecovery(old, replacement VaultEnrollment) error
 	})
 }
 
-func (w *LinuxVaultWriter) PrepareInit(location VaultEnrollment, entries map[EntryID]Entry, target LinuxVaultUnlock) (VaultIntent, error) {
+func (w *LinuxVaultWriter) PrepareInit(location VaultEnrollment, entries map[EntryID]Entry, target VaultUnlock) (VaultIntent, error) {
 	return w.prepare(location, VaultRevision{}, target, func(_ vaultDir, _ VaultIntent, phase string) (*Snapshot, error) {
 		if phase != pristine {
 			return nil, ErrWriterConflict
@@ -181,7 +121,7 @@ func (w *LinuxVaultWriter) PrepareInit(location VaultEnrollment, entries map[Ent
 	}, nil)
 }
 
-func (w *LinuxVaultWriter) PrepareSet(location VaultEnrollment, original VaultRevision, ref Ref, value []byte, unlock LinuxVaultUnlock) (VaultIntent, error) {
+func (w *LinuxVaultWriter) PrepareSet(location VaultEnrollment, original VaultRevision, ref Ref, value []byte, unlock VaultUnlock) (VaultIntent, error) {
 	return w.prepare(location, original, unlock, func(dir vaultDir, intent VaultIntent, phase string) (*Snapshot, error) {
 		if phase != established || original.Mode != intent.Proposed.Mode || original.Identity != intent.Proposed.Identity {
 			return nil, ErrWriterConflict
@@ -202,7 +142,7 @@ func (w *LinuxVaultWriter) PrepareSet(location VaultEnrollment, original VaultRe
 	}, nil)
 }
 
-func (w *LinuxVaultWriter) PrepareRekey(location VaultEnrollment, original VaultRevision, old, target LinuxVaultUnlock) (VaultIntent, error) {
+func (w *LinuxVaultWriter) PrepareRekey(location VaultEnrollment, original VaultRevision, old, target VaultUnlock) (VaultIntent, error) {
 	return w.prepare(location, original, target, func(dir vaultDir, intent VaultIntent, phase string) (*Snapshot, error) {
 		if phase != established || (original.Mode == identityMode && original.Identity == intent.Proposed.Identity) {
 			return nil, ErrWriterConflict
@@ -216,19 +156,9 @@ func (w *LinuxVaultWriter) PrepareRekey(location VaultEnrollment, original Vault
 	}, &old)
 }
 
-// VaultBackup is authenticated against independently trusted ciphertext inventory.
-// Ciphertext is never plaintext and Unlock is not persisted with it.
-type VaultBackup struct {
-	Enrollment VaultEnrollment
-	Revision   VaultRevision
-	Ciphertext []byte
-	Unlock     LinuxVaultUnlock
-}
-
-func (w *LinuxVaultWriter) PrepareRestore(location VaultEnrollment, original VaultRevision, backup VaultBackup, target LinuxVaultUnlock) (VaultIntent, error) {
+func (w *LinuxVaultWriter) PrepareRestore(location VaultEnrollment, original VaultRevision, backup VaultBackup, target VaultUnlock) (VaultIntent, error) {
 	return w.prepare(location, original, target, func(dir vaultDir, _ VaultIntent, phase string) (*Snapshot, error) {
-		if (phase != established && phase != recovering) || !validEnrollment(backup.Enrollment) || !validRevision(backup.Revision) ||
-			len(backup.Ciphertext) > maxCiphertextBytes || digestVaultBytes(backup.Ciphertext) != backup.Revision.CiphertextSHA256 {
+		if phase != established && phase != recovering {
 			return nil, ErrWriterState
 		}
 		if phase == established {
@@ -241,14 +171,7 @@ func (w *LinuxVaultWriter) PrepareRestore(location VaultEnrollment, original Vau
 			}
 			eraseSnapshot(current)
 		}
-		key, err := w.openUnlock(backup.Revision, backup.Unlock, currentIdentityRequest(w.binding.ScopeID, backup.Enrollment, backup.Revision))
-		if err != nil {
-			return nil, err
-		}
-		if key != nil {
-			defer closeWriterHandle(key)
-		}
-		snapshot, err := readWriterSnapshot(backup.Ciphertext, backup.Revision, backup.Unlock, key, w.binding)
+		snapshot, err := w.readBackup(backup)
 		if err != nil {
 			return nil, err
 		}
@@ -257,7 +180,38 @@ func (w *LinuxVaultWriter) PrepareRestore(location VaultEnrollment, original Vau
 	}, nil)
 }
 
-func (w *LinuxVaultWriter) prepare(location VaultEnrollment, original VaultRevision, target LinuxVaultUnlock, next func(vaultDir, VaultIntent, string) (*Snapshot, error), denyOld *LinuxVaultUnlock) (VaultIntent, error) {
+// VerifyBackup authenticates a retained revision without selecting it or
+// retiring the active enrollment. Call it before fencing a healthy location.
+func (w *LinuxVaultWriter) VerifyBackup(backup VaultBackup) error {
+	return w.inspectAdmission(func(_ vaultAdmission) error {
+		snapshot, err := w.readBackup(backup)
+		if err != nil {
+			return err
+		}
+		defer eraseSnapshot(snapshot)
+		if w.validate(snapshot) != nil {
+			return ErrInvalidSnapshot
+		}
+		return nil
+	})
+}
+
+func (w *LinuxVaultWriter) readBackup(backup VaultBackup) (*Snapshot, error) {
+	if !validEnrollment(backup.Enrollment) || !validRevision(backup.Revision) ||
+		len(backup.Ciphertext) > maxCiphertextBytes || digestVaultBytes(backup.Ciphertext) != backup.Revision.CiphertextSHA256 {
+		return nil, ErrWriterState
+	}
+	key, err := w.openUnlock(backup.Revision, backup.Unlock, currentIdentityRequest(w.binding.ScopeID, backup.Enrollment, backup.Revision))
+	if err != nil {
+		return nil, err
+	}
+	if key != nil {
+		defer closeWriterHandle(key)
+	}
+	return readWriterSnapshot(backup.Ciphertext, backup.Revision, backup.Unlock, key, w.binding)
+}
+
+func (w *LinuxVaultWriter) prepare(location VaultEnrollment, original VaultRevision, target VaultUnlock, next func(vaultDir, VaultIntent, string) (*Snapshot, error), denyOld *VaultUnlock) (VaultIntent, error) {
 	var intent VaultIntent
 	var stage vaultStage
 	err := w.withLocation(location, func(a vaultAdmission, dir vaultDir) error {
@@ -344,17 +298,17 @@ func (w *LinuxVaultWriter) prepare(location VaultEnrollment, original VaultRevis
 
 // Activate is the only operation that changes the selected revision. It keeps
 // newly authorized custody pinned through the active record and admission barriers.
-func (w *LinuxVaultWriter) Activate(intent VaultIntent, target LinuxVaultUnlock) error {
+func (w *LinuxVaultWriter) Activate(intent VaultIntent, target VaultUnlock) error {
 	return w.publishIntent(intent, target, false)
 }
 
 // ResumePublication retries an exact reserved intent against its retained
 // original or already-visible proposal, under explicit supervisor recovery.
-func (w *LinuxVaultWriter) ResumePublication(intent VaultIntent, target LinuxVaultUnlock) error {
+func (w *LinuxVaultWriter) ResumePublication(intent VaultIntent, target VaultUnlock) error {
 	return w.publishIntent(intent, target, true)
 }
 
-func (w *LinuxVaultWriter) publishIntent(intent VaultIntent, target LinuxVaultUnlock, resume bool) error {
+func (w *LinuxVaultWriter) publishIntent(intent VaultIntent, target VaultUnlock, resume bool) error {
 	if !validIntent(intent) {
 		return ErrWriterState
 	}
@@ -395,7 +349,7 @@ func (w *LinuxVaultWriter) publishIntent(intent VaultIntent, target LinuxVaultUn
 	})
 }
 
-func (w *LinuxVaultWriter) withVerifiedStage(dir vaultDir, intent VaultIntent, target LinuxVaultUnlock, syncFile bool, publish func() error) error {
+func (w *LinuxVaultWriter) withVerifiedStage(dir vaultDir, intent VaultIntent, target VaultUnlock, syncFile bool, publish func() error) error {
 	stage, err := w.readWriterIntent(dir, intent)
 	if err != nil || stage.Canceled {
 		return ErrWriterConflict
@@ -463,7 +417,7 @@ func (w *LinuxVaultWriter) Reconcile(intent VaultIntent) (VaultSelection, error)
 // CancelPublication clears an ordinary reservation only if its exact original
 // revision is still selected and the supervisor has re-established healthy
 // storage. The one-shot init/recovery reservation cannot be recycled this way.
-func (w *LinuxVaultWriter) CancelPublication(intent VaultIntent, originalUnlock LinuxVaultUnlock) error {
+func (w *LinuxVaultWriter) CancelPublication(intent VaultIntent, originalUnlock VaultUnlock) error {
 	if !validIntent(intent) || intent.Original == (VaultRevision{}) {
 		return ErrWriterState
 	}
@@ -521,7 +475,7 @@ func (w *LinuxVaultWriter) ActiveRevision(location VaultEnrollment) (VaultRevisi
 	return selected, nil
 }
 
-func (w *LinuxVaultWriter) ReadMetadata(location VaultEnrollment, revision VaultRevision, unlock LinuxVaultUnlock) (Metadata, error) {
+func (w *LinuxVaultWriter) ReadMetadata(location VaultEnrollment, revision VaultRevision, unlock VaultUnlock) (Metadata, error) {
 	var metadata Metadata
 	err := w.withLocation(location, func(a vaultAdmission, dir vaultDir) error {
 		if a.Phase != established {
@@ -540,7 +494,7 @@ func (w *LinuxVaultWriter) ReadMetadata(location VaultEnrollment, revision Vault
 
 // Backup exclusively writes the selected authenticated ciphertext to a caller's
 // trusted backup directory and commits that directory before reporting success.
-func (w *LinuxVaultWriter) Backup(location VaultEnrollment, revision VaultRevision, unlock LinuxVaultUnlock, destination *os.File, name EntryID) error {
+func (w *LinuxVaultWriter) Backup(location VaultEnrollment, revision VaultRevision, unlock VaultUnlock, destination *os.File, name EntryID) error {
 	if !validID(name) {
 		return ErrWriterState
 	}
@@ -575,7 +529,7 @@ func (w *LinuxVaultWriter) Backup(location VaultEnrollment, revision VaultRevisi
 	})
 }
 
-func (w *LinuxVaultWriter) openRevision(dir vaultDir, location VaultEnrollment, revision VaultRevision, unlock LinuxVaultUnlock) (*Snapshot, error) {
+func (w *LinuxVaultWriter) openRevision(dir vaultDir, location VaultEnrollment, revision VaultRevision, unlock VaultUnlock) (*Snapshot, error) {
 	ciphertext, err := w.ciphertext(dir, revision)
 	if err != nil {
 		return nil, err
@@ -590,7 +544,7 @@ func (w *LinuxVaultWriter) openRevision(dir vaultDir, location VaultEnrollment, 
 	return readWriterSnapshot(ciphertext, revision, unlock, key, w.binding)
 }
 
-func (w *LinuxVaultWriter) openUnlock(revision VaultRevision, unlock LinuxVaultUnlock, request LinuxVaultCustodyRequest) (*os.File, error) {
+func (w *LinuxVaultWriter) openUnlock(revision VaultRevision, unlock VaultUnlock, request LinuxVaultCustodyRequest) (*os.File, error) {
 	if revision.Mode == passphraseMode && unlock.Identity == "" && validPassphrase(unlock.Passphrase) {
 		return nil, nil
 	}
@@ -721,7 +675,7 @@ func validIntent(intent VaultIntent) bool {
 		(intent.Original == (VaultRevision{}) || (validRevision(intent.Original) && intent.Original.ID != intent.Proposed.ID && intent.Original.Generation < intent.Proposed.Generation))
 }
 
-func (u LinuxVaultUnlock) mode() string {
+func (u VaultUnlock) mode() string {
 	if validID(u.Identity) && u.Recipient != nil && len(u.Passphrase) == 0 {
 		return identityMode
 	}
@@ -731,7 +685,7 @@ func (u LinuxVaultUnlock) mode() string {
 	return ""
 }
 
-func readWriterSnapshot(ciphertext []byte, revision VaultRevision, unlock LinuxVaultUnlock, key *os.File, binding Binding) (*Snapshot, error) {
+func readWriterSnapshot(ciphertext []byte, revision VaultRevision, unlock VaultUnlock, key *os.File, binding Binding) (*Snapshot, error) {
 	var snapshot *Snapshot
 	var err error
 	if key != nil {

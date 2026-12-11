@@ -135,7 +135,7 @@ func writerFixtureWithPolicy(t *testing.T, authorized func(LinuxVaultCustodyRequ
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = w.Close() })
-	if err := w.RecoverAuthority(VaultEnrollment{}, nil, LinuxVaultUnlock{}); err != nil {
+	if err := w.RecoverAuthority(VaultEnrollment{}, nil, VaultUnlock{}); err != nil {
 		t.Fatal(err)
 	}
 	return w, identities, allow
@@ -193,16 +193,16 @@ func TestLinuxVaultCustodyPeerDisconnectAndReconnect(t *testing.T) {
 	}
 }
 
-func writerKey(t *testing.T, custody vaultDir) LinuxVaultUnlock {
+func writerKey(t *testing.T, custody vaultDir) VaultUnlock {
 	t.Helper()
 	id, recipient, err := makeLinuxVaultIdentity(custody)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return LinuxVaultUnlock{Identity: id, Recipient: recipient}
+	return VaultUnlock{Identity: id, Recipient: recipient}
 }
 
-func writerInitial(t *testing.T, w *LinuxVaultWriter, unlock LinuxVaultUnlock) (VaultEnrollment, VaultIntent) {
+func writerInitial(t *testing.T, w *LinuxVaultWriter, unlock VaultUnlock) (VaultEnrollment, VaultIntent) {
 	t.Helper()
 	location, err := w.NewLocation(writerDeployment)
 	if err != nil {
@@ -228,7 +228,7 @@ func checkWriterSelection(t *testing.T, w *LinuxVaultWriter, intent VaultIntent,
 	}
 }
 
-func checkWriterValues(t *testing.T, w *LinuxVaultWriter, location VaultEnrollment, revision VaultRevision, unlock LinuxVaultUnlock, expected string) {
+func checkWriterValues(t *testing.T, w *LinuxVaultWriter, location VaultEnrollment, revision VaultRevision, unlock VaultUnlock, expected string) {
 	t.Helper()
 	err := w.inLocation(location, func(dir vaultDir) error {
 		snapshot, err := w.openRevision(dir, location, revision, unlock)
@@ -394,6 +394,20 @@ func TestLinuxVaultWriterRekeyBackupAndRecoveryFence(t *testing.T) {
 		t.Fatalf("backup ciphertext: %v", err)
 	}
 	backup := VaultBackup{Enrollment: location, Revision: init.Proposed, Ciphertext: ciphertext, Unlock: old}
+	wrong := backup
+	wrong.Revision.CiphertextSHA256 = strings.Repeat("0", 64)
+	if err := w.VerifyBackup(wrong); !errors.Is(err, ErrWriterState) {
+		t.Fatalf("accepted a corrupted backup before fencing: %v", err)
+	}
+	wrongKey := backup
+	wrongKey.Unlock = replacement
+	if err := w.VerifyBackup(wrongKey); !errors.Is(err, ErrCredential) {
+		t.Fatalf("accepted an unrelated unlock before fencing: %v", err)
+	}
+	if err := w.VerifyBackup(backup); err != nil {
+		t.Fatal(err)
+	}
+	checkWriterValues(t, w, location, rekey.Proposed, replacement, "initial")
 	fresh, err := w.NewLocation(writerDeployment)
 	if err != nil {
 		t.Fatal(err)
@@ -404,8 +418,6 @@ func TestLinuxVaultWriterRekeyBackupAndRecoveryFence(t *testing.T) {
 	if _, err := w.PrepareSet(location, rekey.Proposed, Ref{ID: writerEntryID, Type: DatabasePassword}, []byte("stale"), replacement); !errors.Is(err, ErrWriterConflict) {
 		t.Fatalf("old location remained writable: %v", err)
 	}
-	wrong := backup
-	wrong.Revision.CiphertextSHA256 = strings.Repeat("0", 64)
 	if _, err := w.PrepareRestore(fresh, VaultRevision{}, wrong, replacement); !errors.Is(err, ErrWriterState) {
 		t.Fatalf("bad backup: %v", err)
 	}
@@ -583,7 +595,7 @@ func TestLinuxVaultWriterLockReleasedByProcessExit(t *testing.T) {
 	if err := w.holdOwner(); err != nil {
 		t.Fatalf("lock remained held after owner death: %v", err)
 	}
-	if err := w.RecoverAuthority(VaultEnrollment{}, nil, LinuxVaultUnlock{}); err != nil {
+	if err := w.RecoverAuthority(VaultEnrollment{}, nil, VaultUnlock{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := w.NewLocation(writerDeployment); err != nil {
@@ -593,7 +605,7 @@ func TestLinuxVaultWriterLockReleasedByProcessExit(t *testing.T) {
 
 func TestLinuxVaultWriterExplicitPassphrase(t *testing.T) {
 	w, custody, _ := writerFixture(t)
-	passphrase := LinuxVaultUnlock{Passphrase: []byte("confined synthetic test phrase")}
+	passphrase := VaultUnlock{Passphrase: []byte("confined synthetic test phrase")}
 	location, init := writerInitial(t, w, passphrase)
 	if err := w.Activate(init, writerKey(t, custody)); !errors.Is(err, ErrCredential) {
 		t.Fatalf("wrong selected mode: %v", err)
