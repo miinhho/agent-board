@@ -1,79 +1,47 @@
 import type {
-	ClaimResponse,
-	GetDeliveryResponse,
 	InboxServiceClient,
 	PublishResponse,
 	RegisterSubscriptionResponse,
 } from "./gen/inbox/v1/inbox";
-import type { Timestamp } from "./time";
+import { type Delivery, claim } from "./inbox/delivery";
 import {
-	type CallOptions,
-	type Rpc,
-	RpcError,
-	RpcStatus,
-	required,
-} from "./transport";
+	type DeliveryDetail,
+	type DeliveryPage,
+	type ListDeliveriesOptions,
+	type ListSubscriptionWorkloadsOptions,
+	type ListSubscriptionsOptions,
+	type PublicationDeliveryPage,
+	type SearchDeliveriesOptions,
+	type SearchSubscriptionsOptions,
+	type SubscriptionPage,
+	type SubscriptionWorkloadPage,
+	getDelivery,
+	listDeliveries,
+	listPublicationDeliveries,
+	listSubscriptionWorkloads,
+	listSubscriptions,
+	searchDeliveries,
+	searchSubscriptions,
+} from "./inbox/inspection";
+import { type CallOptions, type Rpc, required } from "./transport";
 
-export interface Delivery {
-	readonly messageId: string;
-	readonly namespace: string;
-	readonly publisherSubjectId: string;
-	readonly publisherKind: string;
-	readonly payload: Buffer;
-	readonly subscriptionId: string;
-	readonly deliveryId: string;
-	readonly expiresAt?: Timestamp;
-	ack(options?: CallOptions): Promise<void>;
-	reject(reason: string, options?: CallOptions): Promise<void>;
-}
-
-export interface SubscriptionSummary {
-	readonly subscriptionId: string;
-	readonly topic: string;
-	readonly workloadId: string;
-	readonly topicOmitted: boolean;
-	readonly workloadIdOmitted: boolean;
-}
-
-export interface SubscriptionWorkloadPage {
-	readonly workloadIds: string[];
-	readonly nextPageToken: string;
-}
-
-export interface ListSubscriptionWorkloadsOptions extends CallOptions {
-	readonly pageToken?: string;
-	readonly pageSize?: number;
-}
-
-export interface SubscriptionPage {
-	readonly subscriptions: SubscriptionSummary[];
-	readonly nextAfterSubscriptionId: string;
-}
-
-export interface ListSubscriptionsOptions extends CallOptions {
-	readonly afterSubscriptionId?: string;
-	readonly pageSize?: number;
-}
-
-export interface SearchSubscriptionsOptions extends ListSubscriptionsOptions {
-	readonly subscriptionId?: string;
-	readonly topic?: string;
-}
-
-export interface DeliverySummary {
-	readonly deliveryId: string;
-	readonly messageId: string;
-	readonly publisherSubjectId: string;
-	readonly publisherKind: string;
-	readonly state: string;
-	readonly messageIdOmitted: boolean;
-	readonly publisherSubjectIdOmitted: boolean;
-}
-
-export interface DeliveryPage {
-	readonly deliveries: DeliverySummary[];
-	readonly nextAfterDeliveryId: string;
-}
+export type { Delivery } from "./inbox/delivery";
+export type {
+	DeliveryDetail,
+	DeliveryPage,
+	DeliveryState,
+	DeliverySummary,
+	ListDeliveriesOptions,
+	ListSubscriptionWorkloadsOptions,
+	ListSubscriptionsOptions,
+	PublicationDeliveryPage,
+	PublicationDeliverySummary,
+	SearchDeliveriesOptions,
+	SearchSubscriptionsOptions,
+	SubscriptionPage,
+	SubscriptionSummary,
+	SubscriptionWorkloadPage,
+} from "./inbox/inspection";
 
 export interface PublicationReceipt {
 	readonly messageId: string;
@@ -81,38 +49,6 @@ export interface PublicationReceipt {
 
 export interface SubscriptionReceipt {
 	readonly subscriptionId: string;
-}
-
-export interface PublicationDeliverySummary {
-	readonly deliveryId: string;
-	readonly subscriptionId: string;
-	readonly state: string;
-	readonly subscriptionIdOmitted: boolean;
-}
-
-export interface PublicationDeliveryPage {
-	readonly deliveries: PublicationDeliverySummary[];
-	readonly nextAfterDeliveryId: string;
-}
-
-export interface ListDeliveriesOptions extends CallOptions {
-	readonly afterDeliveryId?: string;
-	readonly pageSize?: number;
-}
-
-export type DeliveryState = "pending" | "acked" | "rejected";
-
-export interface SearchDeliveriesOptions extends ListDeliveriesOptions {
-	readonly messageId?: string;
-	readonly state?: DeliveryState;
-}
-
-export interface DeliveryDetail {
-	readonly delivery: DeliverySummary;
-	readonly payloadPreview: Buffer;
-	readonly payloadTruncated: boolean;
-	readonly rejectionReason: string;
-	readonly rejectionReasonOmitted: boolean;
 }
 
 export class Inbox {
@@ -228,104 +164,33 @@ export class Inbox {
 	listSubscriptionWorkloads(
 		options?: ListSubscriptionWorkloadsOptions,
 	): Promise<SubscriptionWorkloadPage> {
-		return this.#rpc.unary(
-			(c, m, o, cb) =>
-				c.listSubscriptionWorkloads(
-					{
-						namespace: this.#rpc.namespace,
-						pageToken: options?.pageToken ?? "",
-						pageSize: options?.pageSize ?? 0,
-					},
-					m,
-					o,
-					cb,
-				),
-			options,
-		);
+		return listSubscriptionWorkloads(this.#rpc, options);
 	}
 
 	listSubscriptions(
 		options?: ListSubscriptionsOptions,
 	): Promise<SubscriptionPage> {
-		return this.#rpc.unary(
-			(c, m, o, cb) =>
-				c.listSubscriptions(
-					{
-						namespace: this.#rpc.namespace,
-						afterSubscriptionId: options?.afterSubscriptionId ?? "",
-						pageSize: options?.pageSize ?? 0,
-					},
-					m,
-					o,
-					cb,
-				),
-			options,
-		);
+		return listSubscriptions(this.#rpc, options);
 	}
 
 	searchSubscriptions(
 		options?: SearchSubscriptionsOptions,
 	): Promise<SubscriptionPage> {
-		return this.#rpc.unary(
-			(c, m, o, cb) =>
-				c.searchSubscriptions(
-					{
-						namespace: this.#rpc.namespace,
-						afterSubscriptionId: options?.afterSubscriptionId ?? "",
-						pageSize: options?.pageSize ?? 0,
-						subscriptionId: options?.subscriptionId ?? "",
-						topic: options?.topic ?? "",
-					},
-					m,
-					o,
-					cb,
-				),
-			options,
-		);
+		return searchSubscriptions(this.#rpc, options);
 	}
 
 	listDeliveries(
 		subscriptionId: string,
 		options?: ListDeliveriesOptions,
 	): Promise<DeliveryPage> {
-		return this.#rpc.unary(
-			(c, m, o, cb) =>
-				c.listDeliveries(
-					{
-						namespace: this.#rpc.namespace,
-						subscriptionId,
-						afterDeliveryId: options?.afterDeliveryId ?? "",
-						pageSize: options?.pageSize ?? 0,
-					},
-					m,
-					o,
-					cb,
-				),
-			options,
-		);
+		return listDeliveries(this.#rpc, subscriptionId, options);
 	}
 
 	searchDeliveries(
 		subscriptionId: string,
 		options?: SearchDeliveriesOptions,
 	): Promise<DeliveryPage> {
-		return this.#rpc.unary(
-			(c, m, o, cb) =>
-				c.searchDeliveries(
-					{
-						namespace: this.#rpc.namespace,
-						subscriptionId,
-						afterDeliveryId: options?.afterDeliveryId ?? "",
-						pageSize: options?.pageSize ?? 0,
-						messageId: options?.messageId ?? "",
-						state: options?.state ?? "",
-					},
-					m,
-					o,
-					cb,
-				),
-			options,
-		);
+		return searchDeliveries(this.#rpc, subscriptionId, options);
 	}
 
 	/** Requires namespace operator access. */
@@ -333,21 +198,7 @@ export class Inbox {
 		messageId: string,
 		options?: ListDeliveriesOptions,
 	): Promise<PublicationDeliveryPage> {
-		return this.#rpc.unary(
-			(c, m, o, cb) =>
-				c.listPublicationDeliveries(
-					{
-						namespace: this.#rpc.namespace,
-						messageId,
-						afterDeliveryId: options?.afterDeliveryId ?? "",
-						pageSize: options?.pageSize ?? 0,
-					},
-					m,
-					o,
-					cb,
-				),
-			options,
-		);
+		return listPublicationDeliveries(this.#rpc, messageId, options);
 	}
 
 	async getDelivery(
@@ -355,56 +206,13 @@ export class Inbox {
 		deliveryId: string,
 		options?: CallOptions,
 	): Promise<DeliveryDetail> {
-		const reply = await this.#rpc.unary<GetDeliveryResponse>(
-			(c, m, o, cb) =>
-				c.getDelivery(
-					{ namespace: this.#rpc.namespace, subscriptionId, deliveryId },
-					m,
-					o,
-					cb,
-				),
-			options,
-		);
-		return { ...reply, delivery: required(reply.delivery, "delivery summary") };
+		return getDelivery(this.#rpc, subscriptionId, deliveryId, options);
 	}
 
 	async claim(
 		subscriptionId: string,
 		options?: CallOptions,
 	): Promise<Delivery | undefined> {
-		const { delivery } = await this.#rpc.unary<ClaimResponse>(
-			(c, m, o, cb) =>
-				c.claim({ namespace: this.#rpc.namespace, subscriptionId }, m, o, cb),
-			options,
-		);
-		if (!delivery) return undefined;
-		const { lease: received, ...message } = delivery;
-		const lease = required(received, "delivery lease");
-		if (lease.namespace !== this.#rpc.namespace)
-			throw new RpcError(
-				RpcStatus.DATA_LOSS,
-				"Inbox returned a lease in a different namespace",
-			);
-		return {
-			...message,
-			namespace: lease.namespace,
-			subscriptionId: lease.subscriptionId,
-			deliveryId: lease.deliveryId,
-			expiresAt: lease.expiresAt && { ...lease.expiresAt },
-			ack: async (options) => {
-				await this.#rpc.unary(
-					(c, m, o, cb) =>
-						c.ack({ namespace: lease.namespace, lease }, m, o, cb),
-					options,
-				);
-			},
-			reject: async (reason, options) => {
-				await this.#rpc.unary(
-					(c, m, o, cb) =>
-						c.reject({ namespace: lease.namespace, lease, reason }, m, o, cb),
-					options,
-				);
-			},
-		};
+		return claim(this.#rpc, subscriptionId, options);
 	}
 }

@@ -2,15 +2,11 @@ package agentboard
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"time"
 
 	wire "github.com/miinhho/agent-board/gen/go/workspace/v1"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-	"google.golang.org/protobuf/types/known/durationpb"
-	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 // Workspaces manages server-owned Workspace resources and runs commands in them.
@@ -173,49 +169,9 @@ func (w *Workspaces) Delete(ctx context.Context, id string) error {
 	return err
 }
 
-// Temporary creates a Workspace, calls use, then attempts deletion before
-// returning. Cleanup has at most five seconds independent of ctx cancellation.
-// If Create fails without an ID, it returns the original error; use operationID
-// to reconcile or replay that creation. A cleanup failure is returned alongside
-// any error from use (errors.Is and errors.As can inspect either).
-func (w *Workspaces) Temporary(ctx context.Context, operationID string, options WorkspaceOptions, use func(context.Context, *Workspace) error) (err error) {
-	space, err := w.Create(ctx, operationID, options)
-	if err != nil {
-		return err
-	}
-	id := space.ID
-	defer func() {
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		if cleanupErr := w.Delete(cleanup, id); cleanupErr != nil {
-			cleanupErr = fmt.Errorf("delete temporary workspace %q: %w", id, cleanupErr)
-			if err == nil {
-				err = cleanupErr
-			} else {
-				err = errors.Join(err, cleanupErr)
-			}
-		}
-	}()
-	return use(ctx, space)
-}
-
 func workspaceValue(w *wire.Workspace) (*Workspace, error) {
 	if w.GetId() == "" {
 		return nil, status.Error(codes.Internal, "Workspace response omitted its resource ID")
 	}
 	return &Workspace{ID: w.GetId(), Image: w.GetImage(), State: w.GetState(), ExpiresAt: timestamp(w.GetExpiresAt())}, nil
-}
-
-func duration(value time.Duration) *durationpb.Duration {
-	if value == 0 {
-		return nil
-	}
-	return durationpb.New(value)
-}
-
-func timestamp(value *timestamppb.Timestamp) time.Time {
-	if value == nil {
-		return time.Time{}
-	}
-	return value.AsTime()
 }

@@ -10,7 +10,12 @@ from enum import IntEnum
 import grpc
 
 from ._transport import Instant, _duration, _instant, _Role
-from .workspace.v1 import create_policy_pb2 as policy_wire
+from ._workspace_create_policy import (
+    WorkspaceCreatePolicy,
+    WorkspaceCreatePolicyReceipt,
+    WorkspaceCreatePolicySpec,
+    _CreatePolicies,
+)
 from .workspace.v1 import workspace_pb2 as wire
 from .workspace.v1.create_policy_pb2_grpc import WorkspaceCreatePolicyServiceStub
 from .workspace.v1.workspace_pb2_grpc import WorkspaceServiceStub
@@ -134,47 +139,6 @@ class Command:
         return self._future.result().exit_code
 
 
-@dataclass(frozen=True)
-class WorkspaceCreatePolicySpec:
-    default_image: str
-    allowed_images: tuple[str, ...]
-    default_ttl: timedelta
-    max_ttl: timedelta
-
-
-@dataclass(frozen=True)
-class WorkspaceCreatePolicy:
-    revision: int
-    spec: WorkspaceCreatePolicySpec
-
-    @staticmethod
-    def _from_wire(value: policy_wire.CreatePolicy) -> WorkspaceCreatePolicy:
-        spec = value.spec
-        if (
-            value.revision <= 0
-            or not spec.HasField("default_ttl")
-            or not spec.HasField("max_ttl")
-        ):
-            raise RuntimeError("missing Workspace creation policy data")
-        return WorkspaceCreatePolicy(
-            value.revision,
-            WorkspaceCreatePolicySpec(
-                spec.default_image,
-                tuple(spec.allowed_images),
-                spec.default_ttl.ToTimedelta(),
-                spec.max_ttl.ToTimedelta(),
-            ),
-        )
-
-
-@dataclass(frozen=True)
-class WorkspaceCreatePolicyReceipt:
-    namespace: str
-    request_id: str
-    expected_revision: int
-    policy: WorkspaceCreatePolicy
-
-
 class Workspaces:
     def __init__(
         self,
@@ -182,48 +146,17 @@ class Workspaces:
         policy_role: _Role[WorkspaceCreatePolicyServiceStub],
     ) -> None:
         self._role = role
-        self._policy_role = policy_role
+        self._create_policies = _CreatePolicies(policy_role)
 
     def get_create_policy(self) -> WorkspaceCreatePolicy | None:
         """Read the policy in the configured namespace, if set."""
-        role = self._policy_role
-        reply = role.rpc.GetCreatePolicy(
-            policy_wire.GetCreatePolicyRequest(namespace=role.namespace),
-            metadata=role.metadata,
-            timeout=role.timeout,
-        )
-        return (
-            WorkspaceCreatePolicy._from_wire(reply.policy)
-            if reply.HasField("policy")
-            else None
-        )
+        return self._create_policies.get()
 
     def set_create_policy(
         self, request_id: str, expected_revision: int, spec: WorkspaceCreatePolicySpec
     ) -> WorkspaceCreatePolicyReceipt:
         """Use revision zero initially. Retry an uncertain edit with the same arguments."""
-        role = self._policy_role
-        reply = role.rpc.SetCreatePolicy(
-            policy_wire.SetCreatePolicyRequest(
-                namespace=role.namespace,
-                request_id=request_id,
-                expected_revision=expected_revision,
-                spec=policy_wire.CreatePolicySpec(
-                    default_image=spec.default_image,
-                    allowed_images=spec.allowed_images,
-                    default_ttl=_duration(spec.default_ttl),
-                    max_ttl=_duration(spec.max_ttl),
-                ),
-            ),
-            metadata=role.metadata,
-            timeout=role.timeout,
-        )
-        return WorkspaceCreatePolicyReceipt(
-            reply.namespace,
-            reply.request_id,
-            reply.expected_revision,
-            WorkspaceCreatePolicy._from_wire(reply.policy),
-        )
+        return self._create_policies.set(request_id, expected_revision, spec)
 
     def create(
         self, operation_id: str, *, image: str = "", ttl: timedelta | None = None

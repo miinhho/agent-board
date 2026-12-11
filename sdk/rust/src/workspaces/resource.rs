@@ -1,67 +1,11 @@
 use std::{collections::HashMap, time::Duration};
 
-use thiserror::Error;
 use tokio::time::Instant;
 
-use crate::{
-    Error, Result, Timestamp,
-    error::required,
-    transport::Transport,
-    types::{decode_duration, encode_duration},
-    workspace::v1 as wire,
-};
-use wire::workspace_create_policy_service_client::WorkspaceCreatePolicyServiceClient;
+use crate::{Result, Timestamp, error::required, types::encode_duration, workspace::v1 as wire};
 use wire::workspace_service_client::WorkspaceServiceClient;
 
-#[derive(Clone)]
-pub struct Workspaces(pub(crate) Transport);
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WorkspaceCreatePolicySpec {
-    pub default_image: String,
-    pub allowed_images: Vec<String>,
-    pub default_ttl: Duration,
-    pub max_ttl: Duration,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WorkspaceCreatePolicy {
-    pub revision: i64,
-    pub spec: WorkspaceCreatePolicySpec,
-}
-
-impl TryFrom<wire::CreatePolicy> for WorkspaceCreatePolicy {
-    type Error = Error;
-
-    fn try_from(policy: wire::CreatePolicy) -> Result<Self> {
-        if policy.revision <= 0 {
-            return Err(Error::Protocol(
-                "missing Workspace creation policy revision",
-            ));
-        }
-        let spec = required(policy.spec, "missing Workspace creation policy spec")?;
-        Ok(Self {
-            revision: policy.revision,
-            spec: WorkspaceCreatePolicySpec {
-                default_image: spec.default_image,
-                allowed_images: spec.allowed_images,
-                default_ttl: decode_duration(required(
-                    spec.default_ttl,
-                    "missing default Workspace TTL",
-                )?)?,
-                max_ttl: decode_duration(required(spec.max_ttl, "missing maximum Workspace TTL")?)?,
-            },
-        })
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WorkspaceCreatePolicyReceipt {
-    pub namespace: String,
-    pub request_id: String,
-    pub expected_revision: i64,
-    pub policy: WorkspaceCreatePolicy,
-}
+use super::Workspaces;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Workspace {
@@ -162,85 +106,7 @@ pub struct WorkspacePage {
     pub next_after_workspace_id: Option<String>,
 }
 
-#[derive(Debug, Error)]
-pub enum TemporaryError<E> {
-    #[error("Workspace creation for operation {operation_id:?} failed: {source}")]
-    Create {
-        operation_id: String,
-        #[source]
-        source: Error,
-    },
-    #[error("Workspace operation failed: {0}")]
-    Operation(#[source] E),
-    #[error("Workspace cleanup failed: {0}")]
-    Cleanup(#[source] Error),
-    #[error("Workspace operation failed: {operation}; cleanup also failed: {cleanup}")]
-    OperationAndCleanup {
-        #[source]
-        operation: E,
-        cleanup: Error,
-    },
-}
-
 impl Workspaces {
-    /// Returns `None` when the configured namespace has not set a policy.
-    pub async fn get_create_policy(&self) -> Result<Option<WorkspaceCreatePolicy>> {
-        let reply = self
-            .0
-            .call(
-                None,
-                wire::GetCreatePolicyRequest {
-                    namespace: self.0.namespace().to_owned(),
-                },
-                |channel, request| async move {
-                    WorkspaceCreatePolicyServiceClient::new(channel)
-                        .get_create_policy(request)
-                        .await
-                },
-            )
-            .await?;
-        reply.policy.map(TryInto::try_into).transpose()
-    }
-
-    /// Use expected revision zero initially. Retry an uncertain edit with
-    /// the same request ID, expected revision, and spec.
-    pub async fn set_create_policy(
-        &self,
-        request_id: &str,
-        expected_revision: i64,
-        spec: WorkspaceCreatePolicySpec,
-    ) -> Result<WorkspaceCreatePolicyReceipt> {
-        let reply = self
-            .0
-            .call(
-                None,
-                wire::SetCreatePolicyRequest {
-                    namespace: self.0.namespace().to_owned(),
-                    request_id: request_id.into(),
-                    expected_revision: Some(expected_revision),
-                    spec: Some(wire::CreatePolicySpec {
-                        default_image: spec.default_image,
-                        allowed_images: spec.allowed_images,
-                        default_ttl: Some(encode_duration(spec.default_ttl)?),
-                        max_ttl: Some(encode_duration(spec.max_ttl)?),
-                    }),
-                },
-                |channel, request| async move {
-                    WorkspaceCreatePolicyServiceClient::new(channel)
-                        .set_create_policy(request)
-                        .await
-                },
-            )
-            .await?;
-        Ok(WorkspaceCreatePolicyReceipt {
-            namespace: reply.namespace,
-            request_id: reply.request_id,
-            expected_revision: reply.expected_revision,
-            policy: required(reply.policy, "missing Workspace creation policy receipt")?
-                .try_into()?,
-        })
-    }
-
     pub async fn create(
         &self,
         operation_id: &str,
@@ -390,7 +256,7 @@ impl Workspaces {
         self.delete_before(id, None).await
     }
 
-    async fn delete_before(&self, id: &str, deadline: Option<Instant>) -> Result<()> {
+    pub(super) async fn delete_before(&self, id: &str, deadline: Option<Instant>) -> Result<()> {
         self.0
             .call(
                 deadline,
@@ -406,41 +272,6 @@ impl Workspaces {
             )
             .await?;
         Ok(())
-    }
-
-    /// Creates a Workspace, awaits the operation, then tries to delete the returned ID with
-    /// a fresh deadline of at most ten seconds. Drive this future to completion, including
-    /// cleanup: dropping it or panicking does not perform async deletion. If creation fails
-    /// before returning an ID, reconcile or replay using the error's original operation ID.
-    pub async fn temporary<T, E>(
-        &self,
-        operation_id: &str,
-        image: Option<&str>,
-        ttl: Option<Duration>,
-        operation: impl AsyncFnOnce(&Workspace) -> Result<T, E>,
-    ) -> Result<T, TemporaryError<E>> {
-        let workspace = self
-            .create(operation_id, image, ttl)
-            .await
-            .map_err(|source| TemporaryError::Create {
-                operation_id: operation_id.into(),
-                source,
-            })?;
-        let result = operation(&workspace).await;
-        let cleanup = self
-            .delete_before(
-                &workspace.id,
-                Some(Instant::now() + Duration::from_secs(10)),
-            )
-            .await;
-        match (result, cleanup) {
-            (Ok(value), Ok(())) => Ok(value),
-            (Err(operation), Ok(())) => Err(TemporaryError::Operation(operation)),
-            (Ok(_), Err(cleanup)) => Err(TemporaryError::Cleanup(cleanup)),
-            (Err(operation), Err(cleanup)) => {
-                Err(TemporaryError::OperationAndCleanup { operation, cleanup })
-            }
-        }
     }
 }
 
