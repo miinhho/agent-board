@@ -50,6 +50,33 @@ type inboxAdmissionServer struct {
 	store *access.Store
 }
 
+func (s *inboxAdmissionServer) AdmitNamespace(ctx context.Context, req *inboxdecisionv1.AdmitNamespaceRequest) (*inboxdecisionv1.AdmitNamespaceResponse, error) {
+	decision, err := s.store.AdmitInbox(ctx, credential(ctx), req.GetNamespace())
+	if err != nil {
+		return nil, wireError(err)
+	}
+	var role inboxdecisionv1.NamespaceRole
+	switch decision.Role {
+	case access.Member:
+		role = inboxdecisionv1.NamespaceRole_NAMESPACE_ROLE_MEMBER
+	case access.Operator:
+		role = inboxdecisionv1.NamespaceRole_NAMESPACE_ROLE_OPERATOR
+	default:
+		return nil, errUnavailable
+	}
+	return &inboxdecisionv1.AdmitNamespaceResponse{AuthorityId: decision.AuthorityID, Namespace: decision.Actor.Namespace,
+		PrincipalKind: string(decision.Actor.Kind), SubjectId: decision.Actor.SubjectID, Role: role}, nil
+}
+
+func (s *inboxAdmissionServer) GetInboxCaller(ctx context.Context, _ *inboxdecisionv1.GetInboxCallerRequest) (*inboxdecisionv1.GetInboxCallerResponse, error) {
+	caller, err := s.store.GetInboxCaller(ctx, credential(ctx))
+	if err != nil {
+		return nil, wireError(err)
+	}
+	return &inboxdecisionv1.GetInboxCallerResponse{AuthorityId: caller.AuthorityID, PrincipalKind: string(caller.Principal.Kind),
+		SubjectId: caller.Principal.SubjectID, Namespaces: caller.Namespaces}, nil
+}
+
 func (s *inboxAdmissionServer) ListWorkloads(ctx context.Context, req *inboxdecisionv1.ListWorkloadsRequest) (*inboxdecisionv1.ListWorkloadsResponse, error) {
 	page, err := s.store.ListInboxWorkloads(ctx, credential(ctx), req.GetNamespace(), access.PageRequest[string]{After: req.GetPageToken(), Size: int(req.GetPageSize())})
 	if err != nil {
@@ -66,7 +93,7 @@ func (s *inboxAdmissionServer) AdmitRegistration(ctx context.Context, req *inbox
 	return &inboxdecisionv1.AdmitRegistrationResponse{Namespace: owner.Namespace, WorkloadId: owner.SubjectID}, nil
 }
 
-// InboxAdmissionClient forwards the original user bearer over a dedicated, pinned Access connection.
+// InboxAdmissionClient forwards the original bearer over a dedicated, pinned Access connection.
 type InboxAdmissionClient struct {
 	conn      *grpc.ClientConn
 	rpc       inboxdecisionv1.InboxAdmissionClient
@@ -89,10 +116,40 @@ func NewInboxAdmissionClient(target, authority string, config *tls.Config) (*Inb
 	return &InboxAdmissionClient{conn: conn, rpc: inboxdecisionv1.NewInboxAdmissionClient(conn), authority: authority}, nil
 }
 
-func (c *InboxAdmissionClient) Close() error { return c.conn.Close() }
+func (c *InboxAdmissionClient) Close() error        { return c.conn.Close() }
+func (c *InboxAdmissionClient) AuthorityID() string { return c.authority }
 
 func (c *InboxAdmissionClient) decisionContext(ctx context.Context, bearer string) context.Context {
 	return metadata.NewOutgoingContext(ctx, metadata.Pairs(AuthorityIDHeader, c.authority, "authorization", "Bearer "+bearer))
+}
+
+func (c *InboxAdmissionClient) AdmitInbox(ctx context.Context, bearer, namespace string) (access.InboxAdmission, error) {
+	res, err := c.rpc.AdmitNamespace(c.decisionContext(ctx, bearer), &inboxdecisionv1.AdmitNamespaceRequest{Namespace: namespace},
+		grpc.MaxCallRecvMsgSize(1024))
+	if err != nil {
+		return access.InboxAdmission{}, err
+	}
+	var role access.Role
+	switch res.GetRole() {
+	case inboxdecisionv1.NamespaceRole_NAMESPACE_ROLE_MEMBER:
+		role = access.Member
+	case inboxdecisionv1.NamespaceRole_NAMESPACE_ROLE_OPERATOR:
+		role = access.Operator
+	default:
+		return access.InboxAdmission{}, errUnavailable
+	}
+	return access.InboxAdmission{AuthorityID: res.GetAuthorityId(), Role: role, Actor: identity.Actor{
+		Namespace: res.GetNamespace(), Principal: identity.Principal{SubjectID: res.GetSubjectId(), Kind: identity.Kind(res.GetPrincipalKind())},
+	}}, nil
+}
+
+func (c *InboxAdmissionClient) GetInboxCaller(ctx context.Context, bearer string) (access.InboxCaller, error) {
+	res, err := c.rpc.GetInboxCaller(c.decisionContext(ctx, bearer), &inboxdecisionv1.GetInboxCallerRequest{})
+	if err != nil {
+		return access.InboxCaller{}, err
+	}
+	return access.InboxCaller{AuthorityID: res.GetAuthorityId(), Namespaces: res.GetNamespaces(),
+		Principal: identity.Principal{Kind: identity.Kind(res.GetPrincipalKind()), SubjectID: res.GetSubjectId()}}, nil
 }
 
 func (c *InboxAdmissionClient) ListInboxWorkloads(ctx context.Context, bearer, namespace string, page access.PageRequest[string]) (access.Page[string, string], error) {

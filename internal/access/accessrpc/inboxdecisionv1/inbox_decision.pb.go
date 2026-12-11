@@ -21,6 +21,55 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+type NamespaceRole int32
+
+const (
+	NamespaceRole_NAMESPACE_ROLE_UNSPECIFIED NamespaceRole = 0
+	NamespaceRole_NAMESPACE_ROLE_MEMBER      NamespaceRole = 1
+	NamespaceRole_NAMESPACE_ROLE_OPERATOR    NamespaceRole = 2
+)
+
+// Enum value maps for NamespaceRole.
+var (
+	NamespaceRole_name = map[int32]string{
+		0: "NAMESPACE_ROLE_UNSPECIFIED",
+		1: "NAMESPACE_ROLE_MEMBER",
+		2: "NAMESPACE_ROLE_OPERATOR",
+	}
+	NamespaceRole_value = map[string]int32{
+		"NAMESPACE_ROLE_UNSPECIFIED": 0,
+		"NAMESPACE_ROLE_MEMBER":      1,
+		"NAMESPACE_ROLE_OPERATOR":    2,
+	}
+)
+
+func (x NamespaceRole) Enum() *NamespaceRole {
+	p := new(NamespaceRole)
+	*p = x
+	return p
+}
+
+func (x NamespaceRole) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (NamespaceRole) Descriptor() protoreflect.EnumDescriptor {
+	return file_inbox_decision_proto_enumTypes[0].Descriptor()
+}
+
+func (NamespaceRole) Type() protoreflect.EnumType {
+	return &file_inbox_decision_proto_enumTypes[0]
+}
+
+func (x NamespaceRole) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use NamespaceRole.Descriptor instead.
+func (NamespaceRole) EnumDescriptor() ([]byte, []int) {
+	return file_inbox_decision_proto_rawDescGZIP(), []int{0}
+}
+
 type ListWorkloadsRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Namespace     string                 `protobuf:"bytes,1,opt,name=namespace,proto3" json:"namespace,omitempty"`
@@ -237,6 +286,230 @@ func (x *AdmitRegistrationResponse) GetWorkloadId() string {
 	return ""
 }
 
+type AdmitNamespaceRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Namespace     string                 `protobuf:"bytes,1,opt,name=namespace,proto3" json:"namespace,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AdmitNamespaceRequest) Reset() {
+	*x = AdmitNamespaceRequest{}
+	mi := &file_inbox_decision_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AdmitNamespaceRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AdmitNamespaceRequest) ProtoMessage() {}
+
+func (x *AdmitNamespaceRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_inbox_decision_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AdmitNamespaceRequest.ProtoReflect.Descriptor instead.
+func (*AdmitNamespaceRequest) Descriptor() ([]byte, []int) {
+	return file_inbox_decision_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *AdmitNamespaceRequest) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
+	}
+	return ""
+}
+
+type AdmitNamespaceResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	AuthorityId   string                 `protobuf:"bytes,1,opt,name=authority_id,json=authorityId,proto3" json:"authority_id,omitempty"`
+	Namespace     string                 `protobuf:"bytes,2,opt,name=namespace,proto3" json:"namespace,omitempty"`
+	PrincipalKind string                 `protobuf:"bytes,3,opt,name=principal_kind,json=principalKind,proto3" json:"principal_kind,omitempty"`
+	SubjectId     string                 `protobuf:"bytes,4,opt,name=subject_id,json=subjectId,proto3" json:"subject_id,omitempty"`
+	Role          NamespaceRole          `protobuf:"varint,5,opt,name=role,proto3,enum=agentboard.internal.access.inboxdecision.v1.NamespaceRole" json:"role,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AdmitNamespaceResponse) Reset() {
+	*x = AdmitNamespaceResponse{}
+	mi := &file_inbox_decision_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AdmitNamespaceResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AdmitNamespaceResponse) ProtoMessage() {}
+
+func (x *AdmitNamespaceResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_inbox_decision_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AdmitNamespaceResponse.ProtoReflect.Descriptor instead.
+func (*AdmitNamespaceResponse) Descriptor() ([]byte, []int) {
+	return file_inbox_decision_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *AdmitNamespaceResponse) GetAuthorityId() string {
+	if x != nil {
+		return x.AuthorityId
+	}
+	return ""
+}
+
+func (x *AdmitNamespaceResponse) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
+	}
+	return ""
+}
+
+func (x *AdmitNamespaceResponse) GetPrincipalKind() string {
+	if x != nil {
+		return x.PrincipalKind
+	}
+	return ""
+}
+
+func (x *AdmitNamespaceResponse) GetSubjectId() string {
+	if x != nil {
+		return x.SubjectId
+	}
+	return ""
+}
+
+func (x *AdmitNamespaceResponse) GetRole() NamespaceRole {
+	if x != nil {
+		return x.Role
+	}
+	return NamespaceRole_NAMESPACE_ROLE_UNSPECIFIED
+}
+
+type GetInboxCallerRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetInboxCallerRequest) Reset() {
+	*x = GetInboxCallerRequest{}
+	mi := &file_inbox_decision_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetInboxCallerRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetInboxCallerRequest) ProtoMessage() {}
+
+func (x *GetInboxCallerRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_inbox_decision_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetInboxCallerRequest.ProtoReflect.Descriptor instead.
+func (*GetInboxCallerRequest) Descriptor() ([]byte, []int) {
+	return file_inbox_decision_proto_rawDescGZIP(), []int{6}
+}
+
+type GetInboxCallerResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	AuthorityId   string                 `protobuf:"bytes,1,opt,name=authority_id,json=authorityId,proto3" json:"authority_id,omitempty"`
+	PrincipalKind string                 `protobuf:"bytes,2,opt,name=principal_kind,json=principalKind,proto3" json:"principal_kind,omitempty"`
+	SubjectId     string                 `protobuf:"bytes,3,opt,name=subject_id,json=subjectId,proto3" json:"subject_id,omitempty"`
+	Namespaces    []string               `protobuf:"bytes,4,rep,name=namespaces,proto3" json:"namespaces,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetInboxCallerResponse) Reset() {
+	*x = GetInboxCallerResponse{}
+	mi := &file_inbox_decision_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetInboxCallerResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetInboxCallerResponse) ProtoMessage() {}
+
+func (x *GetInboxCallerResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_inbox_decision_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetInboxCallerResponse.ProtoReflect.Descriptor instead.
+func (*GetInboxCallerResponse) Descriptor() ([]byte, []int) {
+	return file_inbox_decision_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *GetInboxCallerResponse) GetAuthorityId() string {
+	if x != nil {
+		return x.AuthorityId
+	}
+	return ""
+}
+
+func (x *GetInboxCallerResponse) GetPrincipalKind() string {
+	if x != nil {
+		return x.PrincipalKind
+	}
+	return ""
+}
+
+func (x *GetInboxCallerResponse) GetSubjectId() string {
+	if x != nil {
+		return x.SubjectId
+	}
+	return ""
+}
+
+func (x *GetInboxCallerResponse) GetNamespaces() []string {
+	if x != nil {
+		return x.Namespaces
+	}
+	return nil
+}
+
 var File_inbox_decision_proto protoreflect.FileDescriptor
 
 const file_inbox_decision_proto_rawDesc = "" +
@@ -257,8 +530,32 @@ const file_inbox_decision_proto_rawDesc = "" +
 	"\x19AdmitRegistrationResponse\x12\x1c\n" +
 	"\tnamespace\x18\x01 \x01(\tR\tnamespace\x12\x1f\n" +
 	"\vworkload_id\x18\x02 \x01(\tR\n" +
-	"workloadId2\xce\x02\n" +
-	"\x0eInboxAdmission\x12\x96\x01\n" +
+	"workloadId\"5\n" +
+	"\x15AdmitNamespaceRequest\x12\x1c\n" +
+	"\tnamespace\x18\x01 \x01(\tR\tnamespace\"\xef\x01\n" +
+	"\x16AdmitNamespaceResponse\x12!\n" +
+	"\fauthority_id\x18\x01 \x01(\tR\vauthorityId\x12\x1c\n" +
+	"\tnamespace\x18\x02 \x01(\tR\tnamespace\x12%\n" +
+	"\x0eprincipal_kind\x18\x03 \x01(\tR\rprincipalKind\x12\x1d\n" +
+	"\n" +
+	"subject_id\x18\x04 \x01(\tR\tsubjectId\x12N\n" +
+	"\x04role\x18\x05 \x01(\x0e2:.agentboard.internal.access.inboxdecision.v1.NamespaceRoleR\x04role\"\x17\n" +
+	"\x15GetInboxCallerRequest\"\xa1\x01\n" +
+	"\x16GetInboxCallerResponse\x12!\n" +
+	"\fauthority_id\x18\x01 \x01(\tR\vauthorityId\x12%\n" +
+	"\x0eprincipal_kind\x18\x02 \x01(\tR\rprincipalKind\x12\x1d\n" +
+	"\n" +
+	"subject_id\x18\x03 \x01(\tR\tsubjectId\x12\x1e\n" +
+	"\n" +
+	"namespaces\x18\x04 \x03(\tR\n" +
+	"namespaces*g\n" +
+	"\rNamespaceRole\x12\x1e\n" +
+	"\x1aNAMESPACE_ROLE_UNSPECIFIED\x10\x00\x12\x19\n" +
+	"\x15NAMESPACE_ROLE_MEMBER\x10\x01\x12\x1b\n" +
+	"\x17NAMESPACE_ROLE_OPERATOR\x10\x022\x86\x05\n" +
+	"\x0eInboxAdmission\x12\x99\x01\n" +
+	"\x0eAdmitNamespace\x12B.agentboard.internal.access.inboxdecision.v1.AdmitNamespaceRequest\x1aC.agentboard.internal.access.inboxdecision.v1.AdmitNamespaceResponse\x12\x99\x01\n" +
+	"\x0eGetInboxCaller\x12B.agentboard.internal.access.inboxdecision.v1.GetInboxCallerRequest\x1aC.agentboard.internal.access.inboxdecision.v1.GetInboxCallerResponse\x12\x96\x01\n" +
 	"\rListWorkloads\x12A.agentboard.internal.access.inboxdecision.v1.ListWorkloadsRequest\x1aB.agentboard.internal.access.inboxdecision.v1.ListWorkloadsResponse\x12\xa2\x01\n" +
 	"\x11AdmitRegistration\x12E.agentboard.internal.access.inboxdecision.v1.AdmitRegistrationRequest\x1aF.agentboard.internal.access.inboxdecision.v1.AdmitRegistrationResponseBJZHgithub.com/miinhho/agent-board/internal/access/accessrpc/inboxdecisionv1b\x06proto3"
 
@@ -274,23 +571,34 @@ func file_inbox_decision_proto_rawDescGZIP() []byte {
 	return file_inbox_decision_proto_rawDescData
 }
 
-var file_inbox_decision_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
+var file_inbox_decision_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
+var file_inbox_decision_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
 var file_inbox_decision_proto_goTypes = []any{
-	(*ListWorkloadsRequest)(nil),      // 0: agentboard.internal.access.inboxdecision.v1.ListWorkloadsRequest
-	(*ListWorkloadsResponse)(nil),     // 1: agentboard.internal.access.inboxdecision.v1.ListWorkloadsResponse
-	(*AdmitRegistrationRequest)(nil),  // 2: agentboard.internal.access.inboxdecision.v1.AdmitRegistrationRequest
-	(*AdmitRegistrationResponse)(nil), // 3: agentboard.internal.access.inboxdecision.v1.AdmitRegistrationResponse
+	(NamespaceRole)(0),                // 0: agentboard.internal.access.inboxdecision.v1.NamespaceRole
+	(*ListWorkloadsRequest)(nil),      // 1: agentboard.internal.access.inboxdecision.v1.ListWorkloadsRequest
+	(*ListWorkloadsResponse)(nil),     // 2: agentboard.internal.access.inboxdecision.v1.ListWorkloadsResponse
+	(*AdmitRegistrationRequest)(nil),  // 3: agentboard.internal.access.inboxdecision.v1.AdmitRegistrationRequest
+	(*AdmitRegistrationResponse)(nil), // 4: agentboard.internal.access.inboxdecision.v1.AdmitRegistrationResponse
+	(*AdmitNamespaceRequest)(nil),     // 5: agentboard.internal.access.inboxdecision.v1.AdmitNamespaceRequest
+	(*AdmitNamespaceResponse)(nil),    // 6: agentboard.internal.access.inboxdecision.v1.AdmitNamespaceResponse
+	(*GetInboxCallerRequest)(nil),     // 7: agentboard.internal.access.inboxdecision.v1.GetInboxCallerRequest
+	(*GetInboxCallerResponse)(nil),    // 8: agentboard.internal.access.inboxdecision.v1.GetInboxCallerResponse
 }
 var file_inbox_decision_proto_depIdxs = []int32{
-	0, // 0: agentboard.internal.access.inboxdecision.v1.InboxAdmission.ListWorkloads:input_type -> agentboard.internal.access.inboxdecision.v1.ListWorkloadsRequest
-	2, // 1: agentboard.internal.access.inboxdecision.v1.InboxAdmission.AdmitRegistration:input_type -> agentboard.internal.access.inboxdecision.v1.AdmitRegistrationRequest
-	1, // 2: agentboard.internal.access.inboxdecision.v1.InboxAdmission.ListWorkloads:output_type -> agentboard.internal.access.inboxdecision.v1.ListWorkloadsResponse
-	3, // 3: agentboard.internal.access.inboxdecision.v1.InboxAdmission.AdmitRegistration:output_type -> agentboard.internal.access.inboxdecision.v1.AdmitRegistrationResponse
-	2, // [2:4] is the sub-list for method output_type
-	0, // [0:2] is the sub-list for method input_type
-	0, // [0:0] is the sub-list for extension type_name
-	0, // [0:0] is the sub-list for extension extendee
-	0, // [0:0] is the sub-list for field type_name
+	0, // 0: agentboard.internal.access.inboxdecision.v1.AdmitNamespaceResponse.role:type_name -> agentboard.internal.access.inboxdecision.v1.NamespaceRole
+	5, // 1: agentboard.internal.access.inboxdecision.v1.InboxAdmission.AdmitNamespace:input_type -> agentboard.internal.access.inboxdecision.v1.AdmitNamespaceRequest
+	7, // 2: agentboard.internal.access.inboxdecision.v1.InboxAdmission.GetInboxCaller:input_type -> agentboard.internal.access.inboxdecision.v1.GetInboxCallerRequest
+	1, // 3: agentboard.internal.access.inboxdecision.v1.InboxAdmission.ListWorkloads:input_type -> agentboard.internal.access.inboxdecision.v1.ListWorkloadsRequest
+	3, // 4: agentboard.internal.access.inboxdecision.v1.InboxAdmission.AdmitRegistration:input_type -> agentboard.internal.access.inboxdecision.v1.AdmitRegistrationRequest
+	6, // 5: agentboard.internal.access.inboxdecision.v1.InboxAdmission.AdmitNamespace:output_type -> agentboard.internal.access.inboxdecision.v1.AdmitNamespaceResponse
+	8, // 6: agentboard.internal.access.inboxdecision.v1.InboxAdmission.GetInboxCaller:output_type -> agentboard.internal.access.inboxdecision.v1.GetInboxCallerResponse
+	2, // 7: agentboard.internal.access.inboxdecision.v1.InboxAdmission.ListWorkloads:output_type -> agentboard.internal.access.inboxdecision.v1.ListWorkloadsResponse
+	4, // 8: agentboard.internal.access.inboxdecision.v1.InboxAdmission.AdmitRegistration:output_type -> agentboard.internal.access.inboxdecision.v1.AdmitRegistrationResponse
+	5, // [5:9] is the sub-list for method output_type
+	1, // [1:5] is the sub-list for method input_type
+	1, // [1:1] is the sub-list for extension type_name
+	1, // [1:1] is the sub-list for extension extendee
+	0, // [0:1] is the sub-list for field type_name
 }
 
 func init() { file_inbox_decision_proto_init() }
@@ -303,13 +611,14 @@ func file_inbox_decision_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_inbox_decision_proto_rawDesc), len(file_inbox_decision_proto_rawDesc)),
-			NumEnums:      0,
-			NumMessages:   4,
+			NumEnums:      1,
+			NumMessages:   8,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
 		GoTypes:           file_inbox_decision_proto_goTypes,
 		DependencyIndexes: file_inbox_decision_proto_depIdxs,
+		EnumInfos:         file_inbox_decision_proto_enumTypes,
 		MessageInfos:      file_inbox_decision_proto_msgTypes,
 	}.Build()
 	File_inbox_decision_proto = out.File

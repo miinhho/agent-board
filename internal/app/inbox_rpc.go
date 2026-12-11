@@ -71,6 +71,10 @@ func (r *inboxRPC) RegisterSubscription(ctx context.Context, request *inboxv1.Re
 		if decisionErr != nil {
 			return nil, decisionErr
 		}
+		if owner.Namespace != request.GetNamespace() || owner.SubjectID != request.GetWorkloadId() || owner.Kind != identity.Workload {
+			return nil, status.Error(codes.Unavailable, "Inbox Access registration decision mismatch")
+		}
+		ctx = context.WithValue(ctx, inboxDecisionKey{}, inboxRequestAdmission{actor: owner})
 		err = r.svc.RegisterAdmittedSubscription(ctx, owner, req)
 	} else {
 		actor, actorErr := actorFrom(ctx)
