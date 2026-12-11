@@ -203,6 +203,12 @@ type vaultDir struct {
 	owner, gid uint32
 }
 
+const (
+	// ext4 generic_encode_ino32_fh without AT_HANDLE_CONNECTABLE.
+	ext4IdentityHandleType  = 1 // FILEID_INO32_GEN
+	ext4IdentityHandleBytes = 8 // two u32s: inode number and generation
+)
+
 // LinuxVaultIdentityObject identifies an approved ext4 object, not its contents.
 // It does not confer permission to open the object.
 type LinuxVaultIdentityObject struct {
@@ -212,7 +218,7 @@ type LinuxVaultIdentityObject struct {
 }
 
 func (o LinuxVaultIdentityObject) valid() bool {
-	return len(o.Handle) >= 2 && len(o.Handle) <= 256 && len(o.Handle)%2 == 0 && isLowerHex(o.Handle)
+	return o.HandleType == ext4IdentityHandleType && len(o.Handle) == 2*ext4IdentityHandleBytes && isLowerHex(o.Handle)
 }
 
 func writerIdentityID(file *os.File) (LinuxVaultIdentityObject, error) {
@@ -222,7 +228,8 @@ func writerIdentityID(file *os.File) (LinuxVaultIdentityObject, error) {
 	fd := int(file.Fd())
 	handle, _, err := unix.NameToHandleAt(fd, "", unix.AT_EMPTY_PATH|handleFID)
 	var fs unix.Statfs_t
-	if err != nil || handle.Size() == 0 || handle.Size() > 128 || unix.Fstatfs(fd, &fs) != nil || fs.Type != unix.EXT4_SUPER_MAGIC {
+	if err != nil || handle.Type() != ext4IdentityHandleType || handle.Size() != ext4IdentityHandleBytes ||
+		unix.Fstatfs(fd, &fs) != nil || fs.Type != unix.EXT4_SUPER_MAGIC {
 		return LinuxVaultIdentityObject{}, ErrWriterCustody
 	}
 	return LinuxVaultIdentityObject{Filesystem: fs.Fsid.Val, HandleType: handle.Type(), Handle: hex.EncodeToString(handle.Bytes())}, nil

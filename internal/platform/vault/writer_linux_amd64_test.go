@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -510,7 +511,7 @@ func TestLinuxVaultWriterStagingBarrierAndCancellation(t *testing.T) {
 }
 
 func TestLinuxVaultWriterLockReleasedByProcessExit(t *testing.T) {
-	const marker = "writer lock held"
+	const marker = "unreachable fenced owner still running"
 	if len(os.Args) >= 2 && os.Args[len(os.Args)-2] == "--" {
 		dir, err := os.Open(os.Args[len(os.Args)-1])
 		if err != nil {
@@ -521,10 +522,24 @@ func TestLinuxVaultWriterLockReleasedByProcessExit(t *testing.T) {
 			os.Exit(2)
 		}
 		profile := &vaultWriterFS{mountID: st.Mnt_id, major: st.Dev_major, minor: st.Dev_minor}
-		child := LinuxVaultWriter{control: vaultDir{file: dir, profile: profile, owner: st.Uid, gid: st.Gid}}
+		child := &LinuxVaultWriter{control: vaultDir{file: dir, profile: profile, owner: st.Uid, gid: st.Gid}}
 		if child.holdOwner() != nil {
 			os.Exit(2)
 		}
+		child.owner.launchFenced = true
+		if !errors.Is(child.Close(), ErrWriterIndeterminate) {
+			os.Exit(2)
+		}
+		collected := make(chan struct{})
+		runtime.AddCleanup(child, func(ch chan struct{}) { close(ch) }, collected)
+		child = nil
+		runtime.GC()
+		select {
+		case <-collected:
+		case <-time.After(2 * time.Second):
+			os.Exit(2)
+		}
+		runtime.GC()
 		_, _ = os.Stdout.WriteString(marker + "\n")
 		// The parent terminates this process without a cooperative unlock.
 		_, _ = os.Stdin.Read(make([]byte, 1))
@@ -558,7 +573,7 @@ func TestLinuxVaultWriterLockReleasedByProcessExit(t *testing.T) {
 		t.Fatalf("child lock: %q, %v", line, err)
 	}
 	if err := w.holdOwner(); !errors.Is(err, ErrWriterBusy) {
-		t.Fatalf("another process bypassed the held permanent lock: %v", err)
+		t.Fatalf("another process bypassed the unreachable fenced owner's lock: %v", err)
 	}
 	if err := child.Process.Kill(); err != nil {
 		t.Fatal(err)

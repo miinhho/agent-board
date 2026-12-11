@@ -91,7 +91,7 @@ func TestLinuxVaultWriterLaunchPinExactBytesAndGuard(t *testing.T) {
 
 	// After recovery, CHECK needs the recorded approval, not live key access.
 	w.custody = nil
-	defer func() { _ = w.owner.lock.Close() }() // Test process stands in for the host teardown boundary.
+	defer func() { _ = unix.Close(w.owner.lockFD) }() // Stand in for host process teardown.
 	approval := make(chan LinuxVaultLaunchApproval, 1)
 	end := make(chan struct{})
 	defer close(end)
@@ -196,6 +196,51 @@ func TestLinuxVaultWriterStageRequiresCustodianCaptureToMatch(t *testing.T) {
 	}
 }
 
+func TestLinuxVaultWriterRejectsInvalidIdentityBeforePublishingStage(t *testing.T) {
+	w, custody, _ := writerFixture(t)
+	location, err := w.NewLocation(writerDeployment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Enroll(location); err != nil {
+		t.Fatal(err)
+	}
+	recipient := writerKey(t, custody).Recipient
+	entries := map[EntryID]Entry{writerEntryID: {Type: DatabasePassword, Value: []byte("synthetic")}}
+	for _, tc := range []struct {
+		name, data string
+		want       error
+	}{
+		{name: "malformed", data: "not a native age key", want: ErrCredential},
+		{name: "oversized", data: strings.Repeat("X", maxIdentityBytes+1), want: ErrTooLarge},
+		{name: "pin matches wrong identity", want: ErrUnlock},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			target := writerKey(t, custody)
+			target.Recipient = recipient
+			if tc.data != "" {
+				if err := os.WriteFile(filepath.Join(custody.file.Name(), identityName(target.Identity)), []byte(tc.data), 0640); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if stage, err := w.PrepareInit(location, entries, target); !errors.Is(err, tc.want) || stage != (VaultIntent{}) {
+				t.Fatalf("invalid identity gave a publication intent or wrong refusal: %v", err)
+			}
+		})
+	}
+	if err := w.inLocation(location, func(dir vaultDir) error {
+		children, err := dir.file.ReadDir(-1)
+		for _, child := range children {
+			if strings.HasPrefix(child.Name(), "bundle-") || strings.HasPrefix(child.Name(), "intent-") {
+				t.Error("invalid identity left a promoted bundle or intent")
+			}
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestLinuxVaultWriterLaunchPinRejectsSameInodeRewrite(t *testing.T) {
 	w, custody, _ := writerFixture(t)
 	unlock := writerKey(t, custody)
@@ -243,6 +288,40 @@ func TestLinuxVaultWriterLaunchPinRejectsSameInodeRewrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkWriterValues(t, w, location, first.Proposed, unlock, "initial")
+}
+
+func TestLinuxVaultWriterLaunchPinRefusesMalformedStoredObject(t *testing.T) {
+	w, custody, _ := writerFixture(t)
+	unlock := writerKey(t, custody)
+	location, intent := writerInitial(t, w, unlock)
+	if err := w.Activate(intent, unlock); err != nil {
+		t.Fatal(err)
+	}
+	var stage vaultStage
+	if err := w.inLocation(location, func(dir vaultDir) error {
+		var err error
+		stage, err = w.readWriterIntent(dir, intent)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, invalid := range []LinuxVaultIdentityObject{
+		{Filesystem: stage.Identity.Filesystem, HandleType: stage.Identity.HandleType, Handle: "abcd"},
+		{Filesystem: stage.Identity.Filesystem, HandleType: stage.Identity.HandleType + 1, Handle: stage.Identity.Handle},
+	} {
+		stage.Identity = invalid
+		if err := w.inLocation(location, func(dir vaultDir) error {
+			return dir.saveRecord(intentName(intent.Proposed.ID), stage, true)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.WithLaunchApproval(w.binding, location, func(LinuxVaultLaunchApproval) error {
+			t.Error("malformed stored object reached the bridge")
+			return ErrWriterState
+		}); !errors.Is(err, ErrWriterCustody) {
+			t.Fatalf("malformed stored identity: %v", err)
+		}
+	}
 }
 
 func TestLinuxVaultWriterUnpinnedStageRemainsMaintenanceOnly(t *testing.T) {
@@ -326,7 +405,7 @@ func TestLinuxVaultCustodyPinRejectsSubstitutedReplies(t *testing.T) {
 				Scope: "pin-scope", Purpose: VaultCustodyStageLaunchPin,
 				Intent: VaultIntent{Enrollment: VaultEnrollment{Location: writerEntryID, Deployment: writerDeployment},
 					Proposed: VaultRevision{ID: writerOtherID, Generation: 1, Mode: identityMode, Identity: writerEntryID, CiphertextSHA256: knownDigest}},
-				LaunchPin: &LinuxVaultIdentityPinRequest{Roles: []string{"inbox"}, Object: LinuxVaultIdentityObject{HandleType: 1, Handle: "0102"}},
+				LaunchPin: &LinuxVaultIdentityPinRequest{Roles: []string{"inbox"}, Object: LinuxVaultIdentityObject{HandleType: 1, Handle: "0102000001020000"}},
 			}
 			serverDone := make(chan error, 1)
 			go func() { serverDone <- substitutedPinReply(server, knownDigest, scenario) }()
@@ -364,7 +443,7 @@ func substitutedPinReply(conn *net.UnixConn, digest, scenario string) error {
 	case "intent":
 		req.Intent.Proposed.Generation++
 	case "object":
-		req.LaunchPin.Object.Handle = "0103"
+		req.LaunchPin.Object.Handle = "0102000001030000"
 	case "purpose":
 		req.Purpose = VaultCustodyRevalidateLaunchPin
 	case "digest":

@@ -2,14 +2,15 @@ package vault
 
 import (
 	"errors"
-	"os"
 	"slices"
 	"sync"
+
+	"golang.org/x/sys/unix"
 )
 
 type vaultWriterOwner struct {
 	mu           sync.Mutex
-	lock         *os.File
+	lockFD       int
 	ready        bool
 	poisoned     bool
 	launchFenced bool
@@ -22,7 +23,14 @@ func (w *LinuxVaultWriter) holdOwner() error {
 	if err != nil {
 		return err
 	}
-	w.owner = &vaultWriterOwner{lock: lock}
+	defer closeWriterHandle(lock)
+	// A fenced owner may become unreachable before the host reaps it. Keep
+	// the flock on a raw descriptor that has no Go finalizer.
+	fd, err := unix.FcntlInt(lock.Fd(), unix.F_DUPFD_CLOEXEC, 3)
+	if err != nil {
+		return ErrWriterStorage
+	}
+	w.owner = &vaultWriterOwner{lockFD: fd}
 	return nil
 }
 
@@ -35,12 +43,12 @@ func (w *LinuxVaultWriter) Close() error {
 	if o.launchFenced {
 		return ErrWriterIndeterminate
 	}
-	if o.lock == nil {
+	if o.lockFD < 0 {
 		return nil
 	}
-	err := o.lock.Close()
-	o.lock = nil
-	return err
+	fd := o.lockFD
+	o.lockFD = -1
+	return unix.Close(fd)
 }
 
 func (w *LinuxVaultWriter) loadAdmission() (vaultAdmission, error) {
@@ -74,7 +82,7 @@ func (w *LinuxVaultWriter) inspectAdmission(action func(vaultAdmission) error) e
 	o := w.owner
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if o.lock == nil || o.launchFenced {
+	if o.lockFD < 0 || o.launchFenced {
 		return ErrWriterState
 	}
 	a, err := w.loadAdmission()

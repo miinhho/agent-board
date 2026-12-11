@@ -300,7 +300,14 @@ func (w *LinuxVaultWriter) prepare(location VaultEnrollment, original VaultRevis
 			}
 			intent.Proposed.CiphertextSHA256 = digestVaultBytes(ciphertext)
 			stage.Intent = intent
-			verified, err := w.readStageSnapshot(ciphertext, target, &stage, true)
+			key, err := w.openUnlock(intent.Proposed, target, intentIdentityRequest(w.binding.ScopeID, intent, VaultCustodyStage))
+			if err != nil {
+				return err
+			}
+			if key != nil {
+				defer closeWriterHandle(key)
+			}
+			verified, err := w.readStageSnapshot(ciphertext, target, key, &stage, true)
 			if err != nil {
 				return err
 			}
@@ -397,7 +404,14 @@ func (w *LinuxVaultWriter) withVerifiedStage(dir vaultDir, intent VaultIntent, t
 	if err != nil {
 		return err
 	}
-	snapshot, err := w.readStageSnapshot(ciphertext, target, &stage, false)
+	key, err := w.openUnlock(intent.Proposed, target, intentIdentityRequest(w.binding.ScopeID, intent, VaultCustodyActivate))
+	if err != nil {
+		return err
+	}
+	if key != nil {
+		defer closeWriterHandle(key)
+	}
+	snapshot, err := w.readStageSnapshot(ciphertext, target, key, &stage, false)
 	if err != nil {
 		return err
 	}

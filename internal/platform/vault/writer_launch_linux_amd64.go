@@ -50,21 +50,15 @@ func captureWriterIdentity(key *os.File) ([]byte, error) {
 	return io.ReadAll(&boundedReader{src: key, remaining: maxIdentityBytes})
 }
 
-func (w *LinuxVaultWriter) readStageSnapshot(ciphertext []byte, target LinuxVaultUnlock, stage *vaultStage, preparing bool) (*Snapshot, error) {
-	purpose, pinPurpose := VaultCustodyActivate, VaultCustodyRevalidateLaunchPin
+func (w *LinuxVaultWriter) readStageSnapshot(ciphertext []byte, target LinuxVaultUnlock, key *os.File, stage *vaultStage, preparing bool) (*Snapshot, error) {
+	pinPurpose := VaultCustodyRevalidateLaunchPin
 	if preparing {
-		purpose, pinPurpose = VaultCustodyStage, VaultCustodyStageLaunchPin
+		pinPurpose = VaultCustodyStageLaunchPin
 	}
 	intent := stage.Intent
-	request := intentIdentityRequest(w.binding.ScopeID, intent, purpose)
-	key, err := w.openUnlock(intent.Proposed, target, request)
-	if err != nil {
-		return nil, err
-	}
 	if key == nil {
 		return readWriterSnapshot(ciphertext, intent.Proposed, target, nil, w.binding)
 	}
-	defer closeWriterHandle(key)
 	object, err := writerIdentityID(key)
 	if err != nil || (!preparing && object != stage.Identity) {
 		return nil, ErrWriterCustody
@@ -82,7 +76,7 @@ func (w *LinuxVaultWriter) readStageSnapshot(ciphertext []byte, target LinuxVaul
 	if !preparing && digest != stage.Launch.IdentitySHA256 {
 		return nil, ErrWriterCustody
 	}
-	request.Purpose = pinPurpose
+	request := intentIdentityRequest(w.binding.ScopeID, intent, pinPurpose)
 	request.LaunchPin = &LinuxVaultIdentityPinRequest{Roles: w.binding.Roles, Object: object}
 	challenge, err := w.custody.approveLaunchPin(request, digest)
 	if err != nil {
