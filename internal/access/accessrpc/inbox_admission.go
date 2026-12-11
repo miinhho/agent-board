@@ -24,11 +24,11 @@ func NewInboxAdmissionServer(store *access.Store, config *tls.Config, inboxLeaf 
 	if store == nil || config == nil || config.ClientCAs == nil || len(config.Certificates) != 1 ||
 		len(config.Certificates[0].Certificate) == 0 || config.GetConfigForClient != nil || config.GetCertificate != nil ||
 		config.VerifyConnection != nil || config.VerifyPeerCertificate != nil || inboxLeaf == nil || len(inboxLeaf.Raw) == 0 {
-		return nil, errors.New("Inbox admission requires fixed Access TLS, client trust and an enrolled Inbox certificate")
+		return nil, errors.New("fixed Access TLS, client trust and an enrolled Inbox certificate are required")
 	}
 	listenerLeaf, err := x509.ParseCertificate(config.Certificates[0].Certificate[0])
 	if err != nil || bytes.Equal(inboxLeaf.RawSubjectPublicKeyInfo, listenerLeaf.RawSubjectPublicKeyInfo) {
-		return nil, errors.New("Inbox admission requires a distinct Inbox client certificate")
+		return nil, errors.New("a distinct Inbox client certificate is required")
 	}
 	config = config.Clone()
 	config.ClientAuth = tls.RequireAndVerifyClientCert
@@ -79,7 +79,7 @@ func NewInboxAdmissionClient(target, authority string, config *tls.Config) (*Inb
 	if err != nil || host == "" || strings.ContainsAny(host, "/\\?#@ \t\r\n") || portErr != nil || n == 0 || authority == "" ||
 		config == nil || config.InsecureSkipVerify || config.ServerName == "" || config.RootCAs == nil ||
 		len(config.Certificates) != 1 || len(config.Certificates[0].Certificate) == 0 || config.GetClientCertificate != nil {
-		return nil, errors.New("Inbox admission requires an explicit Access target, authority and mTLS identity")
+		return nil, errors.New("an explicit Access target, authority and Inbox mTLS identity are required")
 	}
 	conn, err := grpc.NewClient("passthrough:///"+target, grpc.WithNoProxy(), grpc.WithDisableRetry(),
 		grpc.WithTransportCredentials(credentials.NewTLS(config)))
