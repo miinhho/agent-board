@@ -1,0 +1,69 @@
+syntax = "proto3";
+
+package execution.v1;
+
+option go_package = "github.com/miinhho/agent-board/gen/go/execution/v1;executionv1";
+
+// Manages Execution's workload assignment for an owner in one namespace.
+// Every method requires a current user namespace operator.
+service ExecutionWorkloadAssignmentService {
+  rpc GetWorkloadAssignment(GetWorkloadAssignmentRequest) returns (GetWorkloadAssignmentResponse);
+  rpc SetWorkloadAssignment(SetWorkloadAssignmentRequest) returns (SetWorkloadAssignmentResponse);
+  rpc ClearWorkloadAssignment(ClearWorkloadAssignmentRequest) returns (ClearWorkloadAssignmentResponse);
+}
+
+message WorkloadAssignment {
+  string owner_id = 1;
+  // Empty when never set or cleared. A clear retains its nonzero revision.
+  string workload_id = 2;
+  // Zero means an assignment has never been committed for this owner.
+  int64 revision = 3;
+  string namespace = 100;
+}
+
+enum WorkloadAssignmentAction {
+  WORKLOAD_ASSIGNMENT_ACTION_UNSPECIFIED = 0;
+  WORKLOAD_ASSIGNMENT_ACTION_SET = 1;
+  WORKLOAD_ASSIGNMENT_ACTION_CLEAR = 2;
+}
+
+message WorkloadAssignmentReceipt {
+  string request_id = 1;
+  int64 expected_revision = 2;
+  WorkloadAssignmentAction action = 3;
+  WorkloadAssignment assignment = 4;
+}
+
+message GetWorkloadAssignmentRequest {
+  string owner_id = 1;
+  string namespace = 100;
+}
+
+message GetWorkloadAssignmentResponse {
+  WorkloadAssignment assignment = 1;
+}
+
+message SetWorkloadAssignmentRequest {
+  string owner_id = 1;
+  string workload_id = 2;
+  string request_id = 3;
+  // Required. Reuse the same request ID and intent to recover a prior receipt.
+  optional int64 expected_revision = 4;
+  string namespace = 100;
+}
+
+message SetWorkloadAssignmentResponse {
+  WorkloadAssignmentReceipt receipt = 1;
+}
+
+message ClearWorkloadAssignmentRequest {
+  string owner_id = 1;
+  string request_id = 2;
+  // Required. Clearing advances the revision without consulting the old target.
+  optional int64 expected_revision = 3;
+  string namespace = 100;
+}
+
+message ClearWorkloadAssignmentResponse {
+  WorkloadAssignmentReceipt receipt = 1;
+}

@@ -16,8 +16,9 @@ import (
 
 type executionRPC struct {
 	executionv1.UnimplementedExecutionServiceServer
-	svc    *execution.Service
-	config *executionSettings
+	svc          *execution.Service
+	config       *executionSettings
+	managedTasks bool
 }
 
 func (r *executionRPC) CreateTask(ctx context.Context, request *executionv1.CreateTaskRequest) (*executionv1.CreateTaskResponse, error) {
@@ -29,8 +30,10 @@ func (r *executionRPC) CreateTask(ctx context.Context, request *executionv1.Crea
 	if err != nil {
 		return nil, err
 	}
-	if _, ok := r.config.workloadFor(actor); !ok {
-		return nil, status.Error(codes.PermissionDenied, "no Execution workload configured for caller")
+	if !r.managedTasks {
+		if _, ok := r.config.workloadFor(actor); !ok {
+			return nil, status.Error(codes.PermissionDenied, "no Execution workload configured for caller")
+		}
 	}
 	task, err := r.svc.CreateTask(ctx, actor, request.GetOperationId(), spec)
 	if err != nil {
@@ -406,7 +409,9 @@ func executionError(err error) error {
 	return publicError(err,
 		errorCode{execution.ErrInvalid, codes.InvalidArgument}, errorCode{execution.ErrUnauthorized, codes.PermissionDenied},
 		errorCode{execution.ErrNotFound, codes.NotFound}, errorCode{execution.ErrConflict, codes.AlreadyExists},
-		errorCode{execution.ErrStaleAttempt, codes.FailedPrecondition}, errorCode{execution.ErrInvalidSignal, codes.InvalidArgument})
+		errorCode{execution.ErrStaleAttempt, codes.FailedPrecondition}, errorCode{execution.ErrInvalidSignal, codes.InvalidArgument},
+		errorCode{execution.ErrAssignmentDenied, codes.PermissionDenied}, errorCode{execution.ErrAssignmentRevision, codes.Aborted},
+		errorCode{execution.ErrAssignmentUnavailable, codes.FailedPrecondition}, errorCode{execution.ErrAssignmentAuthorityUnavailable, codes.Unavailable})
 }
 
 // Program signals use a JSON envelope on an authenticated Inbox delivery. The
