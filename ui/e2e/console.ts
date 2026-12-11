@@ -2,6 +2,8 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
+import type { IncomingMessage } from "node:http";
+import { request } from "node:https";
 import { readFileSync } from "node:fs";
 import { connect, createServer, type AddressInfo, type Socket } from "node:net";
 import { createInterface } from "node:readline";
@@ -282,4 +284,34 @@ export function providerWitness(path: string, query?: Record<string, string>, in
   const url = new URL(`/__verify/${path}`, fixtureValue("AGENT_BOARD_SDK_COMMAND_STARTED_URL"));
   url.search = new URLSearchParams(query).toString();
   return fetch(url, { ...init, signal: AbortSignal.timeout(5_500) });
+}
+
+type A2AFixtureMode =
+  | "initial"
+  | "cross"
+  | "cross-read"
+  | "replacement"
+  | "malformed-reply"
+  | "unavailable";
+
+export async function a2aFixture(mode?: A2AFixtureMode): Promise<Record<string, number>> {
+  const origin = fixtureValue("AGENT_BOARD_VERIFY_A2A_ORIGIN");
+  const path = mode ? "/__verify/a2a-mode" : "/__verify/a2a-counts";
+  const body = mode ? JSON.stringify(mode) : undefined;
+  const req = request(new URL(path, origin), {
+    ca: readFileSync(fixtureValue("AGENT_BOARD_SDK_CA")),
+    method: mode ? "POST" : "GET",
+    headers: body
+      ? { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) }
+      : {},
+    timeout: 4000,
+  });
+  const response = once(req, "response") as Promise<[IncomingMessage]>;
+  req.on("timeout", () => req.destroy(new Error("A2A fixture did not answer")));
+  req.end(body);
+  const [res] = await response;
+  expect(res.statusCode).toBe(200);
+  const chunks: Buffer[] = [];
+  for await (const chunk of res) chunks.push(Buffer.from(chunk));
+  return JSON.parse(Buffer.concat(chunks).toString());
 }
