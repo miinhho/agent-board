@@ -162,6 +162,35 @@ try {
 			unused: false,
 		},
 	);
+	const grantFixture = "ts-grant-saved";
+	const saved = { alias: "saved", capabilityId: grantFixture, revision: "" };
+	await gateway.admin.capabilities.put({
+		id: grantFixture,
+		revision: "",
+		permission: grantFixture,
+		protocol: "mcp",
+		upstreamId: "sdk-upstream",
+		upstreamTool: "echo",
+	});
+	await gateway.admin.virtualServers.create({
+		id: grantFixture,
+		tools: [saved],
+	});
+	await gateway.admin.grants.allow({
+		principalKind: "workload",
+		subjectId: "ts-grantee",
+		permission: grantFixture,
+	});
+	assert.deepEqual(
+		await gateway.admin.grants.forSavedBinding(grantFixture, saved, {
+			pageSize: 1,
+		}),
+		{
+			permission: grantFixture,
+			principals: [{ principalKind: "workload", subjectId: "ts-grantee" }],
+			nextPageToken: "",
+		},
+	);
 	const echoed = await gateway.tools.call("sdk-tools", "echo", { text: "ts" });
 	assert.equal(echoed.isError, false);
 	assert.deepEqual(echoed.structuredContent, { text: "ts" });

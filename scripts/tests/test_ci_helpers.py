@@ -91,27 +91,32 @@ class ReportTests(unittest.TestCase):
         self.assertIn("TestUnrelated", result.stderr)
 
     def test_managed_task_runtime_requires_both_backend_restart_results(self):
-        name = "TestManagedTaskSelectionSurvivesServerRestart"
+        self.assert_required_backend_results("execution", "TestManagedTaskSelectionSurvivesServerRestart")
+
+    def test_managed_attempt_lifecycle_requires_both_backends(self):
+        self.assert_required_backend_results("workspace", "TestManagedAttemptWorkspaceLifecycle")
+
+    def assert_required_backend_results(self, package, name):
         cases = CONTRACTS["required"]("mysql") | CONTRACTS["required"]("postgres")
         complete = [event("pass", pkg, test) for pkg, test in sorted(cases)]
         complete += [event("pass", pkg) for pkg in sorted({pkg for pkg, _ in cases})]
-        complete.append(event("pass", "execution", name))
+        complete.append(event("pass", package, name))
         self.assertEqual(self.run_report(complete, "--database-only").returncode, 0)
         pattern = execute(REPORT, "--database-pattern")
         self.assertEqual(pattern.returncode, 0)
         self.assertRegex(name, pattern.stdout.strip())
         for driver in ("mysql", "postgres"):
             leaf = f"{name}/{driver}"
-            passed = event("pass", "execution", leaf)
+            passed = event("pass", package, leaf)
             incomplete = [row for row in complete if row != passed]
             for state, report in (
                 ("missing", incomplete),
-                ("skipped", incomplete + [event("skip", "execution", leaf)]),
+                ("skipped", incomplete + [event("skip", package, leaf)]),
             ):
                 with self.subTest(driver=driver, state=state):
                     result = self.run_report(report, "--database-only")
                     self.assertNotEqual(result.returncode, 0)
-                    self.assertIn(f"execution.{leaf}", result.stderr)
+                    self.assertIn(f"{package}.{leaf}", result.stderr)
 
     def test_malformed_report_fails_with_location(self):
         self.report.write_text('{"Action":"run","Test":false}\n', encoding="utf-8")

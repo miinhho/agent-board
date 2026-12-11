@@ -146,6 +146,16 @@ func gateway(ctx context.Context, gateway *agentboard.Gateway, endpoint agentboa
 	require(slices.Equal(nextUse.Uses, []agentboard.ManagedMcpUpstreamUse{
 		{CapabilityID: "fail", Revision: "r1", UpstreamTool: "fail", PublicationID: "sdk-tools", Alias: "fail"},
 	}) && nextUse.NextPageToken == "" && !nextUse.Unused, "next configured upstream use: %+v", nextUse)
+	const grantFixture = "go-grant-saved"
+	check(gateway.Admin.Capabilities.Put(ctx, agentboard.Capability{
+		ID: grantFixture, Permission: grantFixture, Protocol: agentboard.ProtocolMCP, UpstreamID: "sdk-upstream", UpstreamTool: "echo",
+	}))
+	saved := agentboard.ToolBinding{Alias: "saved", CapabilityID: grantFixture}
+	check(gateway.Admin.VirtualServers.Create(ctx, agentboard.VirtualServer{ID: grantFixture, Tools: []agentboard.ToolBinding{saved}}))
+	check(gateway.Admin.Grants.Allow(ctx, agentboard.Grant{PrincipalKind: "workload", SubjectID: "go-grantee", Permission: grantFixture}))
+	configured := must(gateway.Admin.Grants.ForSavedBinding(ctx, grantFixture, saved, "", 1))
+	require(configured.Permission == grantFixture && configured.NextPageToken == "" && slices.Equal(configured.Principals,
+		[]agentboard.ConfiguredGrantPrincipal{{PrincipalKind: "workload", SubjectID: "go-grantee"}}), "wrong saved unversioned grant context: %+v", configured)
 	upstream := agentboard.Upstream{ID: "go-consumer", Endpoint: "https://example.invalid/mcp", Protocol: agentboard.ProtocolMCP}
 	check(gateway.Admin.Upstreams.Put(ctx, upstream))
 	require(slices.Contains(must(gateway.Admin.Upstreams.List(ctx)), upstream), "Gateway did not persist upstream")

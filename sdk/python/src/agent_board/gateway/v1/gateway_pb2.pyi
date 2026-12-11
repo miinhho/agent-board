@@ -471,6 +471,171 @@ class ListGrantsResponse(_message.Message):
 Global___ListGrantsResponse: _TypeAlias = ListGrantsResponse  # noqa: Y015
 
 @_typing.final
+class ConfiguredGrantBinding(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    PUBLICATION_ID_FIELD_NUMBER: _builtins.int
+    ALIAS_FIELD_NUMBER: _builtins.int
+    CAPABILITY_ID_FIELD_NUMBER: _builtins.int
+    PUBLIC_REVISION_FIELD_NUMBER: _builtins.int
+    publication_id: _builtins.str
+    alias: _builtins.str
+    capability_id: _builtins.str
+    public_revision: _builtins.str
+    """Must be present. Empty identifies the exact unversioned capability."""
+    def __init__(
+        self,
+        *,
+        publication_id: _builtins.str = ...,
+        alias: _builtins.str = ...,
+        capability_id: _builtins.str = ...,
+        public_revision: _builtins.str | None = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["_public_revision", b"_public_revision", "public_revision", b"public_revision"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["_public_revision", b"_public_revision", "alias", b"alias", "capability_id", b"capability_id", "public_revision", b"public_revision", "publication_id", b"publication_id"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    _WhichOneofReturnType__public_revision: _TypeAlias = _typing.Literal["public_revision"]  # noqa: Y015
+    _WhichOneofArgType__public_revision: _TypeAlias = _typing.Literal["_public_revision", b"_public_revision"]  # noqa: Y015
+    def WhichOneof(self, oneof_group: _WhichOneofArgType__public_revision) -> _WhichOneofReturnType__public_revision | None: ...
+
+Global___ConfiguredGrantBinding: _TypeAlias = ConfiguredGrantBinding  # noqa: Y015
+
+@_typing.final
+class ConfiguredGrantCommand(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    CAPABILITY_ID_FIELD_NUMBER: _builtins.int
+    PUBLIC_REVISION_FIELD_NUMBER: _builtins.int
+    capability_id: _builtins.str
+    public_revision: _builtins.str
+    """Must be present and nonempty. This is not the provider's command revision."""
+    def __init__(
+        self,
+        *,
+        capability_id: _builtins.str = ...,
+        public_revision: _builtins.str | None = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["_public_revision", b"_public_revision", "public_revision", b"public_revision"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["_public_revision", b"_public_revision", "capability_id", b"capability_id", "public_revision", b"public_revision"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    _WhichOneofReturnType__public_revision: _TypeAlias = _typing.Literal["public_revision"]  # noqa: Y015
+    _WhichOneofArgType__public_revision: _TypeAlias = _typing.Literal["_public_revision", b"_public_revision"]  # noqa: Y015
+    def WhichOneof(self, oneof_group: _WhichOneofArgType__public_revision) -> _WhichOneofReturnType__public_revision | None: ...
+
+Global___ConfiguredGrantCommand: _TypeAlias = ConfiguredGrantCommand  # noqa: Y015
+
+@_typing.final
+class ConfiguredGrantSource(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    BINDING_FIELD_NUMBER: _builtins.int
+    COMMAND_FIELD_NUMBER: _builtins.int
+    @_builtins.property
+    def binding(self) -> Global___ConfiguredGrantBinding: ...
+    @_builtins.property
+    def command(self) -> Global___ConfiguredGrantCommand: ...
+    def __init__(
+        self,
+        *,
+        binding: Global___ConfiguredGrantBinding | None = ...,
+        command: Global___ConfiguredGrantCommand | None = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["binding", b"binding", "command", b"command", "selector", b"selector"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["binding", b"binding", "command", b"command", "selector", b"selector"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    _WhichOneofReturnType_selector: _TypeAlias = _typing.Literal["binding", "command"]  # noqa: Y015
+    _WhichOneofArgType_selector: _TypeAlias = _typing.Literal["selector", b"selector"]  # noqa: Y015
+    def WhichOneof(self, oneof_group: _WhichOneofArgType_selector) -> _WhichOneofReturnType_selector | None: ...
+
+Global___ConfiguredGrantSource: _TypeAlias = ConfiguredGrantSource  # noqa: Y015
+
+@_typing.final
+class ConfiguredGrantPrincipal(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    PRINCIPAL_KIND_FIELD_NUMBER: _builtins.int
+    SUBJECT_ID_FIELD_NUMBER: _builtins.int
+    principal_kind: _builtins.str
+    subject_id: _builtins.str
+    def __init__(
+        self,
+        *,
+        principal_kind: _builtins.str = ...,
+        subject_id: _builtins.str = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["principal_kind", b"principal_kind", "subject_id", b"subject_id"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___ConfiguredGrantPrincipal: _TypeAlias = ConfiguredGrantPrincipal  # noqa: Y015
+
+@_typing.final
+class ReadConfiguredGrantContextRequest(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    NAMESPACE_FIELD_NUMBER: _builtins.int
+    SOURCE_FIELD_NUMBER: _builtins.int
+    PAGE_SIZE_FIELD_NUMBER: _builtins.int
+    PAGE_TOKEN_FIELD_NUMBER: _builtins.int
+    namespace: _builtins.str
+    page_size: _builtins.int
+    """Zero uses the default. Explicit page sizes are 1 through 100."""
+    page_token: _builtins.str
+    @_builtins.property
+    def source(self) -> Global___ConfiguredGrantSource: ...
+    def __init__(
+        self,
+        *,
+        namespace: _builtins.str = ...,
+        source: Global___ConfiguredGrantSource | None = ...,
+        page_size: _builtins.int = ...,
+        page_token: _builtins.str = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["source", b"source"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["namespace", b"namespace", "page_size", b"page_size", "page_token", b"page_token", "source", b"source"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___ReadConfiguredGrantContextRequest: _TypeAlias = ReadConfiguredGrantContextRequest  # noqa: Y015
+
+@_typing.final
+class ReadConfiguredGrantContextResponse(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    SOURCE_FIELD_NUMBER: _builtins.int
+    PERMISSION_FIELD_NUMBER: _builtins.int
+    PRINCIPALS_FIELD_NUMBER: _builtins.int
+    NEXT_PAGE_TOKEN_FIELD_NUMBER: _builtins.int
+    permission: _builtins.str
+    """Configured permission and principal grants, not an invocation decision."""
+    next_page_token: _builtins.str
+    @_builtins.property
+    def source(self) -> Global___ConfiguredGrantSource: ...
+    @_builtins.property
+    def principals(self) -> _containers.RepeatedCompositeFieldContainer[Global___ConfiguredGrantPrincipal]: ...
+    def __init__(
+        self,
+        *,
+        source: Global___ConfiguredGrantSource | None = ...,
+        permission: _builtins.str = ...,
+        principals: _abc.Iterable[Global___ConfiguredGrantPrincipal] | None = ...,
+        next_page_token: _builtins.str = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["source", b"source"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["next_page_token", b"next_page_token", "permission", b"permission", "principals", b"principals", "source", b"source"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___ReadConfiguredGrantContextResponse: _TypeAlias = ReadConfiguredGrantContextResponse  # noqa: Y015
+
+@_typing.final
 class ListManagedVirtualServersRequest(_message.Message):
     DESCRIPTOR: _descriptor.Descriptor
 

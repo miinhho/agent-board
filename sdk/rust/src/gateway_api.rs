@@ -194,6 +194,19 @@ pub struct Grant {
     pub permission: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfiguredGrantPrincipal {
+    pub principal_kind: String,
+    pub subject_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfiguredGrantPage {
+    pub permission: String,
+    pub principals: Vec<ConfiguredGrantPrincipal>,
+    pub next_page_token: Option<String>,
+}
+
 impl Gateway {
     pub fn tools(&self) -> Tools {
         Tools(self.0.clone())
@@ -663,6 +676,85 @@ impl Grants {
                 permission: grant.permission,
             })
             .collect())
+    }
+
+    /// Inspect an exact saved alias; an empty binding revision is unversioned.
+    pub async fn for_saved_binding(
+        &self,
+        publication_id: &str,
+        binding: &ToolBinding,
+        page_token: Option<&str>,
+        page_size: i32,
+    ) -> Result<ConfiguredGrantPage> {
+        self.read_configured(
+            wire::configured_grant_source::Selector::Binding(wire::ConfiguredGrantBinding {
+                publication_id: publication_id.to_owned(),
+                alias: binding.alias.clone(),
+                capability_id: binding.capability_id.clone(),
+                public_revision: Some(binding.revision.clone()),
+            }),
+            page_token,
+            page_size,
+        )
+        .await
+    }
+
+    /// Inspect the public capability revision, not the provider revision.
+    pub async fn for_command_revision(
+        &self,
+        capability_id: &str,
+        revision: &str,
+        page_token: Option<&str>,
+        page_size: i32,
+    ) -> Result<ConfiguredGrantPage> {
+        self.read_configured(
+            wire::configured_grant_source::Selector::Command(wire::ConfiguredGrantCommand {
+                capability_id: capability_id.to_owned(),
+                public_revision: Some(revision.to_owned()),
+            }),
+            page_token,
+            page_size,
+        )
+        .await
+    }
+
+    async fn read_configured(
+        &self,
+        selector: wire::configured_grant_source::Selector,
+        page_token: Option<&str>,
+        page_size: i32,
+    ) -> Result<ConfiguredGrantPage> {
+        let reply = self
+            .0
+            .call(
+                None,
+                wire::ReadConfiguredGrantContextRequest {
+                    namespace: self.0.namespace().to_owned(),
+                    source: Some(wire::ConfiguredGrantSource {
+                        selector: Some(selector),
+                    }),
+                    page_token: page_token.unwrap_or_default().to_owned(),
+                    page_size,
+                },
+                |channel, request| async move {
+                    GatewayServiceClient::new(channel)
+                        .read_configured_grant_context(request)
+                        .await
+                },
+            )
+            .await?;
+        Ok(ConfiguredGrantPage {
+            permission: reply.permission,
+            principals: reply
+                .principals
+                .into_iter()
+                .map(|p| ConfiguredGrantPrincipal {
+                    principal_kind: p.principal_kind,
+                    subject_id: p.subject_id,
+                })
+                .collect(),
+            next_page_token: (!reply.next_page_token.is_empty()).then_some(reply.next_page_token),
+        })
     }
 
     pub async fn allow(&self, grant: Grant) -> Result<()> {

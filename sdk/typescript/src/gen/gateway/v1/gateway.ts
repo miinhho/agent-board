@@ -139,6 +139,52 @@ export interface ListGrantsResponse {
   grants: Grant[];
 }
 
+export interface ConfiguredGrantBinding {
+  publicationId: string;
+  alias: string;
+  capabilityId: string;
+  /** Must be present. Empty identifies the exact unversioned capability. */
+  publicRevision?: string | undefined;
+}
+
+export interface ConfiguredGrantCommand {
+  capabilityId: string;
+  /** Must be present and nonempty. This is not the provider's command revision. */
+  publicRevision?: string | undefined;
+}
+
+export interface ConfiguredGrantSource {
+  selector:
+    | { $case: "binding"; value: ConfiguredGrantBinding }
+    | { $case: "command"; value: ConfiguredGrantCommand }
+    | undefined;
+}
+
+export interface ConfiguredGrantPrincipal {
+  principalKind: string;
+  subjectId: string;
+}
+
+export interface ReadConfiguredGrantContextRequest {
+  namespace: string;
+  source:
+    | ConfiguredGrantSource
+    | undefined;
+  /** Zero uses the default. Explicit page sizes are 1 through 100. */
+  pageSize: number;
+  pageToken: string;
+}
+
+export interface ReadConfiguredGrantContextResponse {
+  source:
+    | ConfiguredGrantSource
+    | undefined;
+  /** Configured permission and principal grants, not an invocation decision. */
+  permission: string;
+  principals: ConfiguredGrantPrincipal[];
+  nextPageToken: string;
+}
+
 export interface ListManagedVirtualServersRequest {
   namespace: string;
 }
@@ -1566,6 +1612,506 @@ export const ListGrantsResponse: MessageFns<ListGrantsResponse> = {
   fromPartial<I extends Exact<DeepPartial<ListGrantsResponse>, I>>(object: I): ListGrantsResponse {
     const message = createBaseListGrantsResponse();
     message.grants = object.grants?.map((e) => Grant.fromPartial(e)) || [];
+    return message;
+  },
+};
+
+function createBaseConfiguredGrantBinding(): ConfiguredGrantBinding {
+  return { publicationId: "", alias: "", capabilityId: "", publicRevision: undefined };
+}
+
+export const ConfiguredGrantBinding: MessageFns<ConfiguredGrantBinding> = {
+  encode(message: ConfiguredGrantBinding, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.publicationId !== "") {
+      writer.uint32(10).string(message.publicationId);
+    }
+    if (message.alias !== "") {
+      writer.uint32(18).string(message.alias);
+    }
+    if (message.capabilityId !== "") {
+      writer.uint32(26).string(message.capabilityId);
+    }
+    if (message.publicRevision !== undefined) {
+      writer.uint32(34).string(message.publicRevision);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ConfiguredGrantBinding {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseConfiguredGrantBinding();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.publicationId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.alias = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.capabilityId = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.publicRevision = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ConfiguredGrantBinding>, I>>(base?: I): ConfiguredGrantBinding {
+    return ConfiguredGrantBinding.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ConfiguredGrantBinding>, I>>(object: I): ConfiguredGrantBinding {
+    const message = createBaseConfiguredGrantBinding();
+    message.publicationId = object.publicationId ?? "";
+    message.alias = object.alias ?? "";
+    message.capabilityId = object.capabilityId ?? "";
+    message.publicRevision = object.publicRevision ?? undefined;
+    return message;
+  },
+};
+
+function createBaseConfiguredGrantCommand(): ConfiguredGrantCommand {
+  return { capabilityId: "", publicRevision: undefined };
+}
+
+export const ConfiguredGrantCommand: MessageFns<ConfiguredGrantCommand> = {
+  encode(message: ConfiguredGrantCommand, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.capabilityId !== "") {
+      writer.uint32(10).string(message.capabilityId);
+    }
+    if (message.publicRevision !== undefined) {
+      writer.uint32(18).string(message.publicRevision);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ConfiguredGrantCommand {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseConfiguredGrantCommand();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.capabilityId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.publicRevision = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ConfiguredGrantCommand>, I>>(base?: I): ConfiguredGrantCommand {
+    return ConfiguredGrantCommand.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ConfiguredGrantCommand>, I>>(object: I): ConfiguredGrantCommand {
+    const message = createBaseConfiguredGrantCommand();
+    message.capabilityId = object.capabilityId ?? "";
+    message.publicRevision = object.publicRevision ?? undefined;
+    return message;
+  },
+};
+
+function createBaseConfiguredGrantSource(): ConfiguredGrantSource {
+  return { selector: undefined };
+}
+
+export const ConfiguredGrantSource: MessageFns<ConfiguredGrantSource> = {
+  encode(message: ConfiguredGrantSource, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    switch (message.selector?.$case) {
+      case "binding":
+        ConfiguredGrantBinding.encode(message.selector.value, writer.uint32(10).fork()).join();
+        break;
+      case "command":
+        ConfiguredGrantCommand.encode(message.selector.value, writer.uint32(18).fork()).join();
+        break;
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ConfiguredGrantSource {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseConfiguredGrantSource();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.selector = { $case: "binding", value: ConfiguredGrantBinding.decode(reader, reader.uint32()) };
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.selector = { $case: "command", value: ConfiguredGrantCommand.decode(reader, reader.uint32()) };
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ConfiguredGrantSource>, I>>(base?: I): ConfiguredGrantSource {
+    return ConfiguredGrantSource.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ConfiguredGrantSource>, I>>(object: I): ConfiguredGrantSource {
+    const message = createBaseConfiguredGrantSource();
+    switch (object.selector?.$case) {
+      case "binding": {
+        if (object.selector?.value !== undefined && object.selector?.value !== null) {
+          message.selector = { $case: "binding", value: ConfiguredGrantBinding.fromPartial(object.selector.value) };
+        }
+        break;
+      }
+      case "command": {
+        if (object.selector?.value !== undefined && object.selector?.value !== null) {
+          message.selector = { $case: "command", value: ConfiguredGrantCommand.fromPartial(object.selector.value) };
+        }
+        break;
+      }
+    }
+    return message;
+  },
+};
+
+function createBaseConfiguredGrantPrincipal(): ConfiguredGrantPrincipal {
+  return { principalKind: "", subjectId: "" };
+}
+
+export const ConfiguredGrantPrincipal: MessageFns<ConfiguredGrantPrincipal> = {
+  encode(message: ConfiguredGrantPrincipal, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.principalKind !== "") {
+      writer.uint32(10).string(message.principalKind);
+    }
+    if (message.subjectId !== "") {
+      writer.uint32(18).string(message.subjectId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ConfiguredGrantPrincipal {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseConfiguredGrantPrincipal();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.principalKind = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.subjectId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ConfiguredGrantPrincipal>, I>>(base?: I): ConfiguredGrantPrincipal {
+    return ConfiguredGrantPrincipal.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ConfiguredGrantPrincipal>, I>>(object: I): ConfiguredGrantPrincipal {
+    const message = createBaseConfiguredGrantPrincipal();
+    message.principalKind = object.principalKind ?? "";
+    message.subjectId = object.subjectId ?? "";
+    return message;
+  },
+};
+
+function createBaseReadConfiguredGrantContextRequest(): ReadConfiguredGrantContextRequest {
+  return { namespace: "", source: undefined, pageSize: 0, pageToken: "" };
+}
+
+export const ReadConfiguredGrantContextRequest: MessageFns<ReadConfiguredGrantContextRequest> = {
+  encode(message: ReadConfiguredGrantContextRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.namespace !== "") {
+      writer.uint32(802).string(message.namespace);
+    }
+    if (message.source !== undefined) {
+      ConfiguredGrantSource.encode(message.source, writer.uint32(10).fork()).join();
+    }
+    if (message.pageSize !== 0) {
+      writer.uint32(16).int32(message.pageSize);
+    }
+    if (message.pageToken !== "") {
+      writer.uint32(26).string(message.pageToken);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ReadConfiguredGrantContextRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseReadConfiguredGrantContextRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 100: {
+            if (tag !== 802) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.source = ConfiguredGrantSource.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.pageSize = reader.int32();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.pageToken = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ReadConfiguredGrantContextRequest>, I>>(
+    base?: I,
+  ): ReadConfiguredGrantContextRequest {
+    return ReadConfiguredGrantContextRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ReadConfiguredGrantContextRequest>, I>>(
+    object: I,
+  ): ReadConfiguredGrantContextRequest {
+    const message = createBaseReadConfiguredGrantContextRequest();
+    message.namespace = object.namespace ?? "";
+    message.source = (object.source !== undefined && object.source !== null)
+      ? ConfiguredGrantSource.fromPartial(object.source)
+      : undefined;
+    message.pageSize = object.pageSize ?? 0;
+    message.pageToken = object.pageToken ?? "";
+    return message;
+  },
+};
+
+function createBaseReadConfiguredGrantContextResponse(): ReadConfiguredGrantContextResponse {
+  return { source: undefined, permission: "", principals: [], nextPageToken: "" };
+}
+
+export const ReadConfiguredGrantContextResponse: MessageFns<ReadConfiguredGrantContextResponse> = {
+  encode(message: ReadConfiguredGrantContextResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.source !== undefined) {
+      ConfiguredGrantSource.encode(message.source, writer.uint32(10).fork()).join();
+    }
+    if (message.permission !== "") {
+      writer.uint32(18).string(message.permission);
+    }
+    for (const v of message.principals) {
+      ConfiguredGrantPrincipal.encode(v!, writer.uint32(26).fork()).join();
+    }
+    if (message.nextPageToken !== "") {
+      writer.uint32(34).string(message.nextPageToken);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ReadConfiguredGrantContextResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseReadConfiguredGrantContextResponse();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.source = ConfiguredGrantSource.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.permission = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.principals.push(ConfiguredGrantPrincipal.decode(reader, reader.uint32()));
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.nextPageToken = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ReadConfiguredGrantContextResponse>, I>>(
+    base?: I,
+  ): ReadConfiguredGrantContextResponse {
+    return ReadConfiguredGrantContextResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ReadConfiguredGrantContextResponse>, I>>(
+    object: I,
+  ): ReadConfiguredGrantContextResponse {
+    const message = createBaseReadConfiguredGrantContextResponse();
+    message.source = (object.source !== undefined && object.source !== null)
+      ? ConfiguredGrantSource.fromPartial(object.source)
+      : undefined;
+    message.permission = object.permission ?? "";
+    message.principals = object.principals?.map((e) => ConfiguredGrantPrincipal.fromPartial(e)) || [];
+    message.nextPageToken = object.nextPageToken ?? "";
     return message;
   },
 };
@@ -3653,6 +4199,19 @@ export const GatewayServiceService = {
     responseSerialize: (value: ListGrantsResponse): Buffer => Buffer.from(ListGrantsResponse.encode(value).finish()),
     responseDeserialize: (value: Buffer): ListGrantsResponse => ListGrantsResponse.decode(value),
   },
+  readConfiguredGrantContext: {
+    path: "/gateway.v1.GatewayService/ReadConfiguredGrantContext" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: ReadConfiguredGrantContextRequest): Buffer =>
+      Buffer.from(ReadConfiguredGrantContextRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): ReadConfiguredGrantContextRequest =>
+      ReadConfiguredGrantContextRequest.decode(value),
+    responseSerialize: (value: ReadConfiguredGrantContextResponse): Buffer =>
+      Buffer.from(ReadConfiguredGrantContextResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): ReadConfiguredGrantContextResponse =>
+      ReadConfiguredGrantContextResponse.decode(value),
+  },
   listManagedVirtualServers: {
     path: "/gateway.v1.GatewayService/ListManagedVirtualServers" as const,
     requestStream: false as const,
@@ -3806,6 +4365,7 @@ export interface GatewayServiceServer extends UntypedServiceImplementation {
   setGrant: handleUnaryCall<SetGrantRequest, SetGrantResponse>;
   putVirtualServer: handleUnaryCall<PutVirtualServerRequest, PutVirtualServerResponse>;
   listGrants: handleUnaryCall<ListGrantsRequest, ListGrantsResponse>;
+  readConfiguredGrantContext: handleUnaryCall<ReadConfiguredGrantContextRequest, ReadConfiguredGrantContextResponse>;
   listManagedVirtualServers: handleUnaryCall<ListManagedVirtualServersRequest, ListManagedVirtualServersResponse>;
   getManagedVirtualServer: handleUnaryCall<GetManagedVirtualServerRequest, GetManagedVirtualServerResponse>;
   listManagedMcpTargets: handleUnaryCall<ListManagedMcpTargetsRequest, ListManagedMcpTargetsResponse>;
@@ -3911,6 +4471,21 @@ export interface GatewayServiceClient extends Client {
     metadata: Metadata,
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: ListGrantsResponse) => void,
+  ): ClientUnaryCall;
+  readConfiguredGrantContext(
+    request: ReadConfiguredGrantContextRequest,
+    callback: (error: ServiceError | null, response: ReadConfiguredGrantContextResponse) => void,
+  ): ClientUnaryCall;
+  readConfiguredGrantContext(
+    request: ReadConfiguredGrantContextRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: ReadConfiguredGrantContextResponse) => void,
+  ): ClientUnaryCall;
+  readConfiguredGrantContext(
+    request: ReadConfiguredGrantContextRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: ReadConfiguredGrantContextResponse) => void,
   ): ClientUnaryCall;
   listManagedVirtualServers(
     request: ListManagedVirtualServersRequest,

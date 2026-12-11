@@ -25,34 +25,50 @@ import (
 // NewGatewayAdmissionServer enrolls exactly one Gateway client certificate.
 // Public Access RPCs still authenticate their own bearer independently.
 func NewGatewayAdmissionServer(store *access.Store, config *tls.Config, gatewayLeaf *x509.Certificate) (*Receiver, error) {
+	leaf, err := decisionPeer(config, gatewayLeaf)
+	if err != nil {
+		return nil, err
+	}
+	base := admissionServer{store: store, leaf: leaf, trustError: errGatewayTrustMismatch}
+	return newServer(store, config, func(server grpc.ServiceRegistrar) {
+		decisionv1.RegisterGatewayAdmissionServer(server, &gatewayAdmissionServer{admissionServer: base})
+	})
+}
+
+func decisionPeer(config *tls.Config, leaf *x509.Certificate) ([sha256.Size]byte, error) {
 	if config == nil || config.ClientAuth != tls.VerifyClientCertIfGiven || config.ClientCAs == nil ||
 		config.GetConfigForClient != nil || config.GetCertificate != nil || len(config.Certificates) != 1 ||
-		len(config.Certificates[0].Certificate) == 0 || gatewayLeaf == nil {
-		return nil, errors.New("fixed Access TLS, client trust and an enrolled Gateway certificate are required")
+		len(config.Certificates[0].Certificate) == 0 || leaf == nil {
+		return [sha256.Size]byte{}, errors.New("fixed Access TLS, client trust and an enrolled role certificate are required")
 	}
 	listenerLeaf, err := x509.ParseCertificate(config.Certificates[0].Certificate[0])
-	if err != nil || len(gatewayLeaf.Raw) == 0 || bytes.Equal(gatewayLeaf.RawSubjectPublicKeyInfo, listenerLeaf.RawSubjectPublicKeyInfo) {
-		return nil, errors.New("a distinct Gateway client certificate is required")
+	if err != nil || len(leaf.Raw) == 0 || bytes.Equal(leaf.RawSubjectPublicKeyInfo, listenerLeaf.RawSubjectPublicKeyInfo) {
+		return [sha256.Size]byte{}, errors.New("a distinct role client certificate is required")
 	}
-	return newServer(store, config, &gatewayAdmissionServer{store: store, leaf: sha256.Sum256(gatewayLeaf.Raw)})
+	return sha256.Sum256(leaf.Raw), nil
 }
 
 type gatewayAdmissionServer struct {
 	decisionv1.UnimplementedGatewayAdmissionServer
-	store *access.Store
-	leaf  [sha256.Size]byte
+	admissionServer
+}
+
+type admissionServer struct {
+	store      *access.Store
+	leaf       [sha256.Size]byte
+	trustError error
 }
 
 var errGatewayTrustMismatch = statusReason(codes.Unavailable, "Gateway service trust did not match", "GATEWAY_TRUST_MISMATCH")
 
-func (s *gatewayAdmissionServer) checkPeer(ctx context.Context) error {
+func (s *admissionServer) checkPeer(ctx context.Context) error {
 	p, ok := peer.FromContext(ctx)
 	if !ok {
-		return errGatewayTrustMismatch
+		return s.trustError
 	}
 	info, ok := p.AuthInfo.(credentials.TLSInfo)
 	if !ok || len(info.State.VerifiedChains) == 0 || sha256.Sum256(info.State.VerifiedChains[0][0].Raw) != s.leaf {
-		return errGatewayTrustMismatch
+		return s.trustError
 	}
 	return nil
 }
@@ -65,6 +81,10 @@ func (s *gatewayAdmissionServer) GetCaller(ctx context.Context, _ *accessv1.GetC
 }
 
 func (s *gatewayAdmissionServer) Admit(ctx context.Context, req *decisionv1.AdmitRequest) (*decisionv1.AdmitResponse, error) {
+	return s.admit(ctx, req)
+}
+
+func (s *admissionServer) admit(ctx context.Context, req *decisionv1.AdmitRequest) (*decisionv1.AdmitResponse, error) {
 	if err := s.checkPeer(ctx); err != nil {
 		return nil, err
 	}
@@ -90,12 +110,27 @@ func (s *gatewayAdmissionServer) Admit(ctx context.Context, req *decisionv1.Admi
 // GatewayAdmissionClient owns one direct mTLS connection to a pinned Access authority.
 // A bearer is forwarded only for the single scoped decision, never for service identity.
 type GatewayAdmissionClient struct {
+	*admissionClient
+	rpc decisionv1.GatewayAdmissionClient
+}
+
+type admissionClient struct {
 	conn      *grpc.ClientConn
-	rpc       decisionv1.GatewayAdmissionClient
 	authority string
+	admit     func(context.Context, *decisionv1.AdmitRequest, ...grpc.CallOption) (*decisionv1.AdmitResponse, error)
 }
 
 func NewGatewayAdmissionClient(target, authority string, config *tls.Config) (*GatewayAdmissionClient, error) {
+	link, err := newAdmissionClient(target, authority, config)
+	if err != nil {
+		return nil, err
+	}
+	rpc := decisionv1.NewGatewayAdmissionClient(link.conn)
+	link.admit = rpc.Admit
+	return &GatewayAdmissionClient{admissionClient: link, rpc: rpc}, nil
+}
+
+func newAdmissionClient(target, authority string, config *tls.Config) (*admissionClient, error) {
 	host, port, err := net.SplitHostPort(target)
 	n, portErr := strconv.ParseUint(port, 10, 16)
 	if err != nil || host == "" || strings.ContainsAny(host, "/\\?#@ \t\r\n") || portErr != nil || n == 0 || authority == "" ||
@@ -108,12 +143,12 @@ func NewGatewayAdmissionClient(target, authority string, config *tls.Config) (*G
 	if err != nil {
 		return nil, errUnavailable
 	}
-	return &GatewayAdmissionClient{conn: conn, rpc: decisionv1.NewGatewayAdmissionClient(conn), authority: authority}, nil
+	return &admissionClient{conn: conn, authority: authority}, nil
 }
 
-func (c *GatewayAdmissionClient) Close() error { return c.conn.Close() }
+func (c *admissionClient) Close() error { return c.conn.Close() }
 
-func (c *GatewayAdmissionClient) requestContext(ctx context.Context, bearer string) context.Context {
+func (c *admissionClient) requestContext(ctx context.Context, bearer string) context.Context {
 	return metadata.NewOutgoingContext(ctx, metadata.Pairs(AuthorityIDHeader, c.authority, "authorization", "Bearer "+bearer))
 }
 
@@ -121,8 +156,8 @@ func (c *GatewayAdmissionClient) GetCaller(ctx context.Context, bearer string) (
 	return c.rpc.GetCaller(c.requestContext(ctx, bearer), &accessv1.GetCallerRequest{})
 }
 
-func (c *GatewayAdmissionClient) Admit(ctx context.Context, bearer, namespace string) (access.Admission, error) {
-	res, err := c.rpc.Admit(c.requestContext(ctx, bearer), &decisionv1.AdmitRequest{Namespace: namespace},
+func (c *admissionClient) Admit(ctx context.Context, bearer, namespace string) (access.Admission, error) {
+	res, err := c.admit(c.requestContext(ctx, bearer), &decisionv1.AdmitRequest{Namespace: namespace},
 		grpc.MaxCallSendMsgSize(512), grpc.MaxCallRecvMsgSize(2048))
 	if err != nil {
 		return access.Admission{}, err

@@ -7,11 +7,14 @@ import { appearanceCookie, type AppearanceMode } from "../appearance";
 import { defaultThemeSlug } from "../astryx-themes";
 import { AgentBoardTheme } from "../components/AgentBoardTheme";
 import { focusBoardWork } from "../components/board-work-focus";
+import { AccessNavigationProvider } from "../features/access/AccessNavigation";
+import { restoreWorkbenchFocus } from "../features/access/access-return";
+import { readAccessConfiguration } from "../features/auth/session.functions";
 import { readAppearance } from "../server/appearance.functions";
 import { privateHeaders } from "../server/private-response";
 
 export const Route = createRootRoute({
-  loader: () => readAppearance(),
+  loader: () => ({ appearance: readAppearance(), accessConfigured: readAccessConfiguration() }),
   head: () => ({
     meta: [
       {
@@ -33,8 +36,8 @@ export const Route = createRootRoute({
 
 function RootDocument({ children }: { children: React.ReactNode }) {
   const router = useRouter();
-  const initialMode = Route.useLoaderData();
-  const [mode, setMode] = useState(initialMode);
+  const { appearance, accessConfigured } = Route.useLoaderData();
+  const [mode, setMode] = useState(appearance);
 
   function changeAppearance(next: AppearanceMode) {
     const secure = window.location.protocol === "https:" ? "; Secure" : "";
@@ -49,7 +52,9 @@ function RootDocument({ children }: { children: React.ReactNode }) {
     const stopRendered = router.subscribe(
       "onRendered",
       ({ fromLocation, toLocation, pathChanged }) => {
-        if (router.drawerFocusTarget === toLocation.href) {
+        if (restoreWorkbenchFocus(router, toLocation)) {
+          router.drawerFocusTarget = null;
+        } else if (router.drawerFocusTarget === toLocation.href) {
           router.drawerFocusTarget = null;
           focusBoardWork();
         } else if (fromLocation && pathChanged && document.activeElement === document.body) {
@@ -70,13 +75,16 @@ function RootDocument({ children }: { children: React.ReactNode }) {
       lang="en"
       data-astryx-theme={defaultThemeSlug}
       data-theme={mode === "system" ? undefined : mode}
+      data-board-access-configured={accessConfigured ? "" : undefined}
     >
       <head>
         <HeadContent />
       </head>
       <body>
         <AgentBoardTheme mode={mode} onModeChange={changeAppearance}>
-          {children}
+          <AccessNavigationProvider configured={accessConfigured}>
+            {children}
+          </AccessNavigationProvider>
         </AgentBoardTheme>
         <TanStackDevtools
           config={{

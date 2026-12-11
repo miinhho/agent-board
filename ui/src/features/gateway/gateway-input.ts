@@ -20,6 +20,23 @@ const traceFocus = z.object({
   alias: toolName,
 });
 
+const configuredGrantSource = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("binding"),
+    publication: registryId,
+    alias: toolName,
+    capability: registryId,
+    revision: revisionKey,
+  }),
+  z.object({ kind: z.literal("command"), capability: registryId, revision: registryId }),
+  z.object({
+    kind: z.literal("a2a"),
+    capability: registryId,
+    path: z.string().startsWith("/").max(4096),
+  }),
+]);
+export type ConfiguredGrantSource = z.infer<typeof configuredGrantSource>;
+
 export const gatewaySearch = z.object({
   namespace: namespace.optional().catch(undefined),
   area: z
@@ -36,6 +53,8 @@ export const gatewaySearch = z.object({
   usesPageToken: usesPageToken.optional().catch("!"),
   traceOrigin: traceOrigin.optional().catch(undefined),
   traceFocus: traceFocus.optional().catch(undefined),
+  grantSource: configuredGrantSource.or(z.literal("invalid")).optional().catch("invalid"),
+  grantPageToken: z.string().max(640).optional().catch("!"),
 });
 
 export type GatewaySearch = z.infer<typeof gatewaySearch>;

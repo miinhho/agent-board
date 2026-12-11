@@ -62,7 +62,8 @@ function readStoredSession(kind: SessionKind) {
   const entry = id ? sessions[kind].get(id) : undefined;
   if (!id || !entry) return undefined;
   if (entry.expiresAt <= Date.now()) {
-    revoke(kind);
+    if (kind === "access") sessions.access.delete(id);
+    else revoke(kind);
     return undefined;
   }
   return { id, entry };
@@ -83,6 +84,14 @@ function accessEndpoint(): AccessEndpoint | undefined {
   }
   return { address: endpoint.host, authorityId, timeoutMs: 4000 };
 }
+
+export const accessConfigured = createServerOnlyFn(() => {
+  try {
+    return accessEndpoint() !== undefined;
+  } catch {
+    return false;
+  }
+});
 
 type SessionUser = { subject: string; namespaces: string[] };
 
@@ -269,11 +278,18 @@ export const withAccessAdmin = createServerOnlyFn(async function withAccessAdmin
     // The SDK verifies the pinned identity; the receiver checks admin privilege.
     const result = await action(client, { subject, authorityId, generation });
     if (sessions.access.get(id) !== entry) return { ok: false, reason: "signed-out" };
-    if (!result.ok && result.reason === "signed-out") revoke("access");
+    if (!result.ok && result.reason === "signed-out") sessions.access.delete(id);
     return result;
   } finally {
     client.close();
   }
+});
+
+export const verifyAccessNavigation = createServerOnlyFn(async () => {
+  const result = await withAccessAdmin((client) => rpcResult(() => client.getCaller()));
+  if (result.ok) return result.value.accessAdmin ? "admin" : "denied";
+  if (result.reason === "signed-out" || result.reason === "not-configured") return result.reason;
+  return "unavailable";
 });
 
 export type SubjectGuard<Failure extends string> = string | { subject: string; mismatch: Failure };

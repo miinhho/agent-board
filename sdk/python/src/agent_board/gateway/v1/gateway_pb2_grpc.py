@@ -64,6 +64,11 @@ class GatewayServiceStub:
                 request_serializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.ListGrantsRequest.SerializeToString,
                 response_deserializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.ListGrantsResponse.FromString,
                 _registered_method=True)
+        self.ReadConfiguredGrantContext = channel.unary_unary(
+                '/gateway.v1.GatewayService/ReadConfiguredGrantContext',
+                request_serializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.ReadConfiguredGrantContextRequest.SerializeToString,
+                response_deserializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.ReadConfiguredGrantContextResponse.FromString,
+                _registered_method=True)
         self.ListManagedVirtualServers = channel.unary_unary(
                 '/gateway.v1.GatewayService/ListManagedVirtualServers',
                 request_serializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.ListManagedVirtualServersRequest.SerializeToString,
@@ -165,6 +170,12 @@ class GatewayServiceServicer:
         raise NotImplementedError('Method not implemented!')
 
     def ListGrants(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ReadConfiguredGrantContext(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -280,6 +291,11 @@ def add_GatewayServiceServicer_to_server(servicer, server):
                     servicer.ListGrants,
                     request_deserializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.ListGrantsRequest.FromString,
                     response_serializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.ListGrantsResponse.SerializeToString,
+            ),
+            'ReadConfiguredGrantContext': grpc.unary_unary_rpc_method_handler(
+                    servicer.ReadConfiguredGrantContext,
+                    request_deserializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.ReadConfiguredGrantContextRequest.FromString,
+                    response_serializer=agent__board_dot_gateway_dot_v1_dot_gateway__pb2.ReadConfiguredGrantContextResponse.SerializeToString,
             ),
             'ListManagedVirtualServers': grpc.unary_unary_rpc_method_handler(
                     servicer.ListManagedVirtualServers,
@@ -509,6 +525,33 @@ class GatewayService:
             '/gateway.v1.GatewayService/ListGrants',
             agent__board_dot_gateway_dot_v1_dot_gateway__pb2.ListGrantsRequest.SerializeToString,
             agent__board_dot_gateway_dot_v1_dot_gateway__pb2.ListGrantsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ReadConfiguredGrantContext(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/gateway.v1.GatewayService/ReadConfiguredGrantContext',
+            agent__board_dot_gateway_dot_v1_dot_gateway__pb2.ReadConfiguredGrantContextRequest.SerializeToString,
+            agent__board_dot_gateway_dot_v1_dot_gateway__pb2.ReadConfiguredGrantContextResponse.FromString,
             options,
             channel_credentials,
             insecure,

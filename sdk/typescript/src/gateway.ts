@@ -145,6 +145,19 @@ export interface Grant {
 	subjectId: string;
 	permission: string;
 }
+export interface ConfiguredGrantPrincipal {
+	principalKind: string;
+	subjectId: string;
+}
+export interface ConfiguredGrantPage {
+	permission: string;
+	principals: ConfiguredGrantPrincipal[];
+	nextPageToken: string;
+}
+export interface ConfiguredGrantOptions extends CallOptions {
+	pageToken?: string;
+	pageSize?: number;
+}
 export interface ToolResult {
 	content: readonly JsonValue[];
 	structuredContent?: JsonValue;
@@ -618,6 +631,71 @@ export class GatewayGrants {
 			options,
 		);
 		return grants;
+	}
+
+	/** Inspect an exact saved alias; an empty binding revision is unversioned. */
+	forSavedBinding(
+		publicationId: string,
+		binding: ToolBinding,
+		options?: ConfiguredGrantOptions,
+	): Promise<ConfiguredGrantPage> {
+		return this.#readConfigured(
+			{
+				selector: {
+					$case: "binding",
+					value: {
+						publicationId,
+						alias: binding.alias,
+						capabilityId: binding.capabilityId,
+						publicRevision: binding.revision,
+					},
+				},
+			},
+			options,
+		);
+	}
+
+	/** Inspect the public capability revision, not the provider revision. */
+	forCommandRevision(
+		capabilityId: string,
+		revision: string,
+		options?: ConfiguredGrantOptions,
+	): Promise<ConfiguredGrantPage> {
+		return this.#readConfigured(
+			{
+				selector: {
+					$case: "command",
+					value: {
+						capabilityId,
+						publicRevision: revision,
+					},
+				},
+			},
+			options,
+		);
+	}
+
+	async #readConfigured(
+		source: wire.ConfiguredGrantSource,
+		options?: ConfiguredGrantOptions,
+	): Promise<ConfiguredGrantPage> {
+		const { permission, principals, nextPageToken } =
+			await this.#rpc.unary<wire.ReadConfiguredGrantContextResponse>(
+				(c, m, o, cb) =>
+					c.readConfiguredGrantContext(
+						{
+							namespace: this.#rpc.namespace,
+							source,
+							pageSize: options?.pageSize ?? 0,
+							pageToken: options?.pageToken ?? "",
+						},
+						m,
+						o,
+						cb,
+					),
+				options,
+			);
+		return { permission, principals, nextPageToken };
 	}
 
 	async allow(grant: Grant, options?: CallOptions): Promise<void> {
