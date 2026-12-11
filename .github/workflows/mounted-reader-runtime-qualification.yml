@@ -1,0 +1,239 @@
+name: Mounted Reader Runtime Qualification
+
+on:
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: read
+
+jobs:
+  mounted_reader_runtime:
+    if: >-
+      github.event_name == 'pull_request' && github.event.action == 'labeled' &&
+      github.event.label.name == 'mounted-reader-runtime-root-approved' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'qualification/mounted-reader-runtime-teardown' &&
+      github.event.pull_request.base.ref == 'main' &&
+      format('{0}', github.event.pull_request.user.id) == github.repository_owner_id &&
+      format('{0}', github.event.sender.id) == github.repository_owner_id &&
+      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
+      vars.MOUNTED_RUNTIME_SOURCE_SHA == 'ed3dd880996c851676156d85d44ddacd19fbac6c' &&
+      vars.MOUNTED_RUNTIME_GATE_SHA != '' && github.event.pull_request.head.sha == vars.MOUNTED_RUNTIME_GATE_SHA &&
+      vars.MOUNTED_RUNTIME_MERGE_SHA != '' && github.sha == vars.MOUNTED_RUNTIME_MERGE_SHA
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    env:
+      GOTOOLCHAIN: local
+      CGO_ENABLED: '0'
+      GOENV: 'off'
+      GOWORK: 'off'
+      GOFLAGS: ''
+      GOPROXY: https://proxy.golang.org
+      GOSUMDB: sum.golang.org
+      GOPRIVATE: ''
+      GONOPROXY: ''
+      GONOSUMDB: ''
+      SOURCE: ${{ vars.MOUNTED_RUNTIME_SOURCE_SHA }}
+      GATE: ${{ vars.MOUNTED_RUNTIME_GATE_SHA }}
+      MERGE: ${{ vars.MOUNTED_RUNTIME_MERGE_SHA }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Verify source, gate, and executed merge identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          for sha in "$SOURCE" "$GATE" "$MERGE"; do [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; done
+          test "$(git rev-parse HEAD)" = "$MERGE"
+          read -r base head extra <<< "$(git show -s --format=%P "$MERGE")"
+          test -n "$base" && test "$head" = "$GATE" && test -z "$extra"
+          test "$(git show -s --format=%P "$GATE")" = "$SOURCE"
+          gate_path=.github/workflows/mounted-reader-runtime-qualification.yml
+          test "$GITHUB_SHA" = "$MERGE"
+          [[ "$GITHUB_REF" =~ ^refs/pull/[0-9]+/merge$ ]]
+          test "${GITHUB_WORKFLOW_REF%@*}" = "$GITHUB_REPOSITORY/$gate_path"
+          [[ "$GITHUB_WORKFLOW_SHA" == "$MERGE" || "$GITHUB_WORKFLOW_SHA" == "$GATE" ]]
+          service_path=scripts/mounted-reader-qualification-owner.sh
+          expected=$(printf '%s\n' "$gate_path" "$service_path" | LC_ALL=C sort)
+          test "$(git diff --name-only "$SOURCE" "$GATE" | LC_ALL=C sort)" = "$expected"
+          for path in "$gate_path" "$service_path"; do
+            blob=$(git rev-parse "$GATE:$path")
+            test "$(git rev-parse "$MERGE:$path")" = "$blob"
+            printf 'mounted gate path=%s blob=%s\n' "$path" "$blob"
+          done
+          test "$(git rev-parse "$SOURCE:internal/platform/mountedfile/file_linux_amd64.go")" = 27a49867e674ac66b1c5720491a8922675c9aa14
+          test "$(git rev-parse "$SOURCE:internal/platform/mountedfile/mount_linux_amd64.go")" = bad601e93d18069763efa2337957b72ae7c1e233
+          test "$(uname -m)" = x86_64
+          . /etc/os-release
+          test "$ID" = ubuntu && test "$VERSION_ID" = 24.04
+          kernel=$(uname -r)
+          [[ "${kernel,,}" != *microsoft* && -n "${ImageVersion:-}" ]]
+          test "$(findmnt -T "$RUNNER_TEMP" -n -o FSTYPE)" = ext4
+          test -r /sys/fs/cgroup/cgroup.controllers && test -c /dev/net/tun
+          test -x /usr/bin/python3
+          printf 'mounted triplet source=%s gate=%s merge=%s runner=%s kernel=%s\n' "$SOURCE" "$GATE" "$MERGE" "$ImageVersion" "$kernel"
+      - name: Build pinned probe then run and reap isolated Docker and K3s
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          scratch=$(mktemp -d "$RUNNER_TEMP/mounted-reader-build.XXXXXXXX")
+          runner=$(mktemp -d "$RUNNER_TEMP/mounted-reader-run.XXXXXXXX")
+          evidence="$RUNNER_TEMP/mounted-reader-evidence.$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT.json"
+          root_tools= service= cgroup=
+          runtime_released() {
+            local path
+            for path in host-staging docker-data docker-exec docker-owner-config private-run daemon.sock daemon.pid containerd.sock containerd.sock.ttrpc; do
+              [[ ! -e "$runner/$path" && ! -L "$runner/$path" ]] || return 1
+            done
+          }
+          cleanup() {
+            local status=$? failed=0
+            if [[ -n "$service" && -n "$cgroup" && -r "$cgroup/cgroup.events" ]] && ! grep -qx 'populated 0' "$cgroup/cgroup.events"; then
+              sudo -n systemctl stop "$service" || :
+              if [[ -r "$cgroup/cgroup.events" ]] && ! grep -qx 'populated 0' "$cgroup/cgroup.events"; then failed=1; fi
+            fi
+            if (( failed == 0 )) && [[ -n "$root_tools" ]]; then sudo -n rm -rf -- "$root_tools" || failed=1; fi
+            if [[ -d "$scratch/mod" ]]; then
+              GOMODCACHE="$scratch/mod" "$scratch/go/bin/go" -C "$scratch" clean -modcache || failed=1
+            fi
+            # Do not remove a tree that the exact supervisor did not release.
+            if (( failed == 0 )) && runtime_released; then
+              rm -rf -- "$runner" || failed=1
+            else
+              failed=1
+            fi
+            rm -rf -- "$scratch" || failed=1
+            if (( status != 0 || failed != 0 )); then
+              rm -f -- "$evidence" || failed=1
+              if (( failed != 0 )); then printf 'mounted gate artifact or resource cleanup refused\n' >&2; fi
+              if (( status != 0 )); then exit "$status"; fi
+              exit 1
+            fi
+            printf 'mounted gate private scratch removed\n'
+          }
+          trap cleanup EXIT
+          trap 'exit 129' HUP
+          trap 'exit 130' INT
+          trap 'exit 143' TERM
+          fetch() {
+            local name=$1 url=$2 hash=$3
+            curl --fail --silent --show-error --location --proto '=https' "$url" -o "$scratch/$name"
+            printf '%s  %s\n' "$hash" "$scratch/$name" | sha256sum --check
+          }
+          fetch go.tgz https://go.dev/dl/go1.26.10.linux-amd64.tar.gz ccfe7ae822d2c2f41f4fe7c956199967a4dac22d0ee0d2b2bfdb440aab3b20c5
+          fetch docker.tgz https://download.docker.com/linux/static/stable/x86_64/docker-28.5.2.tgz ea90cfd12e1eeb12aa1c971741adb8bd4ed88e2a574eaac13f5029a1dbc6300d
+          fetch slirp4netns https://github.com/rootless-containers/slirp4netns/releases/download/v1.3.3/slirp4netns-x86_64 5618887b671a30a2f7548f2bdf7fba98a53981abc80cfd3183cd28b4dc8b2b97
+          fetch kubectl https://dl.k8s.io/release/v1.34.3/bin/linux/amd64/kubectl ab60ca5f0fd60c1eb81b52909e67060e3ba0bd27e55a8ac147cbc2172ff14212
+          fetch jq https://github.com/jqlang/jq/releases/download/jq-1.8.1/jq-linux-amd64 020468de7539ce70ef1bceaf7cde2e8c4f2ca6c3afb84642aabc5c97d9fc2a0d
+          chmod 0500 "$scratch/jq"
+          tar -xzf "$scratch/go.tgz" -C "$scratch" --no-same-owner
+          tar -xzf "$scratch/docker.tgz" -C "$scratch" --no-same-owner
+          mkdir -m 0700 "$scratch/src" "$scratch/mod" "$scratch/cache" "$scratch/tmp"
+          git archive "$SOURCE" | tar -xf - -C "$scratch/src" --no-same-owner
+          export GOROOT="$scratch/go" GOMODCACHE="$scratch/mod" GOCACHE="$scratch/cache" GOOS=linux GOARCH=amd64
+          export GOTMPDIR="$scratch/tmp"
+          "$GOROOT/bin/go" -C "$scratch/src" build -mod=readonly -trimpath -o "$scratch/owner" ./internal/testharness/opensandbox
+          "$GOROOT/bin/go" -C "$scratch/src" build -mod=readonly -trimpath -o "$scratch/probe" ./internal/testharness/mountedprobe
+          git show "$GATE:scripts/mounted-reader-qualification-owner.sh" > "$scratch/supervisor"
+          # The fixture asks its real CRI to pull the release's pause tag.
+          # Verify both the tag's manifest-list target and actual amd64 config
+          # before returning from that one setup call; all other calls pass through.
+          cat > "$scratch/docker-check" <<'BASH'
+          #!/bin/bash
+          set -euo pipefail
+          home=${0%/*}
+          engine="$home/docker/docker"
+          pause=docker.io/rancher/mirrored-pause:3.6
+          if [[ $# == 5 && $1 == exec && $2 =~ ^[0-9a-f]{64}$ && $3 == crictl && $4 == pull && $5 == "$pause" ]]; then
+            list=sha256:74c4244427b7312c5b901fe0f67cbc53683d06f4f24c6faee65d4182bf0fa893
+            amd64=sha256:c2280d2f5f56cf9c9a01bb64b2db4651e35efd6d62a54dcfc12049fe6449c5e4
+            config=sha256:6270bb605e12e581514ada5fd5b3216f727db55dc87d5889c790e4c760683fee
+            "$engine" "$@"
+            actual=$("$engine" exec "$2" ctr --namespace k8s.io images ls |
+              awk -v ref="$pause" '$1==ref {print $3}')
+            test "$actual" = "$list"
+            "$engine" exec "$2" ctr --namespace k8s.io content get "$amd64" |
+              "$home/jq" -e --arg config "$config" '.config.digest == $config' >/dev/null
+            "$engine" exec "$2" crictl inspecti "$pause" |
+              "$home/jq" -e --arg config "$config" '.status.id == $config' >/dev/null
+            printf 'mounted runner pinned pause %s %s %s\n' "$list" "$amd64" "$config" >&2
+            exit 0
+          fi
+          exec "$engine" "$@"
+          BASH
+          sudo -n true
+          root_tools=$(sudo -n mktemp -d /var/tmp/ab-mounted-reader-tools.XXXXXXXX)
+          sudo -n chmod 0755 "$root_tools"
+          sudo -n install -d -m 0755 "$root_tools/docker"
+          sudo -n install -m 0555 "$scratch/docker/"* "$root_tools/docker/"
+          sudo -n install -m 0555 "$scratch/slirp4netns" "$scratch/kubectl" "$scratch/jq" "$scratch/supervisor" "$scratch/owner" "$scratch/probe" "$scratch/docker-check" "$scratch/src/scripts/test-mounted-reader-runtime.sh" "$root_tools/"
+          service="ab-mounted-reader-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.service"
+          cgroup="/sys/fs/cgroup/system.slice/$service"
+          test ! -e "$cgroup"
+          sudo -n systemd-run --unit "$service" --wait --pipe --collect --quiet \
+            --property=Delegate=yes --property=DelegateSubgroup=supervisor \
+            --property=KillMode=mixed --property=RuntimeMaxSec=420s --property=TimeoutStopSec=55s \
+            /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C \
+            /bin/bash "$root_tools/supervisor" "$runner" "$root_tools" "$root_tools/owner" "$root_tools/probe" \
+            "$root_tools/test-mounted-reader-runtime.sh" "$(id -u)" "$(id -g)" 2>&1 | tee "$scratch/report"
+          test ! -r "$cgroup/cgroup.events" || grep -qx 'populated 0' "$cgroup/cgroup.events"
+          runtime_released
+          # Only the reviewed source's redacted witness records are packaged.
+          # A success also requires fixture cleanup, provider reconciliation,
+          # pinned pause attribution, and the exact outer service to be gone.
+          "$scratch/jq" -Rse \
+            --arg source "$SOURCE" --arg gate "$GATE" --arg merge "$MERGE" \
+            --arg kernel "$(uname -r)" --arg runner "$ImageVersion" \
+            --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" '
+            def one($p): [.[] | select(test($p))] | select(length == 1) | .[0];
+            def outcomes: {
+              docker_private_file: "opened", docker_writable_file: "custody",
+              k3s_secret_subpath: "opened", k3s_secret_directory: "custody"
+            };
+            split("\n") as $lines |
+            $lines | {
+              provenance: {$source, $gate, $merge, $kernel, $runner, $run, $attempt},
+              daemon: one("^mounted runner kernel=\\S+ daemon=28\\.5\\.2 policy=\\[.+\\]$"),
+              pause: one("^mounted runner pinned pause sha256:74c4244427b7312c5b901fe0f67cbc53683d06f4f24c6faee65d4182bf0fa893 sha256:c2280d2f5f56cf9c9a01bb64b2db4651e35efd6d62a54dcfc12049fe6449c5e4 sha256:6270bb605e12e581514ada5fd5b3216f727db55dc87d5889c790e4c760683fee$"),
+              probe_image: one("^mounted image (elf|manifest|config|layer)=sha256:[0-9a-f]{64}( (manifest|config|layer)=sha256:[0-9a-f]{64}){3}$"),
+              cleanup: [
+                one("^mounted runtime case cleanup complete$"),
+                one("^OpenSandbox teardown: run=ab-mounted-[0-9a-f]{24} nodes=\\[[0-9a-f]{64}\\] bridges=\\[[0-9a-f]{64}\\] volumes=\\[[0-9a-f ]*\\] guest=docker.io/library/ab-mounted-[0-9a-f]{24}:fixture$"),
+                one("^mounted runner daemon and network reaped$")
+              ],
+              terminal: [
+                .[] | select(startswith("mounted-reader/")) |
+                capture("^mounted-reader/(?<name>[a-z][a-z0-9_]+)=(?<result>[a-z]+) (?:pod=(?<pod>[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}) )?container=(?<container>[0-9a-f]{64})(?: image=(?<image>sha256:[0-9a-f]{64}) snapshot=(?<snapshot>[A-Za-z0-9/._:-]+))?$") |
+                select(if (.name | startswith("k3s_")) then .pod and .image and .snapshot
+                       else .pod == null and .image == null and .snapshot == null end)
+              ],
+              witnesses: [
+                .[] | select(startswith("{\"Case\":")) | fromjson |
+                select(has("Digest") | not)
+              ]
+            } |
+            select((.cleanup | length) == 3 and
+                   ([.terminal[] | [.name, .result]] | sort) == (outcomes | to_entries | map([.key,.value]) | sort) and
+                   ([.witnesses[] | [.Case, .Result]] | sort) == (outcomes | to_entries | map([.key,.value]) | sort) and
+                   ([.terminal[].container] | unique | length) == 4 and
+                   ([.terminal[] | .pod | select(. != null)] | unique | length) == 2 and
+                   ([.terminal[] | .image | select(. != null)] | unique) ==
+                     [(.probe_image | capture(" manifest=(?<id>sha256:[0-9a-f]{64}) ").id)] and
+                   ([$lines[] | select(startswith("mounted-reader/"))] | length) == 4)
+          ' "$scratch/report" > "$evidence"
+      - name: Upload only attributed, redacted witness evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mounted-reader-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/mounted-reader-evidence.${{ github.run_id }}.${{ github.run_attempt }}.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Remove local copy of redacted evidence
+        if: always()
+        shell: bash
+        run: rm -f -- "$RUNNER_TEMP/mounted-reader-evidence.$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT.json"
