@@ -27,7 +27,7 @@ export type AccessPage = {
 
 export type AccessLoadResult =
   | ApiResult<AccessPage, AccessFailure>
-  | { ok: false; reason: "denied"; generation: string };
+  | { ok: false; reason: "denied" | "not-found"; generation: string };
 
 export type AccessReceipt = {
   requestId: string;

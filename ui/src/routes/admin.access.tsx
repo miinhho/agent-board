@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { AgentBoardShell } from "../components/AgentBoardShell";
 import { AccessScreen } from "../features/access/AccessScreen";
 import { AccessReturn } from "../features/access/AccessReturn";
+import { observeAccessSession } from "../features/access/access-session-events";
 import { observeTabReturn } from "../features/access/observe-tab-return";
 import { readSession } from "../features/auth/session.functions";
 import { getAccess } from "../features/access/access.functions";
@@ -14,7 +15,11 @@ import { privateHeaders } from "../server/private-response";
 export const Route = createFileRoute("/admin/access")({
   validateSearch: accessSearch,
   loaderDeps: ({ search }) => search,
-  loader: ({ deps, abortController }) => getAccess({ data: deps, signal: abortController.signal }),
+  loader: {
+    staleReloadMode: "blocking",
+    handler: ({ deps, abortController }) =>
+      getAccess({ data: deps, signal: abortController.signal }),
+  },
   gcTime: 0,
   preload: false,
   headers: () => privateHeaders,
@@ -52,7 +57,7 @@ function AdminAccess() {
 
   useEffect(() => {
     let request = 0;
-    const stop = observeTabReturn(async () => {
+    const stop = observeAccessSession(async () => {
       const checkingRequest = ++request;
       setChecking(true);
       try {
@@ -74,7 +79,9 @@ function AdminAccess() {
   return (
     <AgentBoardShell
       area="/admin/access"
-      accessAuthorized={result.ok && !checking}
+      accessAuthorized={
+        !checking && (result.ok || (result.reason === "not-found" && "generation" in result))
+      }
       user={workbench?.user}
       generation={workbench?.generation}
       namespace={
@@ -134,16 +141,16 @@ function useAdminWorkbench(originGeneration: string | undefined) {
         },
       );
     }
-    router.adminWorkbenchChange = (result) => {
+    const stopObserving = router.observeAdminWorkbench((result) => {
       request?.abort();
       update(result);
-    };
+    });
     refresh();
     const stop = observeTabReturn(refresh);
     return () => {
       stop();
       request?.abort();
-      router.adminWorkbenchChange = undefined;
+      stopObserving();
     };
   }, [originGeneration, router]);
   return { workbench, dropOrigin };

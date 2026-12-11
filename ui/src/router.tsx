@@ -7,7 +7,10 @@ import { createStartIntents } from "./features/execution/start-intents";
 import { parseConsoleSearch, stringifyConsoleSearch } from "./features/inbox/inbox-location";
 import { routeTree } from "./routeTree.gen";
 
+type WorkbenchListener = (session: Awaited<ReturnType<typeof readSession>>) => void;
+
 export function getRouter() {
+  let adminWorkbenchListener: WorkbenchListener | undefined;
   const router = createTanStackRouter({
     routeTree,
     parseSearch: parseConsoleSearch,
@@ -17,9 +20,15 @@ export function getRouter() {
     defaultPreloadStaleTime: 0,
   });
   return Object.assign(router, {
-    adminWorkbenchChange: undefined as
-      | ((session: Awaited<ReturnType<typeof readSession>>) => void)
-      | undefined,
+    observeAdminWorkbench(listener: WorkbenchListener) {
+      adminWorkbenchListener = listener;
+      return () => {
+        if (adminWorkbenchListener === listener) adminWorkbenchListener = undefined;
+      };
+    },
+    publishAdminWorkbench(session: Parameters<WorkbenchListener>[0]) {
+      adminWorkbenchListener?.(session);
+    },
     accountOperation: createAccountOperation(),
     drawerFocusTarget: null as string | null,
     workbenchReturnFocus: undefined as WorkbenchReturnFocus | undefined,
