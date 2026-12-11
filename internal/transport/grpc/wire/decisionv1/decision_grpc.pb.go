@@ -21,8 +21,9 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	GatewayAdmission_Admit_FullMethodName     = "/agentboard.internal.access.decision.v1.GatewayAdmission/Admit"
-	GatewayAdmission_GetCaller_FullMethodName = "/agentboard.internal.access.decision.v1.GatewayAdmission/GetCaller"
+	GatewayAdmission_Admit_FullMethodName          = "/agentboard.internal.access.decision.v1.GatewayAdmission/Admit"
+	GatewayAdmission_GetCaller_FullMethodName      = "/agentboard.internal.access.decision.v1.GatewayAdmission/GetCaller"
+	GatewayAdmission_AdmitInventory_FullMethodName = "/agentboard.internal.access.decision.v1.GatewayAdmission/AdmitInventory"
 )
 
 // GatewayAdmissionClient is the client API for GatewayAdmission service.
@@ -31,6 +32,7 @@ const (
 type GatewayAdmissionClient interface {
 	Admit(ctx context.Context, in *AdmitRequest, opts ...grpc.CallOption) (*AdmitResponse, error)
 	GetCaller(ctx context.Context, in *v1.GetCallerRequest, opts ...grpc.CallOption) (*v1.GetCallerResponse, error)
+	AdmitInventory(ctx context.Context, in *AdmitRequest, opts ...grpc.CallOption) (*InventoryAdmissionResponse, error)
 }
 
 type gatewayAdmissionClient struct {
@@ -61,12 +63,23 @@ func (c *gatewayAdmissionClient) GetCaller(ctx context.Context, in *v1.GetCaller
 	return out, nil
 }
 
+func (c *gatewayAdmissionClient) AdmitInventory(ctx context.Context, in *AdmitRequest, opts ...grpc.CallOption) (*InventoryAdmissionResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(InventoryAdmissionResponse)
+	err := c.cc.Invoke(ctx, GatewayAdmission_AdmitInventory_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // GatewayAdmissionServer is the server API for GatewayAdmission service.
 // All implementations must embed UnimplementedGatewayAdmissionServer
 // for forward compatibility.
 type GatewayAdmissionServer interface {
 	Admit(context.Context, *AdmitRequest) (*AdmitResponse, error)
 	GetCaller(context.Context, *v1.GetCallerRequest) (*v1.GetCallerResponse, error)
+	AdmitInventory(context.Context, *AdmitRequest) (*InventoryAdmissionResponse, error)
 	mustEmbedUnimplementedGatewayAdmissionServer()
 }
 
@@ -82,6 +95,9 @@ func (UnimplementedGatewayAdmissionServer) Admit(context.Context, *AdmitRequest)
 }
 func (UnimplementedGatewayAdmissionServer) GetCaller(context.Context, *v1.GetCallerRequest) (*v1.GetCallerResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetCaller not implemented")
+}
+func (UnimplementedGatewayAdmissionServer) AdmitInventory(context.Context, *AdmitRequest) (*InventoryAdmissionResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method AdmitInventory not implemented")
 }
 func (UnimplementedGatewayAdmissionServer) mustEmbedUnimplementedGatewayAdmissionServer() {}
 func (UnimplementedGatewayAdmissionServer) testEmbeddedByValue()                          {}
@@ -140,6 +156,24 @@ func _GatewayAdmission_GetCaller_Handler(srv interface{}, ctx context.Context, d
 	return interceptor(ctx, in, info, handler)
 }
 
+func _GatewayAdmission_AdmitInventory_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AdmitRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GatewayAdmissionServer).AdmitInventory(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: GatewayAdmission_AdmitInventory_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GatewayAdmissionServer).AdmitInventory(ctx, req.(*AdmitRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // GatewayAdmission_ServiceDesc is the grpc.ServiceDesc for GatewayAdmission service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -154,6 +188,10 @@ var GatewayAdmission_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetCaller",
 			Handler:    _GatewayAdmission_GetCaller_Handler,
+		},
+		{
+			MethodName: "AdmitInventory",
+			Handler:    _GatewayAdmission_AdmitInventory_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

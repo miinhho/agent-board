@@ -128,7 +128,7 @@ func startBrowserAccess(t *testing.T, dir string) {
 	writeSplitTLSLeaf(t, inboxDir, "receiver", "localhost", ca, signer)
 	gatewayPeer := writeBrowserClientCertificate(t, gatewayDir, ca, signer)
 	inboxPeer := writeBrowserClientCertificate(t, inboxDir, ca, signer)
-	gatewayDecisionServer, err := grpctransport.NewSelectedGatewayAdmissionServer(store, serverTLS("gateway-decision"), gatewayPeer)
+	gatewayDecisionServer, err := grpctransport.NewSelectedGatewayAdmissionServer(store, serverTLS("gateway-decision"), gatewayPeer, nil)
 	mustWork(t, err)
 	gatewayDecisionAddr, _ := apptest.ServeRPC(t, gatewayDecisionServer)
 	inboxDecisionServer, err := grpctransport.NewInboxAdmissionServer(store, serverTLS("inbox-decision"), inboxPeer)

@@ -143,7 +143,7 @@ func verifyDirectWorkspace(t *testing.T, split bool) {
 		_, err = decisionv1.NewWorkspaceAdmissionClient(public).Admit(pinned, &decisionv1.AdmitRequest{Namespace: ns})
 		workspaceStatus(t, err, codes.Unavailable)
 
-		gateway, err := grpctransport.NewSelectedGatewayAdmissionServer(store, accessTLS, otherPeer.Certificates[0].Leaf)
+		gateway, err := grpctransport.NewSelectedGatewayAdmissionServer(store, accessTLS, otherPeer.Certificates[0].Leaf, nil)
 		mustWork(t, err)
 		gatewayAddress, _ := serveDirectWorkspaceTest(t, gateway.Serve, gateway.Stop)
 		_, err = dialGatewayAdmission(t, gatewayAddress, store.AuthorityID(), otherPeer).Admit(ctx, ownerBearer, ns)

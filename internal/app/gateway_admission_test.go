@@ -619,7 +619,7 @@ func startGatewayAdmissionReceiver(t *testing.T, store *access.Store) (string, s
 	privateConfig := publicConfig.Clone()
 	privateConfig.ClientCAs = roots("client")
 	privateConfig.ClientAuth = tls.RequireAndVerifyClientCert
-	privateReceiver, err := grpctransport.NewSelectedGatewayAdmissionServer(store, privateConfig, gatewayCert.Leaf)
+	privateReceiver, err := grpctransport.NewSelectedGatewayAdmissionServer(store, privateConfig, gatewayCert.Leaf, nil)
 	mustWork(t, err)
 	serve := func(receiver *grpctransport.AccessReceiver) (string, func()) {
 		listener, err := net.Listen("tcp4", "127.0.0.1:0")

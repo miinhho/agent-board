@@ -21,7 +21,7 @@ type accessInboxSource interface {
 
 // NewInboxAdmissionServer exposes only Inbox decisions to its enrolled leaf.
 func NewInboxAdmissionServer(source accessInboxSource, config *tls.Config, leaf *x509.Certificate) (*AccessReceiver, error) {
-	rpc, err := newAccessDecisionRPC(source.AuthorityID(), config, leaf, "")
+	rpc, err := newAccessDecisionRPC(source.AuthorityID(), config, leaf)
 	if err != nil {
 		return nil, err
 	}

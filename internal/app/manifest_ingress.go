@@ -100,7 +100,7 @@ func registerManifestAccess(sockets *manifestSockets, ready config.AccessReady, 
 		case manifestExecutionDecision:
 			receiver, err = grpctransport.NewExecutionAdmissionServer(store, config, leaf)
 		case manifestGatewayDecision:
-			receiver, err = grpctransport.NewSelectedGatewayAdmissionServer(store, config, leaf)
+			receiver, err = grpctransport.NewSelectedGatewayAdmissionServer(store, config, leaf, ready.GatewayInventoryOIDC.Bind(store))
 		}
 		if err != nil {
 			return err

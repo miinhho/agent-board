@@ -1,12 +1,17 @@
 package httptransport
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
+	"strings"
 
 	"github.com/miinhho/agent-board/internal/gateway"
+	"github.com/miinhho/agent-board/internal/platform/auth"
+	"github.com/miinhho/agent-board/internal/platform/identity"
+	"github.com/miinhho/agent-board/internal/platform/rpcauth"
 )
 
 func (a GatewayAccess) inventory(path string, svc *gateway.Service) http.Handler {
@@ -26,7 +31,7 @@ func (a GatewayAccess) inventory(path string, svc *gateway.Service) http.Handler
 			http.Error(w, "expected one namespace and view", http.StatusBadRequest)
 			return
 		}
-		ctx, actor, ok := a.operatorScope(w, r, query.Get("namespace"))
+		ctx, actor, ok := a.inventoryScope(w, r, query.Get("namespace"))
 		if !ok {
 			return
 		}
@@ -73,6 +78,22 @@ func (a GatewayAccess) inventory(path string, svc *gateway.Service) http.Handler
 			http.Error(w, "unknown inventory view", http.StatusBadRequest)
 		}
 	})
+}
+
+func (a GatewayAccess) inventoryScope(w http.ResponseWriter, r *http.Request, namespace string) (context.Context, identity.Actor, bool) {
+	headers := r.Header.Values("Authorization")
+	if a.Inventory != nil && len(headers) == 1 {
+		bearer, err := auth.ParseBearer(headers[0])
+		if err == nil && strings.Contains(bearer, ".") {
+			ctx, ok := admitToken(w, r, namespace, bearer, nil, a.Inventory)
+			if !ok {
+				return nil, identity.Actor{}, false
+			}
+			actor, _ := rpcauth.Actor(ctx)
+			return ctx, actor, true
+		}
+	}
+	return a.operatorScope(w, r, namespace)
 }
 
 func writeInventory(w http.ResponseWriter, items any, err error) {

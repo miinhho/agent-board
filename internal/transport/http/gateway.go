@@ -60,6 +60,7 @@ type GatewayAccess struct {
 	Credentials *auth.Credentials
 	Namespaces  identity.Namespaces
 	Live        func(context.Context, string, string) (context.Context, error)
+	Inventory   func(context.Context, string, string) (context.Context, error)
 }
 
 func (a GatewayAccess) authenticate(next http.Handler) http.Handler {

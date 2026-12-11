@@ -7,6 +7,7 @@ import (
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/gateway/a2ahttp"
 	"github.com/miinhho/agent-board/internal/platform/identity"
+	"github.com/miinhho/agent-board/internal/platform/rpcauth"
 	grpctransport "github.com/miinhho/agent-board/internal/transport/grpc"
 )
 
@@ -17,6 +18,7 @@ type gatewayAdmission struct {
 	source         access.ScopeSource
 	caller         func(context.Context, string) (access.CallerSnapshot, error)
 	pushCredential func(context.Context, string, identity.Actor, string) error
+	inventory      access.InventoryAdmitter
 }
 
 func (a *gatewayAdmission) admit(ctx context.Context, bearer, namespace string) (context.Context, error) {
@@ -31,4 +33,24 @@ func (a *gatewayAdmission) admit(ctx context.Context, bearer, namespace string) 
 	ctx = a2ahttp.WithPushCredential(ctx, gateway.PushCredentialRef{AuthorityID: admission.AuthorityID, CredentialID: admission.CredentialID})
 	ctx = gateway.WithDispatchAdmission(ctx, gateway.LiveDispatch(admission, decide))
 	return ctx, nil
+}
+
+func (a *gatewayAdmission) admitInventory(ctx context.Context, bearer, namespace string) (context.Context, error) {
+	if a.inventory == nil || len(bearer) > access.MaxInventoryTokenBytes {
+		return nil, access.ErrUnauthenticated
+	}
+	call, cancel := context.WithTimeout(ctx, access.DecisionTimeout)
+	defer cancel()
+	decision, err := a.inventory(call, bearer, namespace)
+	if call.Err() != nil {
+		return nil, call.Err()
+	}
+	if err != nil {
+		return nil, err
+	}
+	if decision.AuthorityID != a.authority || decision.Actor.Namespace != namespace ||
+		decision.Actor.Kind != identity.User || !decision.Actor.Valid() {
+		return nil, access.ErrAuthorityMismatch
+	}
+	return rpcauth.WithScopedActor(ctx, decision.Actor, true), nil
 }

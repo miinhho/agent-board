@@ -45,7 +45,7 @@ func newInstalledGateway(prepared *config.GatewayReady, routes *config.GatewayRo
 				return nil, err
 			}
 		}
-		handler, err := newGatewayIngress(routes, httptransport.GatewayAccess{Live: admission.admit}, svc, commands, protocols, relay)
+		handler, err := newGatewayIngress(routes, httptransport.GatewayAccess{Live: admission.admit, Inventory: admission.admitInventory}, svc, commands, protocols, relay)
 		if err != nil {
 			runtime.closeTransports()
 			return nil, err

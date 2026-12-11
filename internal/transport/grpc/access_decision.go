@@ -57,7 +57,7 @@ func AccessAdmissionError(ctx context.Context, err error) error {
 }
 
 // Decision listeners enroll one exact client leaf and never expose Access management.
-func newAccessDecisionRPC(authority string, config *tls.Config, leaf *x509.Certificate, bearerlessMethod string) (*grpc.Server, error) {
+func newAccessDecisionRPC(authority string, config *tls.Config, leaf *x509.Certificate, separateCredentials ...string) (*grpc.Server, error) {
 	if authority == "" || config == nil || config.ClientCAs == nil || len(config.Certificates) != 1 ||
 		len(config.Certificates[0].Certificate) == 0 || config.GetConfigForClient != nil || config.GetCertificate != nil ||
 		config.VerifyConnection != nil || config.VerifyPeerCertificate != nil || leaf == nil || len(leaf.Raw) == 0 {
@@ -78,7 +78,7 @@ func newAccessDecisionRPC(authority string, config *tls.Config, leaf *x509.Certi
 		return nil
 	}
 	return grpc.NewServer(grpc.Creds(credentials.NewTLS(config)), grpc.WaitForHandlers(true),
-		grpc.UnaryInterceptor(requireAccessAuthority(authority, bearerlessMethod))), nil
+		grpc.UnaryInterceptor(requireAccessAuthority(authority, separateCredentials...))), nil
 }
 
 type accessDecisionClient struct {

@@ -126,11 +126,44 @@ bindings, including aliases not visible through discovery. They do not
 establish that a tool is healthy or that the caller can invoke it.
 Upstream URLs, credentials, and schemas are not returned.
 
-A Grafana HTTP data source can read `items` as a table. A shared data
-source credential exposes everything that credential can read to users who
-can query it; a namespace selector is not an authorization boundary. For
-user-specific access, use a credential that Gateway can verify for that
-caller. A Grafana login alone is not an Agent Board credential.
+A Grafana HTTP data source can read `items` as a table. For per-user
+access, configure the [Infinity data source's OAuth passthrough](https://grafana.com/docs/plugins/yesoreyeram-infinity-datasource/latest/configure/#oauth-passthrough)
+and ask the identity provider to issue RFC 9068 JWT access tokens for the
+dedicated Gateway inventory audience. An ID token, a login token for another
+API, and a Grafana role are not Agent Board credentials. Do not put a shared
+Agent Board operator token in the data source.
+Set the Infinity data source's allowed host to the Gateway HTTPS origin
+and configure the Gateway CA when it is not in Grafana's trust store.
+Use a JSON URL query with the backend parser and `items` as its rows.
+
+Configure `access.gateway_inventory_oidc` on the **Access authority's**
+manifest (not the remote Gateway manifest). For example:
+
+```json
+{
+  "issuer": "https://idp.example.net",
+  "audience": "urn:example:agent-board:gateway-inventory",
+  "client_id": "grafana",
+  "jwks_url": "https://idp.example.net/.well-known/jwks.json",
+  "subjects": {
+    "idp-subject-for-alice": "alice",
+    "idp-subject-for-bob": "bob"
+  }
+}
+```
+
+Use the issuer's published HTTPS JWKS URL; signing keys are fetched at
+runtime. For a private signing-key endpoint, set `ca` to its trust bundle.
+Use a dedicated audience distinct from the Grafana client ID. Enable
+interactive authorization code login for that client, not client credentials.
+The mapping links verified IdP subjects to **existing Access users**. It
+does not create users or grant roles. Assign the permitted namespace
+operator roles in Access and restart the authority after changing this
+configuration. A disabled user or a user whose operator assignment was
+removed is denied on the next inventory request. Gateway can still accept
+Agent Board bearers; external OAuth tokens do not authorize Gateway
+invocation, Tool runtime, or Access administration. The Grafana metrics
+data source is configured separately and is not scoped by this mapping.
 
 ### Correlate traces across service roles
 
