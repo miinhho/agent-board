@@ -1,0 +1,117 @@
+name: Windows Custody Diagnostic
+on:
+  pull_request:
+    types: [labeled]
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  held-ntfs-witness:
+    if: >-
+      github.event.label.name == 'diagnose:windows-custody' &&
+      github.event.sender.login == github.repository_owner &&
+      github.event.pull_request.head.repo.id == github.event.repository.id &&
+      github.event.pull_request.head.ref == 'diagnostic/windows-custody-hosted-v2' &&
+      vars.WINDOWS_CUSTODY_WITNESS_SOURCE != '' &&
+      vars.WINDOWS_CUSTODY_WITNESS_GATE == github.event.pull_request.head.sha
+    concurrency:
+      group: windows-custody-witness-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
+      cancel-in-progress: false
+    runs-on: windows-2025
+    timeout-minutes: 8
+    env:
+      APPROVED_SOURCE: ${{ vars.WINDOWS_CUSTODY_WITNESS_SOURCE }}
+      APPROVED_GATE: ${{ vars.WINDOWS_CUSTODY_WITNESS_GATE }}
+      GOTOOLCHAIN: local
+      GOENV: 'off'
+      GOWORK: 'off'
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Check unchanged production and exact diagnostic overlay
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $protected = '69efd4b43e408726c9dcca250b96868ab5644e66'
+          if ($env:APPROVED_SOURCE -cnotmatch '^[0-9a-f]{40}$' -or $env:APPROVED_GATE -cnotmatch '^[0-9a-f]{40}$') { throw 'Exact reviewed diagnostic SHAs required.' }
+          $parents = @(git rev-list --parents -n 2 HEAD)
+          if ($LASTEXITCODE -ne 0 -or $parents.Count -ne 2 -or
+              $parents[0] -cne "$env:APPROVED_GATE $env:APPROVED_SOURCE" -or
+              $parents[1] -cne "$env:APPROVED_SOURCE $protected") { throw 'Unexpected diagnostic commit ancestry.' }
+          $witness = @(git diff --name-status --no-renames $protected $env:APPROVED_SOURCE --)
+          if ($LASTEXITCODE -ne 0 -or $witness.Count -ne 1 -or $witness[0] -cne "A`tinternal/platform/vault/custody_diagnostic_windows_amd64_test.go") { throw 'Diagnostic source would change production or original tests.' }
+          $workflow = @(git diff --name-status --no-renames $env:APPROVED_SOURCE $env:APPROVED_GATE --)
+          if ($LASTEXITCODE -ne 0 -or $workflow.Count -ne 1 -or $workflow[0] -cne "A`t.github/workflows/windows-custody-witness.yml") { throw 'Unexpected diagnostic workflow overlay.' }
+          $state = Join-Path $env:RUNNER_TEMP ('windows-custody-witness-' + [Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $state | Out-Null
+          foreach ($name in 'build-cache', 'module-cache', 'gopath') { New-Item -ItemType Directory -Path (Join-Path $state $name) | Out-Null }
+          @(
+              "WITNESS_STATE=$state"
+              "GOCACHE=$(Join-Path $state 'build-cache')"
+              "GOMODCACHE=$(Join-Path $state 'module-cache')"
+              "GOPATH=$(Join-Path $state 'gopath')"
+          ) | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: '1.26.10'
+          cache: false
+      - name: Record redacted held-handle custody witnesses, not qualification
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or $env:RUNNER_ARCH -cne 'X64') { throw 'Disposable hosted Windows amd64 required.' }
+          if ((go version) -cne 'go version go1.26.10 windows/amd64' -or $LASTEXITCODE -ne 0) { throw 'Unexpected Go toolchain.' }
+          $roots = @($env:USERPROFILE, [IO.Path]::GetTempPath(), [IO.Path]::GetPathRoot($env:SystemRoot)) | Sort-Object -Unique
+          function Assert-FixtureCleanup {
+              try {
+                  foreach ($root in $roots) {
+                      if (@(Get-ChildItem -LiteralPath $root -Force -Directory -Filter 'agent-board-vault-test-*').Count -ne 0) { throw 'Unexpected fixture root.' }
+                  }
+              } catch { throw 'Fixture root precondition or cleanup failed.' }
+          }
+          Assert-FixtureCleanup
+          $report = Join-Path $env:WITNESS_STATE 'diagnostic.jsonl'
+          $errors = Join-Path $env:WITNESS_STATE 'diagnostic.stderr'
+          try {
+              # Never print unmanaged errors, paths, SIDs, stdout, or entire reports.
+              go test -mod=readonly -tags windows_custody_diagnostic -count=1 -timeout 12s -json -run '^TestHostedWindowsCustodyWitness$' ./internal/platform/vault 1> $report 2> $errors
+              $code = $LASTEXITCODE
+              $records = @(Get-Content -LiteralPath $report | ForEach-Object {
+                  $event = $_ | ConvertFrom-Json
+                  if ($event.Action -ceq 'output' -and $event.Output.Trim() -cmatch '^custody_diagnostic_windows_amd64_test\.go:[0-9]+: AB_CUSTODY_WITNESS ([a-z0-9=_ -]{1,180})$') { $Matches[1] }
+              })
+              if ($records.Count -gt 24) { throw 'Diagnostic report is not bounded.' }
+              @("diagnostic-source=$env:APPROVED_SOURCE gate=$env:APPROVED_GATE", "Windows=$([Environment]::OSVersion.Version)", $records) | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+              if ($code -ne 0) { throw 'Diagnostic build or fixture setup was incomplete; emitted witness prefix is not qualification.' }
+              foreach ($base in 'home', 'temp', 'system-root') {
+                  foreach ($phase in 'token', 'layout', 'setup') {
+                      if (@($records | Where-Object { $_ -cmatch "^base=$base phase=$phase " }).Count -ne 1) { throw 'Incomplete controlled diagnostic comparison.' }
+                  }
+                  $setup = ($records | Where-Object { $_ -cmatch "^base=$base phase=setup " })
+                  if ($setup -cne "base=$base phase=setup state=ready") {
+                      if ($setup -cnotmatch "^base=$base phase=setup state=refused stage=[a-z-]+ outcome=[a-z-]+$") { throw 'Missing classified fixture setup result.' }
+                      if (@($records | Where-Object { $_ -cmatch "^base=$base (phase=(accounts|reader|managed-roots) |leaf=)" }).Count -ne 0) { throw 'Rejected setup unexpectedly has a reader result.' }
+                      if ($base -ceq 'home') { throw 'Original home fixture did not reach the reader; alternate records are diagnostic only.' }
+                      continue
+                  }
+                  foreach ($phase in 'accounts', 'reader') {
+                      if (@($records | Where-Object { $_ -cmatch "^base=$base phase=$phase " }).Count -ne 1) { throw 'Incomplete held-handle diagnostic comparison.' }
+                  }
+                  foreach ($leaf in 'cipher', 'identity') {
+                      if (@($records | Where-Object { $_ -cmatch "^base=$base leaf=$leaf " }).Count -ne 1) { throw 'Missing held-leaf witness.' }
+                  }
+              }
+              'Diagnostic observations recorded; no actors or startup were run.' | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          } finally { Assert-FixtureCleanup }
+      - name: Remove test reports and job-owned caches
+        if: always() && env.WITNESS_STATE != ''
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Remove-Item -LiteralPath $env:WITNESS_STATE -Recurse -Force
+          if (Test-Path -LiteralPath $env:WITNESS_STATE) { throw 'Private diagnostic workspace cleanup failed.' }
