@@ -51,7 +51,9 @@ func matchesMounts(info io.Reader, parent string, proc, leaf mount) bool {
 	scan := bufio.NewScanner(limit)
 	var seenProc, seenLeaf bool
 	for scan.Scan() {
-		fields := strings.Fields(scan.Text())
+		// The kernel uses ASCII spaces; Unicode whitespace in a backing
+		// path is literal data, not a field separator.
+		fields := strings.Split(scan.Text(), " ")
 		if len(fields) < 10 {
 			return false
 		}

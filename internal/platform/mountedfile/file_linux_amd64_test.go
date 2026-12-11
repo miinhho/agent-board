@@ -49,6 +49,12 @@ func TestMountEvidenceUsesHeldIDsAndPerMountOptions(t *testing.T) {
 	if !matchesMounts(strings.NewReader(root+proc+leaf), "20", procPin, leafPin) {
 		t.Fatal("rejected a private read-only bind on a writable superblock")
 	}
+	t.Run("nonbreaking space in backing path", func(t *testing.T) {
+		unicodeLeaf := strings.Replace(leaf, "/rev/vault.json", "/rev\u00a0one/vault.json", 1)
+		if !matchesMounts(strings.NewReader(root+proc+unicodeLeaf), "20", procPin, leafPin) {
+			t.Fatal("rejected a valid bind with a nonbreaking space in its backing path")
+		}
+	})
 	for _, tc := range []struct{ name, info string }{
 		{"no proc", root + leaf},
 		{"foreign proc root", root + strings.Replace(proc, " / /proc", " /1 /proc", 1) + leaf},
