@@ -104,32 +104,71 @@ func (s *Store) validateBootstrap(intent BootstrapIntent, stage BootstrapStageRe
 }
 
 func (s *Store) reconcileBootstrap(ctx context.Context, tx *sql.Tx, key ReceiptKey, digest [sha256.Size]byte) (BootstrapOutcome, error) {
-	var winner string
-	err := tx.QueryRowContext(ctx, `SELECT request_id FROM access_bootstrap WHERE singleton = 1`).Scan(&winner)
-	if errors.Is(err, sql.ErrNoRows) {
+	event, stored, err := readBootstrapHistory(ctx, tx)
+	if err != nil {
+		return BootstrapOutcome{}, err
+	}
+	if stored == nil {
 		return BootstrapOutcome{State: BootstrapPending}, nil
 	}
-	if err != nil {
-		return BootstrapOutcome{}, err
-	}
-	if winner != key.RequestID {
-		return BootstrapOutcome{State: BootstrapSuperseded}, nil
-	}
-	event, err := findAudit(ctx, tx, winner)
-	if err != nil {
-		return BootstrapOutcome{}, err
-	}
-	if event.Key != key {
-		return BootstrapOutcome{State: BootstrapSuperseded}, nil
-	}
-	var stored []byte
-	p := key.Target.Principal
-	if err := tx.QueryRowContext(ctx, `SELECT digest FROM access_credentials WHERE id = ? AND kind = ? AND subject_id = ?`,
-		key.Target.CredentialID, p.Kind, p.SubjectID).Scan(&stored); err != nil {
-		return BootstrapOutcome{}, err
-	}
-	if subtle.ConstantTimeCompare(digest[:], stored) != 1 {
+	if event.Key != key || subtle.ConstantTimeCompare(digest[:], stored) != 1 {
 		return BootstrapOutcome{State: BootstrapSuperseded}, nil
 	}
 	return BootstrapOutcome{State: BootstrapCommitted, Receipt: Receipt{AuthorityID: s.id, Event: event}}, nil
+}
+
+func readBootstrapHistory(ctx context.Context, tx *sql.Tx) (AuditEvent, []byte, error) {
+	var winner string
+	err := tx.QueryRowContext(ctx, `SELECT request_id FROM access_bootstrap WHERE singleton = 1`).Scan(&winner)
+	if errors.Is(err, sql.ErrNoRows) {
+		var populated bool
+		err = tx.QueryRowContext(ctx, `SELECT
+    EXISTS (SELECT 1 FROM access_principals) OR EXISTS (SELECT 1 FROM access_credentials)
+ OR EXISTS (SELECT 1 FROM access_namespaces) OR EXISTS (SELECT 1 FROM access_assignments)
+ OR EXISTS (SELECT 1 FROM access_audit)`).Scan(&populated)
+		if err == nil && populated {
+			err = ErrBootstrapHistory
+		}
+		return AuditEvent{}, nil, err
+	}
+	if err != nil {
+		return AuditEvent{}, nil, err
+	}
+
+	// Bootstrap is the first audit event and can occur only once.
+	event, err := scanAudit(tx.QueryRowContext(ctx, `SELECT `+auditColumns+` FROM access_audit
+WHERE sequence = (SELECT MIN(sequence) FROM access_audit)
+  AND NOT EXISTS (SELECT 1 FROM access_audit WHERE operation = ? AND request_id <> ?)`, OpBootstrap, winner))
+	if errors.Is(err, sql.ErrNoRows) {
+		return AuditEvent{}, nil, ErrBootstrapHistory
+	}
+	if err != nil {
+		return AuditEvent{}, nil, err
+	}
+	key, credential := event.Key, event.Result.Credential
+	p := key.Target.Principal
+	if key.RequestID != winner || key.Operation != OpBootstrap || !key.valid() || event.Actor != p ||
+		!event.Result.AccessAdmin || credential == nil || credential.ID != key.Target.CredentialID ||
+		!credential.IssuedAt.Equal(event.At) || !credential.ExpiresAt.IsZero() || !credential.RevokedAt.IsZero() {
+		return AuditEvent{}, nil, ErrBootstrapHistory
+	}
+
+	// Current administrator status and credential revocation do not change the
+	// historical enrollment receipt.
+	var stored []byte
+	err = tx.QueryRowContext(ctx, `SELECT c.digest
+FROM access_credentials c JOIN access_principals p ON (p.kind, p.subject_id) = (c.kind, c.subject_id)
+WHERE c.id = ? AND c.kind = ? AND c.subject_id = ?
+  AND c.label = ? AND c.issued_at = ? AND c.expires_at IS NULL`,
+		credential.ID, p.Kind, p.SubjectID, credential.Label, event.At.UnixNano()).Scan(&stored)
+	if errors.Is(err, sql.ErrNoRows) {
+		return AuditEvent{}, nil, ErrBootstrapHistory
+	}
+	if err != nil {
+		return AuditEvent{}, nil, err
+	}
+	if len(stored) != sha256.Size {
+		return AuditEvent{}, nil, ErrBootstrapHistory
+	}
+	return event, stored, nil
 }

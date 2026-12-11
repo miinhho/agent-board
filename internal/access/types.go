@@ -19,6 +19,7 @@ var (
 	ErrAssignmentChanged = errors.New("assignment no longer matches the expected role")
 	ErrLastAdmin         = errors.New("last enabled administrator needs a usable nonexpiring credential")
 	ErrAuthorityMismatch = errors.New("access authority does not match")
+	ErrBootstrapHistory  = errors.New("inconsistent access bootstrap history")
 )
 
 type Role string
