@@ -31,6 +31,13 @@ Project-specific guidance for AI coding agents.
   An automated pass or a screenshot cannot replace a use-case verdict. Keep
   service credentials and the SDK server-side.
 
+For UI design work, read the [Impeccable skill](.agents/skills/impeccable/SKILL.md)
+and run its `context` command from `ui/` so it finds `DESIGN.md`. Use
+`.agents/skills/impeccable/scripts/impeccable context` on POSIX or the `.cmd` launcher
+on Windows. Impeccable supplements Astryx and authenticated browser verification.
+The project-local skill is pinned to [Impeccable `skill-v4.13.8`](https://github.com/pbakaus/impeccable/tree/246123e2cff965b81ae1faafcacd793fb3fea470/.agents/skills/impeccable);
+no automatic hooks are installed.
+
 <!-- ASTRYX:START -->
 
 Astryx v0.7.22 · 178 components

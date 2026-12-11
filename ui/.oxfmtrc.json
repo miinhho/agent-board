@@ -1,6 +1,7 @@
 {
   "$schema": "./node_modules/oxfmt/configuration_schema.json",
   "ignorePatterns": [
+    ".agents/skills/impeccable/**",
     "src/routeTree.gen.ts",
     "src/astryx-themes.ts",
     "src/themes/agent-board/agent-board.*",

@@ -13,6 +13,7 @@
     "jsx-a11y/no-autofocus": "error"
   },
   "ignorePatterns": [
+    ".agents/skills/impeccable/**",
     "src/routeTree.gen.ts",
     "src/astryx-themes.ts",
     "src/themes/agent-board/agent-board.*",
