@@ -54,15 +54,16 @@ func ensureGrantPageIndex(ctx context.Context, conn schemainit.Conn, driver stri
 }
 
 func inspectGrantPageIndex(ctx context.Context, conn schemainit.Conn, driver string) (bool, error) {
-	query := sqliteGrantPageCatalog
+	var found, matches bool
+	var err error
 	switch driver {
 	case "mysql":
-		query = mysqlGrantPageCatalog
+		found, matches, err = inspectMySQLGrantPageIndex(ctx, conn)
 	case "postgres":
-		query = postgresGrantPageCatalog
+		err = conn.QueryRowContext(ctx, postgresGrantPageCatalog).Scan(&found, &matches)
+	default:
+		err = conn.QueryRowContext(ctx, sqliteGrantPageCatalog).Scan(&found, &matches)
 	}
-	var found, matches bool
-	err := conn.QueryRowContext(ctx, query).Scan(&found, &matches)
 	if err == nil && found && !matches {
 		err = fmt.Errorf("%w: unexpected gateway_grants_permission_page definition", schemainit.ErrIncompatible)
 	}
@@ -79,12 +80,38 @@ const sqliteGrantPageCatalog = `SELECT EXISTS (
           = 'namespace:BINARY:0,permission:BINARY:0,kind:BINARY:0,subject:BINARY:0'
 )`
 
-const mysqlGrantPageCatalog = `SELECT COUNT(*)>0, COALESCE(GROUP_CONCAT(
-    CASE WHEN NON_UNIQUE=1 AND SUB_PART IS NULL AND COLLATION='A' AND INDEX_TYPE='BTREE' AND IS_VISIBLE='YES'
-    THEN COLUMN_NAME ELSE '?' END ORDER BY SEQ_IN_INDEX), '')='namespace,permission,kind,subject'
-FROM information_schema.statistics
-WHERE TABLE_SCHEMA=DATABASE() AND (@@lower_case_table_names<>0 OR CAST(TABLE_SCHEMA AS BINARY)=CAST(DATABASE() AS BINARY))
-    AND TABLE_NAME='gateway_grants' AND INDEX_NAME='gateway_grants_permission_page'`
+func inspectMySQLGrantPageIndex(ctx context.Context, conn schemainit.Conn) (bool, bool, error) {
+	rows, err := conn.QueryContext(ctx, mysqlGrantPageCatalog)
+	if err != nil {
+		return false, false, err
+	}
+	defer func() { _ = rows.Close() }()
+	want := [...]string{"namespace", "permission", "kind", "subject"}
+	count := 0
+	for rows.Next() {
+		var position int
+		var name sql.NullString
+		var usable bool
+		if err := rows.Scan(&position, &name, &usable); err != nil {
+			return false, false, err
+		}
+		if count == len(want) || position != count+1 || !name.Valid || name.String != want[count] || !usable {
+			return true, false, nil
+		}
+		count++
+	}
+	return count != 0, count == len(want), rows.Err()
+}
+
+const mysqlGrantPageCatalog = `SELECT s.SEQ_IN_INDEX, s.COLUMN_NAME, COALESCE(
+    s.NON_UNIQUE=1 AND s.SUB_PART IS NULL AND s.COLLATION='A' AND s.INDEX_TYPE='BTREE'
+    AND s.IS_VISIBLE='YES' AND s.EXPRESSION IS NULL AND c.DATA_TYPE='varbinary' AND c.COLLATION_NAME IS NULL, FALSE)
+FROM information_schema.statistics s
+LEFT JOIN information_schema.columns c ON CAST(c.TABLE_SCHEMA AS BINARY)=CAST(s.TABLE_SCHEMA AS BINARY)
+    AND CAST(c.TABLE_NAME AS BINARY)=CAST(s.TABLE_NAME AS BINARY) AND c.COLUMN_NAME=s.COLUMN_NAME
+WHERE s.TABLE_SCHEMA=DATABASE() AND (@@lower_case_table_names<>0 OR CAST(s.TABLE_SCHEMA AS BINARY)=CAST(DATABASE() AS BINARY))
+    AND s.TABLE_NAME='gateway_grants' AND s.INDEX_NAME='gateway_grants_permission_page'
+ORDER BY s.SEQ_IN_INDEX LIMIT 5`
 
 const postgresGrantPageCatalog = `WITH candidate AS (
     SELECT c.oid, c.relam FROM pg_catalog.pg_class c

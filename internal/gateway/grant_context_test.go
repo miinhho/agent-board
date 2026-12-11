@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/go-sql-driver/mysql"
 	"github.com/miinhho/agent-board/internal/platform/dbtest"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/miinhho/agent-board/internal/platform/schemainit"
@@ -207,6 +208,58 @@ func TestConfiguredGrantIndexUpgrade(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestConfiguredGrantIndexCatalog(t *testing.T) {
+	t.Run("mysql", func(t *testing.T) {
+		ctx := t.Context()
+		cfg, err := mysql.ParseDSN(dbtest.DSN(t, "mysql"))
+		requireGrantOK(t, err)
+		if cfg.Params == nil {
+			cfg.Params = make(map[string]string)
+		}
+		cfg.Params["group_concat_max_len"] = "1024"
+		store, err := OpenServerStore(ctx, "mysql", cfg.FormatDSN())
+		requireGrantOK(t, err)
+		requireGrantOK(t, store.Close())
+
+		// The DSN applies the minimum to every physical session, including
+		// the connection holding Gateway's schema initialization lock.
+		cfg.Params["group_concat_max_len"] = "4"
+		store, err = OpenServerStore(ctx, "mysql", cfg.FormatDSN())
+		requireGrantOK(t, err)
+		defer func() { requireGrantOK(t, store.Close()) }()
+		conn, err := store.db.Conn(ctx)
+		requireGrantOK(t, err)
+		defer func() { requireGrantOK(t, conn.Close()) }()
+		var limit int
+		requireGrantOK(t, conn.QueryRowContext(ctx, `SELECT @@session.group_concat_max_len`).Scan(&limit))
+		if limit != 4 {
+			t.Fatalf("minimum group_concat_max_len not active: %d", limit)
+		}
+		found, err := inspectGrantPageIndex(ctx, conn, "mysql")
+		requireGrantOK(t, err)
+		if !found {
+			t.Fatal("valid grant index was not recognized with the minimum session limit")
+		}
+
+		_, err = conn.ExecContext(ctx, `DROP INDEX gateway_grants_permission_page ON gateway_grants`)
+		requireGrantOK(t, err)
+		_, err = conn.ExecContext(ctx, `CREATE INDEX gateway_grants_permission_page
+ON gateway_grants(namespace, permission, kind, subject, (LENGTH(subject)))`)
+		requireGrantOK(t, err)
+
+		// A large aggregate limit could hide the extra key because its
+		// catalog COLUMN_NAME is NULL, not because of truncation.
+		cfg.Params["group_concat_max_len"] = "1024"
+		conflicting, err := OpenServerStore(ctx, "mysql", cfg.FormatDSN())
+		if conflicting != nil {
+			_ = conflicting.Close()
+		}
+		if !errors.Is(err, schemainit.ErrIncompatible) {
+			t.Fatalf("extra functional grant index key was accepted: %v", err)
+		}
+	})
 }
 
 func seedUnrelatedGrants(t *testing.T, db *sql.DB) {
