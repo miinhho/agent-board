@@ -259,6 +259,7 @@ test("Access navigation separates outage from a cross-tab Access revocation", as
     await expect(heading(page, "People and workloads")).toBeVisible();
     await button(page, "Back to Workbench").click();
     await expect(page).toHaveURL(consolePath(fixture.url, "/"));
+    await expect(heading(page, "Execution")).toBeVisible();
     await expectAccount(page, owner);
     await button(page, "Open navigation").press("Enter");
     await button(page, "Admin").click();
