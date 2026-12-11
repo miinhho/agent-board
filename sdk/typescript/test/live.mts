@@ -344,6 +344,12 @@ try {
 		roles: { inbox: { address: splitAddress } },
 	});
 	try {
+		await assert.rejects(
+			original.inbox.listSubscriptionWorkloads({ pageSize: 1 }),
+			{
+				code: RpcStatus.UNIMPLEMENTED,
+			},
+		);
 		const limit = 16 * 1024;
 		const payload = Buffer.alloc(limit + 4, Buffer.from([0, 255, 128, 65]));
 		payload[limit] = 66;

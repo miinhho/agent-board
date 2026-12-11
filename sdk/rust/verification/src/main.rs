@@ -366,6 +366,14 @@ async fn verify_gateway(gateway: Gateway, config: &ConnectionOptions) -> Check {
 }
 
 async fn verify_inbox(sender: Inbox, consumer: Inbox) -> Check {
+    assert_eq!(
+        sender
+            .list_subscription_workloads(None, 1)
+            .await
+            .unwrap_err()
+            .code(),
+        Some(Code::Unimplemented)
+    );
     let (topic, subscription) = ("rust-topic", "rust-subscription");
     const PREVIEW_LIMIT: usize = 16 * 1024;
     let mut payload = PAYLOAD.repeat(PREVIEW_LIMIT / PAYLOAD.len() + 1);

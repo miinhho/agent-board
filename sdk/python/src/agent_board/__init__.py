@@ -64,6 +64,7 @@ from ._inbox import (
     SubscriptionPage,
     SubscriptionReceipt,
     SubscriptionSummary,
+    SubscriptionWorkloadPage,
 )
 from ._transport import Instant, RoleOptions
 from ._workspaces import (
@@ -135,6 +136,7 @@ __all__ = [
     "SubscriptionPage",
     "SubscriptionReceipt",
     "SubscriptionSummary",
+    "SubscriptionWorkloadPage",
     "ScheduleKind",
     "WorkloadAssignment",
     "WorkloadAssignmentReceipt",

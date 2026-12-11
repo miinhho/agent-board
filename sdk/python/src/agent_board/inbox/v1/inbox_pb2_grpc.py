@@ -49,6 +49,11 @@ class InboxServiceStub:
                 request_serializer=agent__board_dot_inbox_dot_v1_dot_inbox__pb2.RegisterSubscriptionRequest.SerializeToString,
                 response_deserializer=agent__board_dot_inbox_dot_v1_dot_inbox__pb2.RegisterSubscriptionResponse.FromString,
                 _registered_method=True)
+        self.ListSubscriptionWorkloads = channel.unary_unary(
+                '/inbox.v1.InboxService/ListSubscriptionWorkloads',
+                request_serializer=agent__board_dot_inbox_dot_v1_dot_inbox__pb2.ListSubscriptionWorkloadsRequest.SerializeToString,
+                response_deserializer=agent__board_dot_inbox_dot_v1_dot_inbox__pb2.ListSubscriptionWorkloadsResponse.FromString,
+                _registered_method=True)
         self.ListSubscriptions = channel.unary_unary(
                 '/inbox.v1.InboxService/ListSubscriptions',
                 request_serializer=agent__board_dot_inbox_dot_v1_dot_inbox__pb2.ListSubscriptionsRequest.SerializeToString,
@@ -112,6 +117,12 @@ class InboxServiceServicer:
         raise NotImplementedError('Method not implemented!')
 
     def RegisterSubscription(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ListSubscriptionWorkloads(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -188,6 +199,11 @@ def add_InboxServiceServicer_to_server(servicer, server):
                     servicer.RegisterSubscription,
                     request_deserializer=agent__board_dot_inbox_dot_v1_dot_inbox__pb2.RegisterSubscriptionRequest.FromString,
                     response_serializer=agent__board_dot_inbox_dot_v1_dot_inbox__pb2.RegisterSubscriptionResponse.SerializeToString,
+            ),
+            'ListSubscriptionWorkloads': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListSubscriptionWorkloads,
+                    request_deserializer=agent__board_dot_inbox_dot_v1_dot_inbox__pb2.ListSubscriptionWorkloadsRequest.FromString,
+                    response_serializer=agent__board_dot_inbox_dot_v1_dot_inbox__pb2.ListSubscriptionWorkloadsResponse.SerializeToString,
             ),
             'ListSubscriptions': grpc.unary_unary_rpc_method_handler(
                     servicer.ListSubscriptions,
@@ -316,6 +332,33 @@ class InboxService:
             '/inbox.v1.InboxService/RegisterSubscription',
             agent__board_dot_inbox_dot_v1_dot_inbox__pb2.RegisterSubscriptionRequest.SerializeToString,
             agent__board_dot_inbox_dot_v1_dot_inbox__pb2.RegisterSubscriptionResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListSubscriptionWorkloads(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/inbox.v1.InboxService/ListSubscriptionWorkloads',
+            agent__board_dot_inbox_dot_v1_dot_inbox__pb2.ListSubscriptionWorkloadsRequest.SerializeToString,
+            agent__board_dot_inbox_dot_v1_dot_inbox__pb2.ListSubscriptionWorkloadsResponse.FromString,
             options,
             channel_credentials,
             insecure,

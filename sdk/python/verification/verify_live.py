@@ -220,6 +220,9 @@ def verify_gateway(agent: AgentBoard, consumer: AgentBoard, prefix: str) -> None
 
 
 def verify_inbox(agent: AgentBoard, consumer: AgentBoard, prefix: str) -> None:
+    expect_status(
+        grpc.StatusCode.UNIMPLEMENTED, agent.inbox.list_subscription_workloads
+    )
     topic, subscription, message_id = (
         f"{prefix}-{suffix}" for suffix in ("topic", "sub", "msg")
     )

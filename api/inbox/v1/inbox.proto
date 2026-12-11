@@ -10,6 +10,7 @@ service InboxService {
   rpc Publish(PublishRequest) returns (PublishResponse);
   rpc Subscribe(SubscribeRequest) returns (SubscribeResponse);
   rpc RegisterSubscription(RegisterSubscriptionRequest) returns (RegisterSubscriptionResponse);
+  rpc ListSubscriptionWorkloads(ListSubscriptionWorkloadsRequest) returns (ListSubscriptionWorkloadsResponse);
   rpc ListSubscriptions(ListSubscriptionsRequest) returns (ListSubscriptionsResponse);
   rpc SearchSubscriptions(SearchSubscriptionsRequest) returns (SearchSubscriptionsResponse);
   rpc ListDeliveries(ListDeliveriesRequest) returns (ListDeliveriesResponse);
@@ -54,6 +55,18 @@ message RegisterSubscriptionResponse {
 }
 message SubscriptionReceipt {
   string subscription_id = 1;
+}
+message ListSubscriptionWorkloadsRequest {
+  // Opaque seek token from a preceding page in this namespace.
+  string page_token = 1;
+  // Zero selects the default (50); maximum 100.
+  int32 page_size = 2;
+  string namespace = 100;
+}
+message ListSubscriptionWorkloadsResponse {
+  // Enabled workloads currently assigned to this namespace, not evidence of liveness.
+  repeated string workload_ids = 1;
+  string next_page_token = 2;
 }
 message SubscriptionSummary {
   string subscription_id = 1;
