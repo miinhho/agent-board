@@ -4,62 +4,35 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
-	"strings"
+
+	"github.com/miinhho/agent-board/internal/app/config"
 
 	"go.uber.org/fx"
 )
 
-type Role string
-
-const (
-	All       Role = "all"
-	Gateway   Role = "gateway"
-	Workspace Role = "workspace"
-	Inbox     Role = "inbox"
-	Execution Role = "execution"
+type (
+	Role        = config.Role
+	Config      = config.Config
+	ShardConfig = config.ShardConfig
 )
 
-var componentRoles = [...]Role{Gateway, Workspace, Inbox, Execution}
-
-type Config struct {
-	Role       Role
-	Listen     string
-	ConfigFile string
-	Check      bool
-	Shard      *ShardConfig
-}
-
-type ShardConfig struct {
-	Mode string
-	ID   string
-}
-
-func selectedRoles(selection Role) ([]Role, error) {
-	if selection == All {
-		return componentRoles[:], nil
-	}
-	var roles []Role
-	for name := range strings.SplitSeq(string(selection), ",") {
-		role := Role(name)
-		if !slices.Contains(componentRoles[:], role) {
-			return nil, fmt.Errorf("unknown role %q", role)
-		}
-		if slices.Contains(roles, role) {
-			return nil, fmt.Errorf("duplicate role %q", role)
-		}
-		roles = append(roles, role)
-	}
-	return roles, nil
-}
+const (
+	All       = config.All
+	Gateway   = config.Gateway
+	Workspace = config.Workspace
+	Inbox     = config.Inbox
+	Execution = config.Execution
+)
 
 func options(cfg Config, components map[Role]fx.Option) (fx.Option, error) {
-	roles, err := selectedRoles(cfg.Role)
+	roles, err := config.SelectedRoles(cfg.Role)
 	if err != nil {
 		return nil, err
 	}
 	for role := range components {
-		if !slices.Contains(componentRoles[:], role) {
+		switch role {
+		case Gateway, Workspace, Inbox, Execution:
+		default:
 			return nil, fmt.Errorf("invalid component registration %q", role)
 		}
 	}
@@ -111,7 +84,7 @@ func Run(cfg Config) error {
 			}
 		}
 		ctx := context.Background()
-		programs, err := compileRuntimePrograms(ctx, settings.runtimes)
+		programs, err := compileRuntimePrograms(ctx, settings.Runtimes)
 		if err != nil {
 			return err
 		}

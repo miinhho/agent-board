@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 
+	"github.com/miinhho/agent-board/internal/platform/tracecontext"
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp"
@@ -22,6 +23,9 @@ import (
 	tracenoop "go.opentelemetry.io/otel/trace/noop"
 	"go.uber.org/fx"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/stats"
+	"google.golang.org/grpc/status"
 )
 
 type telemetry struct {
@@ -76,7 +80,7 @@ func startTelemetry() (*telemetry, error) {
 }
 
 func (t *telemetry) grpcOptions() []otelgrpc.Option {
-	options := []otelgrpc.Option{otelgrpc.WithPropagators(propagation.TraceContext{})}
+	options := []otelgrpc.Option{otelgrpc.WithPropagators(grpcTracePropagator{})}
 	if t.traceProvider != nil {
 		options = append(options, otelgrpc.WithTracerProvider(t.traceProvider))
 	} else if t.explicit {
@@ -94,14 +98,39 @@ func (t *telemetry) serverOptions() []grpc.ServerOption {
 	if t == nil {
 		return nil
 	}
-	return []grpc.ServerOption{grpc.StatsHandler(otelgrpc.NewServerHandler(t.grpcOptions()...))}
+	return []grpc.ServerOption{grpc.StatsHandler(safeTraceStats{otelgrpc.NewServerHandler(t.grpcOptions()...)})}
 }
 
 func (t *telemetry) dialOptions() []grpc.DialOption {
 	if t == nil {
 		return nil
 	}
-	return []grpc.DialOption{grpc.WithStatsHandler(otelgrpc.NewClientHandler(t.grpcOptions()...))}
+	return []grpc.DialOption{grpc.WithStatsHandler(safeTraceStats{otelgrpc.NewClientHandler(t.grpcOptions()...)})}
+}
+
+type grpcTracePropagator struct{ tracecontext.Propagator }
+
+func (p grpcTracePropagator) Extract(ctx context.Context, carrier propagation.TextMapCarrier) context.Context {
+	// otelgrpc's carrier only exposes the first value. Reject ambiguous parents
+	// without rewriting request metadata that domain handlers also inspect.
+	if len(metadata.ValueFromIncomingContext(ctx, tracecontext.Header)) != 1 {
+		return ctx
+	}
+	return p.Propagator.Extract(ctx, carrier)
+}
+
+type safeTraceStats struct{ stats.Handler }
+
+func (h safeTraceStats) HandleRPC(ctx context.Context, event stats.RPCStats) {
+	if end, ok := event.(*stats.End); ok && end.Error != nil {
+		// Preserve the numeric gRPC outcome, not user or provider error text.
+		// Do not modify what the caller receives or what other handlers see.
+		clean := *end
+		code := status.Code(end.Error)
+		clean.Error = status.Error(code, code.String())
+		event = &clean
+	}
+	h.Handler.HandleRPC(ctx, event)
 }
 
 func (t *telemetry) signalObserver() (func(context.Context, string, string, bool), error) {

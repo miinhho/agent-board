@@ -2,8 +2,6 @@ package app
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"net/http"
 
 	"github.com/miinhho/agent-board/internal/gateway"
@@ -11,35 +9,6 @@ import (
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/miinhho/agent-board/internal/platform/rpcauth"
 )
-
-type a2aOperatorSettings struct {
-	IndexPath string                        `json:"index_path"`
-	Fixtures  map[string]a2aFixtureSettings `json:"fixtures,omitempty"`
-}
-
-type a2aFixtureSettings struct {
-	UpstreamID string `json:"upstream_id"`
-	Endpoint   string `json:"endpoint"`
-}
-
-func (cfg gatewaySettings) validateA2AOperator(occupied map[string]struct{}) error {
-	policy := cfg.A2AOperator
-	if policy == nil {
-		return nil
-	}
-	if _, collision := occupied[policy.IndexPath]; collision || !a2ahttp.ExactVerificationPath(policy.IndexPath) {
-		return errors.New("invalid or duplicate gateway.a2a_operator.index_path")
-	}
-	for path, fixture := range policy.Fixtures {
-		_, mounted := cfg.A2A[path]
-		endpoint, err := gateway.ParseA2AEndpoint(fixture.Endpoint)
-		if !mounted || !a2ahttp.ExactVerificationPath(path) || gateway.ValidateID(fixture.UpstreamID) != nil ||
-			err != nil || endpoint.Scheme != "https" {
-			return fmt.Errorf("invalid gateway.a2a_operator fixture for path %q", path)
-		}
-	}
-	return nil
-}
 
 func mountA2AOperator(settings resolvedSettings, service *gateway.Service, routes map[string]http.Handler) *a2ahttp.Verification {
 	policy := settings.Gateway.A2AOperator

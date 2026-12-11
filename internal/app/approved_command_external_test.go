@@ -14,12 +14,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/miinhho/agent-board/internal/platform/rpcauth"
-
 	gatewayv1 "github.com/miinhho/agent-board/gen/go/gateway/v1"
 	workspacev1 "github.com/miinhho/agent-board/gen/go/workspace/v1"
 	"github.com/miinhho/agent-board/internal/platform/auth"
 	"github.com/miinhho/agent-board/internal/platform/identity"
+	"github.com/miinhho/agent-board/internal/platform/rpcauth"
 	grpctransport "github.com/miinhho/agent-board/internal/transport/grpc"
 	"go.uber.org/fx"
 	"google.golang.org/grpc/codes"
@@ -58,7 +57,7 @@ func TestApprovedCommandSchemaReferencesAtStartup(t *testing.T) {
 				if err == nil || !strings.Contains(err.Error(), external+" schema") {
 					t.Fatalf("configuration with external %s reference: %v", external, err)
 				}
-				if _, err := os.Stat(cfg.database("workspace")); !os.IsNotExist(err) {
+				if _, err := os.Stat(cfg.DatabasePath("workspace")); !os.IsNotExist(err) {
 					t.Fatalf("invalid config opened the Workspace database: %v", err)
 				}
 				return

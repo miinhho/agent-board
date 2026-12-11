@@ -2,11 +2,11 @@ package execution
 
 import (
 	"context"
-	"strings"
+
+	"github.com/miinhho/agent-board/internal/platform/tracecontext"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
-	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -25,14 +25,7 @@ func (s *Service) startRunOrigin(ctx context.Context, runID, trigger string) (st
 		ctx, span = s.config.Tracer.Start(ctx, "execution.run.origin", attrs)
 	}
 
-	// Persist only the two validated W3C trace fields, never the request context.
-	carrier := propagation.MapCarrier{}
-	propagation.TraceContext{}.Inject(ctx, carrier)
-	parent := carrier.Get("traceparent")
-	if state := carrier.Get("tracestate"); state != "" {
-		return parent + "\n" + state, originSpan{span}
-	}
-	return parent, originSpan{span}
+	return tracecontext.Store(ctx), originSpan{span}
 }
 
 func (o originSpan) finish(persistErr error) {
@@ -40,7 +33,10 @@ func (o originSpan) finish(persistErr error) {
 		return
 	}
 	if persistErr != nil {
+		o.span.SetAttributes(attribute.String("agent_board.run.outcome", "not_committed"))
 		o.span.SetStatus(codes.Error, "Run not committed")
+	} else {
+		o.span.SetAttributes(attribute.String("agent_board.run.outcome", "committed"))
 	}
 	o.span.End()
 }
@@ -49,15 +45,7 @@ func (s *Service) runTraceParent(ctx context.Context, saved string) context.Cont
 	if s.config.Tracer == nil {
 		return ctx
 	}
-	// A worker's startup span must not become a Run's parent, even for old rows.
-	if trace.SpanContextFromContext(ctx).IsValid() {
-		ctx = trace.ContextWithSpanContext(ctx, trace.SpanContext{})
-	}
-	if saved == "" {
-		return ctx
-	}
-	parent, state, _ := strings.Cut(saved, "\n")
-	return propagation.TraceContext{}.Extract(ctx, propagation.MapCarrier{"traceparent": parent, "tracestate": state})
+	return tracecontext.Restore(ctx, saved)
 }
 
 type RunTrace struct {
@@ -75,6 +63,27 @@ func (s *Service) observeRunTransition(name string, run RunTrace) {
 		return
 	}
 	_, span := s.config.Tracer.Start(ctx, name, trace.WithAttributes(attribute.String("agent_board.run.id", run.RunID)))
+	span.End()
+}
+
+func startAttemptSpan(ctx context.Context, tracer trace.Tracer, name, runID, attemptID string) (context.Context, trace.Span) {
+	if tracer == nil {
+		return ctx, nil
+	}
+	return tracer.Start(ctx, name, trace.WithAttributes(
+		attribute.String("agent_board.run.id", runID),
+		attribute.String("agent_board.attempt.id", attemptID),
+	))
+}
+
+func finishAttemptSpan(span trace.Span, key, outcome string, failed bool) {
+	if span == nil {
+		return
+	}
+	span.SetAttributes(attribute.String(key, outcome))
+	if failed {
+		span.SetStatus(codes.Error, outcome)
+	}
 	span.End()
 }
 

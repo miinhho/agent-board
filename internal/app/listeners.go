@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/miinhho/agent-board/internal/execution"
+	"github.com/miinhho/agent-board/internal/app/config"
 	grpctransport "github.com/miinhho/agent-board/internal/transport/grpc"
 	"github.com/miinhho/agent-board/internal/workspace"
 	"google.golang.org/grpc"
@@ -34,11 +34,11 @@ const (
 )
 
 func trackedWorkspaceReceiver(peer *bootstrapDecisionReady, commands *workspace.TrackedCommands, opts ...grpc.ServerOption) *grpc.Server {
-	config := peer.tls.Clone()
-	config.ClientAuth = tls.RequireAndVerifyClientCert
-	config.VerifyConnection = bootstrapVerifyPeerLeaf(peer.client)
-	config.SessionTicketsDisabled = true
-	server := roleGRPC(config, append(opts, grpc.WaitForHandlers(true))...)
+	tlsConfig := peer.TLS.Clone()
+	tlsConfig.ClientAuth = tls.RequireAndVerifyClientCert
+	tlsConfig.VerifyConnection = config.VerifyPeerLeaf(peer.Client)
+	tlsConfig.SessionTicketsDisabled = true
+	server := roleGRPC(tlsConfig, append(opts, grpc.WaitForHandlers(true))...)
 	grpctransport.RegisterTrackedWorkspace(server, commands)
 	return server
 }
@@ -75,48 +75,42 @@ type manifestSocket struct {
 
 type manifestSockets [manifestSocketCount]manifestSocket
 
-func (r bootstrapReady) sockets() manifestSockets {
+func manifestSocketPlan(r bootstrapReady) manifestSockets {
 	var sockets manifestSockets
-	root := bootstrapListenerReady{address: r.Listen, tls: r.RPCTLS}
 	public := [...]struct {
 		id       int
 		role     Role
 		selected bool
-		listener bootstrapListenerReady
 	}{
-		{manifestAccessPublic, bootstrapAccessRole, r.Databases[bootstrapAccessRole].Selected(), bootstrapListenerReady{}},
-		{manifestInboxPublic, Inbox, r.Databases[Inbox].Selected(), r.inboxListener},
-		{manifestWorkspacePublic, Workspace, r.workspace != nil, r.workspaceListener},
-		{manifestExecutionPublic, Execution, r.execution != nil, r.executionListener},
-		{manifestGatewayPublic, Gateway, r.gateway != nil, r.gatewayListener},
+		{manifestAccessPublic, bootstrapAccessRole, r.Databases[bootstrapAccessRole].Selected()},
+		{manifestInboxPublic, Inbox, r.Databases[Inbox].Selected()},
+		{manifestWorkspacePublic, Workspace, r.Workspace != nil},
+		{manifestExecutionPublic, Execution, r.Execution != nil},
+		{manifestGatewayPublic, Gateway, r.Gateway != nil},
 	}
 	for _, entry := range public {
 		if !entry.selected {
 			continue
 		}
-		listener := entry.listener
-		if root.address != "" {
-			listener, root = root, bootstrapListenerReady{}
-		}
-		sockets[entry.id] = manifestSocket{bootstrapListenerReady: listener, role: entry.role}
+		sockets[entry.id] = manifestSocket{bootstrapListenerReady: r.PublicListener(entry.role), role: entry.role}
 	}
 	for _, entry := range [...]struct {
 		id       int
 		role     Role
 		decision *bootstrapDecisionReady
 	}{
-		{manifestInboxDecision, bootstrapAccessRole, r.access.inboxDecision},
-		{manifestWorkspaceDecision, bootstrapAccessRole, r.access.workspaceDecision},
-		{manifestExecutionDecision, bootstrapAccessRole, r.access.executionDecision},
-		{manifestGatewayDecision, bootstrapAccessRole, r.access.gatewayDecision},
-		{manifestWorkspaceExecution, Workspace, r.workspaceExecution},
+		{manifestInboxDecision, bootstrapAccessRole, r.Access.InboxDecision},
+		{manifestWorkspaceDecision, bootstrapAccessRole, r.Access.WorkspaceDecision},
+		{manifestExecutionDecision, bootstrapAccessRole, r.Access.ExecutionDecision},
+		{manifestGatewayDecision, bootstrapAccessRole, r.Access.GatewayDecision},
+		{manifestWorkspaceExecution, Workspace, r.WorkspaceExecution},
 	} {
 		if entry.decision != nil {
-			sockets[entry.id] = manifestSocket{bootstrapListenerReady: entry.decision.bootstrapListenerReady, role: entry.role}
+			sockets[entry.id] = manifestSocket{bootstrapListenerReady: entry.decision.ListenerReady, role: entry.role}
 		}
 	}
-	if r.gateway != nil && r.gateway.http.address != "" {
-		sockets[manifestGatewayHTTP] = manifestSocket{bootstrapListenerReady: r.gateway.http, role: Gateway}
+	if r.Gateway != nil && r.Gateway.HTTP.Address != "" {
+		sockets[manifestGatewayHTTP] = manifestSocket{bootstrapListenerReady: r.Gateway.HTTP, role: Gateway}
 	}
 	return sockets
 }
@@ -125,10 +119,10 @@ func (s *manifestSockets) reserve(ctx context.Context) error {
 	var config net.ListenConfig
 	for i := range s {
 		entry := &s[i]
-		if entry.address == "" {
+		if entry.Address == "" {
 			continue
 		}
-		ln, err := config.Listen(ctx, "tcp", entry.address)
+		ln, err := config.Listen(ctx, "tcp", entry.Address)
 		if err != nil {
 			return err
 		}
@@ -145,7 +139,7 @@ func (s *manifestSockets) close() {
 	}
 }
 
-func (s *manifestSockets) serve(ctx, openCtx context.Context, cancelOpen context.CancelFunc, workers *execution.Service, stopObservers func()) error {
+func (s *manifestSockets) serve(ctx, openCtx context.Context, cancelOpen context.CancelFunc, workers *executionProcess, stopObservers func()) error {
 	done := make(chan error, len(s))
 	remaining := 0
 	for _, entry := range s {
@@ -157,7 +151,7 @@ func (s *manifestSockets) serve(ctx, openCtx context.Context, cancelOpen context
 	}
 	var err error
 	if workers != nil {
-		err = workers.Start(openCtx)
+		err = workers.workers.OnStart(openCtx)
 	}
 	cancelOpen()
 	if err == nil {
@@ -180,7 +174,7 @@ func (s *manifestSockets) serve(ctx, openCtx context.Context, cancelOpen context
 	stopRole(Gateway)
 	stopRole(Execution)
 	if workers != nil {
-		err = errors.Join(err, workers.Stop(context.Background()))
+		err = errors.Join(err, workers.workers.OnStop(context.Background()))
 	}
 	stopRole(Workspace)
 	if stopObservers != nil {

@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"github.com/miinhho/agent-board/internal/platform/rpcauth"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +15,7 @@ import (
 	executionv1 "github.com/miinhho/agent-board/gen/go/execution/v1"
 	workspacev1 "github.com/miinhho/agent-board/gen/go/workspace/v1"
 	"github.com/miinhho/agent-board/internal/platform/identity"
+	"github.com/miinhho/agent-board/internal/platform/rpcauth"
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
@@ -81,7 +81,7 @@ func TestCancelRunCancelsWorkspaceProviderStream(t *testing.T) {
 			// Install the fault before Workspace can start recording the command.
 			var faultDB *sql.DB
 			if tc.name == "exit-write-failure" {
-				faultDB, err = sql.Open("sqlite", cfg.database("workspace"))
+				faultDB, err = sql.Open("sqlite", cfg.DatabasePath("workspace"))
 				mustWork(t, err)
 				defer func() { mustWork(t, faultDB.Close()) }()
 				// FAIL preserves the trigger's witness but rejects the exit

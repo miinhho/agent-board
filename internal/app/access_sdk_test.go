@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"crypto/sha256"
 	"crypto/tls"
 	"net"
 	"os"
@@ -43,11 +42,10 @@ func TestPackagedTypeScriptAccess(t *testing.T) {
 	principal := identity.Principal{Kind: identity.User, SubjectID: "access-sdk-admin"}
 	bearer := access.GenerateBearer()
 	intent := access.BootstrapIntent{AuthorityID: store.AuthorityID(), RequestID: "sdk-fixture", Principal: principal, CredentialID: "sdk-fixture-admin"}
-	stage := access.BootstrapStageReceipt{Intent: intent, BearerDigest: sha256.Sum256([]byte(bearer))}
-	out, err := store.Bootstrap(ctx, intent, stage, bearer)
+	out, err := store.Bootstrap(ctx, intent, bearer)
 	mustWork(t, err)
 	if out.State != access.BootstrapCommitted {
-		t.Fatal("fixture rejected the staged credential")
+		t.Fatal("fixture credential did not enroll")
 	}
 	receiver, err := grpctransport.NewAccessServer(store, &tls.Config{Certificates: []tls.Certificate{cert}})
 	mustWork(t, err)

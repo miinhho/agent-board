@@ -1,7 +1,6 @@
 package storage
 
 import (
-	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"path/filepath"
@@ -40,23 +39,21 @@ func user(id string) identity.Principal {
 	return identity.Principal{Kind: identity.User, SubjectID: id}
 }
 
-func staged(s *testStore, p identity.Principal, issuance, id string) (access.BootstrapStageReceipt, string) {
-	bearer := access.GenerateBearer()
-	return access.BootstrapStageReceipt{
-		Intent:       access.BootstrapIntent{AuthorityID: s.AuthorityID(), RequestID: issuance, Principal: p, CredentialID: id},
-		BearerDigest: sha256.Sum256([]byte(bearer)),
-	}, bearer
+func bootstrapInput(s *testStore, p identity.Principal, request, id string) (access.BootstrapIntent, string) {
+	return access.BootstrapIntent{
+		AuthorityID: s.AuthorityID(), RequestID: request, Principal: p, CredentialID: id,
+	}, access.GenerateBearer()
 }
 
 func enrollAdmin(t *testing.T, s *testStore, p identity.Principal) (string, string) {
 	t.Helper()
-	stage, bearer := staged(s, p, "bootstrap", "original-credential")
-	out, err := s.Bootstrap(t.Context(), stage.Intent, stage, bearer)
+	intent, bearer := bootstrapInput(s, p, "bootstrap", "original-credential")
+	out, err := s.Bootstrap(t.Context(), intent, bearer)
 	mustOK(t, err)
-	if out.State != access.BootstrapCommitted || out.Receipt.Event.Key.Target.CredentialID != stage.Intent.CredentialID {
-		t.Fatalf("bootstrap did not commit the staged credential: %+v", out)
+	if out.State != access.BootstrapCommitted || out.Receipt.Event.Key.Target.CredentialID != intent.CredentialID {
+		t.Fatalf("bootstrap did not enroll the credential: %+v", out)
 	}
-	return bearer, stage.Intent.CredentialID
+	return bearer, intent.CredentialID
 }
 
 func TestBootstrapReconcilesBeforeAndAfterCommitAcrossReopen(t *testing.T) {
@@ -65,29 +62,29 @@ func TestBootstrapReconcilesBeforeAndAfterCommitAcrossReopen(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "access.sqlite")
 	s := openStore(t, path)
 	admin := user("first-admin")
-	stage, bearer := staged(s, admin, "bootstrap-intent", "admin-credential")
+	intent, bearer := bootstrapInput(s, admin, "bootstrap-intent", "admin-credential")
 	mustOK(t, s.Close())
 	s = openStore(t, path)
-	if s.AuthorityID() == "" || s.AuthorityID() != stage.Intent.AuthorityID {
+	if s.AuthorityID() == "" || s.AuthorityID() != intent.AuthorityID {
 		t.Fatal("uninitialized authority changed on reopen")
 	}
 
-	wrongProof := stage
-	wrongProof.Intent.CredentialID = "different-credential"
-	_, err := s.Bootstrap(ctx, stage.Intent, wrongProof, bearer)
+	wrongIntent := intent
+	wrongIntent.Principal.Kind = identity.Workload
+	_, err := s.Bootstrap(ctx, wrongIntent, bearer)
 	wantError(t, err, access.ErrInvalidArgument)
-	_, err = s.Bootstrap(ctx, stage.Intent, stage, access.GenerateBearer())
+	_, err = s.Bootstrap(ctx, intent, "not-a-canonical-key")
 	wantError(t, err, access.ErrInvalidArgument)
 	other := openStore(t, filepath.Join(t.TempDir(), "other.sqlite"))
-	_, err = other.Bootstrap(ctx, stage.Intent, stage, bearer)
+	_, err = other.Bootstrap(ctx, intent, bearer)
 	wantError(t, err, access.ErrAuthorityMismatch)
 
-	// Fail at the final write, after staging the principal, verifier and audit in
+	// Fail at the final write, after inserting the principal, verifier and audit in
 	// the real transaction. None may remain visible after opening the store again.
 	_, err = s.db.ExecContext(ctx, `CREATE TRIGGER interrupt_bootstrap BEFORE INSERT ON access_bootstrap
 BEGIN SELECT RAISE(ABORT, 'interrupt bootstrap'); END`)
 	mustOK(t, err)
-	out, err := s.Bootstrap(ctx, stage.Intent, stage, bearer)
+	out, err := s.Bootstrap(ctx, intent, bearer)
 	if err == nil || out.State != access.BootstrapUnknown {
 		t.Fatal("interrupted transaction reported a resolved outcome")
 	}
@@ -95,31 +92,31 @@ BEGIN SELECT RAISE(ABORT, 'interrupt bootstrap'); END`)
 	mustOK(t, err)
 	mustOK(t, s.Close())
 	s = openStore(t, path)
-	out, err = s.ReconcileBootstrap(ctx, stage.Intent, stage, bearer)
+	out, err = s.ReconcileBootstrap(ctx, intent, bearer)
 	mustOK(t, err)
 	if out.State != access.BootstrapPending {
-		t.Fatalf("rolled-back stage reconciled as %v", out.State)
+		t.Fatalf("rolled-back enrollment reconciled as %v", out.State)
 	}
 	_, err = s.GetCaller(ctx, bearer)
 	wantError(t, err, access.ErrUnauthenticated)
 
 	// Discard the commit acknowledgment and reopen before reconciliation.
-	_, err = s.Bootstrap(ctx, stage.Intent, stage, bearer)
+	_, err = s.Bootstrap(ctx, intent, bearer)
 	mustOK(t, err)
 	mustOK(t, s.Close())
-	out, err = s.ReconcileBootstrap(ctx, stage.Intent, stage, bearer)
+	out, err = s.ReconcileBootstrap(ctx, intent, bearer)
 	if err == nil || out.State != access.BootstrapUnknown {
 		t.Fatal("unavailable store reported a bootstrap outcome")
 	}
 	s = openStore(t, path)
-	out, err = s.ReconcileBootstrap(ctx, stage.Intent, stage, bearer)
+	out, err = s.ReconcileBootstrap(ctx, intent, bearer)
 	mustOK(t, err)
 	if out.State != access.BootstrapCommitted || out.Receipt.AuthorityID != s.AuthorityID() ||
-		out.Receipt.Event.Actor != admin || out.Receipt.Event.Key.RequestID != stage.Intent.RequestID ||
-		out.Receipt.Event.Key.Target != (access.Target{Principal: admin, CredentialID: stage.Intent.CredentialID}) {
+		out.Receipt.Event.Actor != admin || out.Receipt.Event.Key.RequestID != intent.RequestID ||
+		out.Receipt.Event.Key.Target != (access.Target{Principal: admin, CredentialID: intent.CredentialID}) {
 		t.Fatalf("wrong credential reconciled: %+v", out)
 	}
-	replay, err := s.Bootstrap(ctx, stage.Intent, stage, bearer)
+	replay, err := s.Bootstrap(ctx, intent, bearer)
 	mustOK(t, err)
 	if !reflect.DeepEqual(replay, out) {
 		t.Fatal("bootstrap replay changed the winning receipt")
@@ -128,19 +125,18 @@ BEGIN SELECT RAISE(ABORT, 'interrupt bootstrap'); END`)
 		func(in *access.BootstrapIntent) { in.RequestID = "competing-issuance" },
 		func(in *access.BootstrapIntent) { in.CredentialID = "competing-credential" },
 		func(in *access.BootstrapIntent) { in.Principal = user("competing-admin") },
-		func(*access.BootstrapIntent) {}, // same identifiers, distinct staged bearer
+		func(*access.BootstrapIntent) {}, // same identifiers, different bearer
 	} {
-		competing := stage
-		change(&competing.Intent)
+		competing := intent
+		change(&competing)
 		otherBearer := bearer
 		if i == 3 {
 			otherBearer = access.GenerateBearer()
-			competing.BearerDigest = sha256.Sum256([]byte(otherBearer))
 		}
-		loser, err := s.Bootstrap(ctx, competing.Intent, competing, otherBearer)
+		loser, err := s.Bootstrap(ctx, competing, otherBearer)
 		mustOK(t, err)
 		if loser.State != access.BootstrapSuperseded || loser.Receipt.Event.Sequence != 0 {
-			t.Fatal("competing artifact reported a winning credential")
+			t.Fatal("competing enrollment reported a winning credential")
 		}
 		if otherBearer != bearer {
 			_, err = s.GetCaller(ctx, otherBearer)
@@ -162,10 +158,10 @@ func TestConcurrentBootstrapHasOneWinner(t *testing.T) {
 
 func concurrentBootstrap(t *testing.T, open func() *testStore) {
 	stores := []*testStore{open(), open()}
-	stages := make([]access.BootstrapStageReceipt, 2)
+	intents := make([]access.BootstrapIntent, 2)
 	bearers := make([]string, 2)
-	stages[0], bearers[0] = staged(stores[0], user("alice"), "alice-bootstrap", "alice-credential")
-	stages[1], bearers[1] = staged(stores[1], user("bob"), "bob-bootstrap", "bob-credential")
+	intents[0], bearers[0] = bootstrapInput(stores[0], user("alice"), "alice-bootstrap", "alice-credential")
+	intents[1], bearers[1] = bootstrapInput(stores[1], user("bob"), "bob-bootstrap", "bob-credential")
 	type result struct {
 		i   int
 		out access.BootstrapOutcome
@@ -176,7 +172,7 @@ func concurrentBootstrap(t *testing.T, open func() *testStore) {
 	for i, s := range stores {
 		go func() {
 			<-start
-			out, err := s.Bootstrap(t.Context(), stages[i].Intent, stages[i], bearers[i])
+			out, err := s.Bootstrap(t.Context(), intents[i], bearers[i])
 			results <- result{i, out, err}
 		}()
 	}
@@ -196,7 +192,7 @@ func concurrentBootstrap(t *testing.T, open func() *testStore) {
 	s := open()
 	winner, err := s.GetCaller(t.Context(), bearers[a.i])
 	mustOK(t, err)
-	if !winner.AccessAdmin || winner.Principal != stages[a.i].Intent.Principal {
+	if !winner.AccessAdmin || winner.Principal != intents[a.i].Principal {
 		t.Fatalf("winning credential has wrong identity: %+v", winner)
 	}
 	_, err = s.GetCaller(t.Context(), bearers[b.i])
@@ -229,9 +225,9 @@ FROM access_audit WHERE request_id = 'initial-bootstrap'`},
 			ctx := t.Context()
 			path := filepath.Join(t.TempDir(), "access.sqlite")
 			s := openStore(t, path)
-			prior, priorBearer := staged(s, user("first-admin"), "initial-bootstrap", "initial-credential")
+			prior, priorBearer := bootstrapInput(s, user("first-admin"), "initial-bootstrap", "initial-credential")
 			if tt.initialized {
-				out, err := s.Bootstrap(ctx, prior.Intent, prior, priorBearer)
+				out, err := s.Bootstrap(ctx, prior, priorBearer)
 				mustOK(t, err)
 				if out.State != access.BootstrapCommitted {
 					t.Fatalf("initial enrollment reported %v", out.State)
@@ -244,19 +240,19 @@ FROM access_audit WHERE request_id = 'initial-bootstrap'`},
 			s = openStore(t, path)
 			wantError(t, s.CheckEnrolled(ctx), access.ErrBootstrapHistory)
 			if tt.initialized {
-				out, err := s.ReconcileBootstrap(ctx, prior.Intent, prior, priorBearer)
+				out, err := s.ReconcileBootstrap(ctx, prior, priorBearer)
 				wantError(t, err, access.ErrBootstrapHistory)
 				if out.State != access.BootstrapUnknown {
-					t.Fatalf("original stage reconciled as %v on inconsistent history", out.State)
+					t.Fatalf("original enrollment reconciled as %v on inconsistent history", out.State)
 				}
 			}
-			stage, bearer := staged(s, user("other-admin"), "new-bootstrap", "new-credential")
-			out, err := s.ReconcileBootstrap(ctx, stage.Intent, stage, bearer)
+			intent, bearer := bootstrapInput(s, user("other-admin"), "new-bootstrap", "new-credential")
+			out, err := s.ReconcileBootstrap(ctx, intent, bearer)
 			wantError(t, err, access.ErrBootstrapHistory)
 			if out.State != access.BootstrapUnknown {
 				t.Fatalf("reconciliation reported %v on inconsistent history", out.State)
 			}
-			out, err = s.Bootstrap(ctx, stage.Intent, stage, bearer)
+			out, err = s.Bootstrap(ctx, intent, bearer)
 			wantError(t, err, access.ErrBootstrapHistory)
 			if out.State != access.BootstrapUnknown {
 				t.Fatalf("bootstrap reported %v on inconsistent history", out.State)
@@ -273,8 +269,8 @@ func TestBootstrapReconcilesHistoricalReceiptAfterAdminRevocation(t *testing.T) 
 	path := filepath.Join(t.TempDir(), "access.sqlite")
 	s := openStore(t, path)
 	first, next := user("first-admin"), user("next-admin")
-	stage, bearer := staged(s, first, "bootstrap", "first-credential")
-	initial, err := s.Bootstrap(ctx, stage.Intent, stage, bearer)
+	intent, bearer := bootstrapInput(s, first, "bootstrap", "first-credential")
+	initial, err := s.Bootstrap(ctx, intent, bearer)
 	mustOK(t, err)
 	_, err = s.CreatePrincipal(ctx, bearer, "create-next", next)
 	mustOK(t, err)
@@ -283,13 +279,13 @@ func TestBootstrapReconcilesHistoricalReceiptAfterAdminRevocation(t *testing.T) 
 	nextBearer := issue(t, s, bearer, "issue-next", next, access.CredentialSpec{Label: "next"}).Bearer
 	_, err = s.SetAdmin(ctx, nextBearer, "demote-first", first, new(false))
 	mustOK(t, err)
-	_, err = s.RevokeCredential(ctx, nextBearer, "revoke-first", first, stage.Intent.CredentialID)
+	_, err = s.RevokeCredential(ctx, nextBearer, "revoke-first", first, intent.CredentialID)
 	mustOK(t, err)
 	mustOK(t, s.Close())
 
 	s = openStore(t, path)
 	mustOK(t, s.CheckEnrolled(ctx))
-	replayed, err := s.ReconcileBootstrap(ctx, stage.Intent, stage, bearer)
+	replayed, err := s.Bootstrap(ctx, intent, bearer)
 	mustOK(t, err)
 	if !reflect.DeepEqual(replayed, initial) {
 		t.Fatal("demotion and revocation changed the historical bootstrap receipt")

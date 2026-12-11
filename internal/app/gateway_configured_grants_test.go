@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -174,7 +173,7 @@ func configuredGrantTestAuthority(t *testing.T, ctx context.Context) (*access.St
 	admin := identity.Principal{Kind: identity.User, SubjectID: "access-admin"}
 	adminBearer := access.GenerateBearer()
 	intent := access.BootstrapIntent{AuthorityID: store.AuthorityID(), RequestID: "bootstrap", Principal: admin, CredentialID: "admin"}
-	_, err = store.Bootstrap(ctx, intent, access.BootstrapStageReceipt{Intent: intent, BearerDigest: sha256.Sum256([]byte(adminBearer))}, adminBearer)
+	_, err = store.Bootstrap(ctx, intent, adminBearer)
 	mustWork(t, err)
 	for _, scope := range []string{"red", "blue"} {
 		_, err = store.CreateNamespace(ctx, adminBearer, "create-"+scope, scope)

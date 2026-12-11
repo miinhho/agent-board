@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 
+	"github.com/miinhho/agent-board/internal/access"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/miinhho/agent-board/internal/transport/grpc/wire/decisionv1"
 	"google.golang.org/grpc"
@@ -13,7 +14,7 @@ import (
 )
 
 type accessGatewaySource interface {
-	ScopeSource
+	access.ScopeSource
 	accessCallerSource
 	AuthorityID() string
 	CheckPushCredential(context.Context, string, identity.Actor, string) error

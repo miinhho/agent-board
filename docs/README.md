@@ -15,6 +15,6 @@
 | Information | Source of truth |
 | --- | --- |
 | Public gRPC messages and methods | [Protobuf definitions](../api/) |
-| Accepted service configuration | [`serviceSettings` and role settings](../internal/app/settings.go) |
+| Accepted service configuration | [`ServiceSettings` and role settings](../internal/app/config/settings.go) |
 | Component ownership and shared contracts | [Repository rules](../AGENTS.md) |
 | CI commands and tool versions | [Core](../.github/workflows/ci.yml), [SDKs](../.github/workflows/sdk.yml), [E2E](../.github/workflows/opensandbox.yml) |

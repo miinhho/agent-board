@@ -25,7 +25,7 @@ not the process working directory. The PostgreSQL driver handles paths inside
 its DSN separately; use absolute paths there for any file references, such as
 `sslrootcert`. A config symlink can select a new revision on the next invocation;
 rotating it does not reconfigure a running process. See the
-[configuration definitions](../internal/app/settings.go) for the full schema
+[configuration definitions](../internal/app/config/settings.go) for the full schema
 and the [Inbox quickstart](quickstart.md) for a complete example.
 
 ### Start from a deployment manifest
@@ -68,9 +68,9 @@ Use a dedicated fresh database for a first install.
 ### Publish an approved command from a manifest
 
 For a Workspace command, run Gateway and Workspace in the same deployment.
-Declare the approved command in [Workspace's manifest section](../internal/app/bootstrap_workspace.go)
+Declare the approved command in [Workspace's manifest section](../internal/app/config/bootstrap_workspace.go)
 and bind it to the exact namespace and capability revision in
-[Gateway's manifest section](../internal/app/bootstrap_gateway.go). For a
+[Gateway's manifest section](../internal/app/config/bootstrap_gateway.go). For a
 WebAssembly command, register the pinned artifact and exact capability revision
 in Gateway. If the guest needs an upstream credential, grant it a broker
 operation and reference the credential file; do not pass a bearer to the guest.
@@ -80,22 +80,66 @@ versioned tool alias, grant use to the intended caller, and invoke it. Revoke
 the caller's credential and verify that both the Gateway RPC and MCP route
 refuse another invocation.
 
+### Correlate traces across service roles
+
+When the manifest selects OTLP traces, set `telemetry.trace_sample_ratio` to
+choose the fraction to record, from `0` (none) to `1` (all). Omitting it retains
+all traces. Filter by the `agent_board.roles` resource attribute to distinguish
+split services from a deployment that runs several roles together.
+
+Use the Run and Attempt IDs when comparing launch and cleanup spans. A
+pending stop is not a confirmed process exit. See
+[OTLP correlation](verification.md#otlp-correlation) for a verification run.
+
 ### Enroll the first Access administrator
 
-On Linux, have the deployment administrator provision
-`/etc/agent-board/access-enrollment.json` for the intended phase and
-non-root operator. Set `database` to the SQLite file, not its directory.
-Keep the database and artifact directories separate, owned by the operator
-with mode `0700`, under administrator-controlled parents.
-Run `agent-board access initialize-store` to obtain the authority ID.
-For stage and commit, bind that ID, the administrator and credential IDs,
-request ID, artifact directory, and pinned X25519 identity in the record.
-Give the operator's primary group read access to the root-owned identity
-file (`0440`); pin the exact file bytes, including any final newline.
-Run `agent-board access stage` before `agent-board access commit`.
-Keep `first-admin.age` and its decryption identity separate; the
-artifact contains the administrator bearer. Commit prints a public receipt,
-not the bearer. Service startup does not read this artifact.
+Run these commands as the stopped deployment's state-owning account. Use an
+absolute local path to `access.sqlite` in the dedicated Access state directory,
+not the directory itself. Protect the entire parent path from replacement and
+the state directory and its files from other accounts. On Unix the state
+directory must be owned by the state account with mode `0700`. On Windows
+restrict its ACL to the state account, SYSTEM and local administrators. Do not
+use a privileged wrapper that accepts state paths from other users.
+
+```sh
+agent-board access initialize-store --database /var/lib/agent-board/access/access.sqlite
+```
+
+Record the printed `authority_id` and set the same `access.authority_id` in the
+deployment manifest. Initialization never opens or replaces an existing target.
+If its output was lost, use `agent-board access inspect-authority --database
+PATH` to read the ID from the known, protected, stopped database. Inspection
+does not checkpoint or repair it. Do not use inspection to trust an unknown
+database or replace a previously recorded pin.
+
+Generate 32 cryptographically random bytes outside Agent Board, encode them as
+43 characters of unpadded base64url, and durably store that exact key in your
+secret manager before enrolling. Format validation cannot establish that the
+key was generated securely. Pipe only that record (optionally followed by one
+LF or CRLF) to stdin. Do not put the key on the command line, in an environment
+variable, or in an Agent Board file. For example, if using Vault:
+
+```sh
+vault kv get -field=access_key secret/agent-board/first-admin |
+  agent-board access enroll --database /var/lib/agent-board/access/access.sqlite \
+    --authority-id "$AUTHORITY_ID" --administrator first-admin \
+    --credential-id first-admin-key --request-id first-enrollment
+```
+
+Enrollment opens only an existing authority with the supplied pin. It stores a
+verifier, not the key, and prints only a receipt. If the receipt is lost, retry
+with the same IDs, administrator and key; this returns the original receipt,
+even if the key has since been revoked. A different key or intent cannot
+replace the enrolled administrator. Start Access only after enrollment and
+verify authentication with the recorded authority ID.
+
+The old `stage` and `commit` commands, supervisor record and age handoff are
+retired. If you have staged an artifact but not committed it, finish with the
+old binary before upgrading, or explicitly abandon the staged key before
+enrolling with a key you retain. For an already-enrolled authority, keep
+access to the existing key; neither upgrade nor rollback requires rewriting
+the database or reenrolling. Keep the old artifact and the separate decryption
+identity until its key is safely in your custody or has been revoked.
 
 To run an enrolled Access authority on MySQL or PostgreSQL, first use this
 SQLite enrollment procedure, then [transfer the stopped authority](db-storage.md#transfer-an-access-authority-to-a-server-database).
@@ -176,7 +220,7 @@ that sandbox programs can reach for callbacks. It does not open a listener.
 Enable HTTPS on the lifecycle endpoint and on the command endpoints
 OpenSandbox advertises. From the Workspace host or container, verify that it
 can reach both and trust their issuer. Set the lifecycle base URL in the
-[Workspace configuration](../internal/app/settings.go), then create an
+[Workspace configuration](../internal/app/config/settings.go), then create an
 environment, run a command, and delete the environment before routing
 production traffic. If you need to confirm an actual sandbox stopped, use
 its ID to check the container or pod in the provider; an accepted delete

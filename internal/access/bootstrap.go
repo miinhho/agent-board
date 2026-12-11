@@ -16,14 +16,6 @@ type BootstrapIntent struct {
 	CredentialID string
 }
 
-// BootstrapStageReceipt is the offline custody writer's attestation for a
-// recoverable artifact. Access checks the binding; it does not write, open, or
-// establish the durability of that artifact.
-type BootstrapStageReceipt struct {
-	Intent       BootstrapIntent
-	BearerDigest [sha256.Size]byte
-}
-
 type BootstrapState uint8
 
 const (
@@ -38,10 +30,10 @@ type BootstrapOutcome struct {
 	Receipt Receipt
 }
 
-// Bootstrap commits the already-staged first administrator, or reconciles the
-// staged intent against the winner. Never generate another bearer on retry.
-func (s *Store) Bootstrap(ctx context.Context, intent BootstrapIntent, stage BootstrapStageReceipt, bearer string) (BootstrapOutcome, error) {
-	key, digest, err := s.validateBootstrap(intent, stage, bearer)
+// Bootstrap enrolls the first administrator using the operator-held bearer, or
+// returns the historical receipt for an exact retry.
+func (s *Store) Bootstrap(ctx context.Context, intent BootstrapIntent, bearer string) (BootstrapOutcome, error) {
+	key, digest, err := s.validateBootstrap(intent, bearer)
 	if err != nil {
 		return BootstrapOutcome{}, err
 	}
@@ -78,8 +70,8 @@ func (s *Store) Bootstrap(ctx context.Context, intent BootstrapIntent, stage Boo
 	return out, nil
 }
 
-func (s *Store) ReconcileBootstrap(ctx context.Context, intent BootstrapIntent, stage BootstrapStageReceipt, bearer string) (BootstrapOutcome, error) {
-	key, digest, err := s.validateBootstrap(intent, stage, bearer)
+func (s *Store) ReconcileBootstrap(ctx context.Context, intent BootstrapIntent, bearer string) (BootstrapOutcome, error) {
+	key, digest, err := s.validateBootstrap(intent, bearer)
 	if err != nil {
 		return BootstrapOutcome{}, err
 	}
@@ -112,10 +104,10 @@ func CheckEnrollment(ctx context.Context, r Reader) error {
 	return nil
 }
 
-func (s *Store) validateBootstrap(intent BootstrapIntent, stage BootstrapStageReceipt, bearer string) (ReceiptKey, [sha256.Size]byte, error) {
+func (s *Store) validateBootstrap(intent BootstrapIntent, bearer string) (ReceiptKey, [sha256.Size]byte, error) {
 	key := ReceiptKey{RequestID: intent.RequestID, Operation: OpBootstrap, Target: Target{Principal: intent.Principal, CredentialID: intent.CredentialID}}
 	digest, ok := bearerDigest(bearer)
-	if !ok || !key.valid() || stage.Intent != intent || subtle.ConstantTimeCompare(digest[:], stage.BearerDigest[:]) != 1 {
+	if !ok || !key.valid() {
 		return ReceiptKey{}, [sha256.Size]byte{}, ErrInvalidArgument
 	}
 	if intent.AuthorityID != s.AuthorityID() {

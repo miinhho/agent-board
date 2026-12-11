@@ -139,7 +139,7 @@ func TestInvalidWorkspacePolicyLeavesUnusedStoreAvailable(t *testing.T) {
 	if !errors.Is(err, workspace.ErrInvalidArgument) {
 		t.Fatalf("starting Workspace with a 30-second TTL: got %v, want invalid argument", err)
 	}
-	store, err := workspacestorage.OpenSQLite(t.Context(), settings.database("workspace"))
+	store, err := workspacestorage.OpenSQLite(t.Context(), settings.DatabasePath("workspace"))
 	mustWork(t, err)
 	t.Cleanup(func() { mustWork(t, store.Close()) })
 	mustWork(t, store.SetProvider(t.Context(), "cubesandbox"))

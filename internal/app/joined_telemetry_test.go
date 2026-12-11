@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/miinhho/agent-board/internal/platform/rpcauth"
 	"io"
 	"net"
 	"net/http"
@@ -22,6 +21,7 @@ import (
 	inboxv1 "github.com/miinhho/agent-board/gen/go/inbox/v1"
 	workspacev1 "github.com/miinhho/agent-board/gen/go/workspace/v1"
 	"github.com/miinhho/agent-board/internal/platform/identity"
+	"github.com/miinhho/agent-board/internal/platform/rpcauth"
 	"github.com/miinhho/agent-board/internal/platform/tracecontext"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"go.opentelemetry.io/otel/trace"
@@ -202,7 +202,7 @@ func TestGatewayInboxOTLP(t *testing.T) {
 	if runID == "" || command.Env["TRACEPARENT"] == "" || command.Env["BAGGAGE"] != "" {
 		t.Fatalf("unexpected program context for event Run %q", runID)
 	}
-	awaitSignalAck(t, ctx, cfg.database("inbox"), user.Namespace, "event-trigger", "joined-event")
+	awaitSignalAck(t, ctx, cfg.DatabasePath("inbox"), user.Namespace, "event-trigger", "joined-event")
 	exports.verify(t, ctx, runID, parent, [2]trace.SpanContext{readWireParent(mcpWire[0]), readWireParent(mcpWire[1])})
 	if !exports.relayed {
 		gate := &exportGate{entered: make(chan struct{}, 1), release: make(chan struct{})}
@@ -219,7 +219,7 @@ func TestGatewayInboxOTLP(t *testing.T) {
 		}
 		_, err = inbox.Publish(publisher, &inboxv1.PublishRequest{Namespace: user.Namespace, Topic: "wake", MessageId: "during-export", Payload: []byte(`{"payload":"next"}`)})
 		mustWork(t, err)
-		awaitSignalAck(t, ctx, cfg.database("inbox"), user.Namespace, "event-trigger", "during-export")
+		awaitSignalAck(t, ctx, cfg.DatabasePath("inbox"), user.Namespace, "event-trigger", "during-export")
 		stop, cancel := context.WithTimeout(ctx, time.Second)
 		defer cancel()
 		mustWork(t, workerProcess.service.Stop(stop))

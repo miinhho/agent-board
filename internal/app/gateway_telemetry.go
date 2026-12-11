@@ -8,7 +8,6 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/metric"
-	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -90,12 +89,10 @@ func (u gatewayUpstreamTransport) RoundTrip(r *http.Request) (*http.Response, er
 		ctx, span = u.gateway.tracer.Start(ctx, u.name, trace.WithSpanKind(trace.SpanKindClient))
 		defer span.End()
 		r = r.Clone(ctx)
-		// Use a private carrier; only the downstream parent may leave Gateway.
-		carrier := propagation.MapCarrier{}
-		propagation.TraceContext{}.Inject(ctx, carrier)
+		// Only the downstream parent may leave Gateway.
 		r.Header.Del("tracestate")
 		r.Header.Del("baggage")
-		r.Header.Set(tracecontext.Header, carrier.Get(tracecontext.Header))
+		r.Header.Set(tracecontext.Header, tracecontext.Parent(ctx))
 	}
 	if u.gateway.upstream != nil {
 		started := time.Now()

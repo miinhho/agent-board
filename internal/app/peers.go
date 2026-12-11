@@ -6,6 +6,7 @@ import (
 
 	inboxv1 "github.com/miinhho/agent-board/gen/go/inbox/v1"
 	"github.com/miinhho/agent-board/internal/access"
+	"github.com/miinhho/agent-board/internal/app/config"
 	"github.com/miinhho/agent-board/internal/execution"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	grpctransport "github.com/miinhho/agent-board/internal/transport/grpc"
@@ -40,15 +41,15 @@ type installedPeers struct {
 }
 
 type installedExecutionAuthority interface {
-	grpctransport.ScopeSource
-	executionPairAdmission
+	access.ScopeSource
+	access.ExecutionPairSource
 }
 
-func (p installedPeers) trackedWorkspace(config *bootstrapExecutionReady, local execution.TrackedWorkspace, tel *telemetry) (execution.TrackedWorkspace, error) {
-	if local != nil {
+func (p installedPeers) trackedWorkspace(mode config.PeerMode, prepared *bootstrapExecutionReady, local execution.TrackedWorkspace, tel *telemetry) (execution.TrackedWorkspace, error) {
+	if mode == config.PeerJoined {
 		return local, nil
 	}
-	conn, err := dialInstalledPeer(config.workspaceAddress, config.workspaceTLS, tel.dialOptions()...)
+	conn, err := dialInstalledPeer(prepared.WorkspaceAddress, prepared.WorkspaceTLS, tel.dialOptions()...)
 	if err != nil {
 		return nil, err
 	}
@@ -56,11 +57,14 @@ func (p installedPeers) trackedWorkspace(config *bootstrapExecutionReady, local 
 	return grpctransport.NewTrackedWorkspaceClient(conn), nil
 }
 
-func (p installedPeers) executionInbox(config *bootstrapExecutionReady, local func(identity.Actor, string) execution.Inbox, tel *telemetry) (func(identity.Actor, string) execution.Inbox, error) {
-	if config.inboxAddress == "" {
+func (p installedPeers) executionInbox(mode config.PeerMode, prepared *bootstrapExecutionReady, local func(identity.Actor, string) execution.Inbox, tel *telemetry) (func(identity.Actor, string) execution.Inbox, error) {
+	switch mode {
+	case config.PeerJoined:
 		return local, nil
+	case config.PeerAbsent:
+		return nil, nil
 	}
-	conn, err := dialInstalledPeer(config.inboxAddress, config.inboxTLS, tel.dialOptions()...)
+	conn, err := dialInstalledPeer(prepared.InboxAddress, prepared.InboxTLS, tel.dialOptions()...)
 	if err != nil {
 		return nil, err
 	}
@@ -78,7 +82,7 @@ func (p installedPeers) inboxAuthority() (grpctransport.InboxAuthority, error) {
 	if p.localAccess != nil {
 		return p.localAccess, nil
 	}
-	client, err := grpctransport.NewInboxAdmissionClient(p.access.target, p.access.authorityID, p.access.clients[Inbox])
+	client, err := grpctransport.NewInboxAdmissionClient(p.access.Target, p.access.AuthorityID, p.access.Clients[Inbox])
 	if err != nil {
 		return nil, err
 	}
@@ -93,9 +97,9 @@ func (p installedPeers) pairAuthority(role Role) (installedExecutionAuthority, e
 	var client *grpctransport.AccessPairClient
 	var err error
 	if role == Workspace {
-		client, err = grpctransport.NewWorkspaceAdmissionClient(p.access.workspaceTarget, p.access.authorityID, p.access.clients[Workspace])
+		client, err = grpctransport.NewWorkspaceAdmissionClient(p.access.WorkspaceTarget, p.access.AuthorityID, p.access.Clients[Workspace])
 	} else {
-		client, err = grpctransport.NewExecutionAdmissionClient(p.access.executionTarget, p.access.authorityID, p.access.clients[Execution])
+		client, err = grpctransport.NewExecutionAdmissionClient(p.access.ExecutionTarget, p.access.AuthorityID, p.access.Clients[Execution])
 	}
 	if err != nil {
 		return nil, err
@@ -107,16 +111,16 @@ func (p installedPeers) pairAuthority(role Role) (installedExecutionAuthority, e
 func (p installedPeers) gatewayAdmission() (*gatewayAdmission, error) {
 	if p.localAccess != nil {
 		return &gatewayAdmission{
-			authority: p.access.authorityID, source: p.localAccess,
+			authority: p.access.AuthorityID, source: p.localAccess,
 			caller: p.localAccess.GetCaller, pushCredential: p.localAccess.CheckPushCredential,
 		}, nil
 	}
-	client, err := grpctransport.NewGatewayAdmissionClient(p.access.gatewayTarget, p.access.authorityID, p.access.clients[Gateway])
+	client, err := grpctransport.NewGatewayAdmissionClient(p.access.GatewayTarget, p.access.AuthorityID, p.access.Clients[Gateway])
 	if err != nil {
 		return nil, err
 	}
 	p.own(client.Close)
-	return &gatewayAdmission{authority: p.access.authorityID, source: client, caller: client.GetCaller,
+	return &gatewayAdmission{authority: p.access.AuthorityID, source: client, caller: client.GetCaller,
 		pushCredential: func(ctx context.Context, authority string, owner identity.Actor, id string) error {
 			return grpctransport.DecodeAccessDecisionError(client.CheckPushCredential(ctx, authority, owner, id))
 		},

@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
-	"github.com/miinhho/agent-board/internal/platform/rpcauth"
 	"net"
 	"os"
 	"os/exec"
@@ -16,6 +15,7 @@ import (
 	inboxv1 "github.com/miinhho/agent-board/gen/go/inbox/v1"
 	workspacev1 "github.com/miinhho/agent-board/gen/go/workspace/v1"
 	"github.com/miinhho/agent-board/internal/platform/identity"
+	"github.com/miinhho/agent-board/internal/platform/rpcauth"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
@@ -220,7 +220,7 @@ func TestLiveOpenSandboxWaitpointAcrossRestart(t *testing.T) {
 				}
 				return succeeded != nil
 			})
-			awaitSignalAck(t, ctx, settings.database("inbox"), owner.Namespace, subscription, signal.GetMessageId())
+			awaitSignalAck(t, ctx, settings.DatabasePath("inbox"), owner.Namespace, subscription, signal.GetMessageId())
 			after, err := execution.ListAttempts(ownerCtx, attempts)
 			mustWork(t, err)
 			parkedAttempt := proto.CloneOf(before.GetAttempts()[0])
@@ -252,7 +252,7 @@ func TestLiveOpenSandboxWaitpointAcrossRestart(t *testing.T) {
 
 			_, err = inbox.Publish(ownerCtx, signal)
 			mustWork(t, err)
-			awaitSignalAck(t, ctx, settings.database("inbox"), owner.Namespace, subscription, signal.GetMessageId())
+			awaitSignalAck(t, ctx, settings.DatabasePath("inbox"), owner.Namespace, subscription, signal.GetMessageId())
 			conflict := &inboxv1.PublishRequest{Namespace: owner.Namespace, Topic: subscription, MessageId: signal.GetMessageId(), Payload: []byte(`{"changed":true}`)}
 			if _, err := inbox.Publish(ownerCtx, conflict); status.Code(err) != codes.AlreadyExists {
 				t.Fatalf("reusing a Message ID with a changed payload returned %v, want AlreadyExists", err)

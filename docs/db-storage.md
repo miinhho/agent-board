@@ -24,7 +24,7 @@ select different engines for Inbox and Execution:
 ```
 
 Use the same `database` shape under `gateway` or `workspace`. Keep the rest
-of the [service configuration](../internal/app/settings.go), including
+of the [service configuration](../internal/app/config/settings.go), including
 credentials and split-role addresses. Only enabled SQLite roles require
 `data_dir`. Explicit `"driver": "sqlite"` also uses `data_dir`; do not supply
 a DSN. A role must connect, initialize its schema, and bind any stored

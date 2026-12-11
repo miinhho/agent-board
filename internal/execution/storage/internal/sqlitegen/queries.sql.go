@@ -1955,20 +1955,26 @@ func (q *Queries) StartAttempt(ctx context.Context, arg StartAttemptParams) erro
 }
 
 const StopTarget = `-- name: StopTarget :one
-SELECT t.namespace, t.owner, t.spec
+SELECT t.namespace, t.owner, t.spec, r.trace_context
 			FROM execution_runs r JOIN execution_tasks t ON t.id = r.task_id WHERE r.id = ?
 `
 
 type StopTargetRow struct {
-	Namespace string
-	Owner     string
-	Spec      []byte
+	Namespace    string
+	Owner        string
+	Spec         []byte
+	TraceContext string
 }
 
 func (q *Queries) StopTarget(ctx context.Context, id string) (StopTargetRow, error) {
 	row := q.db.QueryRowContext(ctx, StopTarget, id)
 	var i StopTargetRow
-	err := row.Scan(&i.Namespace, &i.Owner, &i.Spec)
+	err := row.Scan(
+		&i.Namespace,
+		&i.Owner,
+		&i.Spec,
+		&i.TraceContext,
+	)
 	return i, err
 }
 

@@ -4,12 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/miinhho/agent-board/internal/platform/otlphttp"
-
 	"net/http"
 	"time"
 
+	"github.com/miinhho/agent-board/internal/app/config"
 	"github.com/miinhho/agent-board/internal/platform/directhttp"
+	"github.com/miinhho/agent-board/internal/platform/otlphttp"
 	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp"
 	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
@@ -25,23 +25,23 @@ type bootstrapOTLPExporters struct {
 	transport *http.Transport
 }
 
-func newBootstrapOTLPExporters(ctx context.Context, ready *bootstrapOTLPReady) (*bootstrapOTLPExporters, error) {
+func newBootstrapOTLPExporters(ctx context.Context, ready *config.OTLPReady) (*bootstrapOTLPExporters, error) {
 	if ready == nil {
 		return nil, nil
 	}
-	if err := ready.signals.rejectAmbient(); err != nil {
+	if err := ready.Signals.RejectAmbient(); err != nil {
 		return nil, err
 	}
 	transport := directhttp.NewTransport()
-	transport.TLSClientConfig = ready.tls.Clone()
+	transport.TLSClientConfig = ready.TLS.Clone()
 	out := &bootstrapOTLPExporters{transport: transport}
-	for i, endpoint := range ready.endpoints {
+	for i, endpoint := range ready.Endpoints {
 		if endpoint == "" {
 			continue
 		}
-		signal := bootstrapOTLPSignalNames[i]
+		signal := config.OTLPSignalName(i)
 		client := &http.Client{
-			Transport:     otlphttp.Bind(transport, endpoint, signal, ready.headerName, ready.headerValue),
+			Transport:     otlphttp.Bind(transport, endpoint, signal, ready.HeaderName, ready.HeaderValue),
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 			Timeout:       10 * time.Second,
 		}

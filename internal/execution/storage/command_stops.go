@@ -90,7 +90,7 @@ func (s *sqlStore) ClaimCommandStop(ctx context.Context, runID, attemptID string
 		}
 		var raw []byte
 		err = tx.one(ctx, qStopTarget, tx.value(target.RunID)).
-			Scan(&target.Owner.Namespace, &target.Owner.SubjectID, &raw)
+			Scan(&target.Owner.Namespace, &target.Owner.SubjectID, &raw, &target.TraceContext)
 		if err != nil {
 			return err
 		}

@@ -74,7 +74,7 @@ func TestInstalledManagedCommands(t *testing.T) {
 	}
 	files := map[string][]byte{
 		"root.pem":     []byte(bootstrapTestCertificatePEM(ca)),
-		"fixture.wasm": artifactBytes, providerKeyFile: writeJSON(workspaceProviderCredential{Origin: provider.URL, APIKey: providerFixtureKey}),
+		"fixture.wasm": artifactBytes, providerKeyFile: writeJSON(map[string]string{"origin": provider.URL, "api_key": providerFixtureKey}),
 	}
 	var addresses [4]string
 	var sockets [4]net.Listener
@@ -87,12 +87,20 @@ func TestInstalledManagedCommands(t *testing.T) {
 	for _, socket := range sockets {
 		mustWork(t, socket.Close())
 	}
-	listener := func(i int, name string) bootstrapTLSListener {
+	type keyPair struct {
+		Cert    string `json:"cert"`
+		KeyFile string `json:"key_file"`
+	}
+	type tlsListener struct {
+		GRPC string  `json:"grpc"`
+		TLS  keyPair `json:"tls"`
+	}
+	listener := func(i int, name string) tlsListener {
 		cert, private := bootstrapTestCertificate(t, int64(152+i), ca.Leaf, key, x509.ExtKeyUsageServerAuth)
-		pair := bootstrapKeyPair{Cert: name + ".pem", KeyFile: name + "-key.pem"}
+		pair := keyPair{Cert: name + ".pem", KeyFile: name + "-key.pem"}
 		files[pair.Cert] = []byte(bootstrapTestCertificatePEM(cert))
 		files[pair.KeyFile] = bootstrapTestKey(t, private)
-		return bootstrapTLSListener{GRPC: addresses[i], TLS: pair}
+		return tlsListener{GRPC: addresses[i], TLS: pair}
 	}
 	root, work, gateway, web := listener(0, "access"), listener(1, "workspace"), listener(2, "gateway"), listener(3, "mcp")
 	db := func(dir string) map[string]string { return map[string]string{"driver": "sqlite", "data_dir": dir} }

@@ -19,7 +19,9 @@ func main() {
 		case "config":
 			os.Exit(runConfigCommand(os.Args[2:], os.Stdout, os.Stderr))
 		case "access":
-			run = runAccessCommand
+			run = func(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+				return runAccessCommand(ctx, args, os.Stdin, stdout, stderr)
+			}
 		case "gateway":
 			run = func(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 				return runGatewayCommand(ctx, args, os.Stdin, stdout, stderr)

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/miinhho/agent-board/internal/platform/rpcauth"
 	"io"
 	"net"
 	"net/http"
@@ -24,6 +23,7 @@ import (
 	"github.com/miinhho/agent-board/internal/gateway"
 	gatewaystorage "github.com/miinhho/agent-board/internal/gateway/storage"
 	"github.com/miinhho/agent-board/internal/platform/identity"
+	"github.com/miinhho/agent-board/internal/platform/rpcauth"
 	"go.uber.org/fx"
 	"google.golang.org/protobuf/proto"
 )
@@ -176,7 +176,7 @@ func TestGatewayCardProcessRestart(t *testing.T) {
 		t.Fatalf("restart changed persisted upstream: %v", list)
 	}
 	mustWork(t, stop())
-	store, err := gatewaystorage.OpenSQLite(ctx, cfg.database("gateway"))
+	store, err := gatewaystorage.OpenSQLite(ctx, cfg.DatabasePath("gateway"))
 	mustWork(t, err)
 	t.Cleanup(func() { mustWork(t, store.Close()) })
 	streaming, push, err := store.A2AFeatures(ctx, op, "agent", endpointA)

@@ -23,45 +23,14 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// ScopeSource evaluates the presented bearer against current Access state.
-type ScopeSource interface {
-	Admit(context.Context, string, string) (access.Admission, error)
-}
-
 var errAccessAdmissionUnavailable = status.Error(codes.Unavailable, "Access admission unavailable")
 
-func DecideScope(ctx context.Context, source ScopeSource, authority, bearer, namespace string) (access.Admission, error) {
-	decision, err := ReadScope(ctx, source, authority, bearer, namespace)
+func DecideScope(ctx context.Context, source access.ScopeSource, authority, bearer, namespace string) (access.Admission, error) {
+	decision, err := access.ReadScope(ctx, source, authority, bearer, namespace)
 	if err != nil {
 		return access.Admission{}, AccessAdmissionError(ctx, err)
 	}
 	return decision, nil
-}
-
-// ReadScope returns typed admission outcomes for both HTTP and gRPC ingress.
-// A decision from any other authority or namespace is an outage, not a denial.
-func ReadScope(ctx context.Context, source ScopeSource, authority, bearer, namespace string) (access.Admission, error) {
-	if !identity.ValidNamespace(namespace) {
-		return access.Admission{}, access.ErrInvalidArgument
-	}
-	call, cancel := context.WithTimeout(ctx, rpcauth.Timeout)
-	defer cancel()
-	admission, err := source.Admit(call, bearer, namespace)
-	if call.Err() != nil {
-		return access.Admission{}, call.Err()
-	}
-	if err != nil {
-		return access.Admission{}, DecodeAccessDecisionError(err)
-	}
-	if !matchesAccessScope(admission, authority, namespace) {
-		return access.Admission{}, access.ErrAuthorityMismatch
-	}
-	return admission, nil
-}
-
-func matchesAccessScope(admission access.Admission, authority, namespace string) bool {
-	return admission.AuthorityID == authority && admission.Namespace == namespace && admission.Principal.Valid() &&
-		admission.CredentialID != "" && (admission.Role == access.Member || admission.Role == access.Operator)
 }
 
 func WithDecision(ctx context.Context, decision access.Admission) context.Context {
@@ -140,7 +109,7 @@ func (c *accessDecisionClient) requestContext(ctx context.Context, bearer string
 	return metadata.NewOutgoingContext(ctx, metadata.Pairs(AuthorityIDHeader, c.authority, "authorization", "Bearer "+bearer))
 }
 
-func scopedAccessAdmit(ctx context.Context, source ScopeSource, req *decisionv1.AdmitRequest) (*decisionv1.AdmitResponse, error) {
+func scopedAccessAdmit(ctx context.Context, source access.ScopeSource, req *decisionv1.AdmitRequest) (*decisionv1.AdmitResponse, error) {
 	admission, err := source.Admit(ctx, accessCredential(ctx), req.GetNamespace())
 	if err != nil {
 		return nil, accessWireError(err)
@@ -169,7 +138,7 @@ func (c *accessScopeClient) Admit(ctx context.Context, bearer, namespace string)
 	res, err := c.admit(c.requestContext(ctx, bearer), &decisionv1.AdmitRequest{Namespace: namespace},
 		grpc.MaxCallSendMsgSize(512), grpc.MaxCallRecvMsgSize(2048))
 	if err != nil {
-		return access.Admission{}, err
+		return access.Admission{}, DecodeAccessDecisionError(err)
 	}
 	var role access.Role
 	switch res.GetRole() {
@@ -182,7 +151,7 @@ func (c *accessScopeClient) Admit(ctx context.Context, bearer, namespace string)
 		AuthorityID: res.GetAuthorityId(), CredentialID: res.GetCredentialId(),
 		Principal: identity.Principal{Kind: identity.Kind(res.GetPrincipalKind()), SubjectID: res.GetSubjectId()},
 	}, Namespace: res.GetNamespace(), Role: role}
-	if !matchesAccessScope(decision, c.authority, namespace) {
+	if !decision.MatchesScope(c.authority, namespace) {
 		return access.Admission{}, errAccessUnavailable
 	}
 	return decision, nil

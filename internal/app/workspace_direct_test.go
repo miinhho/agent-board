@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -77,8 +76,7 @@ func verifyDirectWorkspace(t *testing.T, split bool) {
 	worker := identity.Principal{Kind: identity.Workload, SubjectID: "owner"}
 	adminBearer := access.GenerateBearer()
 	intent := access.BootstrapIntent{AuthorityID: store.AuthorityID(), RequestID: "bootstrap", Principal: admin, CredentialID: "admin"}
-	stage := access.BootstrapStageReceipt{Intent: intent, BearerDigest: sha256.Sum256([]byte(adminBearer))}
-	boot, err := store.Bootstrap(ctx, intent, stage, adminBearer)
+	boot, err := store.Bootstrap(ctx, intent, adminBearer)
 	mustWork(t, err)
 	if boot.State != access.BootstrapCommitted {
 		t.Fatal("Access bootstrap did not commit")
@@ -109,7 +107,7 @@ func verifyDirectWorkspace(t *testing.T, split bool) {
 		*row.bearer = issue(row.p, "issue-"+row.name)
 	}
 
-	var source grpctransport.ScopeSource = store
+	var source access.ScopeSource = store
 	loseAuthority := closeStore
 	workspaceTLS, userTLS, _ := directWorkspaceTestTLS(t)
 	if split {
@@ -164,7 +162,7 @@ func verifyDirectWorkspace(t *testing.T, split bool) {
 	})
 	mustWork(t, err)
 	t.Cleanup(service.StopObservers)
-	receiver, err := newDirectWorkspaceReceiver(workspaceTLS, service, store.AuthorityID(), source)
+	receiver, err := grpctransport.NewManagedWorkspaceReceiver(workspaceTLS, service, store.AuthorityID(), source)
 	mustWork(t, err)
 	address, _ := serveDirectWorkspaceTest(t, receiver.Serve, receiver.Stop)
 	conn, err := grpc.NewClient("passthrough:///"+address, grpc.WithNoProxy(), grpc.WithTransportCredentials(credentials.NewTLS(userTLS)))

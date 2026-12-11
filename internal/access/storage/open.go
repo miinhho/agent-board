@@ -90,6 +90,34 @@ func OpenSQLite(ctx context.Context, path string) (*access.Store, error) {
 	return access.NewStore(b, time.Now), nil
 }
 
+// InitializeSQLite installs a new, empty Access authority. The caller must
+// hold exclusive custody of the dedicated state directory throughout.
+func InitializeSQLite(ctx context.Context, path string) (string, error) {
+	if err := schemainit.CreateSQLite(ctx, path, "access", sqliteSchema); err != nil {
+		return "", err
+	}
+	return InspectSQLiteAuthority(ctx, path)
+}
+
+// InspectSQLiteAuthority reads the public ID of a stopped, checkpointed Access
+// authority without opening it for writes. It does not establish trust in the
+// file; the caller must hold exclusive filesystem custody.
+func InspectSQLiteAuthority(ctx context.Context, path string) (string, error) {
+	var id string
+	err := schemainit.InspectColdSQLite(ctx, path, "access", func(ctx context.Context, conn schemainit.Conn) error {
+		var err error
+		id, err = authorityID(ctx, conn, &sqliteQueries, "")
+		if err != nil {
+			return err
+		}
+		return validateSQLiteLayout(ctx, conn)
+	})
+	if err != nil {
+		return "", err
+	}
+	return id, nil
+}
+
 // OpenInstalledSQLite opens the exact authority without initialization or
 // repair. The caller must hold exclusive custody of the database and sidecars.
 func OpenInstalledSQLite(ctx context.Context, path, pin string) (*access.Store, error) {
@@ -143,6 +171,10 @@ func validateSQLite(ctx context.Context, db queryConn, pin string) error {
 	if _, err := authorityID(ctx, db, &sqliteQueries, pin); err != nil {
 		return err
 	}
+	return validateSQLiteLayout(ctx, db)
+}
+
+func validateSQLiteLayout(ctx context.Context, db queryConn) error {
 	rows, err := db.QueryContext(ctx, `SELECT name, sql FROM sqlite_schema
 WHERE sql IS NOT NULL AND substr(tbl_name, 1, 7) = 'access_' AND name <> 'access_schema_namespace_v1'`)
 	if err != nil {

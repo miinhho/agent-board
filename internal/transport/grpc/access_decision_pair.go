@@ -14,7 +14,7 @@ import (
 )
 
 type accessPairSource interface {
-	ScopeSource
+	access.ScopeSource
 	AuthorityID() string
 	AdmitExecutionPair(context.Context, string, string, string, string) (access.ExecutionPairAdmission, error)
 }

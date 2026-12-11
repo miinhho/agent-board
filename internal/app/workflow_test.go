@@ -16,14 +16,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/miinhho/agent-board/internal/platform/rpcauth"
-	grpctransport "github.com/miinhho/agent-board/internal/transport/grpc"
-
 	executionv1 "github.com/miinhho/agent-board/gen/go/execution/v1"
 	inboxv1 "github.com/miinhho/agent-board/gen/go/inbox/v1"
 	workspacev1 "github.com/miinhho/agent-board/gen/go/workspace/v1"
 	"github.com/miinhho/agent-board/internal/platform/auth"
 	"github.com/miinhho/agent-board/internal/platform/identity"
+	"github.com/miinhho/agent-board/internal/platform/rpcauth"
+	grpctransport "github.com/miinhho/agent-board/internal/transport/grpc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -146,7 +145,7 @@ func TestExecutionWaitpointAcrossBindings(t *testing.T) {
 				mustWork(t, err)
 				_, err = inbox.Publish(ownerCtx, publication)
 				mustWork(t, err)
-				awaitSignalAck(t, ctx, cfg.database("inbox"), namespace, subscription, publication.GetMessageId())
+				awaitSignalAck(t, ctx, cfg.DatabasePath("inbox"), namespace, subscription, publication.GetMessageId())
 			}
 			if tc.signalFirst {
 				publish()
@@ -187,7 +186,7 @@ func TestExecutionWaitpointAcrossBindings(t *testing.T) {
 			if tc.signalFirst {
 				outcome = "wake_buffered"
 			}
-			verifyRunTrace(t, ctx, first.Env, second.Env, spans, runTraceID, runTraceState, outcome)
+			verifyRunTrace(t, ctx, first.Env, second.Env, spans, runTraceID, outcome)
 		})
 	}
 }
@@ -221,20 +220,19 @@ func checkInboxWorkloadMismatch(t *testing.T, publisherCtx context.Context, clie
 	mustWork(t, err)
 	mismatch := grpctransport.NewInboxClient(client, expected, token)
 	match := grpctransport.NewInboxClient(client, actual, token)
-	const diagnostic = "Inbox workload credential mismatch"
-	if _, _, err := mismatch.Claim(publisherCtx, subscription); status.Code(err) != codes.PermissionDenied || status.Convert(err).Message() != diagnostic {
-		t.Fatalf("claim with mismatched workload: %v; want PermissionDenied: %s", err, diagnostic)
+	if _, _, err := mismatch.Claim(publisherCtx, subscription); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("claim with mismatched workload: %v; want PermissionDenied", err)
 	}
 	delivery, found, err := match.Claim(publisherCtx, subscription)
 	mustWork(t, err)
 	if !found || delivery.MessageID != message {
 		t.Fatalf("matching workload did not receive the probe delivery: %+v, found = %t", delivery, found)
 	}
-	if err := mismatch.Ack(publisherCtx, delivery.Lease); status.Code(err) != codes.PermissionDenied || status.Convert(err).Message() != diagnostic {
-		t.Fatalf("ack with mismatched workload: %v; want PermissionDenied: %s", err, diagnostic)
+	if err := mismatch.Ack(publisherCtx, delivery.Lease); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("ack with mismatched workload: %v; want PermissionDenied", err)
 	}
-	if err := mismatch.Reject(publisherCtx, delivery.Lease, "mismatched workload"); status.Code(err) != codes.PermissionDenied || status.Convert(err).Message() != diagnostic {
-		t.Fatalf("reject with mismatched workload: %v; want PermissionDenied: %s", err, diagnostic)
+	if err := mismatch.Reject(publisherCtx, delivery.Lease, "mismatched workload"); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("reject with mismatched workload: %v; want PermissionDenied", err)
 	}
 	mustWork(t, match.Ack(publisherCtx, delivery.Lease))
 }

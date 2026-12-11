@@ -80,7 +80,7 @@ func serveAckGate(t *testing.T, cfg serviceSettings, svc *inbox.Service, loseNam
 	t.Helper()
 	settings, err := resolveSettings(Config{Role: Inbox, Listen: "127.0.0.1:0", ConfigFile: writeTestSettings(t, cfg)})
 	mustWork(t, err)
-	server := configuredGRPC(settings.RPCTLS, settings.credentials, settings.identity)
+	server := configuredGRPC(settings.RPCTLS, settings.Credentials, settings.Identity)
 	gate := &ackGate{InboxServer: grpctransport.NewConfiguredInbox(svc), loseNamespace: loseNamespace, beforeAck: beforeAck, ack: make(chan *inboxv1.Lease, 1)}
 	inboxv1.RegisterInboxServiceServer(server, gate)
 	var lc net.ListenConfig

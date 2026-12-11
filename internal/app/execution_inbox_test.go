@@ -506,7 +506,7 @@ func (f *managedPollFixture) binder(pair pairv1.ExecutionAdmissionClient, peer i
 			return "", execution.ErrUnauthorized
 		}
 	}, func(ctx context.Context, token string, owner identity.Actor, workload string) error {
-		return admitInstalledPair(ctx, source, authority, token, owner, workload)
+		return execution.AdmitWorkloadPair(ctx, source, authority, token, owner, workload)
 	})
 }
 

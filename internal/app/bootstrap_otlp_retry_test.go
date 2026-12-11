@@ -6,7 +6,6 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
-	"github.com/miinhho/agent-board/internal/platform/otlphttp"
 	"io"
 	"net"
 	"net/http"
@@ -17,7 +16,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/miinhho/agent-board/internal/app/config"
 	"github.com/miinhho/agent-board/internal/platform/directhttp"
+	"github.com/miinhho/agent-board/internal/platform/otlphttp"
 	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp"
 	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
@@ -81,7 +82,7 @@ func TestBootstrapOTLPExporterRetryDecisions(t *testing.T) {
 				w.WriteHeader(http.StatusOK)
 			}))
 			defer collector.Close()
-			endpoint := collector.URL + "/v1/" + bootstrapOTLPSignalNames[tc.signal]
+			endpoint := collector.URL + "/v1/" + config.OTLPSignalName(tc.signal)
 			transport := directhttp.NewTransport()
 			roots := x509.NewCertPool()
 			if tc.kind != "wrong trust" {
@@ -96,7 +97,7 @@ func TestBootstrapOTLPExporterRetryDecisions(t *testing.T) {
 				}
 				return dial(ctx, network, address)
 			}
-			client := &http.Client{Transport: otlphttp.Bind(transport, endpoint, bootstrapOTLPSignalNames[tc.signal], "Authorization", otlpFixtureHeader)}
+			client := &http.Client{Transport: otlphttp.Bind(transport, endpoint, config.OTLPSignalName(tc.signal), "Authorization", otlpFixtureHeader)}
 			// Use the same production HTTP transport with short fixture-only
 			// options. The pinned exporters make the retry decisions themselves.
 			const initial, maximum, elapsed = 5 * time.Millisecond, 10 * time.Millisecond, 3 * time.Second

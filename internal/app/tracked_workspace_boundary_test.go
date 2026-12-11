@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -27,6 +28,10 @@ import (
 	"github.com/miinhho/agent-board/internal/workspace"
 	"github.com/miinhho/agent-board/internal/workspace/opensandbox"
 	workspacestorage "github.com/miinhho/agent-board/internal/workspace/storage"
+	"go.opentelemetry.io/otel/attribute"
+	otelcodes "go.opentelemetry.io/otel/codes"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -138,7 +143,7 @@ func testTrackedWorkspacePeerBoundary(t *testing.T, split bool) {
 	mustWork(t, err)
 	space, err := service.Create(ctx, actor, workspace.CreateRequest{OperationID: "workspace"})
 	mustWork(t, err)
-	var source executionPairAdmission = accessStore
+	var source access.ExecutionPairSource = accessStore
 	loseAuthority := closeAccess
 	if split {
 		accessTLS, workspaceTLS, _ := directWorkspaceTestTLS(t)
@@ -150,7 +155,7 @@ func testTrackedWorkspacePeerBoundary(t *testing.T, split bool) {
 		defer func() { mustWork(t, client.Close()) }()
 		source, loseAuthority = client, stop
 	}
-	commands := newTrackedWorkspace(service, grants, pin, source)
+	commands := workspace.NewTrackedCommands(service, grants, pin, source)
 	type commandProbe struct{ received, mutated chan struct{} }
 	var probe atomic.Pointer[commandProbe]
 	checkIsolation := grpc.UnaryInterceptor(func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, next grpc.UnaryHandler) (any, error) {
@@ -237,7 +242,10 @@ func testTrackedWorkspacePeerBoundary(t *testing.T, split bool) {
 	if posts.Load() != 1 {
 		t.Fatalf("authorized launch submitted %d commands, want 1", posts.Load())
 	}
-	runner := execution.WorkspaceRunner{Workspace: peer, Grants: grants,
+	recorded := tracetest.NewSpanRecorder()
+	providerTrace := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorded))
+	t.Cleanup(func() { mustWork(t, providerTrace.Shutdown(context.Background())) })
+	runner := execution.WorkspaceRunner{Workspace: peer, Grants: grants, Tracer: providerTrace.Tracer("tracked-workspace"),
 		Bearer: func(caller identity.Actor) string {
 			if caller.SubjectID == other.SubjectID {
 				return wrongToken.Bearer
@@ -245,7 +253,7 @@ func testTrackedWorkspacePeerBoundary(t *testing.T, split bool) {
 			return token.Bearer
 		},
 		Admit: func(call context.Context, bearer string, owner identity.Actor, worker string) error {
-			return admitInstalledPair(call, accessStore, pin, bearer, owner, worker)
+			return execution.AdmitWorkloadPair(call, accessStore, pin, bearer, owner, worker)
 		}}
 	attempt := execution.AttemptInput{Run: execution.Run{ID: "run", Owner: actor}, Attempt: execution.Attempt{ID: target.Attempt},
 		Spec: execution.TaskSpec{WorkspaceID: space.ID, Argv: launch.Argv}, WorkloadID: worker.SubjectID}
@@ -294,13 +302,42 @@ func testTrackedWorkspacePeerBoundary(t *testing.T, split bool) {
 	}
 	attempt.WorkloadID = other.SubjectID
 	refusalAtFence("authority-down", execution.AttemptAdmissionUnavailable, loseAuthority)
+
+	// The real peer cases above distinguish a known refusal from transport or
+	// provider ambiguity; none should export the returned error text.
+	for _, want := range []struct {
+		attempt, outcome string
+		count            int
+	}{
+		{"lost-handle", "ambiguous", 2}, {"lost-outcome", "ambiguous", 2},
+		{"revoked", "admission_denied", 1}, {"authority-down", "admission_unavailable", 1},
+	} {
+		count := 0
+		for _, span := range recorded.Ended() {
+			if span.Name() != "execution.program.run" || !slices.ContainsFunc(span.Attributes(), func(attr attribute.KeyValue) bool {
+				return attr.Key == "agent_board.attempt.id" && attr.Value.AsString() == want.attempt
+			}) {
+				continue
+			}
+			count++
+			if span.Status().Code != otelcodes.Error || span.Status().Description != want.outcome ||
+				!slices.ContainsFunc(span.Attributes(), func(attr attribute.KeyValue) bool {
+					return attr.Key == "agent_board.attempt.outcome" && attr.Value.AsString() == want.outcome
+				}) {
+				t.Errorf("attempt %q did not report sanitized outcome %q", want.attempt, want.outcome)
+			}
+		}
+		if count != want.count {
+			t.Errorf("attempt %q recorded %d calls, want %d", want.attempt, count, want.count)
+		}
+	}
 }
 
 func splitTrackedWorkspace(t *testing.T, ctx context.Context, commands *workspace.TrackedCommands, opts ...grpc.ServerOption) execution.TrackedWorkspace {
 	t.Helper()
 	serverTLS, worker, alternate := directWorkspaceTestTLS(t)
 	server := trackedWorkspaceReceiver(&bootstrapDecisionReady{
-		bootstrapListenerReady: bootstrapListenerReady{tls: serverTLS}, client: worker.Certificates[0].Leaf,
+		ListenerReady: bootstrapListenerReady{TLS: serverTLS}, Client: worker.Certificates[0].Leaf,
 	}, commands, opts...)
 	addr, _ := serveDirectWorkspaceTest(t, server.Serve, server.Stop)
 	dial := func(config *tls.Config) grpctransport.TrackedWorkspaceClient {

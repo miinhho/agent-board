@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"database/sql"
@@ -512,7 +511,7 @@ func bootstrapInboxAuthority(t *testing.T, store *access.Store) string {
 	bearer := access.GenerateBearer()
 	intent := access.BootstrapIntent{AuthorityID: store.AuthorityID(), RequestID: "bootstrap", CredentialID: "bootstrap-token",
 		Principal: identity.Principal{Kind: identity.User, SubjectID: "admin"}}
-	out, err := store.Bootstrap(t.Context(), intent, access.BootstrapStageReceipt{Intent: intent, BearerDigest: sha256.Sum256([]byte(bearer))}, bearer)
+	out, err := store.Bootstrap(t.Context(), intent, bearer)
 	mustWork(t, err)
 	if out.State != access.BootstrapCommitted {
 		t.Fatal("fixture credential did not commit")

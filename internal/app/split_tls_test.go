@@ -9,7 +9,6 @@ import (
 	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
-	"github.com/miinhho/agent-board/internal/platform/rpcauth"
 	"io"
 	"net"
 	"net/http"
@@ -27,9 +26,11 @@ import (
 	inboxv1 "github.com/miinhho/agent-board/gen/go/inbox/v1"
 	workspacev1 "github.com/miinhho/agent-board/gen/go/workspace/v1"
 	"github.com/miinhho/agent-board/internal/platform/identity"
+	"github.com/miinhho/agent-board/internal/platform/rpcauth"
 	tracepb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
 	tracev1 "go.opentelemetry.io/proto/otlp/trace/v1"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 )
 
@@ -77,25 +78,21 @@ func checkSplitExecutionTLS(t *testing.T, dir string) {
 		}
 	}
 	t.Run("trusted", func(t *testing.T) {
-		checkSplitTLSFlow(t, dir, fixtureRoots, "", "", "")
+		checkSplitTLSFlow(t, dir, fixtureRoots, "", "")
 	})
 	t.Run("approved-command", func(t *testing.T) {
 		checkWorkspaceApprovedCommand(t, dir)
 	})
 	for _, peer := range []Role{Inbox, Workspace} {
-		for _, fault := range []struct{ name, diagnostic string }{
-			{"plaintext", "first record does not look like a TLS handshake"},
-			{"wrong-hostname", "certificate is valid for 127.0.0.2, not 127.0.0.1"},
-			{"untrusted", "certificate signed by unknown authority"},
-		} {
-			t.Run(string(peer)+"/"+fault.name, func(t *testing.T) {
-				checkSplitTLSFlow(t, dir, fixtureRoots, peer, fault.name, fault.diagnostic)
+		for _, fault := range []string{"plaintext", "wrong-hostname", "untrusted"} {
+			t.Run(string(peer)+"/"+fault, func(t *testing.T) {
+				checkSplitTLSFlow(t, dir, fixtureRoots, peer, fault)
 			})
 		}
 	}
 }
 
-func checkSplitTLSFlow(t *testing.T, dir string, fixtureRoots *x509.CertPool, failedPeer Role, fault, diagnostic string) {
+func checkSplitTLSFlow(t *testing.T, dir string, fixtureRoots *x509.CertPool, failedPeer Role, fault string) {
 	t.Helper()
 	commands := make(chan workflowCommand, 4)
 	provider := splitTLSProvider(t, commands)
@@ -172,11 +169,12 @@ func checkSplitTLSFlow(t *testing.T, dir string, fixtureRoots *x509.CertPool, fa
 
 	select {
 	case got := <-rpcStatus:
-		if diagnostic == "" && got != "" {
-			t.Fatalf("Execution's trusted %s RPC failed: %s", link, got)
+		want := ""
+		if failedPeer != "" {
+			want = codes.Unavailable.String()
 		}
-		if diagnostic != "" && (!strings.Contains(got, "authentication handshake failed") || !strings.Contains(got, diagnostic)) {
-			t.Fatalf("Execution's %s RPC error = %q, want TLS handshake error containing %q", link, got, diagnostic)
+		if got != want {
+			t.Fatalf("Execution's %s RPC span status = %q, want %q", link, got, want)
 		}
 	case <-ctx.Done():
 		t.Fatalf("Execution did not finish the %s RPC: %v", link, ctx.Err())
@@ -195,7 +193,7 @@ func checkSplitTLSFlow(t *testing.T, dir string, fixtureRoots *x509.CertPool, fa
 		return
 	}
 
-	awaitSignalAck(t, ctx, settings.database("inbox"), owner.Namespace, topic, messageID)
+	awaitSignalAck(t, ctx, settings.DatabasePath("inbox"), owner.Namespace, topic, messageID)
 	wantState := "succeeded"
 	if failedPeer == Workspace {
 		wantState = "failed"

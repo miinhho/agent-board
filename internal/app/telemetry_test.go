@@ -118,7 +118,7 @@ func collectExecutionSpans(t *testing.T, enabled bool) <-chan *tracev1.Span {
 	return spans
 }
 
-func verifyRunTrace(t *testing.T, ctx context.Context, first, second map[string]string, spans <-chan *tracev1.Span, traceID, state, outcome string) {
+func verifyRunTrace(t *testing.T, ctx context.Context, first, second map[string]string, spans <-chan *tracev1.Span, traceID, outcome string) {
 	t.Helper()
 	attempts := [2]struct {
 		env  map[string]string
@@ -133,8 +133,8 @@ func verifyRunTrace(t *testing.T, ctx context.Context, first, second map[string]
 		if spans == nil && (parentOK || stateOK) {
 			t.Fatal("program received trace context with tracing disabled")
 		}
-		if baggageOK || authorizationOK {
-			t.Fatal("program received baggage or authorization")
+		if stateOK || baggageOK || authorizationOK {
+			t.Fatal("program received trace state, baggage, or authorization")
 		}
 	}
 	if spans == nil {
@@ -202,8 +202,8 @@ func verifyRunTrace(t *testing.T, ctx context.Context, first, second map[string]
 			t.Fatal("attempt span is not a child of the original Run")
 		}
 		if !bytes.Equal(attempt.work.GetParentSpanId(), attempt.span.GetSpanId()) ||
-			!bytes.Equal(attempt.work.GetTraceId(), attempt.span.GetTraceId()) || attempt.work.GetTraceState() != state {
-			t.Fatal("exported program span did not continue its attempt span and trace state")
+			!bytes.Equal(attempt.work.GetTraceId(), attempt.span.GetTraceId()) || attempt.work.GetTraceState() != "" {
+			t.Fatal("exported program span did not continue its attempt without vendor trace state")
 		}
 	}
 }

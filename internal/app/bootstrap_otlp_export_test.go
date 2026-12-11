@@ -6,7 +6,6 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
-	"github.com/miinhho/agent-board/internal/platform/otlphttp"
 	"io"
 	"net"
 	"net/http"
@@ -19,6 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/miinhho/agent-board/internal/app/config"
+	"github.com/miinhho/agent-board/internal/platform/otlphttp"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
@@ -39,6 +40,7 @@ const (
 	otlpObserverChild = "AGENT_BOARD_TEST_BOOTSTRAP_OTLP_CHILD"
 	otlpAmbientFile   = "synthetic-ambient-file-not-to-be-opened.pem"
 	otlpReceipt       = "explicit-collector-receipt"
+	otlpFixtureHeader = "Bearer synthetic-only-collector-credential"
 )
 
 func TestBootstrapOTLPExportersUseOnlyExplicitTLS(t *testing.T) {
@@ -118,7 +120,7 @@ func checkBootstrapOTLPExporters(t *testing.T) {
 	defer other.Close()
 	ca, signer := bootstrapTestCertificate(t, 1, nil, nil, 0)
 	leaf, _ := bootstrapTestCertificate(t, 2, ca.Leaf, signer, x509.ExtKeyUsageServerAuth, name)
-	client, clientKey := bootstrapTestCertificate(t, 3, ca.Leaf, signer, x509.ExtKeyUsageClientAuth)
+	client, _ := bootstrapTestCertificate(t, 3, ca.Leaf, signer, x509.ExtKeyUsageClientAuth)
 	clientRoots := x509.NewCertPool()
 	clientRoots.AddCert(ca.Leaf)
 	collector := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -201,24 +203,12 @@ func checkBootstrapOTLPExporters(t *testing.T) {
 		t.Fatal("ambient proxy control was not exercised")
 	}
 
-	signals := []string{"traces", "metrics", "logs"}
-	dir := t.TempDir()
-	headerFile := "header.json"
-	manifest := bootstrapOTLPManifest{
-		Origin: origin, Signals: signals, CA: "collector-ca.pem",
-		HeaderFile: &headerFile,
-		ClientTLS:  &bootstrapKeyPair{Cert: "collector-client.pem", KeyFile: "collector-key.json"},
+	ready := &config.OTLPReady{
+		Signals:    config.ParseOTLPSignals([]string{"traces", "metrics", "logs"}),
+		Endpoints:  [3]string{origin + "/v1/traces", origin + "/v1/metrics", origin + "/v1/logs"},
+		HeaderName: "Authorization", HeaderValue: otlpFixtureHeader,
+		TLS: &tls.Config{RootCAs: clientRoots, ServerName: name, MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{client}},
 	}
-	plan, err := manifest.plan(dir)
-	mustWork(t, err)
-	binding := bootstrapOTLPDestination{Origin: origin, Signals: signals}
-	headerJSON, err := json.Marshal(bootstrapOTLPHeader{Destination: binding, Name: "Authorization", Value: otlpFixtureHeader})
-	mustWork(t, err)
-	clientJSON, err := json.Marshal(bootstrapOTLPClientKey{Destination: binding, KeyPEM: bootstrapTestKey(t, clientKey)})
-	mustWork(t, err)
-	writeBootstrapFiles(t, dir, map[string][]byte{"header.json": headerJSON, "collector-key.json": clientJSON, "collector-ca.pem": []byte(bootstrapTestCertificatePEM(ca)), "collector-client.pem": []byte(bootstrapTestCertificatePEM(client))})
-	ready, err := plan.preflight(new(bootstrapTLSKeys))
-	mustWork(t, err)
 
 	t.Run("omitted", func(t *testing.T) {
 		t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", origin)
@@ -319,10 +309,10 @@ func checkBootstrapOTLPExporters(t *testing.T) {
 		public.StartTLS()
 		defer public.Close()
 		t.Setenv("OTEL_EXPORTER_OTLP_METRICS_HEADERS", "Authorization=fixture-unselected")
-		plan, err := (&bootstrapOTLPManifest{Origin: public.URL, Signals: []string{"traces"}, CA: "collector-ca.pem"}).plan(dir)
-		mustWork(t, err)
-		ready, err := plan.preflight(new(bootstrapTLSKeys))
-		mustWork(t, err)
+		ready := &config.OTLPReady{
+			Signals: config.ParseOTLPSignals([]string{"traces"}), Endpoints: [3]string{public.URL + "/v1/traces"},
+			TLS: &tls.Config{RootCAs: clientRoots, ServerName: name, MinVersion: tls.VersionTLS12},
+		}
 		exporter, err := newBootstrapOTLPExporters(ctx, ready)
 		mustWork(t, err)
 		defer func() { mustWork(t, exporter.shutdown(ctx)) }()

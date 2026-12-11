@@ -20,7 +20,7 @@ func resolveShard(cfg ShardConfig, settings resolvedSettings) (shardGuard, error
 	if target.SQLite == "" {
 		return shardGuard{}, errors.New("SQLite shard guard cannot start a server-backed role; use agent-board directly")
 	}
-	if target.SQLite != settings.database(string(role)) {
+	if target.SQLite != filepath.Join(settings.DataDir, string(role)+".sqlite") {
 		return shardGuard{}, errors.New("shard database does not match the selected role")
 	}
 	guard := shardGuard{mode: cfg.Mode, id: cfg.ID, database: target.SQLite,

@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -27,28 +26,6 @@ type databaseStartupTimeout time.Duration
 
 func (d databaseStartupTimeout) context() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), time.Duration(d))
-}
-
-type databaseSettings struct {
-	Driver string `json:"driver"`
-	DSN    string `json:"dsn,omitempty"`
-}
-
-// Resolve only selected roles without touching database files.
-func (s serviceSettings) storage(role Role, input *databaseSettings) (config.Database, error) {
-	driver, dsn := "sqlite", ""
-	if input != nil {
-		driver, dsn = input.Driver, input.DSN
-	}
-	var path string
-	if s.DataDir != "" {
-		path = s.database(string(role))
-	}
-	target, err := config.ConfiguredDatabase(driver, dsn, path)
-	if err != nil {
-		return config.Database{}, fmt.Errorf("%s.database: %w", role, err)
-	}
-	return target, nil
 }
 
 type gatewayStore interface {
@@ -132,7 +109,7 @@ func TransferAccess(ctx context.Context, source, manifest string) string {
 	if target == nil {
 		return "access-server-database-required"
 	}
-	if err := accessstorage.TransferSQLite(ctx, source, ready.access.authorityID, *target); err != nil {
+	if err := accessstorage.TransferSQLite(ctx, source, ready.Access.AuthorityID, *target); err != nil {
 		return "authority-transfer-failed"
 	}
 	return ""

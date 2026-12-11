@@ -7,6 +7,7 @@ import (
 
 	"github.com/miinhho/agent-board/internal/access"
 	"github.com/miinhho/agent-board/internal/platform/sqlitestate"
+	"go.uber.org/fx"
 )
 
 var errBootstrapState = errors.New("SQLite state unavailable")
@@ -37,12 +38,12 @@ func StartManifest(ctx context.Context, path string) string {
 func serveManifest(ctx context.Context, ready bootstrapReady) error {
 	openCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	programs, err := ready.compilePrograms(openCtx)
+	programs, err := compileRuntimePrograms(openCtx, ready.RuntimeSpecs())
 	if err != nil {
 		return errors.Join(errManifestRuntime, err)
 	}
 	defer func() { _ = programs.close(context.Background()) }()
-	exports, err := newBootstrapOTLPExporters(openCtx, ready.telemetry)
+	exports, err := newBootstrapOTLPExporters(openCtx, ready.Telemetry)
 	if err != nil {
 		return err
 	}
@@ -58,7 +59,7 @@ func serveManifest(ctx context.Context, ready bootstrapReady) error {
 			}
 		}()
 	}
-	sockets := ready.sockets()
+	sockets := manifestSocketPlan(ready)
 	defer sockets.close()
 	if err := sockets.reserve(openCtx); err != nil {
 		return err
@@ -75,11 +76,12 @@ func serveManifest(ctx context.Context, ready bootstrapReady) error {
 		}
 		defer func() { _ = namespace.Close() }()
 	}
-	tel = startInstalledTelemetry(exports)
+	tel = startInstalledTelemetry(exports, ready.Roles, ready.Telemetry)
 
 	var components installedComponents
 	defer components.close()
-	if err := components.mount(openCtx, ready, &sockets, programs, tel); err != nil {
+	graph := assembly{installed: &ready, activation: &components, sockets: &sockets, open: openCtx, programs: programs}
+	if err := fx.New(graph.installedOptions(tel)).Err(); err != nil {
 		return err
 	}
 	return sockets.serve(ctx, openCtx, cancel, components.workers, components.stopObservers)

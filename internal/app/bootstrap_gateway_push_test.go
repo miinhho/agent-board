@@ -13,8 +13,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/http/httptrace"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -25,6 +23,7 @@ import (
 	gatewayv1 "github.com/miinhho/agent-board/gen/go/gateway/v1"
 	"github.com/miinhho/agent-board/internal/access"
 	accessstorage "github.com/miinhho/agent-board/internal/access/storage"
+	"github.com/miinhho/agent-board/internal/app/config"
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/gateway/a2ahttp"
 	gatewaystorage "github.com/miinhho/agent-board/internal/gateway/storage"
@@ -157,23 +156,19 @@ func testInstalledPush(t *testing.T, split bool) {
 	mustWork(t, err)
 	mustWork(t, gs.Close())
 
-	const file = "push-credential.json"
 	scope := a2ahttp.PushScope{Namespace: ns, Capability: capID, Upstream: endpoint, URL: destination.URL + "/destination"}
-	payload, err := json.Marshal(bootstrapPushSecret{Scope: scope, Bearer: destBearer})
+	enrollment, err := a2ahttp.NewPushEnrollment(relayURL)
 	mustWork(t, err)
-	writeBootstrapFiles(t, dir, map[string][]byte{file: payload})
+	mustWork(t, enrollment.Add(scope, sha256.Sum256(provider.Certificate().Raw), sha256.Sum256(destination.Certificate().Raw)))
 	routes := map[string]a2aRoute{"/agent": {Namespace: ns, CapabilityID: capID}}
-	manifest := bootstrapPushManifest{RelayURL: relayURL, Destinations: []bootstrapPushDestination{{Scope: scope, BearerFile: file,
-		ProviderLeaf: fmt.Sprintf("%x", sha256.Sum256(provider.Certificate().Raw)), DestinationLeaf: fmt.Sprintf("%x", sha256.Sum256(destination.Certificate().Raw))}}}
-	plan, err := manifest.plan(dir, routes, map[string]struct{}{"/agent": {}})
-	mustWork(t, err)
-	push, err := plan.preflight()
-	mustWork(t, err)
-	config := &bootstrapGatewayReady{http: bootstrapListenerReady{address: webAddr, tls: serverTLS(4)}, roots: roots, routes: gatewaySettings{A2A: routes}, push: push}
-	accessReady := bootstrapReady{deploymentPlan: deploymentPlan{Roles: []Role{bootstrapAccessRole}, Listen: accessAddr, RPCTLS: serverTLS(5),
-		Databases: map[Role]bootstrapDatabaseReady{bootstrapAccessRole: {SQLite: accessPath}}}, access: bootstrapAccessReady{authorityID: authority}}
-	gatewayReady := bootstrapReady{deploymentPlan: deploymentPlan{Roles: []Role{Gateway}, Listen: gatewayAddr, RPCTLS: serverTLS(6),
-		Databases: map[Role]bootstrapDatabaseReady{Gateway: {SQLite: gatewayPath}}}, gateway: config}
+	push := &config.PushReady{Enrollment: enrollment, Policy: a2ahttp.PushPolicy{
+		RelayURL: relayURL, Destinations: []a2ahttp.PushDestination{{PushScope: scope, Bearer: destBearer}},
+	}}
+	config := &bootstrapGatewayReady{HTTP: bootstrapListenerReady{Address: webAddr, TLS: serverTLS(4)}, Roots: roots, Routes: config.GatewayRoutes{A2A: routes}, Push: push}
+	accessReady := bootstrapReady{Deployment: deploymentPlan{Roles: []Role{bootstrapAccessRole}, Listen: accessAddr, RPCTLS: serverTLS(5),
+		Databases: map[Role]bootstrapDatabaseReady{bootstrapAccessRole: {SQLite: accessPath}}}, Access: bootstrapAccessReady{AuthorityID: authority}}
+	gatewayReady := bootstrapReady{Deployment: deploymentPlan{Roles: []Role{Gateway}, Listen: gatewayAddr, RPCTLS: serverTLS(6),
+		Databases: map[Role]bootstrapDatabaseReady{Gateway: {SQLite: gatewayPath}}}, Gateway: config}
 	start := func(ready bootstrapReady) func() {
 		life, end := context.WithCancel(ctx)
 		result := make(chan error, 1)
@@ -188,15 +183,15 @@ func testInstalledPush(t *testing.T, split bool) {
 	if split {
 		privateAddr, private, peer := addr(), serverTLS(7), leaf(8, x509.ExtKeyUsageClientAuth)
 		private.ClientCAs = roots
-		accessReady.access.gatewayDecision = &bootstrapDecisionReady{bootstrapListenerReady: bootstrapListenerReady{address: privateAddr, tls: private}, client: peer.Leaf}
+		accessReady.Access.GatewayDecision = &bootstrapDecisionReady{ListenerReady: bootstrapListenerReady{Address: privateAddr, TLS: private}, Client: peer.Leaf}
 		client := trusted.Clone()
 		client.Certificates = []tls.Certificate{peer}
 		client.VerifyConnection = bootstrapVerifyPeerLeaf(private.Certificates[0].Leaf)
-		gatewayReady.access = bootstrapAccessReady{authorityID: authority, gatewayTarget: privateAddr, clients: map[Role]*tls.Config{Gateway: client}}
+		gatewayReady.Access = bootstrapAccessReady{AuthorityID: authority, GatewayTarget: privateAddr, Clients: map[Role]*tls.Config{Gateway: client}}
 		stopAccess = start(accessReady)
 	} else {
-		gatewayReady.gatewayListener = bootstrapListenerReady{address: gatewayAddr, tls: gatewayReady.RPCTLS}
-		gatewayReady.Listen, gatewayReady.RPCTLS, gatewayReady.access = accessAddr, accessReady.RPCTLS, accessReady.access
+		gatewayReady.GatewayListener = bootstrapListenerReady{Address: gatewayAddr, TLS: gatewayReady.RPCTLS}
+		gatewayReady.Listen, gatewayReady.RPCTLS, gatewayReady.Access = accessAddr, accessReady.RPCTLS, accessReady.Access
 		gatewayReady.Roles = []Role{bootstrapAccessRole, Gateway}
 		gatewayReady.Databases[bootstrapAccessRole] = accessReady.Databases[bootstrapAccessRole]
 	}
@@ -359,57 +354,4 @@ func testInstalledPush(t *testing.T, split bool) {
 		notify(current.Load().Auth.Credentials, http.StatusServiceUnavailable, 4)
 	}
 	stopGateway()
-}
-
-func TestBootstrapPushEnrollmentRejectsUnscopedInputs(t *testing.T) {
-	dir := t.TempDir()
-	const provider = "https://provider.example/agent"
-	const destination = "https://receiver.example/webhook"
-	good := a2ahttp.PushScope{Namespace: "red", Capability: "agent", Upstream: provider, URL: destination}
-	const file = "push-credential.json"
-	routes := map[string]a2aRoute{"/agent": {Namespace: "red", CapabilityID: "agent"}}
-	dest := bootstrapPushDestination{Scope: good, BearerFile: file, ProviderLeaf: strings.Repeat("a", 64), DestinationLeaf: strings.Repeat("b", 64)}
-	for _, tc := range []struct {
-		name, relay string
-		d           bootstrapPushDestination
-	}{
-		{"http", "http://127.0.0.1/notify", dest},
-		{"route collision", "https://relay.example/agent", dest},
-		{"encoded route", "https://relay.example/%61gent", dest},
-		{"invalid pin", "https://relay.example/notify", bootstrapPushDestination{Scope: good, BearerFile: file}},
-		{"one origin two pins", "https://relay.example/notify", bootstrapPushDestination{Scope: a2ahttp.PushScope{Namespace: "red", Capability: "agent", Upstream: provider, URL: "https://PROVIDER.example.:443/notify"}, BearerFile: file, ProviderLeaf: dest.ProviderLeaf, DestinationLeaf: dest.DestinationLeaf}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			manifest := bootstrapPushManifest{RelayURL: tc.relay, Destinations: []bootstrapPushDestination{tc.d}}
-			if _, err := manifest.plan(dir, routes, map[string]struct{}{"/agent": {}}); err == nil {
-				t.Fatal("accepted an invalid push policy")
-			}
-		})
-	}
-	manifest := bootstrapPushManifest{RelayURL: "https://relay.example/notify", Destinations: []bootstrapPushDestination{dest}}
-	plan, err := manifest.plan(dir, routes, map[string]struct{}{"/agent": {}})
-	mustWork(t, err)
-	wrong := good
-	wrong.Upstream += "/different"
-	for _, tc := range []struct {
-		name string
-		data *bootstrapPushSecret
-	}{
-		{"missing", nil},
-		{"wrong tuple", &bootstrapPushSecret{Scope: wrong, Bearer: "fixture"}},
-		{"header bytes", &bootstrapPushSecret{Scope: good, Bearer: "fixture\r\nInjected: value"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if tc.data != nil {
-				content, err := json.Marshal(tc.data)
-				mustWork(t, err)
-				writeBootstrapFiles(t, dir, map[string][]byte{file: content})
-			} else {
-				_ = os.Remove(filepath.Join(dir, file))
-			}
-			if _, err := plan.preflight(); err == nil {
-				t.Fatal("accepted an unscoped push credential")
-			}
-		})
-	}
 }

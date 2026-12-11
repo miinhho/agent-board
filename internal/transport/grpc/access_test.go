@@ -282,8 +282,7 @@ func bootstrap(t *testing.T, ctx context.Context, s *access.Store) string {
 	intent := access.BootstrapIntent{AuthorityID: s.AuthorityID(), RequestID: "bootstrap", CredentialID: "bootstrap-credential",
 		Principal: identity.Principal{Kind: identity.User, SubjectID: "first-admin"}}
 	bearer := access.GenerateBearer()
-	staged := access.BootstrapStageReceipt{Intent: intent, BearerDigest: sha256.Sum256([]byte(bearer))}
-	out, err := s.Bootstrap(ctx, intent, staged, bearer)
+	out, err := s.Bootstrap(ctx, intent, bearer)
 	check(t, err)
 	if out.State != access.BootstrapCommitted {
 		t.Fatal("test bootstrap did not commit")

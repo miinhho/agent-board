@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -58,8 +57,7 @@ func TestDirectGatewayAdmission(t *testing.T) {
 			operator := identity.Principal{Kind: identity.User, SubjectID: "gateway-operator"}
 			adminBearer := access.GenerateBearer()
 			intent := access.BootstrapIntent{AuthorityID: store.AuthorityID(), RequestID: "bootstrap", Principal: admin, CredentialID: "admin"}
-			stage := access.BootstrapStageReceipt{Intent: intent, BearerDigest: sha256.Sum256([]byte(adminBearer))}
-			result, err := store.Bootstrap(ctx, intent, stage, adminBearer)
+			result, err := store.Bootstrap(ctx, intent, adminBearer)
 			mustWork(t, err)
 			if result.State != access.BootstrapCommitted {
 				t.Fatal("Access bootstrap did not commit")
@@ -87,7 +85,7 @@ func TestDirectGatewayAdmission(t *testing.T) {
 			})
 			mustWork(t, err)
 
-			source := grpctransport.ScopeSource(store)
+			source := access.ScopeSource(store)
 			readCaller := store.GetCaller
 			var wrongRole *grpctransport.GatewayAdmissionClient
 			var stopAccess func()
@@ -104,7 +102,7 @@ func TestDirectGatewayAdmission(t *testing.T) {
 					t.Fatalf("private Access listener accepted an unenrolled certificate: %v", err)
 				}
 				_, err = client.Admit(ctx, "", "red")
-				if status.Code(err) != codes.Unauthenticated {
+				if !errors.Is(err, access.ErrUnauthenticated) {
 					t.Fatalf("Gateway service certificate substituted for caller bearer: %v", err)
 				}
 				// Public discovery remains usable without the enrolled Gateway certificate.
@@ -371,7 +369,7 @@ func wantAdmissionReason(t *testing.T, err error, reason string) {
 // Bracket the real dispatch-time Access read: credential revocation precedes
 // the read; registry changes follow it so the local selection check must catch them.
 type heldAdmissionSource struct {
-	grpctransport.ScopeSource
+	access.ScopeSource
 	gate atomic.Pointer[heldAdmission]
 }
 
