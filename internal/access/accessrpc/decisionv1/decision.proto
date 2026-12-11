@@ -1,0 +1,31 @@
+syntax = "proto3";
+
+package agentboard.internal.access.decision.v1;
+
+import "access/v1/access.proto";
+
+option go_package = "github.com/miinhho/agent-board/internal/access/accessrpc/decisionv1";
+
+service GatewayAdmission {
+  rpc Admit(AdmitRequest) returns (AdmitResponse);
+  rpc GetCaller(.access.v1.GetCallerRequest) returns (.access.v1.GetCallerResponse);
+}
+
+message AdmitRequest {
+  string namespace = 1;
+}
+
+enum NamespaceRole {
+  NAMESPACE_ROLE_UNSPECIFIED = 0;
+  NAMESPACE_ROLE_MEMBER = 1;
+  NAMESPACE_ROLE_OPERATOR = 2;
+}
+
+message AdmitResponse {
+  string authority_id = 1;
+  string namespace = 2;
+  string principal_kind = 3;
+  string subject_id = 4;
+  string credential_id = 5;
+  NamespaceRole role = 6;
+}

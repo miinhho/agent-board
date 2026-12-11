@@ -12,10 +12,14 @@ import (
 
 type accessRPC struct {
 	accessv1.UnimplementedAccessServiceServer
-	policy identity.Namespaces
+	policy    identity.Namespaces
+	admission *gatewayAdmission
 }
 
 func (r accessRPC) GetCaller(ctx context.Context, _ *accessv1.GetCallerRequest) (*accessv1.GetCallerResponse, error) {
+	if r.admission != nil {
+		return r.admission.admitCaller(ctx)
+	}
 	principal, ok := auth.Principal(ctx)
 	if !ok {
 		return nil, status.Error(codes.Unauthenticated, "missing verified caller")

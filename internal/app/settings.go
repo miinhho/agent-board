@@ -160,10 +160,13 @@ func loopback(address string) bool {
 }
 
 func configuredGRPC(tlsConfig *tls.Config, secured *auth.Credentials, policy identity.Namespaces, telemetryOptions ...grpc.ServerOption) *grpc.Server {
-	options := append(telemetryOptions,
+	return roleGRPC(tlsConfig, append(telemetryOptions,
 		grpc.ChainUnaryInterceptor(secured.Unary(), namespaceUnary(policy)),
 		grpc.ChainStreamInterceptor(secured.Stream(), namespaceStream(policy)),
-	)
+	)...)
+}
+
+func roleGRPC(tlsConfig *tls.Config, options ...grpc.ServerOption) *grpc.Server {
 	if tlsConfig != nil {
 		options = append(options, grpc.Creds(credentials.NewTLS(tlsConfig)))
 	}

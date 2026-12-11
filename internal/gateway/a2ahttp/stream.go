@@ -12,9 +12,35 @@ import (
 	"time"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
+	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/gateway/internal/ingress"
 	"github.com/miinhho/agent-board/internal/gateway/internal/upstreamhttp"
 )
+
+type streamAdmissionKey struct{}
+type streamAdmission func(context.Context) error
+
+// WithStreamAdmission installs the ingress admission check for provider dispatch
+// and subsequent events. It does not replace Gateway's grant or task checks.
+func WithStreamAdmission(ctx context.Context, check func(context.Context) error) context.Context {
+	return context.WithValue(ctx, streamAdmissionKey{}, streamAdmission(check))
+}
+
+func (check streamAdmission) authorize(ctx context.Context) error {
+	if check == nil {
+		return nil
+	}
+	err := check(ctx)
+	switch {
+	case errors.Is(err, gateway.ErrForbidden):
+		return a2a.ErrTaskNotFound
+	case err != nil:
+		return a2a.NewError(a2a.ErrInternalError, "Access admission unavailable").
+			WithErrorInfoMeta(map[string]string{"agentBoardAccess": "unavailable"})
+	default:
+		return nil
+	}
+}
 
 // Use the unary wire types here too: SDK decoding would round structured numbers.
 type wireEvent struct {
@@ -96,7 +122,40 @@ func (h *messageEndpoint) SubscribeToTask(ctx context.Context, req *a2a.Subscrib
 		h.stream(ctx, s, "SubscribeToTask", &a2a.SubscribeToTaskRequest{ID: a2a.TaskID(s.route.UpstreamID)}, yield)
 	}
 }
+
+// currentStreamSelection rejects changes to the selected route instead of
+// redirecting an already-prepared request or event to a new provider.
+func (h *messageEndpoint) currentStreamSelection(ctx context.Context, scope taskScope) error {
+	p := ingress.Principal(ctx)
+	var current gateway.A2ATaskRoute
+	if scope.id == "" {
+		target, err := h.service.ResolveA2A(ctx, p, h.capabilityID)
+		if err != nil {
+			return publicError(err)
+		}
+		current.Endpoint, current.RegistryUpstreamID = target.Endpoint, target.UpstreamID
+	} else {
+		var err error
+		current, err = h.service.ResolveA2ATask(ctx, p, h.capabilityID, string(scope.id))
+		if err != nil {
+			return publicError(err)
+		}
+	}
+	if err := checkVerification(ctx, current); err != nil {
+		return err
+	}
+	if current != scope.route {
+		return a2a.ErrTaskNotFound
+	}
+	return nil
+}
+
 func (h *messageEndpoint) stream(ctx context.Context, s taskScope, method string, params any, yield func(a2a.Event, error) bool) {
+	check, _ := ctx.Value(streamAdmissionKey{}).(streamAdmission)
+	if err := check.authorize(ctx); err != nil {
+		yield(nil, err)
+		return
+	}
 	supported, _, err := h.service.A2AFeatures(ctx, ingress.Principal(ctx), h.capabilityID, s.route.Endpoint)
 	if err != nil {
 		yield(nil, publicError(err))
@@ -105,6 +164,12 @@ func (h *messageEndpoint) stream(ctx context.Context, s taskScope, method string
 	if !supported {
 		yield(nil, a2a.ErrUnsupportedOperation)
 		return
+	}
+	if check != nil {
+		if err := h.currentStreamSelection(ctx, s); err != nil {
+			yield(nil, err)
+			return
+		}
 	}
 	upstream, cancel := context.WithCancel(upstreamhttp.StreamContext(ctx))
 	defer cancel()
@@ -140,6 +205,11 @@ func (h *messageEndpoint) stream(ctx context.Context, s taskScope, method string
 			yield(nil, a2a.ErrInternalError)
 			return
 		}
+		if err := check.authorize(ctx); err != nil {
+			cancel()
+			yield(nil, err)
+			return
+		}
 		w, err := decodeReply[wireEvent](data, id, resp.StatusCode)
 		if err != nil {
 			yield(nil, publicError(err))
@@ -150,7 +220,13 @@ func (h *messageEndpoint) stream(ctx context.Context, s taskScope, method string
 			yield(nil, a2a.ErrInternalError)
 			return
 		}
-		if s.id != "" {
+		if check != nil {
+			if err := h.currentStreamSelection(ctx, s); err != nil {
+				cancel()
+				yield(nil, err)
+				return
+			}
+		} else if s.id != "" {
 			if _, err = h.taskScope(ctx, "", s.id); err != nil {
 				yield(nil, err)
 				return

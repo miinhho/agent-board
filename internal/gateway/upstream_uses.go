@@ -24,7 +24,7 @@ type ManagedMcpUpstreamUsesPage struct {
 }
 
 func (s *Service) ListManagedMcpUpstreamUses(ctx context.Context, actor identity.Actor, upstreamID string, pageSize int, pageToken string) (ManagedMcpUpstreamUsesPage, error) {
-	if err := s.authorizeOperator(actor); err != nil {
+	if err := s.authorizeOperator(ctx, actor); err != nil {
 		return ManagedMcpUpstreamUsesPage{}, err
 	}
 	if err := ValidateID(upstreamID); err != nil {

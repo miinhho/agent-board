@@ -9,6 +9,7 @@ import (
 
 	accessv1 "github.com/miinhho/agent-board/gen/go/access/v1"
 	"github.com/miinhho/agent-board/internal/access"
+	"github.com/miinhho/agent-board/internal/access/accessrpc/decisionv1"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -37,6 +38,10 @@ func (r *Receiver) GracefulStop()                { r.rpc.GracefulStop() }
 // NewServer owns Access RPC registration. The caller owns the listener, store,
 // and lifecycle; this server never registers management on a domain endpoint.
 func NewServer(store *access.Store, config *tls.Config) (*Receiver, error) {
+	return newServer(store, config, nil)
+}
+
+func newServer(store *access.Store, config *tls.Config, gateway *gatewayAdmissionServer) (*Receiver, error) {
 	if store == nil || config == nil || (len(config.Certificates) == 0 && config.GetCertificate == nil && config.GetConfigForClient == nil) {
 		return nil, errors.New("access RPC requires a store and server TLS certificate")
 	}
@@ -44,6 +49,9 @@ func NewServer(store *access.Store, config *tls.Config) (*Receiver, error) {
 	s := &server{store: store}
 	accessv1.RegisterAccessServiceServer(rpc, s)
 	accessv1.RegisterAccessManagementServiceServer(rpc, s)
+	if gateway != nil {
+		decisionv1.RegisterGatewayAdmissionServer(rpc, gateway)
+	}
 	return &Receiver{rpc: rpc}, nil
 }
 
@@ -78,7 +86,12 @@ func requireAuthority(authorityID string) grpc.UnaryServerInterceptor {
 func credential(ctx context.Context) string { return ctx.Value(bearerKey{}).(string) }
 
 func (s *server) GetCaller(ctx context.Context, _ *accessv1.GetCallerRequest) (*accessv1.GetCallerResponse, error) {
-	caller, err := s.store.GetCaller(ctx, credential(ctx))
+	return ReadCaller(ctx, s.store, credential(ctx))
+}
+
+// ReadCaller projects discovery only; it does not authorize a scoped operation.
+func ReadCaller(ctx context.Context, store *access.Store, bearer string) (*accessv1.GetCallerResponse, error) {
+	caller, err := store.GetCaller(ctx, bearer)
 	if err != nil {
 		return nil, wireError(err)
 	}

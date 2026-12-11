@@ -33,6 +33,7 @@ type resolvedSettings struct {
 	identity            identity.Namespaces
 	credentials         *auth.Credentials
 	tlsConfig           *tls.Config
+	gatewayAdmission    *gatewayAdmission
 	workspaceDelegation *auth.Delegation
 	commandDelegation   *auth.Delegation
 	workspaceProvider   opensandbox.Config
