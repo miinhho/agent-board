@@ -3,20 +3,27 @@ import { Heading } from "@astryxdesign/core/Heading";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import * as stylex from "@stylexjs/stylex";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import type { ApiFailure, ApiResult } from "../../server/session.server";
+import { InboxWorkloadField, useWorkloadSelection } from "./InboxWorkloadField";
 import { inboxChange, maxPublishTextLength } from "./inbox-input";
 import type { InboxChange, InboxLocation } from "./inbox-input";
-import type { InboxWriteReceipt } from "./inbox-receipt";
+import type { InboxReceiptActions, InboxWriteReceipt } from "./inbox-receipt";
 import { InboxLink, InboxProblem, inboxStyles as styles } from "./inbox-ui";
 
 type ActionProps = {
   namespace: string;
   commit: (change: InboxChange) => Promise<ApiResult<InboxWriteReceipt> | undefined>;
+  quarantined: boolean;
 };
 
-type Registration = { openSubscription: (id: string) => InboxLocation; inspectionDenied?: never };
+type Registration = {
+  openSubscription: (id: string) => InboxLocation;
+  readWorkloads?: InboxReceiptActions["readWorkloads"];
+  workloadRevision: number;
+  inspectionDenied?: never;
+};
 type Publishing = {
   subject: string;
   inspectionDenied: boolean;
@@ -64,7 +71,25 @@ function InboxAction({
   const [submission, setSubmission] = useState<Submission>({ state: "ready" });
   const pending = submission.state === "sending";
   const uncertain = submission.state === "uncertain";
-  const busy = useRef(false);
+  const busy = useRef<symbol>(undefined);
+  const details = useRef<HTMLDetailsElement>(null);
+  const readWorkloads = props.action === "register" ? props.readWorkloads : undefined;
+  const revision = props.action === "register" ? props.workloadRevision : 0;
+  const selection = useWorkloadSelection(readWorkloads, revision);
+  const selectedMode = readWorkloads !== undefined;
+  const canRecheckWorkloads = selectedMode && !props.quarantined && !pending && !uncertain;
+  const recheckWorkloads = useEffectEvent(() => {
+    if (details.current?.open) selection.recheck();
+  });
+  useEffect(() => {
+    if (canRecheckWorkloads) recheckWorkloads();
+  }, [canRecheckWorkloads, revision]);
+
+  function clearRegistration() {
+    busy.current = undefined;
+    selection.clear();
+    setSubmission({ state: "ready" });
+  }
 
   async function verifyReceipt(receipt: PublishReceipt) {
     if (props.action !== "publish") return;
@@ -85,25 +110,36 @@ function InboxAction({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy.current) return;
+    if (props.quarantined || busy.current || (selectedMode && !uncertain && !selection.choice))
+      return;
     const next = uncertain
       ? { success: true as const, data: submission.change }
       : inboxChange.safeParse(
           publish
             ? { action: "publish", namespace, topic, payload, messageId: id }
-            : { action: "register", namespace, topic, workloadId, subscriptionId: id },
+            : {
+                action: "register",
+                namespace,
+                topic,
+                workloadId: selectedMode ? selection.choice : workloadId,
+                subscriptionId: id,
+              },
         );
     if (!next.success) {
       setSubmission({ state: "invalid" });
       return;
     }
-    busy.current = true;
+    const attempt = Symbol();
+    busy.current = attempt;
     setSubmission({ state: "sending" });
     try {
       const result = await commit(next.data);
+      if (busy.current !== attempt || (selectedMode && !details.current?.open)) return;
       if (!result) {
+        if (selectedMode) selection.clear();
         setSubmission({ state: "ready" });
       } else if (!result.ok) {
+        if (selectedMode) selection.clear();
         setSubmission(
           result.reason === "unavailable"
             ? { state: "uncertain", change: next.data }
@@ -120,12 +156,23 @@ function InboxAction({
         void verifyReceipt(result.value);
       }
     } finally {
-      busy.current = false;
+      if (busy.current === attempt) busy.current = undefined;
     }
   }
 
   return (
-    <details>
+    <details
+      ref={details}
+      onToggle={
+        selectedMode
+          ? (event) => {
+              if (event.target !== event.currentTarget) return;
+              if (event.currentTarget.open) void selection.load();
+              else clearRegistration();
+            }
+          : undefined
+      }
+    >
       <summary {...stylex.props(styles.summary)}>
         {publish ? "Compose a message" : "Assign a subscription"}
       </summary>
@@ -142,6 +189,7 @@ function InboxAction({
           <p {...stylex.props(styles.note)}>
             Assign an admitted workload in this namespace. An existing assignment cannot be changed
             here.
+            {!selectedMode && " Workload selection requires an Access-backed Inbox."}
           </p>
         )}
         <TextInput
@@ -168,6 +216,14 @@ function InboxAction({
             isDisabled={pending || uncertain}
             hasSpellCheck={false}
           />
+        ) : selectedMode ? (
+          <InboxWorkloadField
+            page={props.quarantined ? { state: "idle" } : selection.page}
+            choice={props.quarantined ? "" : selection.choice}
+            choose={selection.choose}
+            load={selection.load}
+            locked={pending || uncertain || props.quarantined}
+          />
         ) : (
           <TextInput
             label="Workload ID"
@@ -191,19 +247,25 @@ function InboxAction({
                   : "Register subscription"
             }
             isLoading={pending}
+            isDisabled={props.quarantined || (selectedMode && !uncertain && !selection.choice)}
           />
-          {uncertain && (
+          {uncertain && !props.quarantined && (
             <Button
               type="button"
               label="Edit submission"
-              onClick={() => setSubmission({ state: "ready" })}
+              onClick={() => {
+                setSubmission({ state: "ready" });
+                if (selectedMode) void selection.load();
+              }}
             />
           )}
         </p>
         <SubmissionFeedback
           submission={submission}
+          quarantined={props.quarantined}
           verifyReceipt={verifyReceipt}
           inspectionDenied={props.inspectionDenied}
+          selectedRegistration={selectedMode}
         />
       </form>
     </details>
@@ -212,12 +274,16 @@ function InboxAction({
 
 function SubmissionFeedback({
   submission,
+  quarantined,
   verifyReceipt,
   inspectionDenied,
+  selectedRegistration,
 }: {
   submission: Submission;
+  quarantined: boolean;
   verifyReceipt: (receipt: PublishReceipt) => Promise<void>;
   inspectionDenied?: boolean;
+  selectedRegistration: boolean;
 }) {
   const output = useRef<HTMLOutputElement>(null);
   const accepted =
@@ -227,9 +293,12 @@ function SubmissionFeedback({
         ? submission.receipt.messageId
         : undefined;
   const verification = submission.state === "published" ? submission.verification.state : undefined;
+  const focusReceipt = useEffectEvent(() => {
+    if (!quarantined) output.current?.focus({ preventScroll: true });
+  });
 
   useEffect(() => {
-    if (accepted) output.current?.focus({ preventScroll: true });
+    if (accepted) focusReceipt();
   }, [accepted]);
 
   useEffect(() => {
@@ -247,10 +316,16 @@ function SubmissionFeedback({
     });
     return () => cancelAnimationFrame(frame);
   }, [accepted, verification]);
+  if (quarantined) return null;
 
   return (
     <>
-      {submission.state === "rejected" && <InboxProblem reason={submission.reason} />}
+      {submission.state === "rejected" &&
+        (selectedRegistration && submission.reason === "denied" ? (
+          <p role="alert">Registration is no longer allowed.</p>
+        ) : (
+          <InboxProblem reason={submission.reason} />
+        ))}
       {submission.state === "uncertain" && (
         <p role="alert">
           The write may have completed. Retry this same submission to recover its receipt.

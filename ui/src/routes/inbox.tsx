@@ -2,8 +2,10 @@ import { Button } from "@astryxdesign/core/Button";
 import { Heading } from "@astryxdesign/core/Heading";
 import * as stylex from "@stylexjs/stylex";
 import { Link, createFileRoute, useRouter } from "@tanstack/react-router";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { AgentBoardShell } from "../components/AgentBoardShell";
 import { useRouteRetry } from "../components/use-route-retry";
+import { observeWorkbenchSession } from "../features/auth/workbench-session-events";
 import { PublishMessage, RegisterSubscription } from "../features/inbox/InboxActions";
 import { InboxInspection } from "../features/inbox/InboxInspection";
 import { InboxPublication } from "../features/inbox/InboxPublication";
@@ -93,6 +95,7 @@ function Inbox() {
           state: session.state,
           subject: session.user.subject,
           generation: session.generation,
+          inboxBinding: session.inboxBinding,
           admitted: Boolean(active),
         }
       : session,
@@ -123,7 +126,7 @@ function Inbox() {
       <Heading level={1}>Inbox</Heading>
       {active ? (
         <InboxWorkspace
-          key={JSON.stringify([session.generation, active])}
+          key={JSON.stringify([session.generation, session.inboxBinding, active])}
           namespace={active}
           subject={session.user.subject}
           generation={session.generation}
@@ -158,10 +161,46 @@ function InboxWorkspace({
   actions: InboxReceiptActions;
   onSearch: (next: InboxLocation) => void;
 }) {
-  const { commit, refresh, verifyPublication } = actions;
+  const { commit, readWorkloads, recheckSession, refresh, verifyPublication } = actions;
+  const selected = recheckSession !== undefined;
+  const [{ status: scopeStatus, revision: workloadRevision }, setScope] = useState<{
+    status: "current" | "checking" | "unavailable";
+    revision: number;
+  }>({ status: "current", revision: 0 });
+  const check = useRef<AbortController>(undefined);
+  const quarantined = scopeStatus !== "current";
+
+  async function recheck() {
+    if (!recheckSession) return;
+    check.current?.abort();
+    const request = new AbortController();
+    check.current = request;
+    setScope((scope) => ({ ...scope, status: "checking" }));
+    const current = await recheckSession(request.signal);
+    if (check.current !== request || request.signal.aborted) return;
+    setScope((scope) =>
+      current === "current"
+        ? { status: "current", revision: scope.revision + 1 }
+        : { ...scope, status: current === "unavailable" ? "unavailable" : "checking" },
+    );
+  }
+
+  const recheckWhenObserved = useEffectEvent(() => void recheck());
+  useEffect(() => {
+    if (!selected) return;
+    const stop = observeWorkbenchSession(() => recheckWhenObserved());
+    return () => {
+      stop();
+      check.current?.abort();
+    };
+  }, [selected]);
   useInboxReceiptFocus(search, generation);
   return (
     <>
+      {scopeStatus === "checking" && <output>Checking the Workbench session…</output>}
+      {scopeStatus === "unavailable" && (
+        <InboxProblem reason="unavailable" retry={() => void recheck()} />
+      )}
       {search.publicationQuery !== undefined && !search.deliveryId ? (
         <InboxPublication
           key={generation}
@@ -180,9 +219,12 @@ function InboxWorkspace({
           refresh={refresh}
           assignment={
             <RegisterSubscription
-              key={namespace}
+              key={readWorkloads ? JSON.stringify(search) : namespace}
               namespace={namespace}
               commit={commit}
+              quarantined={quarantined}
+              readWorkloads={readWorkloads}
+              workloadRevision={workloadRevision}
               openSubscription={(id) =>
                 compactInboxLocation({ namespace, filterSubscriptionId: id }, generation)
               }
@@ -195,6 +237,7 @@ function InboxWorkspace({
         subject={subject}
         inspectionDenied={!result.ok && result.reason === "denied"}
         commit={commit}
+        quarantined={quarantined}
         verify={verifyPublication}
       />
     </>

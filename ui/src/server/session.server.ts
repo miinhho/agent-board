@@ -8,12 +8,14 @@ import { randomBytes } from "node:crypto";
 const ttl = 8 * 60 * 60;
 const maxSessions = 1024;
 type AccessBinding = { subject: string; authorityId: string };
+type InboxBinding = { subject: string; binding: string };
 export type AccessActor = AccessBinding & { generation: string };
 type SessionEntry = {
   token: string;
   expiresAt: number;
   generation: string;
   access?: AccessBinding;
+  inbox?: InboxBinding;
 };
 const sessions = {
   workbench: new Map<string, SessionEntry>(),
@@ -33,6 +35,35 @@ function config() {
   const local = process.env.AGENT_BOARD_LOCAL_HTTP === "1";
   checkTransport(address, local);
   return { address, local };
+}
+
+function readSelectedInbox() {
+  const authorityId = process.env.AGENT_BOARD_WORKBENCH_INBOX_AUTHORITY_ID;
+  if (authorityId === undefined) return undefined;
+  const address = process.env.AGENT_BOARD_INBOX_ADDRESS;
+  if (!address || !/^[!-~]{1,128}$/.test(authorityId) || process.env.AGENT_BOARD_LOCAL_HTTP === "1")
+    return null;
+  try {
+    const endpoint = new URL(`grpcs://${address}`);
+    if (
+      !endpoint.hostname ||
+      !endpoint.port ||
+      endpoint.port === "0" ||
+      endpoint.href !== `grpcs://${address}` ||
+      endpoint.host !== address
+    )
+      return null;
+    return { address, authorityId, binding: randomBytes(16).toString("base64url") };
+  } catch {
+    return null;
+  }
+}
+
+const selectedInbox = readSelectedInbox();
+
+function workbenchTransport() {
+  if (selectedInbox === null) throw new Error("Invalid selected Inbox binding");
+  return selectedInbox ? { address: selectedInbox.address, local: false } : config();
 }
 
 function cookie(kind: SessionKind) {
@@ -62,7 +93,7 @@ function readStoredSession(kind: SessionKind) {
   const entry = id ? sessions[kind].get(id) : undefined;
   if (!id || !entry) return undefined;
   if (entry.expiresAt <= Date.now()) {
-    if (kind === "access") sessions.access.delete(id);
+    if (kind === "access" || selectedInbox !== undefined) sessions[kind].delete(id);
     else revoke(kind);
     return undefined;
   }
@@ -96,10 +127,13 @@ export const accessConfigured = createServerOnlyFn(() => {
 type SessionUser = { subject: string; namespaces: string[] };
 
 async function verifiedUser(token: string): Promise<SessionUser | null> {
-  const { address, local } = config();
+  const { address, local } = workbenchTransport();
   try {
     const caller = await getCaller({ address, token, tls: !local, timeoutMs: 4000 });
     if (caller.principalKind !== "user") return null;
+    if (selectedInbox && (caller.authorityId !== selectedInbox.authorityId || !caller.subjectId)) {
+      throw new Error("Inbox caller did not match the pinned authority");
+    }
     return { subject: caller.subjectId, namespaces: caller.namespaces };
   } catch (error) {
     if (error instanceof RpcError && error.code === RpcStatus.UNAUTHENTICATED) return null;
@@ -107,7 +141,12 @@ async function verifiedUser(token: string): Promise<SessionUser | null> {
   }
 }
 
-function establishSession(kind: SessionKind, token: string, access?: AccessBinding) {
+function establishSession(
+  kind: SessionKind,
+  token: string,
+  access?: AccessBinding,
+  inbox?: InboxBinding,
+) {
   const store = sessions[kind];
   const now = Date.now();
   for (const [id, entry] of store) {
@@ -123,6 +162,7 @@ function establishSession(kind: SessionKind, token: string, access?: AccessBindi
     expiresAt: now + ttl * 1000,
     generation: randomBytes(16).toString("base64url"),
     access,
+    inbox,
   });
   setCookie(name, id, { ...options, maxAge: ttl });
   return { ok: true } as const;
@@ -131,7 +171,12 @@ function establishSession(kind: SessionKind, token: string, access?: AccessBindi
 export const beginSession = createServerOnlyFn(async (token: string) => {
   const user = await verifiedUser(token);
   if (!user) return { ok: false, reason: "credential" } as const;
-  return establishSession("workbench", token);
+  return establishSession(
+    "workbench",
+    token,
+    undefined,
+    selectedInbox ? { subject: user.subject, binding: selectedInbox.binding } : undefined,
+  );
 });
 
 export const beginAccessSession = createServerOnlyFn(async (token: string) => {
@@ -168,22 +213,39 @@ export const endAccessSession = createServerOnlyFn((generation: string) => {
   sessions.access.delete(id);
 });
 
-type Authenticated = { state: "signed-in"; user: SessionUser; token: string; generation: string };
-type Authentication = Authenticated | { state: "signed-out" } | { state: "unavailable" };
-type Session = Omit<Authenticated, "token"> | Exclude<Authentication, Authenticated>;
+type SignedInSession = {
+  state: "signed-in";
+  user: SessionUser;
+  generation: string;
+  inboxBinding?: string;
+};
+type Session = SignedInSession | { state: "signed-out" } | { state: "unavailable" };
+type Authentication = (SignedInSession & { token: string }) | Exclude<Session, SignedInSession>;
 
 async function authenticate(): Promise<Authentication> {
   const session = readStoredSession("workbench");
   if (!session) return { state: "signed-out" };
   const { id, entry } = session;
+  if (entry.inbox?.binding !== selectedInbox?.binding) return { state: "signed-out" };
   try {
     const user = await verifiedUser(entry.token);
     if (sessions.workbench.get(id) !== entry) return { state: "signed-out" };
     if (!user) {
-      revoke("workbench");
+      if (entry.inbox) sessions.workbench.delete(id);
+      else revoke("workbench");
       return { state: "signed-out" };
     }
-    return { state: "signed-in", user, token: entry.token, generation: entry.generation };
+    if (entry.inbox && user.subject !== entry.inbox.subject) {
+      sessions.workbench.delete(id);
+      return { state: "signed-out" };
+    }
+    return {
+      state: "signed-in",
+      user,
+      token: entry.token,
+      generation: entry.generation,
+      inboxBinding: entry.inbox?.binding,
+    };
   } catch {
     return { state: "unavailable" };
   }
@@ -192,8 +254,8 @@ async function authenticate(): Promise<Authentication> {
 export const verifySession = createServerOnlyFn(async (): Promise<Session> => {
   const auth = await authenticate();
   if (auth.state !== "signed-in") return auth;
-  const { state, user, generation } = auth;
-  return { state, user, generation };
+  const { state, user, generation, inboxBinding } = auth;
+  return { state, user, generation, inboxBinding };
 });
 
 export type ApiFailure =
@@ -294,16 +356,16 @@ export const verifyAccessNavigation = createServerOnlyFn(async () => {
 
 export type SubjectGuard<Failure extends string> = string | { subject: string; mismatch: Failure };
 
-export const withScopedUser = createServerOnlyFn(async function withScopedUser<
-  T,
-  Failure extends string,
->(
+export type ScopedSession = {
+  namespace: string;
+  generation: string;
+  subject: string;
+  inboxBinding?: string;
+};
+
+async function withWorkbenchScope<T, Failure extends string>(
   namespace: string | undefined,
-  action: (scope: {
-    namespace: string;
-    token: string;
-    generation: string;
-  }) => Promise<ApiResult<T, Failure>>,
+  action: (scope: ScopedSession, token: string) => Promise<ApiResult<T, Failure>>,
   subjectGuard?: SubjectGuard<Failure>,
 ): Promise<{
   session: Session;
@@ -321,38 +383,72 @@ export const withScopedUser = createServerOnlyFn(async function withScopedUser<
   }
   if (!session.user.namespaces.includes(namespace))
     return { session, result: { ok: false, reason: "denied" } };
-  return { session, result: await action({ namespace, token, generation: auth.generation }) };
-});
+  const { generation, inboxBinding } = session;
+  const result = await action(
+    { namespace, generation, subject: session.user.subject, inboxBinding },
+    token,
+  );
+  if (
+    inboxBinding !== undefined &&
+    readStoredSession("workbench")?.entry.generation !== generation
+  ) {
+    return { session: { state: "signed-out" }, result: { ok: false, reason: "signed-out" } };
+  }
+  return { session, result };
+}
+
+export const withScopedSession = createServerOnlyFn(
+  <T, Failure extends string>(
+    namespace: string | undefined,
+    action: (scope: ScopedSession) => Promise<ApiResult<T, Failure>>,
+  ) => withWorkbenchScope(namespace, (scope) => action(scope)),
+);
+
+export const withLegacyGatewayUser = createServerOnlyFn(
+  <T, Failure extends string>(
+    namespace: string | undefined,
+    action: (scope: { namespace: string; token: string }) => Promise<ApiResult<T, Failure>>,
+  ) =>
+    withWorkbenchScope<T, Failure | ApiFailure>(namespace, (scope, token) =>
+      scope.inboxBinding === undefined
+        ? action({ namespace: scope.namespace, token })
+        : Promise.resolve({ ok: false, reason: "denied" }),
+    ),
+);
 
 export const withScopedApi = createServerOnlyFn(async function withScopedApi<
+  R extends Role,
   T,
   Mismatch extends string = never,
 >(
   namespace: string | undefined,
-  endpoint: { role: Role; address?: string },
-  action: (api: AgentBoard, generation: string) => Promise<T>,
+  endpoint: { role: R; address?: string },
+  action: (client: AgentBoard[R], scope: ScopedSession) => Promise<T>,
   subjectGuard?: SubjectGuard<Mismatch>,
 ): Promise<{ session: Session; result: ApiResult<T, ApiFailure | Mismatch> }> {
-  return withScopedUser<T, ApiFailure | Mismatch>(
+  return withWorkbenchScope<T, ApiFailure | Mismatch>(
     namespace,
-    ({ namespace, token, generation }) =>
-      rpcResult(async () => {
-        const { address, local } = config();
-        if (endpoint.address) checkTransport(endpoint.address, local);
+    async (scope, token) => {
+      if (selectedInbox && endpoint.role !== "inbox") return { ok: false, reason: "denied" };
+      return rpcResult(async () => {
+        const { address, local } = workbenchTransport();
+        const override = selectedInbox ? undefined : endpoint.address;
+        if (override) checkTransport(override, local);
         const api = new AgentBoard({
-          namespace,
+          namespace: scope.namespace,
           address,
           token,
           tls: !local,
           timeoutMs: 6000,
-          roles: endpoint.address ? { [endpoint.role]: { address: endpoint.address } } : undefined,
+          roles: override ? { [endpoint.role]: { address: override } } : undefined,
         });
         try {
-          return await action(api, generation);
+          return await action(api[endpoint.role], scope);
         } finally {
           api.close();
         }
-      }),
+      });
+    },
     subjectGuard,
   );
 });

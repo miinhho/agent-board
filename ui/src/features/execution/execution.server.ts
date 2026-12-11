@@ -68,7 +68,7 @@ function scoped<T>(
   return withScopedApi(
     namespace,
     { role: "execution", address: process.env.AGENT_BOARD_EXECUTION_ADDRESS || undefined },
-    (api) => action(api.execution, signal),
+    (execution) => action(execution, signal),
     expectedSubject,
   );
 }
