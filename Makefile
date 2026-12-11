@@ -1,19 +1,21 @@
 GO ?= go
+PYTHON ?= python3
 PKG ?= ./internal/...
 RUN ?= .
 BENCH ?= .
 BENCH_PKGS ?= ./bench ./internal/execution
 CHARTS ?=
 SQLC_VERSION := v1.30.0
+ARCH_LINT_VERSION := v1.19.3
 
 .DEFAULT_GOAL := help
-.PHONY: help test tidy-check lint workflow-lint sqlc sqlc-check storage-boundary test-db test-opensandbox bench
+.PHONY: help test tidy-check lint workflow-lint sqlc sqlc-check arch-lint test-db test-opensandbox bench
 
 help:
 	@echo "make test [PKG=./internal/execution] [RUN=TestName]"
 	@echo "make tidy-check | lint | workflow-lint"
 	@echo "make test-db | test-opensandbox CHARTS=path/to/manifests/charts"
-	@echo "make sqlc | sqlc-check | storage-boundary"
+	@echo "make sqlc | sqlc-check | arch-lint"
 	@echo "make bench [BENCH=BenchmarkName] [BENCH_PKGS=./bench]"
 
 test:
@@ -34,8 +36,8 @@ sqlc:
 sqlc-check:
 	bash scripts/check-sqlc.sh "$(GO)" "$(SQLC_VERSION)"
 
-storage-boundary:
-	bash scripts/verify-storage-boundary.sh "$(GO)"
+arch-lint:
+	$(PYTHON) scripts/check-architecture.py "$(GO)" run github.com/fe3dback/go-arch-lint@$(ARCH_LINT_VERSION) check --json
 
 test-db:
 	bash scripts/test-databases.sh

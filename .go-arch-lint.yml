@@ -1,0 +1,58 @@
+version: 3
+allow:
+  # This gate owns project import direction. golangci-lint checks SQL imports.
+  depOnAnyVendor: true
+  deepScan: false
+excludeFiles:
+  - '^.*_test\.go$'
+components:
+  access: {in: internal/access}
+  execution: {in: internal/execution}
+  gateway: {in: internal/gateway}
+  inbox: {in: internal/inbox}
+  workspace: {in: internal/workspace}
+  runtime: {in: internal/toolruntime}
+  access-store: {in: [internal/access/storage, internal/access/storage/**]}
+  execution-store: {in: [internal/execution/storage, internal/execution/storage/**]}
+  gateway-store: {in: [internal/gateway/storage, internal/gateway/storage/**]}
+  inbox-store: {in: [internal/inbox/storage, internal/inbox/storage/**]}
+  workspace-store: {in: [internal/workspace/storage, internal/workspace/storage/**]}
+  gateway-upstream: {in: internal/gateway/internal/upstreamhttp}
+  gateway-protocol: {in: [internal/gateway/a2ahttp, internal/gateway/mcphttp, internal/gateway/internal/ingress]}
+  inbox-client: {in: internal/execution/inboxclient}
+  workspace-provider: {in: internal/workspace/opensandbox}
+  foundation: {in: [internal/platform/auth, internal/platform/identity, internal/platform/directhttp, internal/platform/tracecontext]}
+  database: {in: [internal/platform/schemainit, internal/platform/serverdb, internal/platform/sqlitestate]}
+  transport-platform: {in: [internal/platform/otlphttp, internal/platform/rpcauth, internal/platform/rpcwire]}
+  wire: {in: gen/go/**}
+  private-wire: {in: internal/transport/grpc/wire/**}
+  transport: {in: [internal/transport/grpc, internal/transport/http]}
+  manifest: {in: [internal/app/config, internal/app/config/manifest, internal/app/config/internal/input]}
+  composition: {in: [internal/app, cmd/agent-board]}
+  sdk: {in: sdk/go}
+  execution-store-setup: {in: internal/execution/internal/storetest}
+  fixtures: {in: [bench, internal/testharness/**, internal/app/apptest, internal/app/integration, internal/app/config/configtest, internal/platform/dbtest, internal/app/testdata/opensandbox]}
+deps:
+  access: {mayDependOn: [foundation]}
+  execution: {mayDependOn: [foundation, access]}
+  gateway: {mayDependOn: [foundation, gateway-upstream, access]}
+  inbox: {mayDependOn: [foundation]}
+  workspace: {mayDependOn: [foundation, access]}
+  runtime: {mayDependOn: [foundation]}
+  access-store: {mayDependOn: [access-store, access, database, foundation]}
+  execution-store: {mayDependOn: [execution-store, execution, database, foundation, execution-store-setup]}
+  gateway-store: {mayDependOn: [gateway-store, gateway, database, foundation]}
+  inbox-store: {mayDependOn: [inbox-store, inbox, database, foundation]}
+  workspace-store: {mayDependOn: [workspace-store, workspace, database, foundation]}
+  gateway-upstream: {mayDependOn: [foundation]}
+  gateway-protocol: {mayDependOn: [gateway-protocol, gateway, gateway-upstream, access, foundation]}
+  inbox-client: {mayDependOn: [execution, inbox, foundation]}
+  workspace-provider: {mayDependOn: [workspace]}
+  transport-platform: {mayDependOn: [foundation]}
+  foundation: {mayDependOn: [foundation]}
+  private-wire: {mayDependOn: [wire, private-wire]}
+  transport: {mayDependOn: [wire, private-wire, foundation, transport-platform, gateway-protocol, access, execution, gateway, inbox, workspace]}
+  manifest: {mayDependOn: [manifest, foundation, database, gateway-protocol, access, gateway, runtime, workspace, workspace-provider]}
+  composition: {anyProjectDeps: true}
+  fixtures: {anyProjectDeps: true}
+  sdk: {mayDependOn: [wire]}

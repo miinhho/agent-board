@@ -3,11 +3,33 @@ version: "2"
 linters:
   default: none
   enable:
+    - depguard
     - errcheck
     - govet
     - ineffassign
     - staticcheck
     - unused
+  settings:
+    depguard:
+      rules:
+        storage-implementation:
+          files:
+            - '!$test'
+            - '**/internal/access/*.go'
+            - '**/internal/execution/*.go'
+            - '**/internal/gateway/*.go'
+            - '**/internal/gateway/a2ahttp/*.go'
+            - '**/internal/gateway/mcphttp/*.go'
+            - '**/internal/inbox/*.go'
+            - '**/internal/workspace/*.go'
+            - '**/internal/transport/grpc/*.go'
+          deny:
+            - pkg: 'database/sql$'
+              desc: SQL belongs to storage adapters
+            - pkg: 'database/sql/'
+              desc: SQL belongs to storage adapters
+            - pkg: 'github.com/riverqueue/'
+              desc: Queue implementations belong behind the domain contract
 
 formatters:
   enable:
