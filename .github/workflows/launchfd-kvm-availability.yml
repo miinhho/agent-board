@@ -1,0 +1,80 @@
+name: LaunchFD KVM Availability
+
+on:
+  pull_request:
+    types: [labeled]
+
+permissions: {}
+
+jobs:
+  kvm_availability:
+    if: >-
+      github.repository == 'miinhho/agent-board' &&
+      github.event.action == 'labeled' &&
+      github.event.label.name == 'launchfd-kvm-availability-approved' &&
+      github.event.pull_request.draft == true &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.base.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'qualification/linux-launchfd-kvm-availability' &&
+      github.event.pull_request.base.ref == 'main' &&
+      format('{0}', github.event.pull_request.user.id) == github.repository_owner_id &&
+      format('{0}', github.event.sender.id) == github.repository_owner_id &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      vars.LAUNCHFD_KVM_AVAILABILITY_GATE_SHA != '' &&
+      vars.LAUNCHFD_KVM_AVAILABILITY_MERGE_SHA != '' &&
+      github.event.pull_request.head.sha == vars.LAUNCHFD_KVM_AVAILABILITY_GATE_SHA &&
+      github.sha == vars.LAUNCHFD_KVM_AVAILABILITY_MERGE_SHA
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Probe KVM as the hosted runner user
+        shell: bash
+        env:
+          GATE: ${{ vars.LAUNCHFD_KVM_AVAILABILITY_GATE_SHA }}
+        run: |
+          set -euo pipefail
+          test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+          test "${RUNNER_OS:-}" = Linux
+          test "${RUNNER_ARCH:-}" = X64
+          test "$(uname -m)" = x86_64
+          test "${ImageOS:-}" = ubuntu24
+          test -n "${ImageVersion:-}"
+          test "${GITHUB_WORKFLOW_REF%@*}" = "$GITHUB_REPOSITORY/.github/workflows/launchfd-kvm-availability.yml"
+          [[ "$GITHUB_WORKFLOW_SHA" == "$GITHUB_SHA" || "$GITHUB_WORKFLOW_SHA" == "$GATE" ]]
+          backend=$(systemd-detect-virt --vm) || backend=unknown
+          printf 'runner=%s/%s kernel=%s backend=%s uid=%s gate=%s merge=%s workflow=%s\n' \
+            "$ImageOS" "$ImageVersion" "$(uname -r)" "$backend" "$(id -u)" "$GATE" "$GITHUB_SHA" "$GITHUB_WORKFLOW_SHA"
+          /usr/bin/timeout --kill-after=2s 10s /usr/bin/python3 -I - <<'PY'
+          import contextlib
+          import fcntl
+          import os
+          import stat
+
+          if os.getuid() == 0 or os.getuid() != os.geteuid():
+              raise SystemExit("probe requires the unprivileged runner account")
+
+          # Linux x86-64 UAPI: _IO(KVMIO=0xae, request).
+          get_api_version, create_vm, create_vcpu = 0xae00, 0xae01, 0xae41
+          stage = "open /dev/kvm"
+          try:
+              with contextlib.ExitStack() as close:
+                  device = os.open("/dev/kvm", os.O_RDWR | os.O_CLOEXEC)
+                  close.callback(os.close, device)
+                  if not stat.S_ISCHR(os.fstat(device).st_mode):
+                      raise SystemExit("/dev/kvm is not a character device")
+                  stage = "KVM_GET_API_VERSION"
+                  version = fcntl.ioctl(device, get_api_version, 0)
+                  if version != 12:
+                      raise SystemExit(f"KVM API version {version}; expected 12")
+                  stage = "KVM_CREATE_VM"
+                  vm = fcntl.ioctl(device, create_vm, 0)
+                  close.callback(os.close, vm)
+                  stage = "KVM_CREATE_VCPU"
+                  vcpu = fcntl.ioctl(vm, create_vcpu, 0)
+                  close.callback(os.close, vcpu)
+                  stage = "close KVM descriptors"
+          except OSError as exc:
+              raise SystemExit(f"{stage}: errno={exc.errno}") from None
+          print("KVM availability: open + API 12 + VM + vCPU succeeded; no guest ran")
+          PY
