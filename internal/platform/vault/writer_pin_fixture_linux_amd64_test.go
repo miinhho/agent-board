@@ -306,17 +306,17 @@ func nativePinResult(t *testing.T, err error) string {
 func refusePinFixtureInspection(t *testing.T, w *LinuxVaultWriter, intent VaultIntent) <-chan struct{} {
 	t.Helper()
 	stage := fixtureFinishedPinStage(t, w, intent)
-	invoked := false
+	exact := false
 	err := w.WithLaunchApproval(writerFixtureBinding, intent.Enrollment, func(got LinuxVaultLaunchApproval) error {
-		invoked = true
-		if got.Intent != intent || got.Binding.ScopeID != writerFixtureBinding.ScopeID ||
-			!slices.Equal(got.Binding.Roles, writerFixtureBinding.Roles) || got.IdentityObject != stage.Identity ||
-			got.IdentitySHA256 != stage.Launch.IdentitySHA256 {
-			t.Error("writer presented a different pinned approval tuple to the continuation")
-		}
+		exact = got.Intent == intent && got.Binding.ScopeID == writerFixtureBinding.ScopeID &&
+			slices.Equal(got.Binding.Roles, writerFixtureBinding.Roles) && got.IdentityObject == stage.Identity &&
+			got.IdentitySHA256 == stage.Launch.IdentitySHA256
 		return errors.New("fixture deliberately declines approval; no launcher or child exists")
 	})
-	if !invoked || !errors.Is(err, ErrWriterIndeterminate) || !errors.Is(w.Close(), ErrWriterIndeterminate) {
+	if !exact {
+		t.Fatal("the writer continuation did not receive the exact pinned approval tuple")
+	}
+	if !errors.Is(err, ErrWriterIndeterminate) || !errors.Is(w.Close(), ErrWriterIndeterminate) {
 		t.Fatal("writer did not fence its scope after a refused continuation")
 	}
 	collected := make(chan struct{})
