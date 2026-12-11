@@ -1,0 +1,163 @@
+name: MySQL Explicit TLS Qualification
+
+on:
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: read
+
+jobs:
+  mysql_explicit_tls:
+    if: >-
+      github.event.action == 'labeled' && github.event.label.name == 'mysql-explicit-tls-approved' &&
+      github.event.pull_request.draft && github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'qualification/mysql-explicit-tls' &&
+      format('{0}', github.event.pull_request.user.id) == github.repository_owner_id &&
+      format('{0}', github.event.sender.id) == github.repository_owner_id &&
+      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
+      vars.MYSQL_EXPLICIT_SOURCE_SHA != '' && vars.MYSQL_EXPLICIT_GATE_SHA != '' &&
+      vars.MYSQL_EXPLICIT_MERGE_SHA != '' && github.event.pull_request.head.sha == vars.MYSQL_EXPLICIT_GATE_SHA &&
+      github.sha == vars.MYSQL_EXPLICIT_MERGE_SHA
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      CGO_ENABLED: '0'
+      GOENV: 'off'
+      GOFLAGS: ''
+      GOTOOLCHAIN: local
+      GOWORK: 'off'
+      GOPROXY: https://proxy.golang.org
+      GOSUMDB: sum.golang.org
+      GOPRIVATE: ''
+      GONOPROXY: ''
+      GONOSUMDB: ''
+      DOCKER_HOST: unix:///var/run/docker.sock
+      SOURCE: ${{ vars.MYSQL_EXPLICIT_SOURCE_SHA }}
+      GATE: ${{ vars.MYSQL_EXPLICIT_GATE_SHA }}
+      MERGE: ${{ vars.MYSQL_EXPLICIT_MERGE_SHA }}
+      MYSQL_IMAGE: mysql@sha256:d749cff259216c79bc22f77d1f1cbbe8a4673cfa22d9ad810fa4119b03e183e1
+      MYSQL_ID: sha256:1e675fcd2f5817c01d4f8ec4546d34b4508fe7462e333a93ee9a79ef252e9280
+      POSTGRES_IMAGE: postgres@sha256:e711be2c7ff64c9eb8883fc87571621be6caa2f943d825a49e5d20ac5b0221d7
+      POSTGRES_ID: sha256:27aa017e1766f3ab3af3701c15f045b222603c679d06876caadc9d24f6093ade
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Verify source, workflow, and executed merge
+        shell: bash
+        run: |
+          set -euo pipefail
+          for sha in "$SOURCE" "$GATE" "$MERGE"; do [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; done
+          [[ "$(git rev-parse HEAD)" == "$MERGE" && "$GITHUB_SHA" == "$MERGE" ]]
+          read -r base head extra <<< "$(git show -s --format=%P "$MERGE")"
+          [[ -n "$base" && "$head" == "$GATE" && -z "$extra" ]]
+          test "$(git show -s --format=%P "$GATE")" = "$SOURCE"
+          path=.github/workflows/mysql-explicit-tls-qualification.yml
+          test "$(git diff --name-only "$SOURCE" "$GATE")" = "$path"
+          blob=$(git rev-parse "$GATE:$path")
+          test "$(git rev-parse "$MERGE:$path")" = "$blob"
+          test "${GITHUB_WORKFLOW_REF%@*}" = "$GITHUB_REPOSITORY/$path"
+          [[ "$GITHUB_REF" =~ ^refs/pull/[0-9]+/merge$ ]]
+          [[ "$GITHUB_WORKFLOW_SHA" == "$MERGE" || "$GITHUB_WORKFLOW_SHA" == "$GATE" ]]
+          . /etc/os-release
+          test "$ID:$VERSION_ID:$(uname -m)" = ubuntu:24.04:x86_64
+          kernel=$(uname -r)
+          [[ "${kernel,,}" != *microsoft* && -n "${ImageVersion:-}" ]]
+          printf 'MySQL wire fixture source=%s gate=%s merge=%s workflow=%s runner=%s kernel=%s\n' \
+            "$SOURCE" "$GATE" "$MERGE" "$blob" "$ImageVersion" "$kernel"
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: '1.26.10'
+          cache: false
+      - name: Exercise real MySQL TLS and verify exact fixture results
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          scratch=$(mktemp -d "$RUNNER_TEMP/mysql-explicit-tls.XXXXXXXX")
+          label=agent-board.database-test
+          exercised=0
+          cleanup() {
+            local status=$? cleanup_status=0 leftovers
+            if (( exercised )) && { ! leftovers=$(docker ps -aq --filter "label=$label") || [[ -n "$leftovers" ]]; }; then
+              printf 'MySQL fixture container cleanup could not be verified\n' >&2
+              cleanup_status=1
+            fi
+            if ! rm -rf -- "$scratch" || [[ -e "$scratch" ]]; then
+              printf 'Private MySQL fixture scratch cleanup failed\n' >&2
+              cleanup_status=1
+            fi
+            if (( status == 0 && cleanup_status == 0 )); then
+              printf 'MySQL native witness complete; fixture runner removed credentials and labeled containers\n'
+            fi
+            if (( status != 0 )); then exit "$status"; fi
+            exit "$cleanup_status"
+          }
+          trap cleanup EXIT
+          trap 'exit 129' HUP
+          trap 'exit 130' INT
+          trap 'exit 143' TERM
+          mkdir "$scratch/src" "$scratch/tmp"
+          export TMPDIR="$scratch/tmp"
+          test "$(go version)" = 'go version go1.26.10 linux/amd64'
+          go version
+          docker version --format '{{.Server.Version}}'
+
+          printf 'Fixture manifests: %s %s\n' "$MYSQL_IMAGE" "$POSTGRES_IMAGE"
+          docker pull --platform=linux/amd64 "$MYSQL_IMAGE"
+          docker pull --platform=linux/amd64 "$POSTGRES_IMAGE"
+          docker tag "$MYSQL_IMAGE" mysql:8.4
+          docker tag "$POSTGRES_IMAGE" postgres:17
+          test "$(docker image inspect --format '{{.Id}}' mysql:8.4)" = "$MYSQL_ID"
+          test "$(docker image inspect --format '{{.Id}}' postgres:17)" = "$POSTGRES_ID"
+
+          tracer_archive="$scratch/strace.tar.xz"
+          curl --fail --silent --show-error --location --proto '=https' \
+            https://github.com/strace/strace/releases/download/v6.19/strace-6.19.tar.xz -o "$tracer_archive"
+          printf '%s  %s\n' e076c851eec0972486ec842164fdc54547f9d17abd3d1449de8b120f5d299143 "$tracer_archive" |
+            sha256sum --check
+          tar -xJf "$tracer_archive" -C "$scratch" --no-same-owner
+          (
+            cd "$scratch/strace-6.19"
+            ./configure --enable-mpers=no
+            make -j2
+          ) > "$scratch/tracer-build.log" 2>&1 || { tail -60 "$scratch/tracer-build.log"; exit 1; }
+          export PATH="$scratch/strace-6.19/src:$PATH"
+          strace --version
+
+          git archive "$SOURCE" | tar -xf - -C "$scratch/src" --no-same-owner
+          cd "$scratch/src"
+          go build -mod=readonly -trimpath -o "$scratch/database-fixtures" ./internal/testharness/database
+          leftovers=$(docker ps -aq --filter "label=$label")
+          test -z "$leftovers"
+          # The runner launches its child only after all three containers are ready.
+          cat > "$scratch/check-images" <<'BASH'
+          set -euo pipefail
+          containers=$(docker ps -q --filter label=agent-board.database-test)
+          mapfile -t ids <<< "$containers"
+          test "${#ids[@]}" = 3
+          actual=$(docker inspect --format '{{.Image}}' "${ids[@]}" | LC_ALL=C sort)
+          expected=$(printf '%s\n' "$MYSQL_ID" "$MYSQL_ID" "$POSTGRES_ID" | LC_ALL=C sort)
+          test "$actual" = "$expected"
+          printf 'Actual fixture image IDs: mysql=%s twice postgres=%s once\n' "$MYSQL_ID" "$POSTGRES_ID" >&2
+          exec go test -mod=readonly -count=1 -timeout=65s -json -run '^TestMySQLExplicitTLSFixture$' ./internal/platform/serverdb
+          BASH
+          fixture_status=0
+          exercised=1
+          "$scratch/database-fixtures" -mysql-explicit-tls -timeout 90s -- bash "$scratch/check-images" \
+            > "$scratch/report.jsonl" 2> "$scratch/fixture.log" || fixture_status=$?
+          if [[ -s "$scratch/report.jsonl" ]]; then
+            python3 scripts/verify-go-contracts.py --mysql-explicit-tls "$scratch/report.jsonl"
+          else
+            printf 'No native Go test report; fixture exit=%s\n' "$fixture_status" >&2
+            exit 1
+          fi
+          if (( fixture_status != 0 )); then
+            printf 'MySQL fixture runner exit=%s\n' "$fixture_status" >&2
+            exit "$fixture_status"
+          fi
+          grep -Fx "Actual fixture image IDs: mysql=$MYSQL_ID twice postgres=$POSTGRES_ID once" "$scratch/fixture.log"
