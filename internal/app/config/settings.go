@@ -8,6 +8,7 @@ import (
 
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/gateway/a2ahttp"
+	"github.com/miinhho/agent-board/internal/gateway/mcphttp"
 	"github.com/miinhho/agent-board/internal/platform/auth"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/miinhho/agent-board/internal/toolruntime"
@@ -47,16 +48,6 @@ type NamespaceSettings struct {
 	Operators []PrincipalSettings `json:"operators,omitempty"`
 }
 
-type MCPRoute struct {
-	Namespace       string `json:"namespace"`
-	VirtualServerID string `json:"virtual_server_id"`
-}
-
-type A2ARoute struct {
-	Namespace    string `json:"namespace"`
-	CapabilityID string `json:"capability_id"`
-}
-
 type TLSFiles struct {
 	Cert string `json:"cert"`
 	Key  string `json:"key"`
@@ -65,26 +56,15 @@ type TLSFiles struct {
 type GatewaySettings struct {
 	Database           *DatabaseSettings            `json:"database,omitempty"`
 	HTTPListen         string                       `json:"http_listen"`
-	MCP                map[string]MCPRoute          `json:"mcp_paths"`
-	A2A                map[string]A2ARoute          `json:"a2a_paths"`
+	MCP                map[string]mcphttp.Route     `json:"mcp_paths"`
+	A2A                map[string]a2ahttp.Route     `json:"a2a_paths"`
 	A2ACardTargets     gateway.CardTargets          `json:"a2a_card_targets"`
-	A2AOperator        *A2AOperatorSettings         `json:"a2a_operator,omitempty"`
+	A2AOperator        *a2ahttp.OperatorSettings    `json:"a2a_operator,omitempty"`
 	A2APush            *a2ahttp.PushPolicy          `json:"a2a_push"`
 	Commands           []RemoteCommandSettings      `json:"commands"`
 	CommandWorkloads   map[string]Workload          `json:"command_workloads"`
 	RegisteredRuntimes []RegisteredRuntimeSettings  `json:"registered_runtimes"`
 	RuntimeCredentials map[string]toolruntime.Grant `json:"runtime_credentials"`
-}
-
-// GatewayRoutes holds the listener and policies selected for Gateway wiring.
-type GatewayRoutes struct {
-	HTTPListen       string
-	MCP              map[string]MCPRoute
-	A2A              map[string]A2ARoute
-	A2ACardTargets   gateway.CardTargets
-	A2AOperator      *A2AOperatorSettings
-	A2APush          *a2ahttp.PushPolicy
-	CommandWorkloads map[string]Workload
 }
 
 func (s *GatewaySettings) routes() *GatewayRoutes {
@@ -126,12 +106,10 @@ type Workload struct {
 	Token     string `json:"token"`
 }
 
-// ExecutionPlan holds the runtime settings for a configured Execution role.
+// ExecutionPlan contains the legacy peer addresses and static workload mapping.
 type ExecutionPlan struct {
-	MaxConcurrent    int
 	InboxAddress     string
 	WorkspaceAddress string
-	ControlAddress   string
 	workloads        map[string]map[string]Workload
 }
 
@@ -204,16 +182,6 @@ func (cfg *WorkspaceSettings) providerConfig() (opensandbox.Config, error) {
 	}
 	provider := opensandbox.Config{URL: cfg.URL, APIKey: cfg.APIKey, AllowLoopbackHTTP: cfg.AllowLoopbackHTTP}
 	return provider, provider.Validate()
-}
-
-type A2AOperatorSettings struct {
-	IndexPath string                        `json:"index_path"`
-	Fixtures  map[string]A2AFixtureSettings `json:"fixtures,omitempty"`
-}
-
-type A2AFixtureSettings struct {
-	UpstreamID string `json:"upstream_id"`
-	Endpoint   string `json:"endpoint"`
 }
 
 func (cfg GatewayRoutes) validateA2AOperator(occupied map[string]struct{}) error {

@@ -22,12 +22,12 @@ import (
 	inboxv1 "github.com/miinhho/agent-board/gen/go/inbox/v1"
 	"github.com/miinhho/agent-board/internal/access"
 	accessstorage "github.com/miinhho/agent-board/internal/access/storage"
+	"github.com/miinhho/agent-board/internal/app/config"
 	inboxstorage "github.com/miinhho/agent-board/internal/inbox/storage"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/miinhho/agent-board/internal/platform/rpcauth"
 	grpctransport "github.com/miinhho/agent-board/internal/transport/grpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"go.uber.org/fx"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	healthv1 "google.golang.org/grpc/health/grpc_health_v1"
@@ -285,20 +285,10 @@ func startBrowserGateway(t *testing.T, ctx context.Context, dir string, decision
 	file := filepath.Join(dir, "service.json")
 	mustWork(t, os.WriteFile(file, data, 0o600))
 	cfg := Config{Role: Gateway, Listen: "127.0.0.1:0", ConfigFile: file}
-	resolved, err := resolveSettings(cfg)
+	resolved, err := config.Resolve(cfg)
 	mustWork(t, err)
-	resolved.gatewayAdmission = decision
-	options, err := resolvedOptions(cfg, resolved, nil)
-	mustWork(t, err)
-	var rpc *transport
-	app := fx.New(options, fx.Populate(&rpc), fx.NopLogger)
-	mustWork(t, app.Start(ctx))
-	t.Cleanup(func() {
-		stop, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		mustWork(t, app.Stop(stop))
-	})
-	return rpc.listener.Addr().String()
+	address, _ := startLiveGatewayFixture(t, ctx, resolved.Deployment, decision)
+	return address
 }
 
 func seedBrowserGateway(t *testing.T, ctx context.Context, client gatewayv1.GatewayServiceClient, alice identity.Principal, ns, endpoint string) {

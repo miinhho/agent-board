@@ -41,6 +41,7 @@ func TestAccessCLIEnrollAndRestart(t *testing.T) {
 	pin := accessCLIPin(t, accessCLI(t, "", "", "inspect-authority", "--database", database))
 
 	manifest, address, trust := accessCLIDeployment(t, dir, pin)
+	accessCLI(t, "", "access-server-database-required", "transfer", "--source", filepath.Join(dir, "no-source.sqlite"), "--manifest", manifest)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	if category := app.StartManifest(ctx, manifest); category != "enrollment-required" {

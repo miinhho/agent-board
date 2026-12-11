@@ -39,10 +39,6 @@ type bootstrapAccessRemotePlan struct {
 	workspacePeer, executionPeer, gatewayPeer *bootstrapAccessPeer
 }
 
-type bootstrapAccessPeer struct {
-	target, serverName, ca, serverCert string
-}
-
 type AccessReady struct {
 	AuthorityID                                                          string
 	Target                                                               string

@@ -15,6 +15,7 @@ import (
 	gatewayv1 "github.com/miinhho/agent-board/gen/go/gateway/v1"
 	inboxv1 "github.com/miinhho/agent-board/gen/go/inbox/v1"
 	workspacev1 "github.com/miinhho/agent-board/gen/go/workspace/v1"
+	"github.com/miinhho/agent-board/internal/app/config"
 	"github.com/miinhho/agent-board/internal/inbox"
 	"github.com/miinhho/agent-board/internal/platform/dbtest"
 	"github.com/miinhho/agent-board/internal/platform/identity"
@@ -78,7 +79,7 @@ func (g *ackGate) Ack(ctx context.Context, req *inboxv1.AckRequest) (*inboxv1.Ac
 
 func serveAckGate(t *testing.T, cfg serviceSettings, svc *inbox.Service, loseNamespace string, beforeAck func(context.Context, *inboxv1.Lease)) (string, <-chan *inboxv1.Lease) {
 	t.Helper()
-	settings, err := resolveSettings(Config{Role: Inbox, Listen: "127.0.0.1:0", ConfigFile: writeTestSettings(t, cfg)})
+	settings, err := config.Resolve(Config{Role: Inbox, Listen: "127.0.0.1:0", ConfigFile: writeTestSettings(t, cfg)})
 	mustWork(t, err)
 	server := configuredGRPC(settings.RPCTLS, settings.Credentials, settings.Identity)
 	gate := &ackGate{InboxServer: grpctransport.NewConfiguredInbox(svc), loseNamespace: loseNamespace, beforeAck: beforeAck, ack: make(chan *inboxv1.Lease, 1)}

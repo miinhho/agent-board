@@ -45,18 +45,6 @@ type bootstrapKeyPair struct {
 	KeyFile string `json:"key_file"`
 }
 
-type bootstrapSQLite struct {
-	Driver  string `json:"driver"`
-	DataDir string `json:"data_dir"`
-}
-
-func (s bootstrapSQLite) plan(dir string, role Role) (string, error) {
-	if s.Driver != "sqlite" || !validBootstrapFilePath(s.DataDir) {
-		return "", fmt.Errorf("%w: %s.database requires SQLite and data_dir", errBootstrapManifest, role)
-	}
-	return filepath.Join(resolvePath(dir, s.DataDir), string(role)+".sqlite"), nil
-}
-
 type bootstrapInboxManifest struct {
 	Database      bootstrapDatabase `json:"database"`
 	LeaseDuration string            `json:"lease_duration"`
@@ -70,143 +58,105 @@ func (m *bootstrapInboxManifest) lease() (time.Duration, error) {
 	return lease, nil
 }
 
-type bootstrapPlan struct {
-	roles              []string
-	listener           bootstrapTLSListener
-	inboxListener      *bootstrapTLSListener
-	workspaceListener  *bootstrapTLSListener
-	executionListener  *bootstrapTLSListener
-	gatewayListener    *bootstrapTLSListener
-	workspaceExecution *bootstrapDecisionPlan
-	trackedGrants      *bootstrapGrants
-	execution          *bootstrapExecutionPlan
-	gateway            *bootstrapGatewayPlan
-	access             bootstrapAccessPlan
-	databases          map[Role]bootstrapDatabasePlan
-	inboxLease         time.Duration
-	workspace          *bootstrapWorkspacePlan
-	telemetry          *bootstrapOTLPPlan
-}
-
-func parseBootstrapManifest(data []byte, dir string) (bootstrapPlan, error) {
+// Parsing checks the input shape and resolves locators before preflight
+// reads credentials, certificates, or artifact files.
+func parseBootstrapManifest(data []byte, dir string) (*manifestPreparation, error) {
 	if len(data) > maxManifestBytes || !filepath.IsAbs(dir) {
-		return bootstrapPlan{}, errBootstrapManifest
+		return nil, errBootstrapManifest
 	}
 	var m bootstrapManifest
 	if !DecodeDeploymentJSON(data, &m) {
-		return bootstrapPlan{}, errBootstrapManifest
+		return nil, errBootstrapManifest
 	}
 	if m.Version != bootstrapVersion {
-		return bootstrapPlan{}, fmt.Errorf("%w: version", errBootstrapManifest)
+		return nil, fmt.Errorf("%w: version", errBootstrapManifest)
 	}
 	if !m.selectedRoleSections() {
-		return bootstrapPlan{}, fmt.Errorf("%w: select Access, Inbox, Workspace, Execution and/or Gateway without duplicates and supply only their role sections", errBootstrapManifest)
+		return nil, fmt.Errorf("%w: select Access, Inbox, Workspace, Execution and/or Gateway without duplicates and supply only their role sections", errBootstrapManifest)
 	}
 	listener := bootstrapTLSListener{GRPC: m.Listeners.GRPC, TLS: m.Listeners.TLS}
 	if !listener.plan(dir) {
-		return bootstrapPlan{}, fmt.Errorf("%w: listeners.grpc requires a valid address and TLS key pair", errBootstrapManifest)
+		return nil, fmt.Errorf("%w: listeners.grpc requires a valid address and TLS key pair", errBootstrapManifest)
 	}
+	m.Listeners.TLS = listener.TLS
 	hasWorkspace := m.Workspace != nil
 	access, err := m.Access.plan(dir, m.Roles, listener.TLS.KeyFile, hasWorkspace)
 	if err != nil {
-		return bootstrapPlan{}, err
+		return nil, err
 	}
 	databases, err := m.databasePlans(dir)
 	if err != nil {
-		return bootstrapPlan{}, err
+		return nil, err
 	}
-	var lease time.Duration
+	p := &manifestPreparation{input: &m, access: access, databases: databases}
 	if m.Inbox != nil {
-		lease, err = m.Inbox.lease()
+		p.ready.InboxLease, err = m.Inbox.lease()
 		if err != nil {
-			return bootstrapPlan{}, err
+			return nil, err
 		}
 	}
-	localAccess := databases[Access].selected()
+	_, localAccess := databases[Access]
 	inboxExtra := m.Inbox != nil && localAccess
 	if extra := m.Listeners.Inbox; (extra != nil) != inboxExtra || extra != nil && !extra.plan(dir) {
-		return bootstrapPlan{}, fmt.Errorf("%w: joined Access and Inbox require listeners.inbox", errBootstrapManifest)
+		return nil, fmt.Errorf("%w: joined Access and Inbox require listeners.inbox", errBootstrapManifest)
 	}
 	workspaceExtra := hasWorkspace && (localAccess || m.Inbox != nil)
 	if extra := m.Listeners.Workspace; (extra != nil) != workspaceExtra || extra != nil && !extra.plan(dir) {
-		return bootstrapPlan{}, fmt.Errorf("%w: joined managed Workspace requires listeners.workspace; standalone Workspace owns listeners.grpc", errBootstrapManifest)
+		return nil, fmt.Errorf("%w: joined managed Workspace requires listeners.workspace; standalone Workspace owns listeners.grpc", errBootstrapManifest)
 	}
 	executionExtra := m.Execution != nil && (localAccess || m.Inbox != nil || hasWorkspace)
 	if extra := m.Listeners.Execution; (extra != nil) != executionExtra || extra != nil && !extra.plan(dir) {
-		return bootstrapPlan{}, fmt.Errorf("%w: joined Execution requires listeners.execution; standalone Execution owns listeners.grpc", errBootstrapManifest)
+		return nil, fmt.Errorf("%w: joined Execution requires listeners.execution; standalone Execution owns listeners.grpc", errBootstrapManifest)
 	}
-	workspaceExecution, err := m.Listeners.WorkspaceExecution.plan(dir, Execution)
+	p.workspaceExecution, err = m.Listeners.WorkspaceExecution.plan(dir, Execution)
 	if err != nil {
-		return bootstrapPlan{}, err
+		return nil, err
 	}
-	if workspaceExecution != nil && (!hasWorkspace || m.Execution != nil) {
-		return bootstrapPlan{}, fmt.Errorf("%w: tracked Workspace requires managed policy and exactly one local or split Execution path", errBootstrapManifest)
+	if p.workspaceExecution != nil && (!hasWorkspace || m.Execution != nil) {
+		return nil, fmt.Errorf("%w: tracked Workspace requires managed policy and exactly one local or split Execution path", errBootstrapManifest)
 	}
-	needsGrants := m.Execution != nil || workspaceExecution != nil
+	needsGrants := m.Execution != nil || p.workspaceExecution != nil
 	if needsGrants != (m.TrackedGrants != nil) || needsGrants && !m.TrackedGrants.plan(dir) {
-		return bootstrapPlan{}, fmt.Errorf("%w: tracked_grants require distinct run and stop key files", errBootstrapManifest)
+		return nil, fmt.Errorf("%w: tracked_grants require distinct run and stop key files", errBootstrapManifest)
 	}
-	var execution *bootstrapExecutionPlan
 	if m.Execution != nil {
-		execution, err = m.Execution.plan(dir, hasWorkspace, m.Inbox != nil)
-		if err != nil {
-			return bootstrapPlan{}, err
+		if err := m.Execution.validate(dir, hasWorkspace, m.Inbox != nil); err != nil {
+			return nil, err
 		}
+		p.ready.ExecutionRuntime = ExecutionRuntime{MaxConcurrent: m.Execution.MaxConcurrent, ControlAddress: m.Execution.ControlAddress}
 	}
 	gatewayExtra := m.Gateway != nil && (localAccess || m.Inbox != nil || hasWorkspace || m.Execution != nil)
 	if extra := m.Listeners.Gateway; (extra != nil) != gatewayExtra || extra != nil && !extra.plan(dir) {
-		return bootstrapPlan{}, fmt.Errorf("%w: joined Gateway requires listeners.gateway; standalone Gateway owns listeners.grpc", errBootstrapManifest)
+		return nil, fmt.Errorf("%w: joined Gateway requires listeners.gateway; standalone Gateway owns listeners.grpc", errBootstrapManifest)
 	}
-	var gateway *bootstrapGatewayPlan
 	var gatewayHTTP *bootstrapTLSListener
 	if m.Gateway != nil {
-		gateway, err = m.Gateway.plan(dir)
-		if err != nil {
-			return bootstrapPlan{}, err
+		if err := m.Gateway.validate(dir, &p.ready); err != nil {
+			return nil, err
 		}
-		gatewayHTTP = gateway.http
+		gatewayHTTP = m.Gateway.HTTP
 	}
 	if err := validateBootstrapListenerSet(&listener, m.Listeners.Inbox, m.Listeners.Workspace, m.Listeners.Execution, m.Listeners.Gateway, gatewayHTTP,
 		access.inboxDecision.tlsListener(), access.workspaceDecision.tlsListener(), access.executionDecision.tlsListener(),
-		access.gatewayDecision.tlsListener(), workspaceExecution.tlsListener()); err != nil {
-		return bootstrapPlan{}, err
+		access.gatewayDecision.tlsListener(), p.workspaceExecution.tlsListener()); err != nil {
+		return nil, err
 	}
-	var workspace *bootstrapWorkspacePlan
 	if m.Workspace != nil {
-		workspace, err = m.Workspace.plan(dir)
-		if err != nil {
-			return bootstrapPlan{}, err
+		if err := m.Workspace.validate(dir, &p.ready.Deployment); err != nil {
+			return nil, err
 		}
 	}
-	if gateway != nil {
-		if err := validateWorkspaceCommandBindings(workspace, gateway.workspaceBindings); err != nil {
-			return bootstrapPlan{}, err
+	if p.ready.Gateway != nil {
+		if err := validateWorkspaceCommandBindings(hasWorkspace, p.ready.WorkspaceCommands, p.ready.Gateway.WorkspaceBindings); err != nil {
+			return nil, err
 		}
 	}
-	var telemetry *bootstrapOTLPPlan
 	if m.Telemetry != nil {
-		telemetry, err = m.Telemetry.plan(dir)
-		if err != nil {
-			return bootstrapPlan{}, err
+		if err := m.Telemetry.validate(dir); err != nil {
+			return nil, err
 		}
 	}
-	return bootstrapPlan{
-		roles:              m.Roles,
-		listener:           listener,
-		inboxListener:      m.Listeners.Inbox,
-		workspaceListener:  m.Listeners.Workspace,
-		executionListener:  m.Listeners.Execution,
-		gatewayListener:    m.Listeners.Gateway,
-		gateway:            gateway,
-		workspaceExecution: workspaceExecution,
-		trackedGrants:      m.TrackedGrants,
-		execution:          execution,
-		access:             access,
-		databases:          databases,
-		inboxLease:         lease,
-		workspace:          workspace,
-		telemetry:          telemetry,
-	}, nil
+	return p, nil
 }
 
 func (m *bootstrapManifest) selectedRoleSections() bool {

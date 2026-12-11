@@ -79,14 +79,9 @@ type bootstrapOTLPManifest struct {
 	HeaderFile       *string           `json:"header_file"`
 	ClientTLS        *bootstrapKeyPair `json:"client_tls"`
 	TraceSampleRatio *float64          `json:"trace_sample_ratio"`
-}
 
-type bootstrapOTLPPlan struct {
-	origin, serverName, ca string
-	signals                OTLPSignals
-	headerFile             *string
-	clientTLS              *bootstrapKeyPair
-	traceSampleRatio       *float64
+	serverName string
+	signals    OTLPSignals
 }
 
 // OTLPReady carries validated explicit exporter settings to application startup.
@@ -102,25 +97,24 @@ func (OTLPReady) Format(out fmt.State, _ rune) {
 	_, _ = io.WriteString(out, "[redacted OTLP settings]")
 }
 
-func (m *bootstrapOTLPManifest) plan(dir string) (*bootstrapOTLPPlan, error) {
+func (m *bootstrapOTLPManifest) validate(dir string) error {
 	host, ok := bootstrapHTTPSOrigin(m.Origin)
 	signals := ParseOTLPSignals(m.Signals)
 	if !ok || signals == 0 || !validBootstrapFilePath(m.CA) {
-		return nil, fmt.Errorf("%w: telemetry requires an HTTPS origin, distinct signals and CA", errBootstrapManifest)
+		return fmt.Errorf("%w: telemetry requires an HTTPS origin, distinct signals and CA", errBootstrapManifest)
 	}
 	if ratio := m.TraceSampleRatio; ratio != nil && (math.IsNaN(*ratio) || *ratio < 0 || *ratio > 1 || signals&1 == 0) {
-		return nil, fmt.Errorf("%w: telemetry.trace_sample_ratio requires traces and a value in [0,1]", errBootstrapManifest)
+		return fmt.Errorf("%w: telemetry.trace_sample_ratio requires traces and a value in [0,1]", errBootstrapManifest)
 	}
 	if m.HeaderFile != nil && !resolveBootstrapFile(dir, m.HeaderFile) {
-		return nil, fmt.Errorf("%w: telemetry.header_file", errBootstrapManifest)
+		return fmt.Errorf("%w: telemetry.header_file", errBootstrapManifest)
 	}
 	if m.ClientTLS != nil && !m.ClientTLS.plan(dir) {
-		return nil, fmt.Errorf("%w: telemetry.client_tls", errBootstrapManifest)
+		return fmt.Errorf("%w: telemetry.client_tls", errBootstrapManifest)
 	}
-	return &bootstrapOTLPPlan{
-		origin: m.Origin, serverName: host, ca: resolvePath(dir, m.CA), signals: signals,
-		headerFile: m.HeaderFile, clientTLS: m.ClientTLS, traceSampleRatio: m.TraceSampleRatio,
-	}, nil
+	m.serverName, m.signals = host, signals
+	m.CA = resolvePath(dir, m.CA)
+	return nil
 }
 
 type bootstrapOTLPDestination struct {
@@ -128,8 +122,8 @@ type bootstrapOTLPDestination struct {
 	Signals []string `json:"signals"`
 }
 
-func (p *bootstrapOTLPPlan) matches(destination bootstrapOTLPDestination) bool {
-	return destination.Origin == p.origin && ParseOTLPSignals(destination.Signals) == p.signals
+func (m *bootstrapOTLPManifest) matches(destination bootstrapOTLPDestination) bool {
+	return destination.Origin == m.Origin && ParseOTLPSignals(destination.Signals) == m.signals
 }
 
 type bootstrapOTLPHeader struct {
@@ -143,29 +137,29 @@ type bootstrapOTLPClientKey struct {
 	KeyPEM      []byte                   `json:"key_pem"`
 }
 
-func (p *bootstrapOTLPPlan) preflight(keys *bootstrapTLSKeys) (*OTLPReady, error) {
-	roots, err := bootstrapRoots(p.ca)
+func (m *bootstrapOTLPManifest) preflight(keys *bootstrapTLSKeys) (*OTLPReady, error) {
+	roots, err := bootstrapRoots(m.CA)
 	if err != nil {
 		return nil, fmt.Errorf("CA: %w", err)
 	}
 	ready := OTLPReady{
-		Signals: p.signals, TraceSampleRatio: p.traceSampleRatio,
-		TLS: &tls.Config{RootCAs: roots, ServerName: p.serverName, MinVersion: tls.VersionTLS12},
+		Signals: m.signals, TraceSampleRatio: m.TraceSampleRatio,
+		TLS: &tls.Config{RootCAs: roots, ServerName: m.serverName, MinVersion: tls.VersionTLS12},
 	}
 	for i, signal := range bootstrapOTLPSignalNames {
-		if p.signals&(1<<i) != 0 {
-			ready.Endpoints[i] = p.origin + "/v1/" + signal
+		if m.signals&(1<<i) != 0 {
+			ready.Endpoints[i] = m.Origin + "/v1/" + signal
 		}
 	}
-	if p.headerFile != nil {
-		name, value, err := p.header()
+	if m.HeaderFile != nil {
+		name, value, err := m.header()
 		if err != nil {
 			return nil, fmt.Errorf("header: %w", err)
 		}
 		ready.HeaderName, ready.HeaderValue = name, value
 	}
-	if p.clientTLS != nil {
-		cert, err := p.clientCertificate()
+	if m.ClientTLS != nil {
+		cert, err := m.clientCertificate()
 		if err != nil {
 			return nil, fmt.Errorf("client TLS: %w", err)
 		}
@@ -177,8 +171,8 @@ func (p *bootstrapOTLPPlan) preflight(keys *bootstrapTLSKeys) (*OTLPReady, error
 	return &ready, nil
 }
 
-func (p *bootstrapOTLPPlan) header() (string, string, error) {
-	payload, err := ReadFile(*p.headerFile, maxCredentialBytes)
+func (m *bootstrapOTLPManifest) header() (string, string, error) {
+	payload, err := ReadFile(*m.HeaderFile, maxCredentialBytes)
 	if err != nil {
 		return "", "", err
 	}
@@ -187,7 +181,7 @@ func (p *bootstrapOTLPPlan) header() (string, string, error) {
 	if !DecodeDeploymentJSON(payload, &header) || !validBootstrapOTLPHeader(header) {
 		return "", "", errors.New("invalid OTLP header payload")
 	}
-	if !p.matches(header.Destination) {
+	if !m.matches(header.Destination) {
 		return "", "", errors.New("OTLP header destination does not match configured origin and signals")
 	}
 	return header.Name, header.Value, nil
@@ -205,8 +199,8 @@ func validBootstrapOTLPHeader(header bootstrapOTLPHeader) bool {
 	}) < 0
 }
 
-func (p *bootstrapOTLPPlan) clientCertificate() (tls.Certificate, error) {
-	payload, err := ReadFile(p.clientTLS.KeyFile, maxCredentialBytes)
+func (m *bootstrapOTLPManifest) clientCertificate() (tls.Certificate, error) {
+	payload, err := ReadFile(m.ClientTLS.KeyFile, maxCredentialBytes)
 	if err != nil {
 		return tls.Certificate{}, err
 	}
@@ -217,8 +211,8 @@ func (p *bootstrapOTLPPlan) clientCertificate() (tls.Certificate, error) {
 	if !valid || len(key.KeyPEM) == 0 {
 		return tls.Certificate{}, errors.New("invalid OTLP client key payload")
 	}
-	if !p.matches(key.Destination) {
+	if !m.matches(key.Destination) {
 		return tls.Certificate{}, errors.New("OTLP client key destination does not match configured origin and signals")
 	}
-	return bootstrapCertificateWithKey(p.clientTLS.Cert, key.KeyPEM, x509.ExtKeyUsageClientAuth)
+	return bootstrapCertificateWithKey(m.ClientTLS.Cert, key.KeyPEM, x509.ExtKeyUsageClientAuth)
 }

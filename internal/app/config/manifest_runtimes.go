@@ -10,17 +10,17 @@ import (
 	"github.com/miinhho/agent-board/internal/toolruntime"
 )
 
-func planBootstrapCommandBindings(items []toolruntime.Binding) (map[CommandApprovalKey]struct{}, error) {
+func planBootstrapCommandBindings(items []toolruntime.Binding) (map[gateway.CommandApprovalKey]struct{}, error) {
 	if len(items) == 0 {
 		return nil, nil
 	}
-	bindings := make(map[CommandApprovalKey]struct{}, len(items))
+	bindings := make(map[gateway.CommandApprovalKey]struct{}, len(items))
 	for _, item := range items {
 		if !identity.ValidNamespace(item.Namespace) || gateway.ValidateID(item.CapabilityID) != nil ||
 			gateway.ValidateID(item.CapabilityRevision) != nil || gateway.ValidateID(item.CommandID) != nil || gateway.ValidateID(item.CommandRevision) != nil {
 			return nil, fmt.Errorf("%w: invalid gateway.workspace_command_bindings entry", errBootstrapManifest)
 		}
-		key := CommandApprovalKey{Namespace: item.Namespace, Binding: gateway.CommandBinding{
+		key := gateway.CommandApprovalKey{Namespace: item.Namespace, Binding: gateway.CommandBinding{
 			CapabilityID: item.CapabilityID, CapabilityRevision: item.CapabilityRevision,
 			Target: gateway.CommandTarget{ID: item.CommandID, Revision: item.CommandRevision},
 		}}
@@ -52,7 +52,7 @@ func planBootstrapRuntimeFiles(dir string, items []RegisteredRuntimeSettings, gr
 	return nil
 }
 
-func preflightBootstrapRuntimes(items []RegisteredRuntimeSettings, grants map[string]toolruntime.Grant, workspaceBindings map[CommandApprovalKey]struct{}) ([]RuntimeSpec, error) {
+func preflightBootstrapRuntimes(items []RegisteredRuntimeSettings, grants map[string]toolruntime.Grant, workspaceBindings map[gateway.CommandApprovalKey]struct{}) ([]RuntimeSpec, error) {
 	if len(items) == 0 && len(grants) == 0 {
 		return nil, nil
 	}

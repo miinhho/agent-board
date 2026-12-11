@@ -20,9 +20,9 @@ import (
 	gatewayv1 "github.com/miinhho/agent-board/gen/go/gateway/v1"
 	"github.com/miinhho/agent-board/internal/access"
 	accessstorage "github.com/miinhho/agent-board/internal/access/storage"
+	"github.com/miinhho/agent-board/internal/app/config"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/miinhho/agent-board/internal/platform/rpcauth"
-	"go.uber.org/fx"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
@@ -224,20 +224,9 @@ func startConfiguredGrantGateway(t *testing.T, ctx context.Context, op, member i
 	}}, []fixtureCredential{{Token: strings.Repeat("l", 32), Principal: legacyOperator}, {Token: strings.Repeat("m", 32), Principal: legacyMember}}, legacyOperator)
 	fixtureMember(&settings, legacyMember)
 	cfg := Config{Role: Gateway, Listen: "127.0.0.1:0", ConfigFile: writeTestSettings(t, settings)}
-	resolved, err := resolveSettings(cfg)
+	resolved, err := config.Resolve(cfg)
 	mustWork(t, err)
-	resolved.gatewayAdmission = decision
-	options, err := resolvedOptions(cfg, resolved, nil)
-	mustWork(t, err)
-	var rpcTransport *transport
-	var web *gatewayHTTP
-	app := fx.New(options, fx.Populate(&rpcTransport, &web), fx.NopLogger)
-	mustWork(t, app.Start(ctx))
-	t.Cleanup(func() {
-		stop, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		mustWork(t, app.Stop(stop))
-	})
+	rpcAddress, webAddress := startLiveGatewayFixture(t, ctx, resolved.Deployment, decision)
 	roots := x509.NewCertPool()
 	pem, err := os.ReadFile(filepath.Join(dir, "grants-ca.pem"))
 	mustWork(t, err)
@@ -245,12 +234,12 @@ func startConfiguredGrantGateway(t *testing.T, ctx context.Context, op, member i
 		t.Fatal("missing fixture Gateway CA")
 	}
 	tlsConfig := &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
-	conn, err := grpc.NewClient("passthrough:///"+rpcTransport.listener.Addr().String(), grpc.WithNoProxy(), grpc.WithTransportCredentials(credentials.NewTLS(tlsConfig)))
+	conn, err := grpc.NewClient("passthrough:///"+rpcAddress, grpc.WithNoProxy(), grpc.WithTransportCredentials(credentials.NewTLS(tlsConfig)))
 	mustWork(t, err)
 	t.Cleanup(func() { mustWork(t, conn.Close()) })
 	httpTransport := &http.Transport{TLSClientConfig: tlsConfig.Clone()}
 	t.Cleanup(httpTransport.CloseIdleConnections)
-	return configuredGrantTestGateway{gatewayv1.NewGatewayServiceClient(conn), "https://" + web.address.String() + "/ops/a2a", &http.Client{Transport: httpTransport, Timeout: 4 * time.Second}}
+	return configuredGrantTestGateway{gatewayv1.NewGatewayServiceClient(conn), "https://" + webAddress + "/ops/a2a", &http.Client{Transport: httpTransport, Timeout: 4 * time.Second}}
 }
 
 func grantFixtureRoute(path, capability, size, token string) url.Values {

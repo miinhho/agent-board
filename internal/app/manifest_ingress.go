@@ -2,8 +2,6 @@ package app
 
 import (
 	"context"
-	"errors"
-	"time"
 
 	"github.com/miinhho/agent-board/internal/access"
 	"github.com/miinhho/agent-board/internal/app/config"
@@ -16,34 +14,26 @@ import (
 	"go.uber.org/fx"
 )
 
-type installedComponents struct {
-	workers       *executionProcess
-	stopObservers func()
-	cleanup       []func()
+func (a assembly) installedOptions(telemetrySettings *config.OTLPReady, failures chan<- error) fx.Option {
+	return fx.Options(roleGraph(a.plan.Roles, a.modules(), a.programs, fx.NopLogger,
+		fx.Provide(func(lc fx.Lifecycle, resources *buildResources) (*telemetry, error) {
+			return newExplicitTelemetry(a.open, lc, resources, a.plan.Roles, telemetrySettings)
+		}, a.mountAccess)),
+		fx.Invoke(func(in manifestLifecycle, _ *telemetry) {
+			var stopObservers func()
+			if in.Workspace != nil {
+				stopObservers = in.Workspace.StopObservers
+			}
+			a.sockets.register(in.Lifecycle, in.Execution, stopObservers, failures)
+		}))
 }
 
-func (c *installedComponents) own(closeResource func() error) {
-	c.cleanup = append(c.cleanup, func() { _ = closeResource() })
-}
-
-func (c *installedComponents) close() {
-	for i := len(c.cleanup) - 1; i >= 0; i-- {
-		c.cleanup[i]()
-	}
-}
-
-func (a assembly) installedOptions(tel *telemetry) fx.Option {
-	resources := &buildResources{}
-	base := []fx.Option{fx.NopLogger, fx.Supply(resources, databaseStartupTimeout(10*time.Second)),
-		fx.Provide(func() *telemetry { return tel }, a.mountAccess),
-	}
-	return fx.Options(assembleRoles(a.installed.Roles, a.modules(), base)...)
-}
-
-func (a assembly) mountAccess() (installedPeers, error) {
-	ready, sockets := a.installed, a.sockets
-	peers := installedPeers{access: ready.Access, own: a.activation.own}
-	db := ready.Databases[bootstrapAccessRole]
+func (a assembly) mountAccess(lc fx.Lifecycle, resources *buildResources) (installedPeers, error) {
+	ready := a.managed
+	peers := installedPeers{access: ready.Access, own: func(close func() error) {
+		resources.own(lc, func(context.Context) error { return close() })
+	}}
+	db := a.plan.Databases[config.Access]
 	if !db.Selected() {
 		return peers, nil
 	}
@@ -51,28 +41,29 @@ func (a assembly) mountAccess() (installedPeers, error) {
 	if err != nil {
 		return installedPeers{}, err
 	}
-	a.activation.own(store.Close)
+	peers.own(store.Close)
 	if err := store.CheckEnrolled(a.open); err != nil {
-		return installedPeers{}, err
-	}
-	if err := registerManifestAccess(sockets, ready.Access, store); err != nil {
 		return installedPeers{}, err
 	}
 	peers.localAccess = store
 	return peers, nil
 }
 
-func (a assembly) mountGateway(service *gateway.Service, commands *commandRouter, tel *telemetry, peers installedPeers) error {
+func (a assembly) registerAccess(peers installedPeers) error {
+	return registerManifestAccess(a.sockets, peers.access, peers.localAccess)
+}
+
+func (a assembly) mountGateway(service *gateway.Service, commands *gateway.CommandRouter, tel *telemetry, peers installedPeers) error {
 	admission, err := peers.gatewayAdmission()
 	if err != nil {
 		return err
 	}
 	sockets := a.sockets
-	runtime, err := newInstalledGateway(a.installed.Gateway, sockets[manifestGatewayPublic].TLS, service, admission, commands, tel)
+	runtime, err := newInstalledGateway(a.managed.Gateway, a.plan.GatewayRoutes, sockets[manifestGatewayPublic].TLS, service, admission, commands, tel)
 	if err != nil {
 		return err
 	}
-	a.activation.cleanup = append(a.activation.cleanup, runtime.closeTransports)
+	peers.own(func() error { runtime.closeTransports(); return nil })
 	sockets[manifestGatewayPublic].receiver = runtime.public
 	if runtime.http != nil {
 		sockets[manifestGatewayHTTP].receiver = runtime.http
@@ -80,7 +71,7 @@ func (a assembly) mountGateway(service *gateway.Service, commands *commandRouter
 	return nil
 }
 
-func registerManifestAccess(sockets *manifestSockets, ready bootstrapAccessReady, store *access.Store) error {
+func registerManifestAccess(sockets *manifestSockets, ready config.AccessReady, store *access.Store) error {
 	admin, err := grpctransport.NewAccessServer(store, sockets[manifestAccessPublic].TLS)
 	if err != nil {
 		return err
@@ -88,7 +79,7 @@ func registerManifestAccess(sockets *manifestSockets, ready bootstrapAccessReady
 	sockets[manifestAccessPublic].receiver = admin
 	for _, entry := range [...]struct {
 		id   int
-		plan *bootstrapDecisionReady
+		plan *config.DecisionReady
 	}{
 		{manifestInboxDecision, ready.InboxDecision},
 		{manifestWorkspaceDecision, ready.WorkspaceDecision},
@@ -128,7 +119,7 @@ func (a assembly) mountWorkspace(service *workspace.PolicyService, peers install
 	if err != nil {
 		return managedWorkspace{}, err
 	}
-	ready, sockets := a.installed, a.sockets
+	ready, sockets := a.managed, a.sockets
 	var mounted managedWorkspace
 	server, err := grpctransport.NewManagedWorkspaceReceiver(sockets[manifestWorkspacePublic].TLS, service, ready.Access.AuthorityID, decisions, tel.serverOptions()...)
 	if err != nil {
@@ -151,53 +142,42 @@ func (a assembly) mountWorkspace(service *workspace.PolicyService, peers install
 		return managedWorkspace{}, err
 	}
 	sockets[manifestWorkspaceExecution] = socket
-	a.activation.own(conn.Close)
+	peers.own(conn.Close)
 	mounted.peer = grpctransport.NewTrackedWorkspaceClient(conn)
 	return mounted, nil
 }
 
 func (a assembly) managedExecution(targets executionTargets, cfg *execution.Config) (installedExecutionAuthority, execution.WorkloadAssignmentAdmission, error) {
-	ready, peers, tel := a.installed, targets.Peers, targets.Telemetry
+	ready, peers, tel := a.managed, targets.Peers, targets.Telemetry
 	decisions, err := peers.pairAuthority(Execution)
 	if err != nil {
 		return nil, nil, err
 	}
 	authority, settings := ready.Access.AuthorityID, ready.Execution
-	workspacePeer, err := peers.trackedWorkspace(ready.ExecutionPeers.Workspace, settings, targets.Tracked.peer, tel)
+	workspacePeer, err := peers.trackedWorkspace(a.plan.ExecutionPeers.Workspace, settings, targets.Tracked.peer, tel)
 	if err != nil {
 		return nil, nil, err
 	}
 	var inboxPeer func(identity.Actor, string) execution.Inbox
-	if ready.ExecutionPeers.Inbox == config.PeerJoined {
+	if a.plan.ExecutionPeers.Inbox == config.PeerJoined {
 		inboxPeer = inboxclient.Joined(targets.Inbox)
 	}
-	inboxPeer, err = peers.executionInbox(ready.ExecutionPeers.Inbox, settings, inboxPeer, tel)
+	inboxPeer, err = peers.executionInbox(a.plan.ExecutionPeers.Inbox, settings, inboxPeer, tel)
 	if err != nil {
 		return nil, nil, err
 	}
-	bearer := func(actor identity.Actor) string { return settings.Bearer(actor, executionLaunchPurpose) }
+	bearer := func(actor identity.Actor) string { return settings.Bearer(actor, config.ExecutionLaunchPurpose) }
 	admit := func(ctx context.Context, token string, owner identity.Actor, workload string) error {
 		return execution.AdmitWorkloadPair(ctx, decisions, authority, token, owner, workload)
 	}
-	cfg.MaxConcurrent = settings.MaxConcurrent
+	cfg.MaxConcurrent = a.plan.MaxConcurrent
 	cfg.Runner = execution.WorkspaceRunner{Workspace: workspacePeer, Grants: ready.TrackedGrants, Admit: admit,
-		Bearer: bearer, ControlAddress: settings.ControlAddress, Tracer: cfg.Tracer}
+		Bearer: bearer, ControlAddress: a.plan.ControlAddress, Tracer: cfg.Tracer}
 	if inboxPeer != nil {
 		cfg.ManagedInboxFor = execution.BindManagedInbox(inboxPeer, func(_ context.Context, actor identity.Actor) (string, error) {
-			return settings.Bearer(actor, executionInboxPurpose), nil
+			return settings.Bearer(actor, config.ExecutionInboxPurpose), nil
 		}, admit)
 		cfg.DecodeSignal = execution.DecodeInboxSignal
 	}
-	admitAssignment := func(ctx context.Context, namespace, owner, workload string) error {
-		token := bearer(identity.Actor{Namespace: namespace, Principal: identity.Principal{Kind: identity.Workload, SubjectID: workload}})
-		if token == "" {
-			return execution.ErrAssignmentUnavailable
-		}
-		err := admit(ctx, token, identity.Actor{Namespace: namespace, Principal: identity.Principal{Kind: identity.User, SubjectID: owner}}, workload)
-		if errors.Is(err, execution.ErrUnauthorized) {
-			return execution.ErrAssignmentUnavailable
-		}
-		return err
-	}
-	return decisions, admitAssignment, nil
+	return decisions, execution.BindWorkloadAssignment(bearer, admit), nil
 }

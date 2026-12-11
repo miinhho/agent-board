@@ -25,6 +25,11 @@ const (
 	codeAuthorityUnavailable       = -32000       // Gateway JSON-RPC server error.
 )
 
+type Route struct {
+	Namespace       string `json:"namespace"`
+	VirtualServerID string `json:"virtual_server_id"`
+}
+
 // Adapter uses the Gateway HTTP policy for outbound MCP. The zero value uses
 // the default transport.
 type Adapter struct {

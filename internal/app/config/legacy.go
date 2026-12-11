@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -16,32 +15,23 @@ import (
 	"github.com/miinhho/agent-board/internal/platform/auth"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/miinhho/agent-board/internal/workspace"
-	"github.com/miinhho/agent-board/internal/workspace/opensandbox"
 )
 
 type Settings struct {
 	Deployment
-	Gateway             *GatewayRoutes
 	Execution           *ExecutionPlan
 	DataDir             string
 	Identity            identity.Namespaces
 	Credentials         *auth.Credentials
 	WorkspaceDelegation *auth.Delegation
 	CommandDelegation   *auth.Delegation
-	WorkspaceProvider   opensandbox.Config
-	WorkspaceConfig     workspace.Config
-	InboxLease          time.Duration
-	WorkspaceCommands   map[gateway.CommandTarget]WorkspaceCommand
 	RemoteCommands      []RemoteCommand
-	Runtimes            []RuntimeSpec
 }
 
 // Format excludes service credentials and enrollment data from diagnostics.
 func (Settings) Format(out fmt.State, _ rune) {
 	_, _ = io.WriteString(out, "[redacted configured settings]")
 }
-
-func (s Settings) Serves(role Role) bool { return slices.Contains(s.Roles, role) }
 
 type settingsResolver struct {
 	input ServiceSettings
@@ -262,9 +252,9 @@ func (r *settingsResolver) resolveExecution() error {
 	if err := cfg.validateWorkloads(r.Identity, remoteInbox || remoteWorkspace); err != nil {
 		return err
 	}
+	r.ExecutionRuntime = ExecutionRuntime{MaxConcurrent: cfg.MaxConcurrent, ControlAddress: cfg.ControlAddress}
 	r.Execution = &ExecutionPlan{
-		MaxConcurrent: cfg.MaxConcurrent, InboxAddress: cfg.InboxAddress,
-		WorkspaceAddress: cfg.WorkspaceAddress, ControlAddress: cfg.ControlAddress, workloads: cfg.Workloads,
+		InboxAddress: cfg.InboxAddress, WorkspaceAddress: cfg.WorkspaceAddress, workloads: cfg.Workloads,
 	}
 	r.ExecutionPeers = ExecutionPeers{
 		Workspace: peerMode(!remoteWorkspace, cfg.WorkspaceAddress),
@@ -348,7 +338,7 @@ func (r *settingsResolver) resolveGateway(grpcListen, dir string) error {
 	if err := r.resolveCommandRoutes(); err != nil {
 		return err
 	}
-	r.Gateway = gatewayRoutes
+	r.GatewayRoutes = gatewayRoutes
 	return nil
 }
 

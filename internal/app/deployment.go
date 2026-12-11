@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/miinhho/agent-board/internal/access"
+	"github.com/miinhho/agent-board/internal/app/config"
 	"github.com/miinhho/agent-board/internal/platform/sqlitestate"
 	"go.uber.org/fx"
 )
@@ -13,11 +14,26 @@ import (
 var errBootstrapState = errors.New("SQLite state unavailable")
 var errManifestRuntime = errors.New("invalid manifest registered runtime")
 
+// CheckManifest verifies only the files selected by the manifest. It neither
+// opens state nor activates any listener, provider, peer, or exporter.
+func CheckManifest(path string) string {
+	ready, err := config.PrepareDeployment(path)
+	if err != nil {
+		return config.FailureCategory(err)
+	}
+	ctx := context.Background()
+	programs, err := compileRuntimePrograms(ctx, ready.Runtimes)
+	if err != nil {
+		return config.FailureCategory(err)
+	}
+	return config.FailureCategory(programs.close(ctx))
+}
+
 // StartManifest opens only the services selected by the admitted manifest.
 func StartManifest(ctx context.Context, path string) string {
-	ready, err := prepareDeployment(path)
+	ready, err := config.PrepareDeployment(path)
 	if err != nil {
-		return bootstrapFailureCategory(err)
+		return config.FailureCategory(err)
 	}
 	switch err := serveManifest(ctx, ready); {
 	case err == nil:
@@ -35,30 +51,19 @@ func StartManifest(ctx context.Context, path string) string {
 	}
 }
 
-func serveManifest(ctx context.Context, ready bootstrapReady) error {
+func serveManifest(ctx context.Context, ready config.BootstrapReady) error {
 	openCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	programs, err := compileRuntimePrograms(openCtx, ready.RuntimeSpecs())
+	programs, err := compileRuntimePrograms(openCtx, ready.Runtimes)
 	if err != nil {
 		return errors.Join(errManifestRuntime, err)
 	}
-	defer func() { _ = programs.close(context.Background()) }()
-	exports, err := newBootstrapOTLPExporters(openCtx, ready.Telemetry)
-	if err != nil {
-		return err
-	}
-	var tel *telemetry
-	if exports != nil {
-		defer func() {
-			join := context.Background()
-			if tel == nil {
-				_ = exports.shutdown(join)
-			} else {
-				_ = tel.stop(join)
-				exports.transport.CloseIdleConnections()
-			}
-		}()
-	}
+	transferred := false
+	defer func() {
+		if !transferred {
+			_ = programs.close(context.Background())
+		}
+	}()
 	sockets := manifestSocketPlan(ready)
 	defer sockets.close()
 	if err := sockets.reserve(openCtx); err != nil {
@@ -76,13 +81,18 @@ func serveManifest(ctx context.Context, ready bootstrapReady) error {
 		}
 		defer func() { _ = namespace.Close() }()
 	}
-	tel = startInstalledTelemetry(exports, ready.Roles, ready.Telemetry)
 
-	var components installedComponents
-	defer components.close()
-	graph := assembly{installed: &ready, activation: &components, sockets: &sockets, open: openCtx, programs: programs}
-	if err := fx.New(graph.installedOptions(tel)).Err(); err != nil {
+	failures := make(chan error, 1)
+	graph := assembly{plan: ready.Deployment, managed: &ready.ManagedServices, sockets: &sockets, open: openCtx, programs: programs}
+	transferred = true
+	application := fx.New(graph.installedOptions(ready.Telemetry, failures))
+	if err := application.Start(openCtx); err != nil {
 		return err
 	}
-	return sockets.serve(ctx, openCtx, cancel, components.workers, components.stopObservers)
+	cancel()
+	select {
+	case <-ctx.Done():
+	case err = <-failures:
+	}
+	return errors.Join(err, application.Stop(context.Background()))
 }

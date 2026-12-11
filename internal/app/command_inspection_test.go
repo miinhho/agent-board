@@ -67,8 +67,10 @@ func TestInspectExactCommandRuntime(t *testing.T) {
 		}},
 	}
 	handoffs := make(chan toolruntime.Binding, 8)
-	client := gatewayv1.NewGatewayServiceClient(testConnection(t, startRole(t, Gateway, settings, fx.Invoke(func(router *commandRouter) {
-		router.beforeWASMInvoke = func(binding toolruntime.Binding) { handoffs <- binding }
+	client := gatewayv1.NewGatewayServiceClient(testConnection(t, startRole(t, Gateway, settings, fx.Invoke(func(programs runtimePrograms) {
+		for _, item := range programs {
+			item.program.SetInvocationObserver(func(binding toolruntime.Binding) { handoffs <- binding })
+		}
 	}))))
 	// The serving router must report the activated bytes, not reread the locator.
 	for _, artifact := range artifacts {

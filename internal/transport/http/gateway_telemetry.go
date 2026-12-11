@@ -1,4 +1,4 @@
-package app
+package httptransport
 
 import (
 	"net/http"
@@ -16,16 +16,16 @@ type gatewayTelemetry struct {
 	request, upstream metric.Float64Histogram
 }
 
-func newGatewayTelemetry(t *telemetry) (*gatewayTelemetry, error) {
-	if t == nil || (t.traceProvider == nil && t.meterProvider == nil) {
+func newGatewayTelemetry(tracing trace.TracerProvider, metrics metric.MeterProvider) (*gatewayTelemetry, error) {
+	if tracing == nil && metrics == nil {
 		return nil, nil
 	}
 	g := new(gatewayTelemetry)
-	if t.traceProvider != nil {
-		g.tracer = t.traceProvider.Tracer("agent-board/gateway")
+	if tracing != nil {
+		g.tracer = tracing.Tracer("agent-board/gateway")
 	}
-	if t.meterProvider != nil {
-		meter := t.meterProvider.Meter("agent-board/gateway")
+	if metrics != nil {
+		meter := metrics.Meter("agent-board/gateway")
 		var err error
 		g.request, err = meter.Float64Histogram("agent_board.gateway.request.duration", metric.WithUnit("s"))
 		if err != nil {

@@ -33,11 +33,7 @@ func NewHandler(svc *gateway.Service, capabilityID string, resolve gateway.Princ
 // NewHandlerWithTransport applies the Gateway HTTP policy to transport for
 // requests sent by this handler. A nil transport uses the default.
 func NewHandlerWithTransport(svc *gateway.Service, capabilityID string, resolve gateway.PrincipalResolver, transport http.RoundTripper) (http.Handler, error) {
-	return newHandler(svc, capabilityID, resolve, transport, nil)
-}
-
-func newHandler(svc *gateway.Service, capabilityID string, resolve gateway.PrincipalResolver, transport http.RoundTripper, push *PushRelay) (http.Handler, error) {
-	return mountedHandler(svc, capabilityID, resolve, transport, push, nil)
+	return mountedHandler(svc, capabilityID, resolve, transport, nil, nil)
 }
 
 func mountedHandler(svc *gateway.Service, capabilityID string, resolve gateway.PrincipalResolver, transport http.RoundTripper, push *PushRelay, unwrap func(http.Handler) http.Handler) (http.Handler, error) {

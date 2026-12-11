@@ -22,6 +22,7 @@ import (
 	workspacev1 "github.com/miinhho/agent-board/gen/go/workspace/v1"
 	"github.com/miinhho/agent-board/internal/access"
 	accessstorage "github.com/miinhho/agent-board/internal/access/storage"
+	"github.com/miinhho/agent-board/internal/app/config"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/miinhho/agent-board/internal/platform/rpcauth"
 	"github.com/miinhho/agent-board/internal/toolruntime"
@@ -111,7 +112,7 @@ func TestInstalledManagedCommands(t *testing.T) {
 		"workspace": map[string]any{
 			"database":      db("workspace"),
 			"create_limits": map[string]any{"approved_images": []string{image}, "max_ttl": "5m"},
-			"provider":      map[string]string{"name": workspaceProviderName, "origin": provider.URL, "ca": "root.pem", "execd_ca": "root.pem", "api_key_file": providerKeyFile},
+			"provider":      map[string]string{"name": config.WorkspaceProviderName, "origin": provider.URL, "ca": "root.pem", "execd_ca": "root.pem", "api_key_file": providerKeyFile},
 			"commands":      []workspaceCommandSettings{{Policy: workspacePolicy, Image: image, Argv: []string{"/usr/bin/approved"}}},
 		},
 		"gateway": map[string]any{
@@ -123,7 +124,7 @@ func TestInstalledManagedCommands(t *testing.T) {
 	}
 	files["manifest.json"] = writeJSON(manifest)
 	writeBootstrapFiles(t, dir, files)
-	ready, err := prepareDeployment(filepath.Join(dir, "manifest.json"))
+	ready, err := config.PrepareDeployment(filepath.Join(dir, "manifest.json"))
 	mustWork(t, err)
 	serving, stop := context.WithCancel(ctx)
 	result := make(chan error, 1)

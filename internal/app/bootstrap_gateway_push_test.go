@@ -164,12 +164,15 @@ func testInstalledPush(t *testing.T, split bool) {
 	push := &config.PushReady{Enrollment: enrollment, Policy: a2ahttp.PushPolicy{
 		RelayURL: relayURL, Destinations: []a2ahttp.PushDestination{{PushScope: scope, Bearer: destBearer}},
 	}}
-	config := &bootstrapGatewayReady{HTTP: bootstrapListenerReady{Address: webAddr, TLS: serverTLS(4)}, Roots: roots, Routes: config.GatewayRoutes{A2A: routes}, Push: push}
-	accessReady := bootstrapReady{Deployment: deploymentPlan{Roles: []Role{bootstrapAccessRole}, Listen: accessAddr, RPCTLS: serverTLS(5),
-		Databases: map[Role]bootstrapDatabaseReady{bootstrapAccessRole: {SQLite: accessPath}}}, Access: bootstrapAccessReady{AuthorityID: authority}}
-	gatewayReady := bootstrapReady{Deployment: deploymentPlan{Roles: []Role{Gateway}, Listen: gatewayAddr, RPCTLS: serverTLS(6),
-		Databases: map[Role]bootstrapDatabaseReady{Gateway: {SQLite: gatewayPath}}}, Gateway: config}
-	start := func(ready bootstrapReady) func() {
+	gatewayInputs := &config.GatewayReady{HTTP: config.ListenerReady{Address: webAddr, TLS: serverTLS(4)}, Roots: roots, Push: push}
+	accessReady := config.BootstrapReady{Deployment: config.Deployment{Roles: []Role{config.Access}, Listen: accessAddr, RPCTLS: serverTLS(5),
+		Databases: map[Role]config.Database{config.Access: {SQLite: accessPath}}},
+		ManagedServices: config.ManagedServices{Access: config.AccessReady{AuthorityID: authority}}}
+	gatewayReady := config.BootstrapReady{Deployment: config.Deployment{Roles: []Role{Gateway}, Listen: gatewayAddr, RPCTLS: serverTLS(6),
+		GatewayRoutes: &config.GatewayRoutes{A2A: routes},
+		Databases:     map[Role]config.Database{Gateway: {SQLite: gatewayPath}}},
+		ManagedServices: config.ManagedServices{Gateway: gatewayInputs}}
+	start := func(ready config.BootstrapReady) func() {
 		life, end := context.WithCancel(ctx)
 		result := make(chan error, 1)
 		go func() {
@@ -183,17 +186,17 @@ func testInstalledPush(t *testing.T, split bool) {
 	if split {
 		privateAddr, private, peer := addr(), serverTLS(7), leaf(8, x509.ExtKeyUsageClientAuth)
 		private.ClientCAs = roots
-		accessReady.Access.GatewayDecision = &bootstrapDecisionReady{ListenerReady: bootstrapListenerReady{Address: privateAddr, TLS: private}, Client: peer.Leaf}
+		accessReady.Access.GatewayDecision = &config.DecisionReady{ListenerReady: config.ListenerReady{Address: privateAddr, TLS: private}, Client: peer.Leaf}
 		client := trusted.Clone()
 		client.Certificates = []tls.Certificate{peer}
 		client.VerifyConnection = bootstrapVerifyPeerLeaf(private.Certificates[0].Leaf)
-		gatewayReady.Access = bootstrapAccessReady{AuthorityID: authority, GatewayTarget: privateAddr, Clients: map[Role]*tls.Config{Gateway: client}}
+		gatewayReady.Access = config.AccessReady{AuthorityID: authority, GatewayTarget: privateAddr, Clients: map[Role]*tls.Config{Gateway: client}}
 		stopAccess = start(accessReady)
 	} else {
-		gatewayReady.GatewayListener = bootstrapListenerReady{Address: gatewayAddr, TLS: gatewayReady.RPCTLS}
+		gatewayReady.GatewayListener = config.ListenerReady{Address: gatewayAddr, TLS: gatewayReady.RPCTLS}
 		gatewayReady.Listen, gatewayReady.RPCTLS, gatewayReady.Access = accessAddr, accessReady.RPCTLS, accessReady.Access
-		gatewayReady.Roles = []Role{bootstrapAccessRole, Gateway}
-		gatewayReady.Databases[bootstrapAccessRole] = accessReady.Databases[bootstrapAccessRole]
+		gatewayReady.Roles = []Role{config.Access, Gateway}
+		gatewayReady.Databases[config.Access] = accessReady.Databases[config.Access]
 	}
 	gconn, err := dialInstalledPeer(gatewayAddr, trusted)
 	mustWork(t, err)

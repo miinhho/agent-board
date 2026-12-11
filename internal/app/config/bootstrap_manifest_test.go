@@ -29,11 +29,8 @@ func TestBootstrapPublicLocatorsRejectAliasesBeforeResolution(t *testing.T) {
 	base := workspaceBootstrapDocument(t, []string{"inbox", "workspace"}, "127.0.0.1:8080", "tls://access.test:443", "https://provider.test")
 	base = strings.Replace(base, `"version":`, `"telemetry":{"origin":"https://collector.test","signals":["traces"],"ca":"trust/collector.pem","client_tls":{"cert":"trust/collector-client.pem","key_file":"collector-key.json"}},"version":`, 1)
 	dir := t.TempDir()
-	plan, err := parseBootstrapManifest([]byte(base), dir)
+	_, err := parseBootstrapManifest([]byte(base), dir)
 	mustWork(t, err)
-	if plan.listener.TLS.Cert == "" || plan.telemetry.clientTLS == nil {
-		t.Fatal("fixture did not select both optional certificate paths")
-	}
 	for _, tc := range []struct{ name, canonical, alias string }{
 		{"listener trailing slash", "listener.pem", "listener.pem/"},
 		{"Access roots trailing backslash", "trust/access.pem", `trust/access.pem\`},

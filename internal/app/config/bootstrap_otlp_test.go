@@ -37,13 +37,10 @@ func TestBootstrapOTLPTraceSamplingValidation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			manifest := bootstrapOTLPManifest{Origin: "https://collector.example:443",
 				Signals: []string{tc.signal}, CA: "collector.pem", TraceSampleRatio: &tc.ratio}
-			plan, err := manifest.plan(t.TempDir())
+			err := manifest.validate(t.TempDir())
 			if tc.valid {
 				mustWork(t, err)
-				if plan.traceSampleRatio == nil || *plan.traceSampleRatio != tc.ratio {
-					t.Fatal("plan did not retain the configured sample ratio")
-				}
-			} else if plan != nil || err == nil || !strings.Contains(err.Error(), "telemetry.trace_sample_ratio") {
+			} else if err == nil || !strings.Contains(err.Error(), "telemetry.trace_sample_ratio") {
 				t.Fatalf("invalid sample ratio: %v", err)
 			}
 		})
@@ -92,10 +89,6 @@ func TestBootstrapOTLPPreflightBindsSelectedExportersOffline(t *testing.T) {
 			}
 			plan, err := parseBootstrapManifest([]byte(manifest), dir)
 			mustWork(t, err)
-			if keepTelemetry && (plan.telemetry.ca != filepath.Join(dir, "collector.pem") || plan.telemetry.clientTLS.Cert != filepath.Join(dir, "collector-client.pem")) {
-				t.Fatal("telemetry input locators did not use the deployment directory")
-			}
-
 			files := mixedTLSFiles(t, accessCA, accessCAKey)
 			files["trust/provider.pem"] = []byte(bootstrapTestCertificatePEM(providerCA))
 			files["trust/execd.pem"] = files["trust/provider.pem"]
@@ -149,12 +142,12 @@ func TestBootstrapOTLPPreflightBindsSelectedExportersOffline(t *testing.T) {
 				if err == nil || tc.want != nil && !errors.Is(err, tc.want) || tc.diagnostic != "" && !strings.Contains(err.Error(), tc.diagnostic) || strings.Contains(err.Error(), forbiddenFile) || strings.Contains(err.Error(), otlpFixtureHeader) {
 					t.Fatalf("expected sanitized telemetry rejection, got %v", err)
 				}
-				if ready.Telemetry != nil || ready.Workspace != nil || ready.Access.Clients != nil || ready.Databases[Inbox].Selected() {
+				if ready.Telemetry != nil || ready.WorkspaceProvider.APIKey != "" || ready.WorkspaceLimits != nil || ready.Access.Clients != nil || ready.Databases[Inbox].Selected() {
 					t.Fatal("failed preflight returned activation inputs")
 				}
 			} else {
 				mustWork(t, err)
-				if ready.Workspace == nil || ready.Workspace.APIKey != providerFixtureKey || len(ready.Access.Clients) != 2 || ready.Databases[Inbox].SQLite != filepath.Join(dir, "state", "inbox.sqlite") {
+				if ready.WorkspaceProvider.APIKey != providerFixtureKey || len(ready.Access.Clients) != 2 || ready.Databases[Inbox].SQLite != filepath.Join(dir, "state", "inbox.sqlite") {
 					t.Fatal("preflight did not prepare all selected role inputs")
 				}
 				if keepTelemetry {

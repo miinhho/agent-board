@@ -8,6 +8,8 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
+	"fmt"
+	"net"
 	"slices"
 )
 
@@ -145,4 +147,41 @@ func (keys *bootstrapTLSKeys) add(leaf *x509.Certificate) error {
 	}
 	*keys = append(*keys, leaf.PublicKey)
 	return nil
+}
+
+type bootstrapAccessPeer struct {
+	target, serverName, ca, serverCert string
+}
+
+type bootstrapPeerManifest struct {
+	Address    string `json:"address"`
+	CA         string `json:"ca"`
+	ServerCert string `json:"server_cert"`
+}
+
+func (p *bootstrapPeerManifest) plan(dir string) (*bootstrapAccessPeer, error) {
+	if p == nil {
+		return nil, nil
+	}
+	target, secure, err := PeerTarget(p.Address)
+	if err != nil || !secure || !validBootstrapFilePath(p.CA) || !validBootstrapFilePath(p.ServerCert) {
+		return nil, fmt.Errorf("%w: peer requires TLS address, CA and enrolled server certificate", errBootstrapManifest)
+	}
+	host, _, _ := net.SplitHostPort(target)
+	return &bootstrapAccessPeer{target: target, serverName: host, ca: resolvePath(dir, p.CA), serverCert: resolvePath(dir, p.ServerCert)}, nil
+}
+
+func (p *bootstrapAccessPeer) preflight(keys *bootstrapTLSKeys) (*tls.Config, error) {
+	roots, err := bootstrapRoots(p.ca)
+	if err != nil {
+		return nil, err
+	}
+	leaf, err := bootstrapPeerLeaf(p.serverCert, roots, p.serverName, x509.ExtKeyUsageServerAuth)
+	if err != nil {
+		return nil, err
+	}
+	if err := keys.add(leaf); err != nil {
+		return nil, err
+	}
+	return &tls.Config{ServerName: p.serverName, RootCAs: roots, VerifyConnection: VerifyPeerLeaf(leaf), MinVersion: tls.VersionTLS12}, nil
 }

@@ -41,7 +41,7 @@ func (PushReady) Format(out fmt.State, _ rune) {
 	_, _ = io.WriteString(out, "[redacted A2A push settings]")
 }
 
-func (m *bootstrapPushManifest) plan(dir string, routes map[string]A2ARoute, occupied map[string]struct{}) (*bootstrapPushPlan, error) {
+func (m *bootstrapPushManifest) plan(dir string, routes map[string]a2ahttp.Route, occupied map[string]struct{}) (*bootstrapPushPlan, error) {
 	invalid := fmt.Errorf("%w: invalid gateway.a2a_push policy", errBootstrapManifest)
 	enrollment, err := a2ahttp.NewPushEnrollment(m.RelayURL)
 	if err != nil || !validRoute(enrollment.Path()) || len(m.Destinations) == 0 {

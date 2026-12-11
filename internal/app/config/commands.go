@@ -10,12 +10,6 @@ import (
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/miinhho/agent-board/internal/toolruntime"
 	"github.com/miinhho/agent-board/internal/workspace"
-	jsonschema "github.com/santhosh-tekuri/jsonschema/v6"
-)
-
-const (
-	maxCommandInput  = 64 << 10
-	MaxCommandOutput = 256 << 10 // Text and structured MCP results both JSON-escape this output.
 )
 
 type ApprovedCommandPolicy struct {
@@ -42,58 +36,28 @@ type WorkspaceCommandSettings struct {
 	MaxOutputBytes int                   `json:"max_output_bytes"`
 }
 
-type CommandPolicy struct {
-	Target        gateway.CommandTarget
-	Allowed       map[string]struct{}
-	Definition    gateway.Definition
-	input, output *jsonschema.Schema
-}
-
-func compileCommandPolicy(cfg ApprovedCommandPolicy, namespaces map[string]NamespaceSettings) (*CommandPolicy, error) {
+func compileCommandPolicy(cfg ApprovedCommandPolicy, namespaces map[string]NamespaceSettings) (*gateway.CommandPolicy, error) {
 	if gateway.ValidateID(cfg.ID) != nil || gateway.ValidateID(cfg.Revision) != nil || len(cfg.Namespaces) == 0 {
 		return nil, errors.New("approved command requires an ID, revision, and allowed namespaces")
 	}
-	p := &CommandPolicy{
-		Target:     gateway.CommandTarget{ID: cfg.ID, Revision: cfg.Revision},
-		Allowed:    make(map[string]struct{}, len(cfg.Namespaces)),
-		Definition: gateway.Definition{Description: cfg.Description, InputSchema: cfg.InputSchema, OutputSchema: cfg.OutputSchema},
-	}
+	allowed := make(map[string]struct{}, len(cfg.Namespaces))
 	for _, name := range cfg.Namespaces {
 		_, known := namespaces[name]
 		if namespaces == nil {
 			known = identity.ValidNamespace(name)
 		}
-		_, duplicate := p.Allowed[name]
+		_, duplicate := allowed[name]
 		if !known || duplicate {
 			return nil, errors.New("approved command namespaces must be configured and unique")
 		}
-		p.Allowed[name] = struct{}{}
+		allowed[name] = struct{}{}
 	}
-	var err error
-	if p.input, err = gateway.CompileObjectSchema(cfg.InputSchema); err != nil {
-		return nil, errors.New("invalid approved command input schema")
-	}
-	if p.output, err = gateway.CompileObjectSchema(cfg.OutputSchema); err != nil {
-		return nil, errors.New("invalid approved command output schema")
-	}
-	return p, nil
-}
-
-func (p *CommandPolicy) Permits(actor identity.Actor) bool {
-	_, allowed := p.Allowed[actor.Namespace]
-	return allowed && actor.Kind == identity.User && actor.SubjectID != ""
-}
-
-func (p *CommandPolicy) InputAllowed(raw json.RawMessage) bool {
-	return workspace.ValidateApprovedCommandInput(raw, maxCommandInput) == nil && gateway.MatchesObject(p.input, raw)
-}
-
-func (p *CommandPolicy) OutputAllowed(raw json.RawMessage) bool {
-	return workspace.ValidateApprovedCommandInput(raw, MaxCommandOutput) == nil && gateway.MatchesObject(p.output, raw)
+	return gateway.NewCommandPolicy(gateway.CommandTarget{ID: cfg.ID, Revision: cfg.Revision}, allowed,
+		gateway.Definition{Description: cfg.Description, InputSchema: cfg.InputSchema, OutputSchema: cfg.OutputSchema})
 }
 
 type WorkspaceCommand struct {
-	*CommandPolicy
+	*gateway.CommandPolicy
 	Process workspace.ApprovedCommandDefinition
 }
 
@@ -112,13 +76,13 @@ func compileWorkspaceCommands(cfg []WorkspaceCommandSettings, namespaces map[str
 			return nil, fmt.Errorf("command %s timeout: %w", policy.Target.ID, err)
 		}
 		if item.MaxInputBytes == 0 {
-			item.MaxInputBytes = maxCommandInput
+			item.MaxInputBytes = gateway.MaxCommandInput
 		}
 		if item.MaxOutputBytes == 0 {
-			item.MaxOutputBytes = MaxCommandOutput
+			item.MaxOutputBytes = gateway.MaxCommandOutput
 		}
-		if item.MaxOutputBytes > MaxCommandOutput {
-			return nil, fmt.Errorf("isolated command %s output limit exceeds %d bytes", policy.Target.ID, MaxCommandOutput)
+		if item.MaxOutputBytes > gateway.MaxCommandOutput {
+			return nil, fmt.Errorf("isolated command %s output limit exceeds %d bytes", policy.Target.ID, gateway.MaxCommandOutput)
 		}
 		def := workspace.ApprovedCommandDefinition{Image: item.Image, Argv: item.Argv, Timeout: timeout, MaxInputBytes: item.MaxInputBytes, MaxOutputBytes: item.MaxOutputBytes}
 		if err := def.Validate(); err != nil {
@@ -129,13 +93,8 @@ func compileWorkspaceCommands(cfg []WorkspaceCommandSettings, namespaces map[str
 	return commands, nil
 }
 
-type CommandApprovalKey struct {
-	Namespace string
-	Binding   gateway.CommandBinding
-}
-
 type RemoteCommand struct {
-	*CommandPolicy
+	*gateway.CommandPolicy
 	Address string
 	Timeout time.Duration
 }
@@ -149,12 +108,8 @@ type RegisteredRuntimeSettings struct {
 	Timeout            string                `json:"timeout"`
 }
 
-func RuntimeBinding(namespace string, b gateway.CommandBinding) toolruntime.Binding {
-	return toolruntime.Binding{Namespace: namespace, CapabilityID: b.CapabilityID, CapabilityRevision: b.CapabilityRevision, CommandID: b.Target.ID, CommandRevision: b.Target.Revision}
-}
-
 type RuntimeSpec struct {
-	*CommandPolicy
+	*gateway.CommandPolicy
 	Prepared *toolruntime.Registration
 }
 
@@ -171,8 +126,11 @@ func (item RegisteredRuntimeSettings) resolve(namespaces map[string]NamespaceSet
 	if err != nil || timeout > 5*time.Minute {
 		return RuntimeSpec{}, errors.New("registered runtime timeout must be positive and at most 5m")
 	}
-	binding := RuntimeBinding(item.Namespace, gateway.CommandBinding{CapabilityID: item.CapabilityID, CapabilityRevision: item.CapabilityRevision, Target: policy.Target})
-	prepared, err := toolruntime.PrepareRegistration(binding, item.Artifact, grants, timeout, maxCommandInput, MaxCommandOutput)
+	binding := toolruntime.Binding{
+		Namespace: item.Namespace, CapabilityID: item.CapabilityID, CapabilityRevision: item.CapabilityRevision,
+		CommandID: policy.Target.ID, CommandRevision: policy.Target.Revision,
+	}
+	prepared, err := toolruntime.PrepareRegistration(binding, item.Artifact, grants, timeout, gateway.MaxCommandInput, gateway.MaxCommandOutput)
 	if err != nil {
 		return RuntimeSpec{}, err
 	}

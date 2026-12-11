@@ -20,6 +20,7 @@ import (
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
 	gatewayv1 "github.com/miinhho/agent-board/gen/go/gateway/v1"
+	"github.com/miinhho/agent-board/internal/app/config"
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"go.uber.org/fx"
@@ -324,7 +325,7 @@ func checkGatewayApprovedCardRegistration(t *testing.T) {
 func TestGatewayRejectsLegacyCardConfiguration(t *testing.T) {
 	path := writeTestSettings(t, serviceSettings{})
 	mustWork(t, os.WriteFile(path, []byte(`{"gateway":{"a2a_cards":[]}}`), 0o600))
-	_, err := resolveSettings(Config{Role: Gateway, Listen: "127.0.0.1:0", ConfigFile: path})
+	_, err := config.Resolve(Config{Role: Gateway, Listen: "127.0.0.1:0", ConfigFile: path})
 	if err == nil || !strings.Contains(err.Error(), "invalid or ambiguous configuration JSON") {
 		t.Fatalf("legacy startup field was not rejected by the strict loader: %v", err)
 	}

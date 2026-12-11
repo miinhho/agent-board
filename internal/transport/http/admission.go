@@ -12,7 +12,7 @@ import (
 	"github.com/miinhho/agent-board/internal/platform/rpcauth"
 )
 
-func AdmitConfigured(w http.ResponseWriter, r *http.Request, namespace string, policy identity.Namespaces) (context.Context, bool) {
+func admitConfigured(w http.ResponseWriter, r *http.Request, namespace string, policy identity.Namespaces) (context.Context, bool) {
 	ctx := r.Context()
 	principal, _ := auth.Principal(ctx)
 	actor, err := policy.Admit(namespace, principal)
@@ -24,7 +24,7 @@ func AdmitConfigured(w http.ResponseWriter, r *http.Request, namespace string, p
 	return nil, false
 }
 
-func AdmitLive(w http.ResponseWriter, r *http.Request, namespace string, admit func(context.Context, string, string) (context.Context, error)) (context.Context, bool) {
+func admitLive(w http.ResponseWriter, r *http.Request, namespace string, admit func(context.Context, string, string) (context.Context, error)) (context.Context, bool) {
 	bearer, err := auth.ParseBearerHeaders(r.Header.Values("Authorization"))
 	if err == nil {
 		var scoped context.Context

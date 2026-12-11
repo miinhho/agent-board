@@ -5,13 +5,15 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/miinhho/agent-board/internal/app/config"
 )
 
 type shardGuard struct {
 	mode, id, database, lock string
 }
 
-func resolveShard(cfg ShardConfig, settings resolvedSettings) (shardGuard, error) {
+func resolveShard(cfg ShardConfig, settings config.Settings) (shardGuard, error) {
 	if len(settings.Roles) != 1 || (cfg.Mode != "new" && cfg.Mode != "resume") || strings.TrimSpace(cfg.ID) == "" || strings.ContainsAny(cfg.ID, "\x00\n\r") {
 		return shardGuard{}, errors.New("shard guard requires one role, new or resume, and a shard ID")
 	}

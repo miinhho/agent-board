@@ -73,7 +73,7 @@ func buildWorkspace(ctx context.Context, db config.Database, providerConfig open
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("open Workspace database: %w", err)
 	}
-	if err := store.SetProvider(ctx, workspaceProviderName); err != nil {
+	if err := store.SetProvider(ctx, config.WorkspaceProviderName); err != nil {
 		return nil, nil, nil, errors.Join(fmt.Errorf("pin Workspace provider: %w", err), store.Close())
 	}
 	if limits != nil {

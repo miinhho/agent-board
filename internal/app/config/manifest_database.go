@@ -4,6 +4,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/miinhho/agent-board/internal/platform/serverdb"
@@ -12,7 +13,7 @@ import (
 var bootstrapDatabaseRoles = [...]Role{Access, Inbox, Workspace, Execution, Gateway}
 
 func (m *bootstrapManifest) databasePlans(dir string) (map[Role]bootstrapDatabasePlan, error) {
-	var databases map[Role]bootstrapDatabasePlan
+	databases := make(map[Role]bootstrapDatabasePlan, len(m.Roles))
 	for _, name := range m.Roles {
 		role := Role(name)
 		var spec bootstrapDatabase
@@ -41,29 +42,25 @@ func (m *bootstrapManifest) databasePlans(dir string) (map[Role]bootstrapDatabas
 				}
 			}
 		}
-		if databases == nil {
-			databases = make(map[Role]bootstrapDatabasePlan, len(m.Roles))
-		}
 		databases[role] = plan
 	}
 	return databases, nil
 }
 
-func (p bootstrapPlan) prepareDatabases(keys *bootstrapTLSKeys) (map[Role]Database, error) {
-	if len(p.databases) == 0 {
-		return nil, nil
-	}
-	result := make(map[Role]Database, len(p.databases))
+func prepareManifestDatabases(inputs map[Role]bootstrapDatabasePlan, plan *Deployment, keys *bootstrapTLSKeys) error {
+	plan.Databases = make(map[Role]Database, len(inputs))
+	plan.Roles = make([]Role, 0, len(inputs))
 	for _, role := range bootstrapDatabaseRoles {
-		if plan, selected := p.databases[role]; selected {
-			ready, err := plan.preflight(keys)
+		if db, selected := inputs[role]; selected {
+			ready, err := db.preflight(keys)
 			if err != nil {
-				return nil, err
+				return err
 			}
-			result[role] = ready
+			plan.Databases[role] = ready
+			plan.Roles = append(plan.Roles, role)
 		}
 	}
-	return result, nil
+	return nil
 }
 
 func (d bootstrapDatabaseDestination) sameDatabase(other bootstrapDatabaseDestination) bool {
@@ -121,16 +118,17 @@ type bootstrapDatabasePlan struct {
 }
 
 type bootstrapServerDatabasePlan struct {
-	bootstrapServerDatabase
-	destination bootstrapDatabaseDestination
+	destination      bootstrapDatabaseDestination
+	ca, passwordFile string
+	clientTLS        *bootstrapKeyPair
 }
-
-func (d bootstrapDatabasePlan) selected() bool { return d.sqlite != "" || d.server != nil }
 
 func (d bootstrapDatabase) plan(dir string, role Role) (bootstrapDatabasePlan, error) {
 	if d.Server == nil {
-		path, err := (bootstrapSQLite{Driver: d.Driver, DataDir: d.DataDir}).plan(dir, role)
-		return bootstrapDatabasePlan{sqlite: path}, err
+		if d.Driver != "sqlite" || !validBootstrapFilePath(d.DataDir) {
+			return bootstrapDatabasePlan{}, fmt.Errorf("%w: %s.database requires SQLite and data_dir", errBootstrapManifest, role)
+		}
+		return bootstrapDatabasePlan{sqlite: filepath.Join(resolvePath(dir, d.DataDir), string(role)+".sqlite")}, nil
 	}
 	s := *d.Server
 	if (d.Driver != "mysql" && d.Driver != "postgres") || d.DataDir != "" || !validBootstrapFilePath(s.CA) ||
@@ -138,10 +136,9 @@ func (d bootstrapDatabase) plan(dir string, role Role) (bootstrapDatabasePlan, e
 		s.ClientTLS != nil && !s.ClientTLS.plan(dir) {
 		return bootstrapDatabasePlan{}, fmt.Errorf("%w: %s.database requires an explicit server target, trust and credential files", errBootstrapManifest, role)
 	}
-	s.CA = resolvePath(dir, s.CA)
 	return bootstrapDatabasePlan{server: &bootstrapServerDatabasePlan{
-		bootstrapServerDatabase: s,
-		destination:             bootstrapDatabaseDestination{Driver: d.Driver, Role: role, Target: s.Target},
+		destination: bootstrapDatabaseDestination{Driver: d.Driver, Role: role, Target: s.Target},
+		ca:          resolvePath(dir, s.CA), passwordFile: s.PasswordFile, clientTLS: s.ClientTLS,
 	}}, nil
 }
 
@@ -160,12 +157,12 @@ func (d bootstrapDatabasePlan) preflight(keys *bootstrapTLSKeys) (Database, erro
 	return Database{Server: &connector}, nil
 }
 
-func (s bootstrapServerDatabasePlan) preflight(keys *bootstrapTLSKeys) (*serverdb.Prepared, error) {
-	roots, err := bootstrapRoots(s.CA)
+func (s *bootstrapServerDatabasePlan) preflight(keys *bootstrapTLSKeys) (*serverdb.Prepared, error) {
+	roots, err := bootstrapRoots(s.ca)
 	if err != nil {
 		return nil, fmt.Errorf("CA: %w", err)
 	}
-	raw, err := ReadFile(s.PasswordFile, maxCredentialBytes)
+	raw, err := ReadFile(s.passwordFile, maxCredentialBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -175,20 +172,21 @@ func (s bootstrapServerDatabasePlan) preflight(keys *bootstrapTLSKeys) (*serverd
 		return nil, fmt.Errorf("database password does not match the selected destination")
 	}
 	var certificate *tls.Certificate
-	if s.ClientTLS != nil {
+	if s.clientTLS != nil {
 		certificate, err = s.clientCertificate(keys)
 		if err != nil {
 			return nil, err
 		}
 	}
+	target := &s.destination.Target
 	return serverdb.Prepare(serverdb.ExplicitConfig{
-		Driver: s.destination.Driver, Host: s.Target.Host, Port: s.Target.Port, User: s.Target.User,
-		Password: password.Password, Database: s.Target.Database, TLSName: s.Target.TLSName, Roots: roots, ClientIdentity: certificate,
+		Driver: s.destination.Driver, Host: target.Host, Port: target.Port, User: target.User,
+		Password: password.Password, Database: target.Database, TLSName: target.TLSName, Roots: roots, ClientIdentity: certificate,
 	})
 }
 
-func (s bootstrapServerDatabasePlan) clientCertificate(keys *bootstrapTLSKeys) (*tls.Certificate, error) {
-	raw, err := ReadFile(s.ClientTLS.KeyFile, maxCredentialBytes)
+func (s *bootstrapServerDatabasePlan) clientCertificate(keys *bootstrapTLSKeys) (*tls.Certificate, error) {
+	raw, err := ReadFile(s.clientTLS.KeyFile, maxCredentialBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -199,7 +197,7 @@ func (s bootstrapServerDatabasePlan) clientCertificate(keys *bootstrapTLSKeys) (
 		return nil, fmt.Errorf("database client key does not match the selected destination")
 	}
 	defer clear(key.KeyPEM)
-	cert, err := bootstrapCertificateWithKey(s.ClientTLS.Cert, key.KeyPEM, x509.ExtKeyUsageClientAuth)
+	cert, err := bootstrapCertificateWithKey(s.clientTLS.Cert, key.KeyPEM, x509.ExtKeyUsageClientAuth)
 	if err != nil {
 		return nil, err
 	}

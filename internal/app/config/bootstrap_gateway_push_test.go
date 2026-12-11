@@ -16,7 +16,7 @@ func TestBootstrapPushEnrollmentRejectsUnscopedInputs(t *testing.T) {
 	const destination = "https://receiver.example/webhook"
 	good := a2ahttp.PushScope{Namespace: "red", Capability: "agent", Upstream: provider, URL: destination}
 	const file = "push-credential.json"
-	routes := map[string]A2ARoute{"/agent": {Namespace: "red", CapabilityID: "agent"}}
+	routes := map[string]a2ahttp.Route{"/agent": {Namespace: "red", CapabilityID: "agent"}}
 	dest := bootstrapPushDestination{Scope: good, BearerFile: file, ProviderLeaf: strings.Repeat("a", 64), DestinationLeaf: strings.Repeat("b", 64)}
 	for _, tc := range []struct {
 		name, relay string

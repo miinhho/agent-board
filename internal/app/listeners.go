@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"log/slog"
 	"math"
 	"net"
 	"net/http"
@@ -11,10 +12,18 @@ import (
 	"time"
 
 	"github.com/miinhho/agent-board/internal/app/config"
+	"github.com/miinhho/agent-board/internal/gateway"
+	"github.com/miinhho/agent-board/internal/platform/auth"
+	"github.com/miinhho/agent-board/internal/platform/identity"
 	grpctransport "github.com/miinhho/agent-board/internal/transport/grpc"
+	httptransport "github.com/miinhho/agent-board/internal/transport/http"
 	"github.com/miinhho/agent-board/internal/workspace"
+	"go.uber.org/fx"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/health"
+	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/test/bufconn"
 )
 
@@ -33,7 +42,7 @@ const (
 	manifestSocketCount
 )
 
-func trackedWorkspaceReceiver(peer *bootstrapDecisionReady, commands *workspace.TrackedCommands, opts ...grpc.ServerOption) *grpc.Server {
+func trackedWorkspaceReceiver(peer *config.DecisionReady, commands *workspace.TrackedCommands, opts ...grpc.ServerOption) *grpc.Server {
 	tlsConfig := peer.TLS.Clone()
 	tlsConfig.ClientAuth = tls.RequireAndVerifyClientCert
 	tlsConfig.VerifyConnection = config.VerifyPeerLeaf(peer.Client)
@@ -67,7 +76,7 @@ type roleRPCReceiver interface {
 }
 
 type manifestSocket struct {
-	bootstrapListenerReady
+	config.ListenerReady
 	role     Role
 	listener net.Listener
 	receiver roleRPCReceiver
@@ -75,16 +84,16 @@ type manifestSocket struct {
 
 type manifestSockets [manifestSocketCount]manifestSocket
 
-func manifestSocketPlan(r bootstrapReady) manifestSockets {
+func manifestSocketPlan(r config.BootstrapReady) manifestSockets {
 	var sockets manifestSockets
 	public := [...]struct {
 		id       int
 		role     Role
 		selected bool
 	}{
-		{manifestAccessPublic, bootstrapAccessRole, r.Databases[bootstrapAccessRole].Selected()},
+		{manifestAccessPublic, config.Access, r.Databases[config.Access].Selected()},
 		{manifestInboxPublic, Inbox, r.Databases[Inbox].Selected()},
-		{manifestWorkspacePublic, Workspace, r.Workspace != nil},
+		{manifestWorkspacePublic, Workspace, r.Databases[Workspace].Selected()},
 		{manifestExecutionPublic, Execution, r.Execution != nil},
 		{manifestGatewayPublic, Gateway, r.Gateway != nil},
 	}
@@ -92,25 +101,25 @@ func manifestSocketPlan(r bootstrapReady) manifestSockets {
 		if !entry.selected {
 			continue
 		}
-		sockets[entry.id] = manifestSocket{bootstrapListenerReady: r.PublicListener(entry.role), role: entry.role}
+		sockets[entry.id] = manifestSocket{ListenerReady: r.PublicListener(entry.role), role: entry.role}
 	}
 	for _, entry := range [...]struct {
 		id       int
 		role     Role
-		decision *bootstrapDecisionReady
+		decision *config.DecisionReady
 	}{
-		{manifestInboxDecision, bootstrapAccessRole, r.Access.InboxDecision},
-		{manifestWorkspaceDecision, bootstrapAccessRole, r.Access.WorkspaceDecision},
-		{manifestExecutionDecision, bootstrapAccessRole, r.Access.ExecutionDecision},
-		{manifestGatewayDecision, bootstrapAccessRole, r.Access.GatewayDecision},
+		{manifestInboxDecision, config.Access, r.Access.InboxDecision},
+		{manifestWorkspaceDecision, config.Access, r.Access.WorkspaceDecision},
+		{manifestExecutionDecision, config.Access, r.Access.ExecutionDecision},
+		{manifestGatewayDecision, config.Access, r.Access.GatewayDecision},
 		{manifestWorkspaceExecution, Workspace, r.WorkspaceExecution},
 	} {
 		if entry.decision != nil {
-			sockets[entry.id] = manifestSocket{bootstrapListenerReady: entry.decision.ListenerReady, role: entry.role}
+			sockets[entry.id] = manifestSocket{ListenerReady: entry.decision.ListenerReady, role: entry.role}
 		}
 	}
 	if r.Gateway != nil && r.Gateway.HTTP.Address != "" {
-		sockets[manifestGatewayHTTP] = manifestSocket{bootstrapListenerReady: r.Gateway.HTTP, role: Gateway}
+		sockets[manifestGatewayHTTP] = manifestSocket{ListenerReady: r.Gateway.HTTP, role: Gateway}
 	}
 	return sockets
 }
@@ -139,58 +148,70 @@ func (s *manifestSockets) close() {
 	}
 }
 
-func (s *manifestSockets) serve(ctx, openCtx context.Context, cancelOpen context.CancelFunc, workers *executionProcess, stopObservers func()) error {
-	done := make(chan error, len(s))
-	remaining := 0
-	for _, entry := range s {
-		if entry.listener == nil {
-			continue
+type manifestLifecycle struct {
+	fx.In
+	Lifecycle fx.Lifecycle
+	Execution *executionProcess  `optional:"true"`
+	Workspace *workspace.Service `optional:"true"`
+}
+
+func (s *manifestSockets) register(lc fx.Lifecycle, execution *executionProcess, stopObservers func(), failures chan<- error) {
+	var running sync.WaitGroup
+	var workers fx.Hook
+	if execution != nil {
+		workers = execution.workers
+	}
+	stop := func(ctx context.Context, workersStarted bool) error {
+		s.stopRole(Gateway)
+		s.stopRole(Execution)
+		var err error
+		if workersStarted && workers.OnStop != nil {
+			err = workers.OnStop(ctx)
 		}
-		remaining++
-		go func() { done <- entry.receiver.Serve(entry.listener) }()
-	}
-	var err error
-	if workers != nil {
-		err = workers.workers.OnStart(openCtx)
-	}
-	cancelOpen()
-	if err == nil {
-		select {
-		case <-ctx.Done():
-		case err = <-done:
-			remaining--
+		s.stopRole(Workspace)
+		if stopObservers != nil {
+			stopObservers()
 		}
+		s.stopRole(Inbox)
+		s.stopRole(config.Access)
+		running.Wait()
+		return err
 	}
-	// Keep dependencies available until each dependent has actually joined.
-	stopRole := func(role Role) {
-		var stopped sync.WaitGroup
-		for _, entry := range s {
-			if entry.role == role && entry.listener != nil {
-				stopped.Go(entry.receiver.Stop)
+	lc.Append(fx.Hook{
+		OnStart: func(ctx context.Context) error {
+			for _, entry := range s {
+				if entry.listener == nil {
+					continue
+				}
+				running.Go(func() {
+					if err := entry.receiver.Serve(entry.listener); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
+						select {
+						case failures <- err:
+						default:
+						}
+					}
+				})
 			}
+			if workers.OnStart != nil {
+				if err := workers.OnStart(ctx); err != nil {
+					return errors.Join(err, stop(context.Background(), false))
+				}
+			}
+			return nil
+		},
+		OnStop: func(ctx context.Context) error { return stop(ctx, true) },
+	})
+}
+
+// Keep dependencies available until each dependent has actually joined.
+func (s *manifestSockets) stopRole(role Role) {
+	var stopped sync.WaitGroup
+	for _, entry := range s {
+		if entry.role == role && entry.listener != nil {
+			stopped.Go(entry.receiver.Stop)
 		}
-		stopped.Wait()
 	}
-	stopRole(Gateway)
-	stopRole(Execution)
-	if workers != nil {
-		err = errors.Join(err, workers.workers.OnStop(context.Background()))
-	}
-	stopRole(Workspace)
-	if stopObservers != nil {
-		stopObservers()
-	}
-	stopRole(Inbox)
-	stopRole(bootstrapAccessRole)
-	for range remaining {
-		if next := <-done; err == nil && !errors.Is(next, grpc.ErrServerStopped) {
-			err = next
-		}
-	}
-	if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
-		return nil
-	}
-	return err
+	stopped.Wait()
 }
 
 type manifestHTTP struct {
@@ -221,7 +242,12 @@ func newManifestHTTP(config *tls.Config, handler http.Handler) *manifestHTTP {
 }
 
 func (r *manifestHTTP) Serve(listener net.Listener) error {
-	err := r.server.ServeTLS(listener, "", "")
+	var err error
+	if r.server.TLSConfig != nil {
+		err = r.server.ServeTLS(listener, "", "")
+	} else {
+		err = r.server.Serve(listener)
+	}
 	if errors.Is(err, http.ErrServerClosed) {
 		return grpc.ErrServerStopped
 	}
@@ -229,16 +255,193 @@ func (r *manifestHTTP) Serve(listener net.Listener) error {
 }
 
 func (r *manifestHTTP) Stop() {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	_ = r.shutdown(ctx, true)
+}
+
+func (r *manifestHTTP) shutdown(ctx context.Context, cancelHandlers bool) error {
 	r.gate.Lock()
 	r.closing = true
 	r.gate.Unlock()
-	r.cancel()
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	if err := r.server.Shutdown(ctx); err != nil {
-		_ = r.server.Close()
+	if cancelHandlers {
+		r.cancel()
 	}
-	// Shutdown/Close can return while a handler unwinds a blocked read/write.
-	// The gate forbids new dependents before this join releases their stores.
-	r.handlers.Wait()
+	err := r.server.Shutdown(ctx)
+	if err != nil {
+		err = errors.Join(err, r.server.Close())
+	}
+	r.cancel()
+	if cancelHandlers {
+		// A handler can still be unwinding after Shutdown/Close returns.
+		r.handlers.Wait()
+	}
+	return err
+}
+
+const bootstrapService = "agent-board.bootstrap"
+
+var transportModule = fx.Module("transport",
+	fx.Provide(grpc.NewServer, newTransport),
+)
+
+type transport struct {
+	server        *grpc.Server
+	health        *health.Server
+	listener      net.Listener
+	cancelWatches context.CancelFunc
+}
+
+func newTransport(server *grpc.Server) *transport {
+	status := health.NewServer()
+	status.SetServingStatus("", healthpb.HealthCheckResponse_NOT_SERVING)
+	watches, cancel := context.WithCancel(context.Background())
+	healthpb.RegisterHealthServer(server, healthService{Server: status, watches: watches})
+	return &transport{server: server, health: status, cancelWatches: cancel}
+}
+
+// An open health watch would otherwise keep GracefulStop waiting indefinitely.
+type healthService struct {
+	*health.Server
+	watches context.Context
+}
+
+func (s healthService) Watch(request *healthpb.HealthCheckRequest, stream healthpb.Health_WatchServer) error {
+	ctx, cancel := context.WithCancel(stream.Context())
+	stop := context.AfterFunc(s.watches, cancel)
+	defer stop()
+	defer cancel()
+	return s.Server.Watch(request, healthWatch{Health_WatchServer: stream, ctx: ctx})
+}
+
+type healthWatch struct {
+	healthpb.Health_WatchServer
+	ctx context.Context
+}
+
+func (w healthWatch) Context() context.Context { return w.ctx }
+
+func reserveTransport(lc fx.Lifecycle, cfg Config, t *transport) {
+	lc.Append(fx.Hook{
+		OnStart: func(ctx context.Context) error {
+			var listen net.ListenConfig
+			listener, err := listen.Listen(ctx, "tcp", cfg.Listen)
+			if err != nil {
+				return err
+			}
+			t.listener = listener
+			return nil
+		},
+		OnStop: func(context.Context) error {
+			err := t.listener.Close()
+			if errors.Is(err, net.ErrClosed) {
+				return nil
+			}
+			return err
+		},
+	})
+}
+
+func registerTransport(lc fx.Lifecycle, shutdown fx.Shutdowner, cfg Config, t *transport) {
+	lc.Append(fx.Hook{
+		OnStart: func(context.Context) error {
+			t.health.SetServingStatus(bootstrapService, healthpb.HealthCheckResponse_SERVING)
+			go func() {
+				if err := t.server.Serve(t.listener); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
+					slog.Error("gRPC service stopped", "error", err)
+					if err := shutdown.Shutdown(fx.ExitCode(1)); err != nil {
+						slog.Error("requesting shutdown", "error", err)
+					}
+				}
+			}()
+			slog.Info("gRPC listening", "address", t.listener.Addr().String(), "role", cfg.Role)
+			return nil
+		},
+		OnStop: func(ctx context.Context) error {
+			t.health.Shutdown()
+			t.cancelWatches()
+			done := make(chan struct{})
+			go func() {
+				t.server.GracefulStop()
+				close(done)
+			}()
+			select {
+			case <-done:
+				return nil
+			case <-ctx.Done():
+				t.server.Stop()
+				return ctx.Err()
+			}
+		},
+	})
+}
+func registerReadiness(lifecycle fx.Lifecycle, transport *transport) {
+	lifecycle.Append(fx.Hook{
+		OnStart: func(context.Context) error {
+			transport.health.SetServingStatus("", healthpb.HealthCheckResponse_SERVING)
+			return nil
+		},
+		OnStop: func(context.Context) error {
+			transport.health.SetServingStatus("", healthpb.HealthCheckResponse_NOT_SERVING)
+			return nil
+		},
+	})
+}
+
+type gatewayHTTP struct {
+	fx.Hook
+	address net.Addr
+}
+
+func newGatewayHTTP(shutdown fx.Shutdowner, settings config.Settings, service *gateway.Service, commands *gateway.CommandRouter, protocols httptransport.GatewayProtocols) (*gatewayHTTP, error) {
+	cfg := settings.GatewayRoutes
+	if cfg.HTTPListen == "" {
+		return nil, nil
+	}
+	handler, err := newGatewayIngress(cfg, gatewayHTTPAccess(settings), service, commands, protocols, nil)
+	if err != nil {
+		return nil, err
+	}
+	server := newManifestHTTP(settings.RPCTLS, handler)
+	bound := new(gatewayHTTP)
+	bound.Hook = fx.Hook{
+		OnStart: func(ctx context.Context) error {
+			var listen net.ListenConfig
+			listener, err := listen.Listen(ctx, "tcp", cfg.HTTPListen)
+			if err != nil {
+				return err
+			}
+			bound.address = listener.Addr()
+			slog.Info("Gateway HTTP listening", "address", bound.address.String())
+			go func() {
+				if err := server.Serve(listener); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
+					slog.Error("Gateway HTTP stopped", "error", err)
+					if err := shutdown.Shutdown(fx.ExitCode(1)); err != nil {
+						slog.Error("requesting shutdown", "error", err)
+					}
+				}
+			}()
+			return nil
+		},
+		OnStop: func(ctx context.Context) error { return server.shutdown(ctx, false) },
+	}
+	return bound, nil
+}
+
+func gatewayHTTPServer(config *tls.Config, handler http.Handler) *http.Server {
+	return &http.Server{TLSConfig: config, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: time.Minute, Handler: handler}
+}
+func configuredGRPC(tlsConfig *tls.Config, secured *auth.Credentials, policy identity.Namespaces, telemetryOptions ...grpc.ServerOption) *grpc.Server {
+	unary, stream := grpctransport.ConfiguredNamespace(policy)
+	return roleGRPC(tlsConfig, append(telemetryOptions,
+		grpc.ChainUnaryInterceptor(secured.Unary(), unary),
+		grpc.ChainStreamInterceptor(secured.Stream(), stream),
+	)...)
+}
+
+func roleGRPC(tlsConfig *tls.Config, options ...grpc.ServerOption) *grpc.Server {
+	if tlsConfig != nil {
+		options = append(options, grpc.Creds(credentials.NewTLS(tlsConfig)))
+	}
+	return grpc.NewServer(options...)
 }

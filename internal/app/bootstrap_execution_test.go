@@ -28,6 +28,7 @@ import (
 	grpctransport "github.com/miinhho/agent-board/internal/transport/grpc"
 	workspaceexec "github.com/miinhho/agent-board/internal/transport/grpc/wire/workspaceexecutionv1"
 	"github.com/miinhho/agent-board/internal/workspace"
+	"github.com/miinhho/agent-board/internal/workspace/opensandbox"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -127,13 +128,13 @@ func testInstalledExecutionReassignment(t *testing.T, split bool) {
 	providerRoots.AddCert(provider.Certificate())
 	limits := workspace.CreatePolicyLimits{ApprovedImages: []string{"fixture"}, MaxTTL: time.Minute, ApprovedCommandMaxTTL: time.Minute}
 	workDB := bootstrapStatePath(t, dir, "workspace")
-	workSettings := &bootstrapWorkspaceReady{Origin: provider.URL, APIKey: "provider-key", Limits: &limits,
-		TLS: &tls.Config{RootCAs: providerRoots, ServerName: "127.0.0.1", MinVersion: tls.VersionTLS12}, ExecdRoots: providerRoots}
+	providerSettings := opensandbox.Config{URL: provider.URL, APIKey: "provider-key",
+		TLS: &opensandbox.TLSConfig{LifecycleRootCAs: providerRoots, LifecycleServerName: "127.0.0.1", ExecdRootCAs: providerRoots}}
 	grants, err := auth.NewTrackedGrant(authority, bytes.Repeat([]byte{1}, 32), bytes.Repeat([]byte{2}, 32))
 	mustWork(t, err)
-	execSettings := &bootstrapExecutionReady{Bearers: map[bootstrapWorkloadScope]string{
-		{Namespace: ns, WorkloadID: a.SubjectID, Purpose: executionLaunchPurpose}: aToken.Bearer,
-		{Namespace: ns, WorkloadID: b.SubjectID, Purpose: executionLaunchPurpose}: bToken.Bearer,
+	execSettings := &config.ExecutionReady{Bearers: map[config.WorkloadScope]string{
+		{Namespace: ns, WorkloadID: a.SubjectID, Purpose: config.ExecutionLaunchPurpose}: aToken.Bearer,
+		{Namespace: ns, WorkloadID: b.SubjectID, Purpose: config.ExecutionLaunchPurpose}: bToken.Bearer,
 	}}
 	ca, key := bootstrapTestCertificate(t, 1, nil, nil, 0)
 	roots := x509.NewCertPool()
@@ -164,13 +165,16 @@ func testInstalledExecutionReassignment(t *testing.T, split bool) {
 	}
 	adminAddr, workAddr, execAddr := address(), address(), address()
 	adminCert, workCert, execCert := leaf(2, x509.ExtKeyUsageServerAuth), leaf(3, x509.ExtKeyUsageServerAuth), leaf(4, x509.ExtKeyUsageServerAuth)
-	accessReady := bootstrapReady{Deployment: deploymentPlan{Roles: []Role{bootstrapAccessRole}, Listen: adminAddr, RPCTLS: server(adminCert),
-		Databases: map[Role]bootstrapDatabaseReady{bootstrapAccessRole: {SQLite: accessDB}}}, Access: bootstrapAccessReady{AuthorityID: authority}, Telemetry: otlp}
-	workReady := bootstrapReady{Deployment: deploymentPlan{Roles: []Role{Workspace}, Listen: workAddr, RPCTLS: server(workCert),
-		Databases: map[Role]bootstrapDatabaseReady{Workspace: {SQLite: workDB}}}, Workspace: workSettings, TrackedGrants: grants, Telemetry: otlp}
-	execReady := bootstrapReady{Deployment: deploymentPlan{Roles: []Role{Execution}, Listen: execAddr, RPCTLS: server(execCert),
-		Databases: map[Role]bootstrapDatabaseReady{Execution: {SQLite: bootstrapStatePath(t, dir, "execution")}}}, Execution: execSettings, TrackedGrants: grants, Telemetry: otlp}
-	start := func(ready bootstrapReady) func() {
+	accessReady := config.BootstrapReady{Deployment: config.Deployment{Roles: []Role{config.Access}, Listen: adminAddr, RPCTLS: server(adminCert),
+		Databases: map[Role]config.Database{config.Access: {SQLite: accessDB}}},
+		ManagedServices: config.ManagedServices{Access: config.AccessReady{AuthorityID: authority}}, Telemetry: otlp}
+	workReady := config.BootstrapReady{Deployment: config.Deployment{Roles: []Role{Workspace}, Listen: workAddr, RPCTLS: server(workCert),
+		Databases: map[Role]config.Database{Workspace: {SQLite: workDB}}, WorkspaceProvider: providerSettings, WorkspaceLimits: &limits},
+		ManagedServices: config.ManagedServices{TrackedGrants: grants}, Telemetry: otlp}
+	execReady := config.BootstrapReady{Deployment: config.Deployment{Roles: []Role{Execution}, Listen: execAddr, RPCTLS: server(execCert),
+		Databases: map[Role]config.Database{Execution: {SQLite: bootstrapStatePath(t, dir, "execution")}}},
+		ManagedServices: config.ManagedServices{Execution: execSettings, TrackedGrants: grants}, Telemetry: otlp}
+	start := func(ready config.BootstrapReady) func() {
 		life, done := context.WithCancel(ctx)
 		result := make(chan error, 1)
 		go func() {
@@ -183,11 +187,11 @@ func testInstalledExecutionReassignment(t *testing.T, split bool) {
 	var stopAll, stopAccess, stopWork, stopExec func()
 	var privateWorkAddr string
 	if split {
-		decision := func(serial int64) (*bootstrapDecisionReady, *tls.Config) {
+		decision := func(serial int64) (*config.DecisionReady, *tls.Config) {
 			s, c := leaf(serial, x509.ExtKeyUsageServerAuth), leaf(serial+1, x509.ExtKeyUsageClientAuth)
 			cfg := server(s)
 			cfg.ClientCAs = roots
-			return &bootstrapDecisionReady{ListenerReady: bootstrapListenerReady{Address: address(), TLS: cfg}, Client: c.Leaf}, client(c, s.Leaf)
+			return &config.DecisionReady{ListenerReady: config.ListenerReady{Address: address(), TLS: cfg}, Client: c.Leaf}, client(c, s.Leaf)
 		}
 		workDecision, workAccessTLS := decision(5)
 		execDecision, execAccessTLS := decision(7)
@@ -195,22 +199,23 @@ func testInstalledExecutionReassignment(t *testing.T, split bool) {
 		privateWorkAddr = privateWork.Address
 		accessReady.Access.WorkspaceDecision = workDecision
 		accessReady.Access.ExecutionDecision = execDecision
-		workReady.Access = bootstrapAccessReady{AuthorityID: authority, WorkspaceTarget: workDecision.Address, Clients: map[Role]*tls.Config{Workspace: workAccessTLS}}
+		workReady.Access = config.AccessReady{AuthorityID: authority, WorkspaceTarget: workDecision.Address, Clients: map[Role]*tls.Config{Workspace: workAccessTLS}}
 		workReady.WorkspaceExecution = privateWork
-		execReady.Access = bootstrapAccessReady{AuthorityID: authority, ExecutionTarget: execDecision.Address, Clients: map[Role]*tls.Config{Execution: execAccessTLS}}
+		execReady.Access = config.AccessReady{AuthorityID: authority, ExecutionTarget: execDecision.Address, Clients: map[Role]*tls.Config{Execution: execAccessTLS}}
 		execSettings.WorkspaceAddress, execSettings.WorkspaceTLS = privateWork.Address, execWorkTLS
 		execReady.ExecutionPeers.Workspace = config.PeerSplit
 		stopAccess = start(accessReady)
 		stopWork = start(workReady)
 		stopExec = start(execReady)
 	} else {
-		accessReady.Workspace, accessReady.Execution, accessReady.TrackedGrants = workSettings, execSettings, grants
+		accessReady.WorkspaceProvider, accessReady.WorkspaceLimits = providerSettings, &limits
+		accessReady.Execution, accessReady.TrackedGrants = execSettings, grants
 		accessReady.Roles = append(accessReady.Roles, Workspace, Execution)
 		accessReady.ExecutionPeers.Workspace = config.PeerJoined
 		accessReady.Databases[Workspace] = workReady.Databases[Workspace]
 		accessReady.Databases[Execution] = execReady.Databases[Execution]
-		accessReady.WorkspaceListener = bootstrapListenerReady{Address: workAddr, TLS: server(workCert)}
-		accessReady.ExecutionListener = bootstrapListenerReady{Address: execAddr, TLS: server(execCert)}
+		accessReady.WorkspaceListener = config.ListenerReady{Address: workAddr, TLS: server(workCert)}
+		accessReady.ExecutionListener = config.ListenerReady{Address: execAddr, TLS: server(execCert)}
 		stopAll = start(accessReady)
 	}
 	connection := func(addr string, cfg *tls.Config) *grpc.ClientConn {

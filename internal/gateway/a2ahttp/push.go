@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
+	"github.com/miinhho/agent-board/internal/access"
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/gateway/internal/ingress"
 	"github.com/miinhho/agent-board/internal/gateway/internal/upstreamhttp"
@@ -97,12 +98,36 @@ func NewPushRelay(s *gateway.Service, policy PushPolicy, transport http.RoundTri
 	}, false)
 }
 
+type PushAccess struct {
+	AuthorityID     string
+	CheckCredential func(context.Context, string, identity.Actor, string) error
+}
+
 // NewInstalledPushRelay requires live Access and a dedicated pinned transport.
-func NewInstalledPushRelay(s *gateway.Service, policy PushPolicy, transport *PushTransport, check func(context.Context, identity.Actor, gateway.PushCredentialRef) error) (*PushRelay, error) {
-	if transport == nil || check == nil {
+func NewInstalledPushRelay(s *gateway.Service, policy PushPolicy, transport *PushTransport, authority PushAccess) (*PushRelay, error) {
+	if authority.CheckCredential == nil {
+		return nil, gateway.ErrAuthorityUnavailable
+	}
+	if transport == nil {
 		return nil, fmt.Errorf("%w: installed push requires a transport and live Access", gateway.ErrInvalid)
 	}
-	return newPushRelay(s, policy, transport, check, true)
+	return newPushRelay(s, policy, transport, authority.check, true)
+}
+
+func (a PushAccess) check(ctx context.Context, owner identity.Actor, ref gateway.PushCredentialRef) error {
+	if ref.AuthorityID != a.AuthorityID {
+		return gateway.ErrForbidden
+	}
+	call, cancel := context.WithTimeout(ctx, access.DecisionTimeout)
+	defer cancel()
+	err := a.CheckCredential(call, ref.AuthorityID, owner, ref.CredentialID)
+	if err == nil && call.Err() == nil {
+		return nil
+	}
+	if errors.Is(err, access.ErrPermissionDenied) {
+		return gateway.ErrForbidden
+	}
+	return gateway.ErrAuthorityUnavailable
 }
 
 func newPushRelay(s *gateway.Service, policy PushPolicy, transport http.RoundTripper, check func(context.Context, identity.Actor, gateway.PushCredentialRef) error, installed bool) (*PushRelay, error) {
@@ -133,7 +158,7 @@ func safeHeaderToken(s string) bool {
 }
 func (r *PushRelay) Path() string { return r.path }
 func (r *PushRelay) Handler(id string, resolve gateway.PrincipalResolver, upstream http.RoundTripper) (http.Handler, error) {
-	return newHandler(r.service, id, resolve, upstream, r)
+	return mountedHandler(r.service, id, resolve, upstream, r, nil)
 }
 
 func (h *messageEndpoint) pushTask(ctx context.Context, namespace string, id a2a.TaskID) (gateway.PushTask, error) {

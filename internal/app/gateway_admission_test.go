@@ -28,15 +28,20 @@ import (
 	gatewayv1 "github.com/miinhho/agent-board/gen/go/gateway/v1"
 	"github.com/miinhho/agent-board/internal/access"
 	accessstorage "github.com/miinhho/agent-board/internal/access/storage"
+	"github.com/miinhho/agent-board/internal/app/config"
+	gatewaydomain "github.com/miinhho/agent-board/internal/gateway"
+	"github.com/miinhho/agent-board/internal/platform/directhttp"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/miinhho/agent-board/internal/platform/rpcauth"
 	grpctransport "github.com/miinhho/agent-board/internal/transport/grpc"
 	"github.com/miinhho/agent-board/internal/transport/grpc/wire/decisionv1"
-	"go.uber.org/fx"
+	httptransport "github.com/miinhho/agent-board/internal/transport/http"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/health"
+	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
@@ -143,11 +148,11 @@ func TestDirectGatewayAdmission(t *testing.T) {
 			}}, []fixtureCredential{{Token: legacyBearer, Principal: legacyOperator}}, legacyOperator)
 			fixtureMember(&settings, identity.Actor{Namespace: "red", Principal: operator})
 			cfg := Config{Role: Gateway, Listen: "127.0.0.1:0", ConfigFile: writeTestSettings(t, settings)}
-			resolved, err := resolveSettings(cfg)
+			resolved, err := config.Resolve(cfg)
 			mustWork(t, err)
 			held := &heldAdmissionSource{ScopeSource: source}
-			resolved.gatewayAdmission = &gatewayAdmission{authority: store.AuthorityID(), source: held, caller: readCaller}
-			conn, web := startAdmissionGraph(t, ctx, cfg, resolved)
+			decision := &gatewayAdmission{authority: store.AuthorityID(), source: held, caller: readCaller}
+			conn, web := startAdmissionGraph(t, ctx, resolved.Deployment, decision)
 			gateway := gatewayv1.NewGatewayServiceClient(conn)
 			discover := func(bearer string, want codes.Code) *accessv1.GetCallerResponse {
 				t.Helper()
@@ -254,9 +259,8 @@ func TestDirectGatewayAdmission(t *testing.T) {
 			upstreams(adminBearer, "red", codes.PermissionDenied)
 			upstreams(legacyBearer, "blue", codes.Unauthenticated)
 			if wrongRole != nil {
-				bad := resolved
-				bad.gatewayAdmission = &gatewayAdmission{authority: store.AuthorityID(), source: wrongRole, caller: wrongRole.GetCaller}
-				badConn, badWeb := startAdmissionGraph(t, ctx, cfg, bad)
+				bad := &gatewayAdmission{authority: store.AuthorityID(), source: wrongRole, caller: wrongRole.GetCaller}
+				badConn, badWeb := startAdmissionGraph(t, ctx, resolved.Deployment, bad)
 				_, err := gatewayv1.NewGatewayServiceClient(badConn).ListUpstreams(caller, &gatewayv1.ListUpstreamsRequest{Namespace: "red"})
 				if status.Code(err) != codes.Unavailable {
 					t.Fatalf("unenrolled service credential reported a caller decision: %v", err)
@@ -337,20 +341,50 @@ func TestDirectGatewayAdmission(t *testing.T) {
 	}
 }
 
-func startAdmissionGraph(t *testing.T, ctx context.Context, cfg Config, resolved resolvedSettings) (*grpc.ClientConn, *gatewayHTTP) {
+func startAdmissionGraph(t *testing.T, ctx context.Context, plan config.Deployment, decision *gatewayAdmission) (*grpc.ClientConn, *gatewayHTTP) {
 	t.Helper()
-	options, err := resolvedOptions(cfg, resolved, nil)
+	rpc, web := startLiveGatewayFixture(t, ctx, plan, decision)
+	conn, err := dialService(rpc)
 	mustWork(t, err)
-	var transport *transport
-	var web *gatewayHTTP
-	application := fx.New(options, fx.Populate(&transport, &web), fx.NopLogger)
-	mustWork(t, application.Start(ctx))
-	t.Cleanup(func() {
-		stopCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		mustWork(t, application.Stop(stopCtx))
-	})
-	return testConnection(t, transport), web
+	t.Cleanup(func() { mustWork(t, conn.Close()) })
+	address, err := net.ResolveTCPAddr("tcp", web)
+	mustWork(t, err)
+	return conn, &gatewayHTTP{address: address}
+}
+
+func startLiveGatewayFixture(t *testing.T, ctx context.Context, plan config.Deployment, decision *gatewayAdmission) (string, string) {
+	t.Helper()
+	db := plan.Databases[Gateway]
+	mustWork(t, prepareDatabaseDir(db))
+	commands := gatewaydomain.NewCommandRouter(0, true)
+	// These adapter tests use a loopback HTTP provider; the installed Gateway
+	// is also exercised separately with its strict TLS transport.
+	service, store, err := buildGateway(ctx, db, rpcauth.IsOperator, nil)
+	mustWork(t, err)
+	t.Cleanup(func() { mustWork(t, store.Close()) })
+	upstream := directhttp.NewTransport()
+	discovery := newCardDiscoveryTransport().Transport
+	t.Cleanup(upstream.CloseIdleConnections)
+	t.Cleanup(discovery.CloseIdleConnections)
+	protocols, err := gatewayProtocolsWithTransport(nil, upstream)
+	mustWork(t, err)
+	srv := newLiveGatewayRPC(plan.RPCTLS, service, decision, commands, protocols, plan.GatewayRoutes.A2ACardTargets, discovery, nil)
+	status := health.NewServer()
+	healthpb.RegisterHealthServer(srv, status)
+	rpcAddress, _ := serveDirectWorkspaceTest(t, srv.Serve, srv.Stop)
+	if plan.GatewayRoutes.HTTPListen == "" {
+		return rpcAddress, ""
+	}
+	handler, err := newGatewayIngress(plan.GatewayRoutes, httptransport.GatewayAccess{Live: decision.admit}, service, commands, protocols, nil)
+	mustWork(t, err)
+	web := newManifestHTTP(plan.RPCTLS, handler)
+	webAddress, _ := serveDirectWorkspaceTest(t, func(listener net.Listener) error {
+		if err := web.Serve(listener); !errors.Is(err, grpc.ErrServerStopped) {
+			return err
+		}
+		return nil
+	}, web.Stop)
+	return rpcAddress, webAddress
 }
 
 func wantAdmissionReason(t *testing.T, err error, reason string) {

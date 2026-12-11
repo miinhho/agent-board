@@ -8,6 +8,8 @@ import (
 
 	"github.com/miinhho/agent-board/internal/app/config"
 	"github.com/miinhho/agent-board/internal/app/config/configtest"
+	"github.com/miinhho/agent-board/internal/gateway/a2ahttp"
+	"github.com/miinhho/agent-board/internal/gateway/mcphttp"
 	"github.com/miinhho/agent-board/internal/platform/sqlitestate"
 )
 
@@ -39,8 +41,8 @@ type (
 	principalSettings         = config.PrincipalSettings
 	credentialSettings        = config.CredentialSettings
 	namespaceSettings         = config.NamespaceSettings
-	mcpRoute                  = config.MCPRoute
-	a2aRoute                  = config.A2ARoute
+	mcpRoute                  = mcphttp.Route
+	a2aRoute                  = a2ahttp.Route
 	tlsFiles                  = config.TLSFiles
 	gatewaySettings           = config.GatewaySettings
 	workspaceSettings         = config.WorkspaceSettings
@@ -51,11 +53,9 @@ type (
 	approvedCommandPolicy     = config.ApprovedCommandPolicy
 	remoteCommandSettings     = config.RemoteCommandSettings
 	workspaceCommandSettings  = config.WorkspaceCommandSettings
-	a2aOperatorSettings       = config.A2AOperatorSettings
-	a2aFixtureSettings        = config.A2AFixtureSettings
+	a2aOperatorSettings       = a2ahttp.OperatorSettings
+	a2aFixtureSettings        = a2ahttp.FixtureSettings
 	registeredRuntimeSettings = config.RegisteredRuntimeSettings
-	deploymentPlan            = config.Deployment
-	bootstrapWorkloadScope    = config.WorkloadScope
 )
 
 const (

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	workspacev1 "github.com/miinhho/agent-board/gen/go/workspace/v1"
+	"github.com/miinhho/agent-board/internal/app/config"
 	"github.com/miinhho/agent-board/internal/platform/dbtest"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/miinhho/agent-board/internal/workspace"
@@ -237,10 +238,10 @@ func testWorkspaceInspection(t *testing.T, database *databaseSettings) {
 
 func seedWorkspaceInspection(t *testing.T, cfg serviceSettings, owner identity.Actor, id, pendingID, image, providerID string, expiry time.Time) {
 	t.Helper()
-	settings, err := resolveSettings(Config{Role: Workspace, Listen: "127.0.0.1:0", ConfigFile: writeTestSettings(t, cfg)})
+	settings, err := config.Resolve(Config{Role: Workspace, Listen: "127.0.0.1:0", ConfigFile: writeTestSettings(t, cfg)})
 	mustWork(t, err)
-	db, err := settings.prepareDatabase(Workspace)
-	mustWork(t, err)
+	db := settings.Databases[Workspace]
+	mustWork(t, prepareDatabaseDir(db))
 	store, err := openConfiguredWorkspaceStore(t.Context(), db)
 	mustWork(t, err)
 	defer func() { mustWork(t, store.Close()) }()

@@ -77,6 +77,10 @@ func TestGatewayA2AOperatorIndex(t *testing.T) {
 		}
 		return body
 	}
+	request("POST", index, "", 401)
+	request("POST", index, opToken, 405)
+	request("GET", "/ops/%612a?namespace=team", "", 401)
+	request("POST", "/agent/../literal", "", 401)
 	request("GET", index+"?namespace=team", "", 401)
 	request("GET", index+"?namespace=team", guestToken, 403)
 	request("GET", index+"?namespace=foreign", opToken, 403)

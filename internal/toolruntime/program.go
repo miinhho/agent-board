@@ -48,6 +48,7 @@ type Program struct {
 	grant               *Grant
 	timeout             time.Duration
 	maxInput, maxOutput int
+	observeInvocation   func(Binding)
 }
 
 // Registration retains digest-verified bytes until startup compiles them.
@@ -158,12 +159,17 @@ func signature(f api.FunctionDefinition, params, results []byte) bool {
 }
 func (p *Program) Close(ctx context.Context) error { return p.engine.Close(ctx) }
 
-func (p *Program) MatchesBinding(b Binding) bool { return b == p.binding }
-
 func (p *Program) RuntimePin() (mode, sha256 string) { return p.runtime, p.artifactSHA256 }
 
+func (p *Program) Binding() Binding { return p.binding }
+
+// SetInvocationObserver installs a handoff observer before the program is served.
+func (p *Program) SetInvocationObserver(observe func(Binding)) {
+	p.observeInvocation = observe
+}
+
 func (p *Program) Permits(b Binding, actor identity.Actor) bool {
-	return p.MatchesBinding(b) && actor.Kind == identity.User && actor.SubjectID != "" && actor.Namespace == b.Namespace && (p.grant == nil || p.grant.permits(actor))
+	return b == p.binding && actor.Kind == identity.User && actor.SubjectID != "" && actor.Namespace == b.Namespace && (p.grant == nil || p.grant.permits(actor))
 }
 
 type boundedOutput struct {
@@ -181,6 +187,9 @@ func (w *boundedOutput) Write(b []byte) (int, error) {
 }
 
 func (p *Program) Invoke(ctx context.Context, binding Binding, actor identity.Actor, input json.RawMessage) (json.RawMessage, error) {
+	if p.observeInvocation != nil {
+		p.observeInvocation(binding)
+	}
 	if !p.Permits(binding, actor) {
 		return nil, ErrDenied
 	}

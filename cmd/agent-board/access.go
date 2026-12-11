@@ -13,7 +13,7 @@ import (
 	"github.com/mattn/go-isatty"
 	"github.com/miinhho/agent-board/internal/access"
 	accessstorage "github.com/miinhho/agent-board/internal/access/storage"
-	"github.com/miinhho/agent-board/internal/app"
+	"github.com/miinhho/agent-board/internal/app/config"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/miinhho/agent-board/internal/platform/sqlitestate"
 )
@@ -41,7 +41,7 @@ Transfer requires a stopped SQLite authority and a fresh MySQL or PostgreSQL dat
 	}
 	if len(args) == 5 && args[0] == "transfer" && args[1] == "--source" && args[3] == "--manifest" &&
 		accessFlagValue(args[2]) && accessFlagValue(args[4]) {
-		if category := app.TransferAccess(ctx, args[2], args[4]); category != "" {
+		if category := transferAccess(ctx, args[2], args[4]); category != "" {
 			return fail(category)
 		}
 		return 0
@@ -113,6 +113,21 @@ Transfer requires a stopped SQLite authority and a fresh MySQL or PostgreSQL dat
 		return fail("receipt-output")
 	}
 	return 0
+}
+
+func transferAccess(ctx context.Context, source, manifest string) string {
+	ready, err := config.PrepareDeployment(manifest)
+	if err != nil {
+		return config.FailureCategory(err)
+	}
+	target := ready.Databases[config.Access].Server
+	if target == nil {
+		return "access-server-database-required"
+	}
+	if err := accessstorage.TransferSQLite(ctx, source, ready.Access.AuthorityID, *target); err != nil {
+		return "authority-transfer-failed"
+	}
+	return ""
 }
 
 func accessFlagValue(v string) bool {

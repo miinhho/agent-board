@@ -21,6 +21,7 @@ import (
 	workspacev1 "github.com/miinhho/agent-board/gen/go/workspace/v1"
 	"github.com/miinhho/agent-board/internal/access"
 	accessstorage "github.com/miinhho/agent-board/internal/access/storage"
+	"github.com/miinhho/agent-board/internal/app/config"
 	"github.com/miinhho/agent-board/internal/execution"
 	"github.com/miinhho/agent-board/internal/platform/auth"
 	"github.com/miinhho/agent-board/internal/platform/identity"
@@ -32,6 +33,7 @@ import (
 	otelcodes "go.opentelemetry.io/otel/codes"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.uber.org/fx"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -132,7 +134,7 @@ func testTrackedWorkspacePeerBoundary(t *testing.T, split bool) {
 	store, err := workspacestorage.OpenSQLiteWithCreatePolicy(ctx, filepath.Join(dir, "workspace.sqlite"))
 	mustWork(t, err)
 	defer func() { mustWork(t, store.Close()) }()
-	mustWork(t, store.SetProvider(ctx, workspaceProviderName))
+	mustWork(t, store.SetProvider(ctx, config.WorkspaceProviderName))
 	limits := workspace.CreatePolicyLimits{ApprovedImages: []string{"fixture"}, MaxTTL: time.Minute, ApprovedCommandMaxTTL: time.Minute}
 	service, err := workspace.NewPolicyService(store, provider, limits, func(_ context.Context, caller identity.Actor) (bool, error) { return caller == actor, nil })
 	mustWork(t, err)
@@ -336,8 +338,8 @@ func testTrackedWorkspacePeerBoundary(t *testing.T, split bool) {
 func splitTrackedWorkspace(t *testing.T, ctx context.Context, commands *workspace.TrackedCommands, opts ...grpc.ServerOption) execution.TrackedWorkspace {
 	t.Helper()
 	serverTLS, worker, alternate := directWorkspaceTestTLS(t)
-	server := trackedWorkspaceReceiver(&bootstrapDecisionReady{
-		ListenerReady: bootstrapListenerReady{TLS: serverTLS}, Client: worker.Certificates[0].Leaf,
+	server := trackedWorkspaceReceiver(&config.DecisionReady{
+		ListenerReady: config.ListenerReady{TLS: serverTLS}, Client: worker.Certificates[0].Leaf,
 	}, commands, opts...)
 	addr, _ := serveDirectWorkspaceTest(t, server.Serve, server.Stop)
 	dial := func(config *tls.Config) grpctransport.TrackedWorkspaceClient {
@@ -382,13 +384,18 @@ func TestJoinedTrackedWorkspaceDrainsBeforeObservers(t *testing.T) {
 	defer sockets.close()
 	observersStopped := make(chan struct{})
 	done := make(chan error, 1)
-	go func() {
-		done <- sockets.serve(appCtx, ctx, func() {}, nil, func() {
+	application := fx.New(fx.NopLogger, fx.Invoke(func(lc fx.Lifecycle) {
+		sockets.register(lc, nil, func() {
 			if !handlerExited.Load() {
 				t.Error("Workspace observer cleanup ran before the private handler returned")
 			}
 			close(observersStopped)
-		})
+		}, done)
+	}))
+	mustWork(t, application.Start(ctx))
+	go func() {
+		<-appCtx.Done()
+		done <- application.Stop(context.Background())
 	}()
 	call := make(chan error, 1)
 	go func() {

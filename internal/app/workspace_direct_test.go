@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -20,6 +21,7 @@ import (
 	workspacev1 "github.com/miinhho/agent-board/gen/go/workspace/v1"
 	"github.com/miinhho/agent-board/internal/access"
 	accessstorage "github.com/miinhho/agent-board/internal/access/storage"
+	"github.com/miinhho/agent-board/internal/app/config"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/miinhho/agent-board/internal/platform/rpcauth"
 	grpctransport "github.com/miinhho/agent-board/internal/transport/grpc"
@@ -125,7 +127,9 @@ func verifyDirectWorkspace(t *testing.T, split bool) {
 		client := dial(workspacePeer, store.AuthorityID())
 		source = client
 		_, err = client.Admit(ctx, "", ns)
-		workspaceStatus(t, err, codes.Unauthenticated)
+		if !errors.Is(err, access.ErrUnauthenticated) {
+			t.Fatalf("Workspace service certificate substituted for caller bearer: %v", err)
+		}
 		_, err = dial(otherPeer, store.AuthorityID()).Admit(ctx, ownerBearer, ns)
 		workspaceStatus(t, err, codes.Unavailable)
 		_, err = dial(workspacePeer, "wrong-authority").Admit(ctx, ownerBearer, ns)
@@ -154,7 +158,7 @@ func verifyDirectWorkspace(t *testing.T, split bool) {
 	workspaceStore, err := workspacestorage.OpenSQLiteWithCreatePolicy(ctx, filepath.Join(t.TempDir(), "workspace.sqlite"))
 	mustWork(t, err)
 	t.Cleanup(func() { mustWork(t, workspaceStore.Close()) })
-	mustWork(t, workspaceStore.SetProvider(ctx, workspaceProviderName))
+	mustWork(t, workspaceStore.SetProvider(ctx, config.WorkspaceProviderName))
 	service, err := workspace.NewPolicyService(workspaceStore, provider, workspace.CreatePolicyLimits{
 		ApprovedImages: []string{oldImage, newImage}, MaxTTL: 5 * time.Minute, ApprovedCommandMaxTTL: time.Minute,
 	}, func(ctx context.Context, actor identity.Actor) (bool, error) {

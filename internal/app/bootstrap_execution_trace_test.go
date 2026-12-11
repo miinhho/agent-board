@@ -127,7 +127,7 @@ func (c *installedExecutionTrace) verify(t *testing.T, split bool, oldID, freshI
 	defer c.mu.Unlock()
 	execRoles, workspaceRoles := []string{string(Execution)}, []string{string(Workspace)}
 	if !split {
-		execRoles = []string{string(bootstrapAccessRole), string(Execution), string(Workspace)}
+		execRoles = []string{string(config.Access), string(Execution), string(Workspace)}
 		workspaceRoles = execRoles
 	}
 	find := func(ok func(installedSpan) bool) installedSpan {

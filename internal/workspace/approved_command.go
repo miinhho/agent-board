@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -123,20 +124,51 @@ type ApprovedCommandProvider interface {
 // ApprovedCommand carries the configured policy for one isolated command.
 // The caller identity is supplied by a trusted transport or joined service.
 type ApprovedCommand struct {
-	Definition                  ApprovedCommandDefinition
-	Permits                     func(identity.Actor) bool
-	InputAllowed, OutputAllowed func(json.RawMessage) bool
+	Definition ApprovedCommandDefinition
+	Policy     ApprovedCommandPolicy
 }
 
-func (s *Service) InvokeApprovedCommand(ctx context.Context, caller identity.Actor, command ApprovedCommand, input json.RawMessage) (json.RawMessage, error) {
-	if !command.Permits(caller) {
+type ApprovedCommandPolicy interface {
+	Permits(identity.Actor) bool
+	InputAllowed(json.RawMessage) bool
+	OutputAllowed(json.RawMessage) bool
+}
+
+// ApprovedCommandTarget identifies an installed Workspace command.
+type ApprovedCommandTarget struct {
+	ID, Revision string
+}
+
+// ApprovedCommands resolves only commands installed by the deployment and
+// executes them under their Workspace policy, regardless of transport.
+type ApprovedCommands struct {
+	service  *Service
+	commands map[ApprovedCommandTarget]ApprovedCommand
+}
+
+func NewApprovedCommands(service *Service, commands map[ApprovedCommandTarget]ApprovedCommand) *ApprovedCommands {
+	return &ApprovedCommands{service: service, commands: commands}
+}
+
+func (r *ApprovedCommands) ImageDigest(id, revision string) (string, bool) {
+	command, ok := r.commands[ApprovedCommandTarget{ID: id, Revision: revision}]
+	_, digest, _ := strings.Cut(command.Definition.Image, "@")
+	return digest, ok
+}
+
+func (r *ApprovedCommands) Invoke(ctx context.Context, caller identity.Actor, id, revision string, input json.RawMessage) (json.RawMessage, error) {
+	command, ok := r.commands[ApprovedCommandTarget{ID: id, Revision: revision}]
+	if !ok {
 		return nil, ErrNotFound
 	}
-	if !command.InputAllowed(input) {
+	if !command.Policy.Permits(caller) {
+		return nil, ErrNotFound
+	}
+	if !command.Policy.InputAllowed(input) {
 		return nil, ErrInvalidCommandInput
 	}
-	result, err := s.RunApprovedCommand(ctx, caller, command.Definition, input)
-	if err == nil && !command.OutputAllowed(result) {
+	result, err := r.service.RunApprovedCommand(ctx, caller, command.Definition, input)
+	if err == nil && !command.Policy.OutputAllowed(result) {
 		return nil, ErrInvalidCommandOutput
 	}
 	return result, err

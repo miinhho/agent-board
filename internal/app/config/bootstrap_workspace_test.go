@@ -162,6 +162,8 @@ func TestBootstrapWorkspacePreflightBindsCredentialAndSeparateTrustOffline(t *te
 	providerCA, providerCAKey := bootstrapTestCertificate(t, 4, nil, nil, 0)
 	providerServer, _ := bootstrapTestCertificate(t, 5, providerCA.Leaf, providerCAKey, x509.ExtKeyUsageServerAuth)
 	providerCAInput := bootstrapTestCertificatePEM(providerCA)
+	execdCA, execdCAKey := bootstrapTestCertificate(t, 10, nil, nil, 0)
+	execdServer, _ := bootstrapTestCertificate(t, 11, execdCA.Leaf, execdCAKey, x509.ExtKeyUsageServerAuth)
 	listener, listenerKey := bootstrapTestCertificate(t, 7, accessCA.Leaf, accessCAKey, x509.ExtKeyUsageServerAuth)
 	secondary, secondaryKey := bootstrapTestCertificate(t, 8, accessCA.Leaf, accessCAKey, x509.ExtKeyUsageServerAuth)
 	workPeer, _ := bootstrapTestCertificate(t, 9, accessCA.Leaf, accessCAKey, x509.ExtKeyUsageServerAuth)
@@ -192,9 +194,6 @@ func TestBootstrapWorkspacePreflightBindsCredentialAndSeparateTrustOffline(t *te
 			plan, err := parseBootstrapManifest([]byte(workspaceBootstrapDocument(t, roles, bind.Addr().String(), "tls://"+access.Addr().String(), origin)), dir)
 			mustWork(t, err)
 			wantWorkspace := slices.Contains(roles, "workspace")
-			if wantWorkspace && plan.workspace.ca != filepath.Join(dir, "trust", "provider.pem") {
-				t.Fatal("provider trust was not resolved against manifest root")
-			}
 
 			credential := func(at, key string) []byte {
 				payload, err := json.Marshal(map[string]string{"origin": at, "api_key": key})
@@ -207,7 +206,7 @@ func TestBootstrapWorkspacePreflightBindsCredentialAndSeparateTrustOffline(t *te
 				"trust/access.pem": []byte(bootstrapTestCertificatePEM(accessCA)), "inbox-client.pem": []byte(bootstrapTestCertificatePEM(accessClient)), accessKeyFile: bootstrapTestKey(t, accessKey),
 				"workspace-client.pem": []byte(bootstrapTestCertificatePEM(workspaceClient)), workspaceAccessKeyFile: bootstrapTestKey(t, workspaceKey),
 				"work-listener.pem": []byte(bootstrapTestCertificatePEM(secondary)), "work-listener-key.pem": bootstrapTestKey(t, secondaryKey),
-				"trust/provider.pem": []byte(providerCAInput), "trust/execd.pem": []byte(providerCAInput), providerKeyFile: credential(origin, providerFixtureKey),
+				"trust/provider.pem": []byte(providerCAInput), "trust/execd.pem": []byte(bootstrapTestCertificatePEM(execdCA)), providerKeyFile: credential(origin, providerFixtureKey),
 			}
 			switch tc.name {
 			case "only Inbox", "unbound payload":
@@ -233,7 +232,7 @@ func TestBootstrapWorkspacePreflightBindsCredentialAndSeparateTrustOffline(t *te
 				if err == nil || tc.want != nil && !errors.Is(err, tc.want) || tc.message != "" && !strings.Contains(err.Error(), tc.message) || strings.Contains(err.Error(), providerFixtureKey) {
 					t.Fatalf("expected a sanitized preflight rejection, got %v", err)
 				}
-				if ready.Workspace != nil || ready.Access.Clients != nil || ready.Databases[Inbox].Selected() {
+				if ready.WorkspaceProvider.APIKey != "" || ready.WorkspaceLimits != nil || ready.Access.Clients != nil || ready.Databases[Inbox].Selected() {
 					t.Fatal("preflight returned partially prepared settings after rejection")
 				}
 			} else {
@@ -245,15 +244,18 @@ func TestBootstrapWorkspacePreflightBindsCredentialAndSeparateTrustOffline(t *te
 					t.Fatal("preflight prepared a store outside the selected Inbox scope")
 				}
 				if !wantWorkspace {
-					if ready.Workspace != nil {
+					if ready.WorkspaceProvider.URL != "" || ready.WorkspaceLimits != nil {
 						t.Fatal("Inbox-only preflight consumed provider inputs")
 					}
 				} else {
-					work := ready.Workspace
-					if work == nil || ready.Databases[Workspace].SQLite != filepath.Join(dir, "workspace-state", "workspace.sqlite") || work.Limits == nil || work.Origin != origin || work.APIKey != providerFixtureKey {
+					work := ready.WorkspaceProvider
+					if ready.Databases[Workspace].SQLite != filepath.Join(dir, "workspace-state", "workspace.sqlite") || ready.WorkspaceLimits == nil || work.URL != origin || work.APIKey != providerFixtureKey || work.TLS == nil {
 						t.Fatal("expected managed Workspace and destination-bound credential")
 					}
-					if strings.Contains(fmt.Sprintf("%#v %#v", ready, work), providerFixtureKey) {
+					if limits := ready.WorkspaceLimits; limits.MaxTTL != 10*time.Minute || limits.ApprovedCommandMaxTTL != 10*time.Minute || !slices.Equal(limits.ApprovedImages, []string{"sandbox:test"}) {
+						t.Fatalf("unexpected managed Workspace creation limits: %+v", limits)
+					}
+					if strings.Contains(fmt.Sprintf("%#v %#v", ready, ready.Deployment), providerFixtureKey) {
 						t.Fatal("ready settings formatting leaks provider credentials")
 					}
 					accessTLS := ready.Access.Clients[Workspace]
@@ -261,12 +263,16 @@ func TestBootstrapWorkspacePreflightBindsCredentialAndSeparateTrustOffline(t *te
 						own, foreign *x509.Certificate
 						roots        *x509.CertPool
 						name         string
-					}{{providerServer.Leaf, accessServer.Leaf, work.TLS.RootCAs, work.TLS.ServerName}, {accessServer.Leaf, providerServer.Leaf, accessTLS.RootCAs, accessTLS.ServerName}} {
+					}{
+						{providerServer.Leaf, execdServer.Leaf, work.TLS.LifecycleRootCAs, work.TLS.LifecycleServerName},
+						{execdServer.Leaf, providerServer.Leaf, work.TLS.ExecdRootCAs, work.TLS.LifecycleServerName},
+						{accessServer.Leaf, providerServer.Leaf, accessTLS.RootCAs, accessTLS.ServerName},
+					} {
 						options := x509.VerifyOptions{Roots: spec.roots, DNSName: spec.name}
 						_, err := spec.own.Verify(options)
 						mustWork(t, err)
 						if _, err := spec.foreign.Verify(options); err == nil {
-							t.Fatal("provider and Access unexpectedly shared trust")
+							t.Fatal("Access and OpenSandbox lifecycle/execd trust were not kept separate")
 						}
 					}
 				}

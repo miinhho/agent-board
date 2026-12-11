@@ -46,9 +46,6 @@ func TestBootstrapDeploymentCheckAndStart(t *testing.T) {
 	if got := CheckManifest(manifest); got != "" {
 		t.Fatalf("offline check with occupied address: %s", got)
 	}
-	if got := TransferAccess(t.Context(), filepath.Join(dir, "no-source.sqlite"), manifest); got != "access-server-database-required" {
-		t.Fatalf("transfer accepted a SQLite target: %s", got)
-	}
 	if _, err := os.Stat(filepath.Join(dir, "access")); !os.IsNotExist(err) {
 		t.Fatalf("check touched state: %v", err)
 	}

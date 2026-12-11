@@ -81,38 +81,18 @@ func openConfiguredExecutionStore(ctx context.Context, db config.Database) (exec
 	return executionstorage.OpenServerStore(ctx, db.Driver, db.DSN)
 }
 
-func (s resolvedSettings) prepareDatabase(role Role) (config.Database, error) {
-	target := s.Databases[role]
-	if target.SQLite != "" {
-		if err := os.MkdirAll(filepath.Dir(target.SQLite), 0o700); err != nil {
-			return config.Database{}, err
-		}
+func prepareDatabaseDir(target config.Database) error {
+	if target.SQLite == "" {
+		return nil
 	}
-	return target, nil
+	return os.MkdirAll(filepath.Dir(target.SQLite), 0o700)
 }
 
-func openInstalledAccess(ctx context.Context, db bootstrapDatabaseReady, authority string) (*access.Store, error) {
+func openInstalledAccess(ctx context.Context, db config.Database, authority string) (*access.Store, error) {
 	if db.Server != nil {
 		return accessstorage.OpenInstalledServer(ctx, *db.Server, authority)
 	}
 	return accessstorage.OpenInstalledSQLite(ctx, db.SQLite, authority)
-}
-
-// TransferAccess copies a stopped SQLite authority into the fresh server
-// database selected by a validated deployment manifest.
-func TransferAccess(ctx context.Context, source, manifest string) string {
-	ready, err := prepareDeployment(manifest)
-	if err != nil {
-		return bootstrapFailureCategory(err)
-	}
-	target := ready.Databases[bootstrapAccessRole].Server
-	if target == nil {
-		return "access-server-database-required"
-	}
-	if err := accessstorage.TransferSQLite(ctx, source, ready.Access.AuthorityID, *target); err != nil {
-		return "authority-transfer-failed"
-	}
-	return ""
 }
 
 type installedWorkspaceStore interface {
@@ -120,14 +100,14 @@ type installedWorkspaceStore interface {
 	workspaceStore
 }
 
-func openInstalledWorkspace(ctx context.Context, db bootstrapDatabaseReady) (installedWorkspaceStore, error) {
+func openInstalledWorkspace(ctx context.Context, db config.Database) (installedWorkspaceStore, error) {
 	if db.Server != nil {
 		return workspacestorage.OpenInstalledServer(ctx, *db.Server)
 	}
 	return workspacestorage.OpenSQLiteWithCreatePolicy(ctx, db.SQLite)
 }
 
-func openInstalledExecution(ctx context.Context, db bootstrapDatabaseReady) (*executionstorage.WorkloadAssignmentStore, error) {
+func openInstalledExecution(ctx context.Context, db config.Database) (*executionstorage.WorkloadAssignmentStore, error) {
 	if db.Server != nil {
 		return executionstorage.OpenInstalledServer(ctx, *db.Server)
 	}

@@ -112,7 +112,7 @@ func TestA2AVerificationDispatchFence(t *testing.T) {
 		actor, ok := ctx.Value(proofActorKey{}).(identity.Actor)
 		return actor, ok
 	}
-	handler, err := verification.NewHandler(svc, "/Exact", resolver, fixture.Client().Transport, nil)
+	handler, err := verification.RouteHandler(svc, "/Exact", mount.CapabilityID, resolver, fixture.Client().Transport, nil)
 	must(t, err)
 	legacy, err := a2ahttp.NewHandlerWithTransport(svc, "agent", resolver, fixture.Client().Transport)
 	must(t, err)
