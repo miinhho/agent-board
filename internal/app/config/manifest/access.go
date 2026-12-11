@@ -7,30 +7,61 @@ import (
 	"net"
 	"slices"
 
+	"github.com/miinhho/agent-board/internal/access"
 	"github.com/miinhho/agent-board/internal/app/config"
 	"github.com/miinhho/agent-board/internal/app/config/internal/input"
 )
 
 type bootstrapAccessManifest struct {
-	AuthorityID       string                           `json:"authority_id"`
-	Database          *bootstrapDatabase               `json:"database"`
-	Address           *string                          `json:"address"`
-	CA                *string                          `json:"ca"`
-	Clients           map[config.Role]bootstrapKeyPair `json:"clients"`
-	InboxDecision     *bootstrapDecisionManifest       `json:"inbox_decision"`
-	InboxServerCert   *string                          `json:"inbox_server_cert"`
-	WorkspaceDecision *bootstrapDecisionManifest       `json:"workspace_decision"`
-	WorkspacePeer     *bootstrapPeerManifest           `json:"workspace_peer"`
-	ExecutionDecision *bootstrapDecisionManifest       `json:"execution_decision"`
-	ExecutionPeer     *bootstrapPeerManifest           `json:"execution_peer"`
-	GatewayDecision   *bootstrapDecisionManifest       `json:"gateway_decision"`
-	GatewayPeer       *bootstrapPeerManifest           `json:"gateway_peer"`
+	AuthorityID          string                           `json:"authority_id"`
+	Database             *bootstrapDatabase               `json:"database"`
+	Address              *string                          `json:"address"`
+	CA                   *string                          `json:"ca"`
+	Clients              map[config.Role]bootstrapKeyPair `json:"clients"`
+	InboxDecision        *bootstrapDecisionManifest       `json:"inbox_decision"`
+	InboxServerCert      *string                          `json:"inbox_server_cert"`
+	WorkspaceDecision    *bootstrapDecisionManifest       `json:"workspace_decision"`
+	WorkspacePeer        *bootstrapPeerManifest           `json:"workspace_peer"`
+	ExecutionDecision    *bootstrapDecisionManifest       `json:"execution_decision"`
+	ExecutionPeer        *bootstrapPeerManifest           `json:"execution_peer"`
+	GatewayDecision      *bootstrapDecisionManifest       `json:"gateway_decision"`
+	GatewayPeer          *bootstrapPeerManifest           `json:"gateway_peer"`
+	GatewayInventoryOIDC *bootstrapInventoryOIDC          `json:"gateway_inventory_oidc"`
+}
+
+type bootstrapInventoryOIDC struct {
+	Issuer   string            `json:"issuer"`
+	Audience string            `json:"audience"`
+	ClientID string            `json:"client_id"`
+	JWKSURL  string            `json:"jwks_url"`
+	Subjects map[string]string `json:"subjects"`
+	CA       string            `json:"ca"`
+}
+
+func (m *bootstrapInventoryOIDC) prepare(dir string) (*access.InventoryVerifier, error) {
+	if m == nil {
+		return nil, nil
+	}
+	var roots *x509.CertPool
+	if m.CA != "" {
+		var err error
+		roots, err = bootstrapRoots(input.ResolvePath(dir, m.CA))
+		if err != nil {
+			return nil, fmt.Errorf("%w: access.gateway_inventory_oidc.ca: %w", errBootstrapManifest, err)
+		}
+	}
+	out, err := access.NewInventoryVerifier(m.Issuer, m.Audience, m.ClientID, m.JWKSURL, m.Subjects, roots)
+	if err != nil {
+		return nil, fmt.Errorf("%w: invalid access.gateway_inventory_oidc", errBootstrapManifest)
+	}
+	return out, nil
 }
 
 type bootstrapAccessPlan struct {
 	authorityID                                                          string
 	remote                                                               *bootstrapAccessRemotePlan
 	inboxDecision, workspaceDecision, executionDecision, gatewayDecision *bootstrapDecisionPlan
+	gatewayInventoryOIDC                                                 *access.InventoryVerifier
 }
 
 type bootstrapAccessRemotePlan struct {
@@ -65,8 +96,15 @@ func (m bootstrapAccessManifest) plan(dir string, roles []string, listenerKey st
 		if err != nil {
 			return bootstrapAccessPlan{}, err
 		}
+		if m.GatewayInventoryOIDC != nil && !slices.Contains(roles, string(config.Gateway)) && gatewayDecision == nil {
+			return bootstrapAccessPlan{}, fmt.Errorf("%w: access.gateway_inventory_oidc requires a joined Gateway or Gateway decision listener", errBootstrapManifest)
+		}
+		inventory, err := m.GatewayInventoryOIDC.prepare(dir)
+		if err != nil {
+			return bootstrapAccessPlan{}, err
+		}
 		return bootstrapAccessPlan{authorityID: m.AuthorityID, inboxDecision: inboxDecision,
-			workspaceDecision: workspaceDecision, executionDecision: executionDecision, gatewayDecision: gatewayDecision}, nil
+			workspaceDecision: workspaceDecision, executionDecision: executionDecision, gatewayDecision: gatewayDecision, gatewayInventoryOIDC: inventory}, nil
 	}
 	needsShared := slices.Contains(roles, string(config.Inbox))
 	execution := slices.Contains(roles, string(config.Execution))
@@ -74,7 +112,8 @@ func (m bootstrapAccessManifest) plan(dir string, roles []string, listenerKey st
 	if needsShared != (m.Address != nil) || needsShared != (m.CA != nil) ||
 		hasWorkspace != (m.WorkspacePeer != nil) || execution != (m.ExecutionPeer != nil) ||
 		gateway != (m.GatewayPeer != nil) || m.Database != nil ||
-		m.InboxDecision != nil || m.WorkspaceDecision != nil || m.ExecutionDecision != nil || m.GatewayDecision != nil || len(m.Clients) != len(roles) {
+		m.InboxDecision != nil || m.WorkspaceDecision != nil || m.ExecutionDecision != nil || m.GatewayDecision != nil ||
+		m.GatewayInventoryOIDC != nil || len(m.Clients) != len(roles) {
 		return bootstrapAccessPlan{}, fmt.Errorf("%w: split Access requires only the selected role peers and one client key pair per role", errBootstrapManifest)
 	}
 	remote := bootstrapAccessRemotePlan{clients: m.Clients}
@@ -139,7 +178,7 @@ func (m bootstrapAccessManifest) plan(dir string, roles []string, listenerKey st
 }
 
 func (p bootstrapAccessPlan) preflight(roles []string, keys *bootstrapTLSKeys) (config.AccessReady, error) {
-	ready := config.AccessReady{AuthorityID: p.authorityID}
+	ready := config.AccessReady{AuthorityID: p.authorityID, GatewayInventoryOIDC: p.gatewayInventoryOIDC}
 	if p.remote == nil {
 		decision, err := p.inboxDecision.preflight(keys)
 		if err != nil {

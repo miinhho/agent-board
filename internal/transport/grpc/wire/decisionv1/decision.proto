@@ -10,6 +10,7 @@ option go_package = "github.com/miinhho/agent-board/internal/transport/grpc/wire
 service GatewayAdmission {
   rpc Admit(AdmitRequest) returns (AdmitResponse);
   rpc GetCaller(.access.v1.GetCallerRequest) returns (.access.v1.GetCallerResponse);
+  rpc AdmitInventory(AdmitRequest) returns (InventoryAdmissionResponse);
 }
 
 // GatewayPushDecision is registered only on the pinned Gateway listener.
@@ -26,6 +27,13 @@ message CheckPushCredentialRequest {
 
 message AdmitRequest {
   string namespace = 1;
+}
+
+// Only authorizes a saved Gateway inventory read, never a runtime dispatch.
+message InventoryAdmissionResponse {
+  string authority_id = 1;
+  string namespace = 2;
+  string subject_id = 3;
 }
 
 enum NamespaceRole {

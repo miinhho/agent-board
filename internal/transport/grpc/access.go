@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"net"
+	"slices"
 
 	accessv1 "github.com/miinhho/agent-board/gen/go/access/v1"
 	"github.com/miinhho/agent-board/internal/access"
@@ -61,7 +62,7 @@ func NewAccessServer(source accessManagementSource, config *tls.Config) (*Access
 		(len(config.Certificates) == 0 && config.GetCertificate == nil && config.GetConfigForClient == nil) {
 		return nil, errors.New("access RPC requires an authority and server TLS certificate")
 	}
-	rpc := grpc.NewServer(grpc.Creds(credentials.NewTLS(config)), grpc.WaitForHandlers(true), grpc.UnaryInterceptor(requireAccessAuthority(source.AuthorityID(), "")))
+	rpc := grpc.NewServer(grpc.Creds(credentials.NewTLS(config)), grpc.WaitForHandlers(true), grpc.UnaryInterceptor(requireAccessAuthority(source.AuthorityID())))
 	server := &accessServer{source: source}
 	accessv1.RegisterAccessServiceServer(rpc, server)
 	accessv1.RegisterAccessManagementServiceServer(rpc, server)
@@ -70,7 +71,7 @@ func NewAccessServer(source accessManagementSource, config *tls.Config) (*Access
 
 type accessBearerKey struct{}
 
-func requireAccessAuthority(authorityID, bearerlessMethod string) grpc.UnaryServerInterceptor {
+func requireAccessAuthority(authorityID string, separateCredentials ...string) grpc.UnaryServerInterceptor {
 	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, next grpc.UnaryHandler) (any, error) {
 		p, ok := peer.FromContext(ctx)
 		if !ok {
@@ -85,7 +86,7 @@ func requireAccessAuthority(authorityID, bearerlessMethod string) grpc.UnaryServ
 			return nil, errAccessAuthorityMismatch
 		}
 		headers := metadata.ValueFromIncomingContext(ctx, "authorization")
-		if bearerlessMethod != "" && info.FullMethod == bearerlessMethod {
+		if slices.Contains(separateCredentials, info.FullMethod) {
 			if len(headers) != 0 {
 				return nil, errAccessUnauthenticated
 			}

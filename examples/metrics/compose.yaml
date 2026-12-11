@@ -1,0 +1,47 @@
+name: agent-board-metrics
+
+services:
+  collector:
+    image: otel/opentelemetry-collector:0.167.0
+    user: "${METRICS_UID:-10001}:${METRICS_GID:-10001}"
+    command: ["--config=/etc/otelcol/config.yaml"]
+    ports:
+      - "127.0.0.1:${OTLP_PORT:-4318}:4318"
+    volumes:
+      - ./collector.yaml:/etc/otelcol/config.yaml:ro
+      - "${OTLP_TLS_DIR:?set OTLP_TLS_DIR to the private server certificate directory}:/etc/otelcol/tls:ro"
+    depends_on:
+      - victoria-metrics
+
+  victoria-metrics:
+    image: victoriametrics/victoria-metrics:v1.158.0
+    command:
+      - -storageDataPath=/victoria-metrics-data
+      - -retentionPeriod=7d
+      - -opentelemetry.usePrometheusNaming
+    volumes:
+      - metrics-data:/victoria-metrics-data
+
+  grafana:
+    image: grafana/grafana:13.4.0
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_password
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+    secrets:
+      - grafana_password
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./provisioning:/etc/grafana/provisioning:ro
+      - ./dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      - victoria-metrics
+
+secrets:
+  grafana_password:
+    file: "${GRAFANA_PASSWORD_FILE:?set GRAFANA_PASSWORD_FILE to the admin password file}"
+
+volumes:
+  metrics-data:
+  grafana-data:

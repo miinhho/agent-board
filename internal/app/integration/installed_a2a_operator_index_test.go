@@ -96,6 +96,7 @@ func TestBootstrapInstalledA2AOperatorIndex(t *testing.T) {
 	request(http.MethodGet, index+"?namespace=foreign", opToken, http.StatusForbidden)
 	request(http.MethodGet, "/ops/%612a?namespace=team", opToken, http.StatusNotFound)
 	request(http.MethodGet, index+"/", opToken, http.StatusNotFound)
+	request(http.MethodGet, "/inventory?namespace=team&view=upstreams", opToken, http.StatusNotFound)
 	request(http.MethodPost, "/Agent", opToken, http.StatusNotFound) // Inspecting does not imply an invoke grant.
 
 	var reply struct{ Routes []a2ahttp.OperatorRoute }
@@ -164,5 +165,34 @@ func TestBootstrapA2AOperatorMountPreflight(t *testing.T) {
 	_, err := manifest.Prepare(path)
 	if category := manifest.FailureCategory(err); category != "manifest-invalid" {
 		t.Fatalf("removed a2a_cards field: got %q, want manifest-invalid", category)
+	}
+}
+
+func TestBootstrapGatewayInventoryMountPreflight(t *testing.T) {
+	fixture := newInstalledFixture(t)
+	accessRPC, gatewayRPC, gatewayHTTP := fixture.listener("access"), fixture.listener("gateway"), fixture.listener("gateway-http")
+	for _, tc := range []struct {
+		name, path, diagnostic string
+		withoutHTTP            bool
+	}{
+		{name: "MCP collision", path: "/mcp", diagnostic: "gateway.inventory_path"},
+		{name: "escaped path", path: "/%69nventory", diagnostic: "gateway.inventory_path"},
+		{name: "no TLS listener", path: "/inventory", diagnostic: "Gateway HTTP routes require a TLS listener", withoutHTTP: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fields := installedFields{
+				"database": installedDatabase("gateway"), "upstream_ca": installedRootFile,
+				"inventory_path": tc.path,
+			}
+			if !tc.withoutHTTP {
+				fields["http"] = gatewayHTTP
+				fields["mcp_paths"] = map[string]mcphttp.Route{"/mcp": {Namespace: "team", VirtualServerID: "tools"}}
+			}
+			_, path, _ := fixture.gatewayManifests(false, configtest.TestAuthorityID, accessRPC, gatewayRPC, fields, nil)
+			_, err := manifest.Prepare(path)
+			if manifest.FailureCategory(err) != "manifest-invalid" || !strings.Contains(err.Error(), tc.diagnostic) {
+				t.Fatalf("want manifest-invalid with %q, got %v", tc.diagnostic, err)
+			}
+		})
 	}
 }

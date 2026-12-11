@@ -44,7 +44,7 @@ func TestGatewayPushDecisionRequiresEnrolledPeerAndCurrentExactCredential(t *tes
 	firstID := first.Receipt.Event.Result.Credential.ID
 	secondID := second.Receipt.Event.Result.Credential.ID
 	serverTLS, ordinary, enrolled, other := decisionPeerTLS(t)
-	receiver, err := grpctransport.NewSelectedGatewayAdmissionServer(store, serverTLS, enrolled.Certificates[0].Leaf)
+	receiver, err := grpctransport.NewSelectedGatewayAdmissionServer(store, serverTLS, enrolled.Certificates[0].Leaf, nil)
 	check(t, err)
 	privateAddress := serveDecision(t, receiver)
 	publicAddress, _ := serve(t, store, serverTLS)

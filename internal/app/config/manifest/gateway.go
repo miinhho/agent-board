@@ -21,6 +21,7 @@ type bootstrapGatewayManifest struct {
 	A2A                      map[string]a2ahttp.Route           `json:"a2a_paths"`
 	Cards                    gateway.CardTargets                `json:"a2a_card_targets"`
 	A2AOperator              *a2ahttp.OperatorSettings          `json:"a2a_operator"`
+	InventoryPath            string                             `json:"inventory_path"`
 	Push                     *bootstrapPushManifest             `json:"a2a_push"`
 	WorkspaceCommandBindings []toolruntime.Binding              `json:"workspace_command_bindings"`
 	RegisteredRuntimes       []config.RegisteredRuntimeSettings `json:"registered_runtimes"`
@@ -33,7 +34,7 @@ func (m *bootstrapGatewayManifest) validate(dir string, plan *Ready) error {
 	if !validBootstrapFilePath(m.UpstreamCA) {
 		return fmt.Errorf("%w: gateway.upstream_ca", errBootstrapManifest)
 	}
-	if m.HTTP == nil && (len(m.MCP)+len(m.A2A) > 0 || m.A2AOperator != nil || m.Push != nil) || m.HTTP != nil && !m.HTTP.plan(dir) {
+	if m.HTTP == nil && (len(m.MCP)+len(m.A2A) > 0 || m.A2AOperator != nil || m.Push != nil || m.InventoryPath != "") || m.HTTP != nil && !m.HTTP.plan(dir) {
 		return fmt.Errorf("%w: Gateway HTTP routes require a TLS listener", errBootstrapManifest)
 	}
 	occupied := make(map[string]struct{}, len(m.MCP)+len(m.A2A))
@@ -54,6 +55,12 @@ func (m *bootstrapGatewayManifest) validate(dir string, plan *Ready) error {
 		if !add(path, r.Namespace, r.CapabilityID) {
 			return fmt.Errorf("%w: invalid Gateway A2A route", errBootstrapManifest)
 		}
+	}
+	if path := m.InventoryPath; path != "" {
+		if _, duplicate := occupied[path]; duplicate || !a2ahttp.ExactVerificationPath(path) {
+			return fmt.Errorf("%w: invalid or duplicate gateway.inventory_path", errBootstrapManifest)
+		}
+		occupied[path] = struct{}{}
 	}
 	for namespace, targets := range m.Cards {
 		if !identity.ValidNamespace(namespace) {
@@ -77,7 +84,7 @@ func (m *bootstrapGatewayManifest) validate(dir string, plan *Ready) error {
 			return err
 		}
 	}
-	routes := &config.GatewayRoutes{MCP: m.MCP, A2A: m.A2A, A2ACardTargets: m.Cards, A2AOperator: m.A2AOperator}
+	routes := &config.GatewayRoutes{MCP: m.MCP, A2A: m.A2A, A2ACardTargets: m.Cards, A2AOperator: m.A2AOperator, InventoryPath: m.InventoryPath}
 	if err := routes.ValidateA2AOperator(occupied); err != nil {
 		return fmt.Errorf("%w: %s", errBootstrapManifest, err)
 	}

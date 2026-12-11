@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/miinhho/agent-board/internal/access"
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/gateway/a2ahttp"
 	"github.com/miinhho/agent-board/internal/platform/auth"
@@ -32,6 +33,7 @@ type AccessReady struct {
 	Clients                                                              map[Role]*tls.Config
 	InboxDecision, WorkspaceDecision, ExecutionDecision, GatewayDecision *DecisionReady
 	WorkspaceTarget, ExecutionTarget, GatewayTarget                      string
+	GatewayInventoryOIDC                                                 *access.InventoryVerifier
 }
 
 type ListenerReady struct {

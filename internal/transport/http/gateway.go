@@ -50,6 +50,7 @@ type GatewayMounts struct {
 	MCP            map[string]mcphttp.Route
 	A2A            map[string]a2ahttp.Route
 	A2AOperator    *a2ahttp.OperatorSettings
+	InventoryPath  string
 	ConfiguredPush *a2ahttp.PushPolicy
 }
 
@@ -59,6 +60,7 @@ type GatewayAccess struct {
 	Credentials *auth.Credentials
 	Namespaces  identity.Namespaces
 	Live        func(context.Context, string, string) (context.Context, error)
+	Inventory   func(context.Context, string, string) (context.Context, error)
 }
 
 func (a GatewayAccess) authenticate(next http.Handler) http.Handler {
@@ -125,6 +127,9 @@ func (p GatewayProtocols) NewHandler(svc *gateway.Service, commands gateway.Comm
 		verification = operator.Verification(mounts.A2A)
 		index := verification.IndexHandler(operator.IndexPath, svc, admission.operatorScope)
 		routes[operator.IndexPath] = admission.authenticate(index)
+	}
+	if path := mounts.InventoryPath; path != "" {
+		routes[path] = admission.authenticate(admission.inventory(path, svc))
 	}
 	for path, route := range mounts.A2A {
 		handler, err := verification.RouteHandler(svc, path, route.CapabilityID, scopedActor, p.a2a, relay)

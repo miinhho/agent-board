@@ -40,7 +40,7 @@ func (s *accessPairServer) AdmitPair(ctx context.Context, req *decisionv1.AdmitP
 }
 
 func NewExecutionAdmissionServer(source accessPairSource, config *tls.Config, leaf *x509.Certificate) (*AccessReceiver, error) {
-	rpc, err := newAccessDecisionRPC(source.AuthorityID(), config, leaf, "")
+	rpc, err := newAccessDecisionRPC(source.AuthorityID(), config, leaf)
 	if err != nil {
 		return nil, err
 	}
@@ -49,7 +49,7 @@ func NewExecutionAdmissionServer(source accessPairSource, config *tls.Config, le
 }
 
 func NewWorkspaceAdmissionServer(source accessPairSource, config *tls.Config, leaf *x509.Certificate) (*AccessReceiver, error) {
-	rpc, err := newAccessDecisionRPC(source.AuthorityID(), config, leaf, "")
+	rpc, err := newAccessDecisionRPC(source.AuthorityID(), config, leaf)
 	if err != nil {
 		return nil, err
 	}

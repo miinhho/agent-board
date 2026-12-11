@@ -42,6 +42,7 @@ type GatewayRoutes struct {
 	A2A            map[string]a2ahttp.Route
 	A2ACardTargets gateway.CardTargets
 	A2AOperator    *a2ahttp.OperatorSettings
+	InventoryPath  string
 }
 
 // ExecutionRuntime is independent of how callers authenticate to Execution's peers.

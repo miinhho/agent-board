@@ -52,6 +52,119 @@ versioned tool alias, grant use to the intended caller, and invoke it. Revoke
 the caller's credential and verify that both the Gateway RPC and MCP route
 refuse another invocation.
 
+### View metrics in Grafana
+
+Import [Agent Board Metrics](../examples/metrics/dashboards/agent-board.json)
+into an existing Grafana and select a Prometheus-compatible data source.
+Route Agent Board's `metrics` signal through your OTLP collector. Preserve
+Prometheus metric names, unit and counter suffixes, and underscored labels
+when converting OTLP metrics. The dashboard shows Gateway HTTP traffic and
+Execution resume signals, not registered Gateway resources or Run outcomes.
+
+For a local example, run the
+[Compose stack](../examples/metrics/compose.yaml) on the same host as Agent
+Board. It provisions Grafana, VictoriaMetrics single-node, and a metrics-only
+OTLP receiver. No additional Agent Board process or Grafana plugin is needed.
+The receiver accepts writes from local clients; do not expose this example on
+a shared network. For a shared deployment, configure receiver authentication
+and restrict Grafana access to the data source independently of Agent Board
+namespace membership.
+
+From the repository root on Linux, with Docker Compose and OpenSSL:
+
+```sh
+umask 077
+metrics="$(mktemp -d)"
+mkdir "$metrics/tls"
+openssl req -x509 -newkey rsa:2048 -noenc -days 7 -subj /CN=Agent-Board-metrics-CA \
+  -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign' \
+  -keyout "$metrics/ca.key" -out "$metrics/ca.pem"
+openssl req -new -newkey rsa:2048 -noenc -subj /CN=agent-board-otlp \
+  -keyout "$metrics/tls/server.key" -out "$metrics/server.csr"
+printf 'subjectAltName=IP:127.0.0.1\nextendedKeyUsage=serverAuth\nkeyUsage=critical,digitalSignature,keyEncipherment\n' > "$metrics/server.ext"
+openssl x509 -req -in "$metrics/server.csr" -CA "$metrics/ca.pem" \
+  -CAkey "$metrics/ca.key" -CAcreateserial -days 7 -extfile "$metrics/server.ext" \
+  -out "$metrics/tls/server.pem"
+openssl rand -hex 24 > "$metrics/grafana-password"
+# The enclosing directory stays private; Grafana's container user reads the mounted file.
+chmod 644 "$metrics/grafana-password"
+export OTLP_TLS_DIR="$metrics/tls" GRAFANA_PASSWORD_FILE="$metrics/grafana-password"
+export METRICS_UID="$(id -u)" METRICS_GID="$(id -g)"
+docker compose -f examples/metrics/compose.yaml up -d
+```
+
+Add `telemetry` to the Agent Board manifest and restart Agent Board. Use
+`"origin": "https://127.0.0.1:4318"`, `"signals": ["metrics"]`, and `"ca"`
+set to the absolute path of `ca.pem` in the directory just created. Select
+one instance per role in this example; for replicas, distinguish each
+producer's cumulative series in the ingestion path before aggregating.
+
+Sign in at `http://127.0.0.1:3000` as `admin`, using the password file, and
+open **Agent Board → Agent Board Metrics**. Send Gateway HTTP traffic or
+accept an Execution resume signal and allow two export intervals for the
+rate panels. A role that has not emitted samples shows **No data**.
+`docker compose -f examples/metrics/compose.yaml down` stops the example
+without removing its metric or Grafana data volumes.
+
+### Inspect Gateway inventory over HTTPS
+
+Set `gateway.inventory_path` to a free path, such as `/inventory`, on a
+manifest's Gateway HTTPS listener. If the path is omitted, Gateway does
+not mount the endpoint. Restart Gateway to apply the change.
+
+Use a current Agent Board bearer with operator access in the requested
+namespace. For the example path, send:
+
+| To list | Request |
+|---|---|
+| Registered upstream IDs and protocols | `GET /inventory?namespace=team&view=upstreams` |
+| Managed MCP virtual servers | `GET /inventory?namespace=team&view=servers` |
+| Saved tools on one MCP server | `GET /inventory?namespace=team&view=tools&server=tools` |
+
+Each response returns an `items` array. The tool rows describe saved
+bindings, including aliases not visible through discovery. They do not
+establish that a tool is healthy or that the caller can invoke it.
+Upstream URLs, credentials, and schemas are not returned.
+
+A Grafana HTTP data source can read `items` as a table. For per-user
+access, configure the [Infinity data source's OAuth passthrough](https://grafana.com/docs/plugins/yesoreyeram-infinity-datasource/latest/configure/#oauth-passthrough)
+and ask the identity provider to issue RFC 9068 JWT access tokens for the
+dedicated Gateway inventory audience. An ID token, a login token for another
+API, and a Grafana role are not Agent Board credentials. Do not put a shared
+Agent Board operator token in the data source.
+Set the Infinity data source's allowed host to the Gateway HTTPS origin
+and configure the Gateway CA when it is not in Grafana's trust store.
+Use a JSON URL query with the backend parser and `items` as its rows.
+
+Configure `access.gateway_inventory_oidc` on the **Access authority's**
+manifest (not the remote Gateway manifest). For example:
+
+```json
+{
+  "issuer": "https://idp.example.net",
+  "audience": "urn:example:agent-board:gateway-inventory",
+  "client_id": "grafana",
+  "jwks_url": "https://idp.example.net/.well-known/jwks.json",
+  "subjects": {
+    "idp-subject-for-alice": "alice",
+    "idp-subject-for-bob": "bob"
+  }
+}
+```
+
+Use the issuer's published HTTPS JWKS URL; signing keys are fetched at
+runtime. For a private signing-key endpoint, set `ca` to its trust bundle.
+Use a dedicated audience distinct from the Grafana client ID. Enable
+interactive authorization code login for that client, not client credentials.
+The mapping links verified IdP subjects to **existing Access users**. It
+does not create users or grant roles. Assign the permitted namespace
+operator roles in Access and restart the authority after changing this
+configuration. A disabled user or a user whose operator assignment was
+removed is denied on the next inventory request. Gateway can still accept
+Agent Board bearers; external OAuth tokens do not authorize Gateway
+invocation, Tool runtime, or Access administration. The Grafana metrics
+data source is configured separately and is not scoped by this mapping.
+
 ### Correlate traces across service roles
 
 When the manifest selects OTLP traces, set `telemetry.trace_sample_ratio` to

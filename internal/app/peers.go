@@ -93,6 +93,7 @@ func (p installedPeers) gatewayAdmission() (*gatewayAdmission, error) {
 		return &gatewayAdmission{
 			authority: p.access.AuthorityID, source: p.localAccess,
 			caller: p.localAccess.GetCaller, pushCredential: p.localAccess.CheckPushCredential,
+			inventory: p.access.GatewayInventoryOIDC.Bind(p.localAccess),
 		}, nil
 	}
 	client, err := grpctransport.NewGatewayAdmissionClient(p.access.GatewayTarget, p.access.AuthorityID, p.access.Clients[Gateway])
@@ -101,6 +102,7 @@ func (p installedPeers) gatewayAdmission() (*gatewayAdmission, error) {
 	}
 	p.own(client.Close)
 	return &gatewayAdmission{authority: p.access.AuthorityID, source: client, caller: client.GetCaller,
+		inventory: client.AdmitInventory,
 		pushCredential: func(ctx context.Context, authority string, owner identity.Actor, id string) error {
 			return grpctransport.DecodeAccessDecisionError(client.CheckPushCredential(ctx, authority, owner, id))
 		},

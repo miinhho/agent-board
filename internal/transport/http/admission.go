@@ -26,6 +26,10 @@ func admitConfigured(w http.ResponseWriter, r *http.Request, namespace string, p
 
 func admitLive(w http.ResponseWriter, r *http.Request, namespace string, admit func(context.Context, string, string) (context.Context, error)) (context.Context, bool) {
 	bearer, err := auth.ParseBearerHeaders(r.Header.Values("Authorization"))
+	return admitToken(w, r, namespace, bearer, err, admit)
+}
+
+func admitToken(w http.ResponseWriter, r *http.Request, namespace, bearer string, err error, admit func(context.Context, string, string) (context.Context, error)) (context.Context, bool) {
 	if err == nil {
 		var scoped context.Context
 		scoped, err = admit(r.Context(), bearer, namespace)
