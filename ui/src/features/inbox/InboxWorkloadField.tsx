@@ -126,6 +126,23 @@ function optionLabel(id: string, index: number) {
     : id;
 }
 
+function workloadProgress(page: WorkloadPage) {
+  switch (page.state) {
+    case "idle":
+    case "failed":
+      return "";
+    case "loading":
+      return "Loading workloads…";
+    case "loaded": {
+      const { length } = page.ids;
+      if (length > 0) return `${length} ${length === 1 ? "workload" : "workloads"} on this page.`;
+      return page.continued
+        ? "No more workloads on this page."
+        : "No workloads are available in this namespace.";
+    }
+  }
+}
+
 export function InboxWorkloadField({
   page,
   choice,
@@ -142,21 +159,9 @@ export function InboxWorkloadField({
   const field = useId();
   const status = useId();
   const error = useId();
-  const options =
-    page.state === "loaded"
-      ? page.ids.map((id, index) => ({ id, label: optionLabel(id, index) }))
-      : [];
-  const next = page.state === "loaded" ? page.next : "";
-  const progress =
-    page.state === "loading"
-      ? "Loading workloads…"
-      : page.state === "loaded"
-        ? options.length > 0
-          ? `${options.length} ${options.length === 1 ? "workload" : "workloads"} on this page.`
-          : page.continued
-            ? "No more workloads on this page."
-            : "No workloads are available in this namespace."
-        : "";
+  const loaded = page.state === "loaded" ? page : undefined;
+  const options = loaded?.ids.map((id, index) => ({ id, label: optionLabel(id, index) })) ?? [];
+  const next = loaded?.next ?? "";
 
   return (
     <section {...stylex.props(styles.group)}>
@@ -201,7 +206,7 @@ export function InboxWorkloadField({
         />
       </p>
       <output id={status} {...stylex.props(styles.note)}>
-        {progress}
+        {workloadProgress(page)}
       </output>
       {page.state === "failed" && (
         <p id={error} role="alert">

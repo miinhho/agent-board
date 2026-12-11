@@ -1,5 +1,5 @@
 import { EventEmitter, once } from "node:events";
-import type { Page, Request } from "@playwright/test";
+import { test, type Page, type Request } from "@playwright/test";
 import {
   button,
   consolePath,
@@ -11,7 +11,7 @@ import {
   signIn,
   text,
 } from "./console";
-import { test, withSelectedInbox } from "./selected-inbox-fixture";
+import { withSelectedInbox } from "./selected-inbox-fixture";
 import type { InboxEvent } from "./selected-inbox-fixture";
 
 const serverFunctions = "**/_serverFn/**";
@@ -89,9 +89,8 @@ async function replaceCredential(page: Page, original: Request, before: string, 
 for (const topology of ["joined", "split"] as const) {
   test(`${topology} TLS Inbox: choose an exact workload, open its receipt, and refuse admission after Access stops`, async ({
     page,
-    selectedInboxBinary,
   }) => {
-    await withSelectedInbox(selectedInboxBinary, topology, (fixture) =>
+    await withSelectedInbox(topology, (fixture) =>
       fixture.withApp({ selected: true }, async (url) => {
         await page.setViewportSize({ width: 390, height: 844 });
         await enterToken(page, url, fixture.receiver.operator);
@@ -268,9 +267,8 @@ for (const topology of ["joined", "split"] as const) {
 
   test(`${topology} TLS Inbox: discard a held page on cookie replacement and reauthorize cached options on return`, async ({
     page,
-    selectedInboxBinary,
   }) => {
-    await withSelectedInbox(selectedInboxBinary, topology, (fixture) =>
+    await withSelectedInbox(topology, (fixture) =>
       fixture.withApp({ selected: true }, async (url) => {
         await page.setViewportSize({ width: 390, height: 844 });
         const sent = page.waitForRequest((request) =>
@@ -366,9 +364,8 @@ for (const topology of ["joined", "split"] as const) {
 
 test("selected Inbox does not adopt publication writes or verification replies after cookie replacement", async ({
   page,
-  selectedInboxBinary,
 }) => {
-  await withSelectedInbox(selectedInboxBinary, "joined", (fixture) =>
+  await withSelectedInbox("joined", (fixture) =>
     fixture.withApp({ selected: true }, async (url) => {
       const sent = page.waitForRequest((request) =>
         knownSignIn(request, fixture.receiver.operator),
@@ -440,9 +437,8 @@ test("selected Inbox does not adopt publication writes or verification replies a
 for (const topology of ["joined", "split"] as const) {
   test(`${topology} TLS Inbox: denies neighboring gRPC and direct HTTP actions before credential dispatch`, async ({
     page,
-    selectedInboxBinary,
   }) => {
-    await withSelectedInbox(selectedInboxBinary, topology, async (fixture) => {
+    await withSelectedInbox(topology, async (fixture) => {
       const publication = "console-mcp-legacy";
       const mcp = { area: "mcp", publication };
       const a2a = { area: "a2a" };

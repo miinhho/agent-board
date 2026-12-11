@@ -110,7 +110,11 @@ func TestSelectedInboxWorkbenchFixture(t *testing.T) {
 			http.Error(w, "read Inbox subscriptions", http.StatusInternalServerError)
 			return
 		}
-		defer rows.Close()
+		defer func() {
+			if err := rows.Close(); err != nil {
+				t.Errorf("close Inbox subscriptions rows: %v", err)
+			}
+		}()
 		assignments := make(map[string]string)
 		for rows.Next() {
 			var id, workload string

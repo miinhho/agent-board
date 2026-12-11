@@ -35,13 +35,60 @@ type Verification =
   | { state: "completed"; result: ApiResult<InboxLocation | null> };
 
 type PublishReceipt = Extract<InboxWriteReceipt, { action: "publish" }>;
+type PublishedSubmission = {
+  state: "published";
+  receipt: PublishReceipt;
+  verification: Verification;
+};
+type InboxActionMode =
+  | ({ action: "register" } & Registration)
+  | ({ action: "publish" } & Publishing);
 
 type Submission =
   | { state: "ready" | "sending" | "invalid" }
   | { state: "uncertain"; change: InboxChange }
   | { state: "rejected"; reason: ApiFailure }
   | { state: "registered"; subscriptionId: string; destination: InboxLocation }
-  | { state: "published"; receipt: PublishReceipt; verification: Verification };
+  | PublishedSubmission;
+
+const actionLabels = {
+  register: {
+    summary: "Assign a subscription",
+    id: "Subscription ID",
+    submit: "Register subscription",
+    retry: "Retry same registration",
+  },
+  publish: {
+    summary: "Compose a message",
+    id: "Message ID",
+    submit: "Publish message",
+    retry: "Retry same publication",
+  },
+};
+
+function submissionAfterWrite(
+  mode: InboxActionMode,
+  change: InboxChange,
+  result: ApiResult<InboxWriteReceipt> | undefined,
+): Submission | undefined {
+  if (!result) return { state: "ready" };
+  if (!result.ok) {
+    return result.reason === "unavailable"
+      ? { state: "uncertain", change }
+      : { state: "rejected", reason: result.reason };
+  }
+  const receipt = result.value;
+  if (receipt.action === "register" && mode.action === "register") {
+    return {
+      state: "registered",
+      subscriptionId: receipt.subscriptionId,
+      destination: mode.openSubscription(receipt.subscriptionId),
+    };
+  }
+  if (receipt.action === "publish" && mode.action === "publish") {
+    return { state: "published", receipt, verification: { state: "checking" } };
+  }
+}
 
 export function RegisterSubscription(props: ActionProps & Registration) {
   return <InboxAction {...props} action="register" />;
@@ -58,12 +105,9 @@ export function PublishMessage(props: ActionProps & Publishing) {
   );
 }
 
-function InboxAction({
-  namespace,
-  commit,
-  ...props
-}: ActionProps & (({ action: "register" } & Registration) | ({ action: "publish" } & Publishing))) {
+function InboxAction({ namespace, commit, ...props }: ActionProps & InboxActionMode) {
   const publish = props.action === "publish";
+  const labels = actionLabels[props.action];
   const [topic, setTopic] = useState("");
   const [id, setId] = useState("");
   const [workloadId, setWorkloadId] = useState("");
@@ -71,13 +115,15 @@ function InboxAction({
   const [submission, setSubmission] = useState<Submission>({ state: "ready" });
   const pending = submission.state === "sending";
   const uncertain = submission.state === "uncertain";
+  const inputsLocked = pending || uncertain;
   const busy = useRef<symbol>(undefined);
   const details = useRef<HTMLDetailsElement>(null);
   const readWorkloads = props.action === "register" ? props.readWorkloads : undefined;
   const revision = props.action === "register" ? props.workloadRevision : 0;
   const selection = useWorkloadSelection(readWorkloads, revision);
   const selectedMode = readWorkloads !== undefined;
-  const canRecheckWorkloads = selectedMode && !props.quarantined && !pending && !uncertain;
+  const submitBlocked = props.quarantined || (selectedMode && !uncertain && !selection.choice);
+  const canRecheckWorkloads = selectedMode && !props.quarantined && !inputsLocked;
   const recheckWorkloads = useEffectEvent(() => {
     if (details.current?.open) selection.recheck();
   });
@@ -91,12 +137,12 @@ function InboxAction({
     setSubmission({ state: "ready" });
   }
 
-  async function verifyReceipt(receipt: PublishReceipt) {
+  async function verifyReceipt(next: PublishedSubmission) {
     if (props.action !== "publish") return;
-    setSubmission({ state: "published", receipt, verification: { state: "checking" } });
-    const result = await props.verify(receipt.messageId);
+    setSubmission(next);
+    const result = await props.verify(next.receipt.messageId);
     setSubmission((current) =>
-      current.state === "published" && current.receipt === receipt
+      current.state === "published" && current.receipt === next.receipt
         ? {
             ...current,
             verification: {
@@ -110,8 +156,7 @@ function InboxAction({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (props.quarantined || busy.current || (selectedMode && !uncertain && !selection.choice))
-      return;
+    if (submitBlocked || busy.current) return;
     const next = uncertain
       ? { success: true as const, data: submission.change }
       : inboxChange.safeParse(
@@ -135,26 +180,11 @@ function InboxAction({
     try {
       const result = await commit(next.data);
       if (busy.current !== attempt || (selectedMode && !details.current?.open)) return;
-      if (!result) {
-        if (selectedMode) selection.clear();
-        setSubmission({ state: "ready" });
-      } else if (!result.ok) {
-        if (selectedMode) selection.clear();
-        setSubmission(
-          result.reason === "unavailable"
-            ? { state: "uncertain", change: next.data }
-            : { state: "rejected", reason: result.reason },
-        );
-      } else if (result.value.action === "register" && props.action === "register") {
-        const { subscriptionId } = result.value;
-        setSubmission({
-          state: "registered",
-          subscriptionId,
-          destination: props.openSubscription(subscriptionId),
-        });
-      } else if (result.value.action === "publish" && props.action === "publish") {
-        void verifyReceipt(result.value);
-      }
+      if (selectedMode && !result?.ok) selection.clear();
+      const settled = submissionAfterWrite(props, next.data, result);
+      if (!settled) return;
+      if (settled.state === "published") void verifyReceipt(settled);
+      else setSubmission(settled);
     } finally {
       if (busy.current === attempt) busy.current = undefined;
     }
@@ -173,14 +203,8 @@ function InboxAction({
           : undefined
       }
     >
-      <summary {...stylex.props(styles.summary)}>
-        {publish ? "Compose a message" : "Assign a subscription"}
-      </summary>
-      <form
-        aria-label={publish ? "Publish message" : "Register subscription"}
-        {...stylex.props(styles.form)}
-        onSubmit={submit}
-      >
+      <summary {...stylex.props(styles.summary)}>{labels.summary}</summary>
+      <form aria-label={labels.submit} {...stylex.props(styles.form)} onSubmit={submit}>
         {publish ? (
           <p {...stylex.props(styles.note, styles.wrap)}>
             Publishing as <code>{props.subject}</code>.
@@ -197,14 +221,14 @@ function InboxAction({
           value={topic}
           onChange={setTopic}
           isRequired
-          isDisabled={pending || uncertain}
+          isDisabled={inputsLocked}
         />
         <TextInput
-          label={publish ? "Message ID" : "Subscription ID"}
+          label={labels.id}
           value={id}
           onChange={setId}
           isRequired
-          isDisabled={pending || uncertain}
+          isDisabled={inputsLocked}
         />
         {publish ? (
           <TextArea
@@ -213,7 +237,7 @@ function InboxAction({
             onChange={setPayload}
             htmlMaxLength={maxPublishTextLength}
             rows={5}
-            isDisabled={pending || uncertain}
+            isDisabled={inputsLocked}
             hasSpellCheck={false}
           />
         ) : selectedMode ? (
@@ -222,7 +246,7 @@ function InboxAction({
             choice={props.quarantined ? "" : selection.choice}
             choose={selection.choose}
             load={selection.load}
-            locked={pending || uncertain || props.quarantined}
+            locked={inputsLocked || props.quarantined}
           />
         ) : (
           <TextInput
@@ -230,24 +254,16 @@ function InboxAction({
             value={workloadId}
             onChange={setWorkloadId}
             isRequired
-            isDisabled={pending || uncertain}
+            isDisabled={inputsLocked}
           />
         )}
         <p {...stylex.props(styles.row)}>
           <Button
             type="submit"
             variant="primary"
-            label={
-              uncertain
-                ? publish
-                  ? "Retry same publication"
-                  : "Retry same registration"
-                : publish
-                  ? "Publish message"
-                  : "Register subscription"
-            }
+            label={uncertain ? labels.retry : labels.submit}
             isLoading={pending}
-            isDisabled={props.quarantined || (selectedMode && !uncertain && !selection.choice)}
+            isDisabled={submitBlocked}
           />
           {uncertain && !props.quarantined && (
             <Button
@@ -281,7 +297,7 @@ function SubmissionFeedback({
 }: {
   submission: Submission;
   quarantined: boolean;
-  verifyReceipt: (receipt: PublishReceipt) => Promise<void>;
+  verifyReceipt: (next: PublishedSubmission) => Promise<void>;
   inspectionDenied?: boolean;
   selectedRegistration: boolean;
 }) {
@@ -357,7 +373,7 @@ function SubmissionFeedback({
           verification={submission.verification}
           retry={() => {
             output.current?.focus({ preventScroll: true });
-            void verifyReceipt(submission.receipt);
+            void verifyReceipt({ ...submission, verification: { state: "checking" } });
           }}
         />
       )}

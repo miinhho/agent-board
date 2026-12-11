@@ -1,4 +1,4 @@
-import { execFile, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { connect, createServer } from "node:net";
@@ -9,13 +9,10 @@ import { createInterface } from "node:readline";
 import type { Readable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
-import { test as base } from "@playwright/test";
 import { fixtureValue, namespace } from "./console";
 
 const ui = fileURLToPath(new URL("../", import.meta.url));
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const run = promisify(execFile);
 
 type Topology = "joined" | "split";
 type Receiver = {
@@ -180,31 +177,7 @@ async function control<T>(receiver: Receiver, route: string, method = "GET"): Pr
   return response.status === 204 ? (undefined as T) : response.json();
 }
 
-export const test = base.extend<object, { selectedInboxBinary: string }>({
-  selectedInboxBinary: [
-    // oxlint-disable-next-line eslint/no-empty-pattern -- Playwright parses fixture dependencies.
-    async ({}, provide) => {
-      const dir = await mkdtemp(join(tmpdir(), "agent-board-inbox-browser-bin-"));
-      try {
-        const binary = join(
-          dir,
-          process.platform === "win32" ? "inbox-fixture.exe" : "inbox-fixture",
-        );
-        await run("go", ["test", "-c", "-o", binary, "./internal/app"], {
-          cwd: root,
-          timeout: 90_000,
-        });
-        await provide(binary);
-      } finally {
-        await rm(dir, { recursive: true, force: true });
-      }
-    },
-    { scope: "worker", timeout: 100_000 },
-  ],
-});
-
 export async function withSelectedInbox<T>(
-  binary: string,
   topology: Topology,
   provide: (fixture: {
     receiver: Receiver;
@@ -218,6 +191,7 @@ export async function withSelectedInbox<T>(
     accessOutage: () => Promise<void>;
   }) => Promise<T>,
 ) {
+  const binary = fixtureValue("AGENT_BOARD_VERIFY_SELECTED_INBOX_BINARY");
   const dir = await mkdtemp(join(tmpdir(), `agent-board-${topology}-inbox-`));
   try {
     const path = join(dir, "ready.json");
