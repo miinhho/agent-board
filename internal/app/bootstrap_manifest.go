@@ -27,6 +27,26 @@ const (
 	maxCertificateBytes = 64 << 10
 )
 
+const (
+	bootstrapPublicListener = "listener.cert"
+	bootstrapPublicAccessCA = "access.ca"
+	bootstrapPublicInbox    = "access.client.inbox.cert"
+	bootstrapPublicWork     = "access.client.workspace.cert"
+	bootstrapPublicProvider = "workspace.ca"
+	bootstrapPublicOTLPCA   = "telemetry.ca"
+	bootstrapPublicOTLPCert = "telemetry.client.cert"
+)
+
+func validBootstrapPublicSlot(name string) bool {
+	switch name {
+	case bootstrapPublicListener, bootstrapPublicAccessCA, bootstrapPublicInbox, bootstrapPublicWork,
+		bootstrapPublicProvider, bootstrapPublicOTLPCA, bootstrapPublicOTLPCert:
+		return true
+	default:
+		return false
+	}
+}
+
 var errBootstrapManifest = errors.New("invalid deployment manifest")
 
 type bootstrapManifest struct {

@@ -11,16 +11,6 @@ import (
 
 const maxWindowsEnrollmentBytes = 8 << 10
 
-const (
-	bootstrapPublicListener = "listener.cert"
-	bootstrapPublicAccessCA = "access.ca"
-	bootstrapPublicInbox    = "access.client.inbox.cert"
-	bootstrapPublicWork     = "access.client.workspace.cert"
-	bootstrapPublicProvider = "workspace.ca"
-	bootstrapPublicOTLPCA   = "telemetry.ca"
-	bootstrapPublicOTLPCert = "telemetry.client.cert"
-)
-
 type windowsEnrollmentRecord struct {
 	Version      uint              `json:"version"`
 	EnrollmentID string            `json:"enrollment_id"`
@@ -70,10 +60,7 @@ func decodeWindowsEnrollment(data []byte, daemon *windows.SID) (windowsEnrollmen
 	}
 	public := make(map[string][sha256.Size]byte, len(record.Public))
 	for name, value := range record.Public {
-		switch name {
-		case bootstrapPublicListener, bootstrapPublicAccessCA, bootstrapPublicInbox, bootstrapPublicWork,
-			bootstrapPublicProvider, bootstrapPublicOTLPCA, bootstrapPublicOTLPCert:
-		default:
+		if !validBootstrapPublicSlot(name) {
 			return windowsEnrollment{}, errBootstrapCustody
 		}
 		digest, ok := windowsEnrollmentDigest(value)
