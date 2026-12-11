@@ -185,7 +185,7 @@ func validBootstrapOTLPHeader(header bootstrapOTLPHeader) bool {
 		return false
 	}
 	return strings.IndexFunc(header.Name, func(r rune) bool {
-		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("!#$%&'*+-.^_`|~", r))
+		return !bootstrapASCIIAlphanumeric(r) && !strings.ContainsRune("!#$%&'*+-.^_`|~", r)
 	}) < 0 && header.Value != "" && strings.TrimSpace(header.Value) == header.Value && strings.IndexFunc(header.Value, func(r rune) bool {
 		return r < ' ' || r > '~'
 	}) < 0

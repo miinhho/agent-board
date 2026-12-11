@@ -102,8 +102,7 @@ func TestBootstrapWorkspacePreflightBindsCredentialAndSeparateTrustOffline(t *te
 	providerCA, providerCAKey := bootstrapTestCertificate(t, 4, nil, nil, 0)
 	providerServer, _ := bootstrapTestCertificate(t, 5, providerCA.Leaf, providerCAKey, x509.ExtKeyUsageServerAuth)
 	providerCAInput := bootstrapTestCertificatePEM(providerCA)
-	unlock, err := age.GenerateX25519Identity()
-	mustWork(t, err)
+	unlock := bootstrapTestIdentity(t)
 
 	for _, mode := range []struct {
 		name, source string

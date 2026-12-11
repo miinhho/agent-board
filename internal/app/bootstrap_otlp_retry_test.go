@@ -199,7 +199,7 @@ func TestBootstrapOTLPForwardedRetryAfterIsCanonical(t *testing.T) {
 			transport := collector.Client().Transport.(*http.Transport)
 			resp, err := (bootstrapOTLPRoundTripper{transport: transport, endpoint: endpoint, signal: "traces"}).RoundTrip(req)
 			mustWork(t, err)
-			defer resp.Body.Close()
+			defer func() { _ = resp.Body.Close() }()
 			body, err := io.ReadAll(resp.Body)
 			mustWork(t, err)
 			if resp.StatusCode != tc.status || resp.Header.Get("Retry-After") != tc.want || resp.Header.Get("X-Collector-Diagnostic") != "" || len(body) != 0 {

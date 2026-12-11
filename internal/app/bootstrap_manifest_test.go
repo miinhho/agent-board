@@ -32,6 +32,14 @@ const (
 	testAuthorityID      = "7123456789abcdef0123456789abcdef"
 )
 
+func bootstrapTestIdentity(t *testing.T) *age.X25519Identity {
+	t.Helper()
+	//nolint:staticcheck // The native custody format accepts exactly one classical X25519 identity.
+	identity, err := age.GenerateX25519Identity()
+	mustWork(t, err)
+	return identity
+}
+
 func inboxBootstrapManifest(listen, access, source string) string {
 	return fmt.Sprintf(`{
 	  "version": 1,
@@ -117,10 +125,10 @@ func TestBootstrapManifestRejectsAmbiguousOrUnsafeInputs(t *testing.T) {
 func TestBootstrapPreflightPinsScopedSourcesWithoutActivation(t *testing.T) {
 	bind, err := net.Listen("tcp", "127.0.0.1:0")
 	mustWork(t, err)
-	defer bind.Close()
+	defer func() { _ = bind.Close() }()
 	peer, err := net.ListenTCP("tcp", &net.TCPAddr{IP: net.ParseIP("127.0.0.1")})
 	mustWork(t, err)
-	defer peer.Close()
+	defer func() { _ = peer.Close() }()
 
 	ca, caKey := bootstrapTestCertificate(t, 1, nil, nil, 0)
 	intermediate, intermediateKey := bootstrapTestCertificate(t, 2, ca.Leaf, caKey, 0)
@@ -131,10 +139,8 @@ func TestBootstrapPreflightPinsScopedSourcesWithoutActivation(t *testing.T) {
 	authorityRoots := bootstrapTestCertificatePEM(otherCA) + "\r\n" + strings.ReplaceAll(bootstrapTestCertificatePEM(ca), "\n", "\r\n")
 	listenerChain := bootstrapTestCertificatePEM(listener, intermediate)
 	callerChain := bootstrapTestCertificatePEM(caller, intermediate)
-	unlock, err := age.GenerateX25519Identity()
-	mustWork(t, err)
-	wrongIdentity, err := age.GenerateX25519Identity()
-	mustWork(t, err)
+	unlock := bootstrapTestIdentity(t)
+	wrongIdentity := bootstrapTestIdentity(t)
 	const mounted = `{"source":"mounted","path":"projected/bundle.json"}`
 	const encrypted = `{"source":"age","path":"vault/bundle.age","unlock":"identity","identity_path":"custody/key.age"}`
 

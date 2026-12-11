@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/miinhho/agent-board/internal/platform/vault"
 	"golang.org/x/sys/windows"
 )
@@ -33,10 +32,8 @@ func TestBootstrapWindowsNativePreflight(t *testing.T) {
 	listener, listenerKey := bootstrapTestCertificate(t, 2, ca.Leaf, signer, x509.ExtKeyUsageServerAuth)
 	inboxClient, inboxKey := bootstrapTestCertificate(t, 3, ca.Leaf, signer, x509.ExtKeyUsageClientAuth)
 	workspaceClient, workspaceKey := bootstrapTestCertificate(t, 4, ca.Leaf, signer, x509.ExtKeyUsageClientAuth)
-	unlock, err := age.GenerateX25519Identity()
-	mustWork(t, err)
-	wrongIdentity, err := age.GenerateX25519Identity()
-	mustWork(t, err)
+	unlock := bootstrapTestIdentity(t)
+	wrongIdentity := bootstrapTestIdentity(t)
 	const selectedPair = `{"source":"age","path":"bundle/vault.age","unlock":"identity","identity_path":"key/identity.age"}`
 	const sentinel = "synthetic-native-secret-never-print"
 

@@ -41,8 +41,7 @@ func TestBootstrapOTLPPreflightBindsSelectedExportersOffline(t *testing.T) {
 	collectorCert, _ := bootstrapTestCertificate(t, 5, collectorCA.Leaf, collectorCAKey, x509.ExtKeyUsageServerAuth)
 	clientCert, clientKey := bootstrapTestCertificate(t, 6, collectorCA.Leaf, collectorCAKey, x509.ExtKeyUsageClientAuth)
 	workspaceAccessCert, workspaceAccessKey := bootstrapTestCertificate(t, 7, accessCA.Leaf, accessCAKey, x509.ExtKeyUsageClientAuth)
-	unlock, err := age.GenerateX25519Identity()
-	mustWork(t, err)
+	unlock := bootstrapTestIdentity(t)
 
 	for _, mode := range []struct {
 		name, source string

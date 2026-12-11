@@ -198,8 +198,12 @@ func (m *bootstrapManifest) selectedRoleSections() bool {
 
 func validBootstrapName(name string) bool {
 	return len(name) > 0 && len(name) <= 128 && strings.IndexFunc(name, func(r rune) bool {
-		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '.' || r == '_' || r == '-')
+		return !bootstrapASCIIAlphanumeric(r) && r != '.' && r != '_' && r != '-'
 	}) < 0
+}
+
+func bootstrapASCIIAlphanumeric(r rune) bool {
+	return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9'
 }
 
 func validBootstrapPath(name string) bool {
@@ -244,7 +248,7 @@ func validBootstrapRef(ref vault.Ref, typ vault.EntryType) bool {
 
 func validBootstrapHexID(id string) bool {
 	return len(id) == 32 && strings.IndexFunc(id, func(r rune) bool {
-		return !(r >= '0' && r <= '9' || r >= 'a' && r <= 'f')
+		return (r < '0' || r > '9') && (r < 'a' || r > 'f')
 	}) < 0
 }
 

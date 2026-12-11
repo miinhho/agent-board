@@ -148,7 +148,7 @@ func checkBootstrapOTLPExporters(t *testing.T) {
 				t.Error("could not inject collector status text")
 				return
 			}
-			defer conn.Close()
+			defer func() { _ = conn.Close() }()
 			_, _ = io.WriteString(buf, "HTTP/1.1 400 "+fakeReason+"\r\nConnection: close\r\n\r\n"+fakeReason)
 			_ = buf.Flush()
 		case partialSuccess:

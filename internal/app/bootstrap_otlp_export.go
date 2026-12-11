@@ -134,7 +134,7 @@ func (t bootstrapOTLPRoundTripper) RoundTrip(req *http.Request) (*http.Response,
 		}
 		return nil, cleanBootstrapOTLPTransportError(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	// The SDK reports response text, including partial-success messages, to
 	// callers and instrumentation. Never give it collector-supplied text.
