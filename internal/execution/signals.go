@@ -25,12 +25,16 @@ type signalAcceptance struct {
 }
 
 func (s *Service) persistSignal(ctx context.Context, task Task, delivery Delivery, signal Signal) (signalAcceptance, error) {
+	return s.persistInboxSignal(ctx, task, delivery, signal, s.store.CommitSignal)
+}
+
+func (s *Service) persistInboxSignal(ctx context.Context, task Task, delivery Delivery, signal Signal, commit func(context.Context, Task, string, Signal, RunOrigin) (SignalCommit, error)) (signalAcceptance, error) {
 	if delivery.Namespace != task.Owner.Namespace || task.Spec.SignalSubscriptionID == "" || delivery.SubscriptionID != task.Spec.SignalSubscriptionID || delivery.Publisher != task.Spec.SignalPublisher ||
 		delivery.MessageID == "" || (signal.RunID == "") != (signal.WaitKey == "") || (signal.RunID == "" && task.Spec.Schedule.Kind != ScheduleEvent) {
 		return signalAcceptance{}, ErrInvalidSignal
 	}
 	var accepted signalAcceptance
-	result, err := s.store.CommitSignal(ctx, task, delivery.MessageID, signal, s.captureOrigins(ctx, &accepted.origins))
+	result, err := commit(ctx, task, delivery.MessageID, signal, s.captureOrigins(ctx, &accepted.origins))
 	accepted.SignalCommit = result
 	accepted.publisher = delivery.PublisherTraceparent
 	if err == nil {
@@ -126,9 +130,13 @@ func (s *Service) inboxLoop(ctx context.Context) {
 }
 
 func (s *Service) pollInboxBinding(ctx context.Context, binding InboxBinding) {
-	inbox := s.config.InboxFor(binding.Owner)
 	claimCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	err := s.consumeInbox(claimCtx, inbox, binding)
+	var err error
+	if s.managedInbox != nil {
+		err = s.consumeManagedInbox(claimCtx, binding)
+	} else {
+		err = s.consumeInbox(claimCtx, s.config.InboxFor(binding.Owner), binding)
+	}
 	cancel()
 	if err != nil && ctx.Err() == nil {
 		s.config.Logger.Error("consume execution signal", "task", binding.TaskID, "error", err)
@@ -158,12 +166,22 @@ func (s *Service) consumeInbox(ctx context.Context, inbox Inbox, binding InboxBi
 		}
 		accepted, err = s.persistSignal(ctx, task, delivery, signal)
 	}
-	persistErr := err
+	return s.settleInbox(ctx, inbox, delivery.Lease, accepted, err, nil)
+}
+
+func (s *Service) settleInbox(ctx context.Context, inbox Inbox, lease Lease, accepted signalAcceptance, persistErr error, authorizeReject func(context.Context) error) error {
+	err := persistErr
 	switch {
-	case err == nil:
-		err = inbox.Ack(ctx, delivery.Lease)
-	case errors.Is(err, ErrInvalidSignal):
-		err = inbox.Reject(ctx, delivery.Lease, "unauthorized or invalid execution signal")
+	case persistErr == nil:
+		err = inbox.Ack(ctx, lease)
+	case errors.Is(persistErr, ErrInvalidSignal):
+		if authorizeReject != nil {
+			if err = authorizeReject(ctx); err != nil {
+				s.observeSignal(accepted, persistErr)
+				return err
+			}
+		}
+		err = inbox.Reject(ctx, lease, "unauthorized or invalid execution signal")
 	}
 	// A synchronous exporter must not delay settling the lease.
 	s.observeSignal(accepted, persistErr)

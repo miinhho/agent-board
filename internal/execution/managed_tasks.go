@@ -11,10 +11,10 @@ var ErrAssignmentAuthorityUnavailable = errors.New("workload assignment authorit
 
 // NewManagedWorkloadAssignmentServices binds assignment management and fresh
 // Task reservation to the same authority. The caller must provide live owner,
-// workload and Execution enrollment checks; this does not activate dispatch
-// or change the application's Workspace, Inbox or stop credentials.
+// workload and Execution enrollment checks. Explicit managed polling is
+// optional; this constructor does not start any background workers.
 func NewManagedWorkloadAssignmentServices(ctx context.Context, store *WorkloadAssignmentStore, config Config, operator func(context.Context, identity.Actor) (bool, error), admit WorkloadAssignmentAdmission) (*Service, *WorkloadAssignmentService, error) {
-	if store == nil {
+	if store == nil || config.InboxFor != nil {
 		return nil, nil, ErrInvalid
 	}
 	assignments, err := NewWorkloadAssignmentService(store, operator, admit)

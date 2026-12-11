@@ -96,7 +96,11 @@ class ReportTests(unittest.TestCase):
     def test_managed_attempt_lifecycle_requires_both_backends(self):
         self.assert_required_backend_results("workspace", "TestManagedAttemptWorkspaceLifecycle")
 
-    def assert_required_backend_results(self, package, name):
+    def test_managed_inbox_poll_requires_receipt_fence_and_restart_leaves(self):
+        for leaf in ("decision_fences/stale_revision_during_receipt", "redelivery"):
+            self.assert_required_backend_results("app", "TestManagedInboxServerStores", leaf)
+
+    def assert_required_backend_results(self, package, name, suffix=""):
         cases = CONTRACTS["required"]("mysql") | CONTRACTS["required"]("postgres")
         complete = [event("pass", pkg, test) for pkg, test in sorted(cases)]
         complete += [event("pass", pkg) for pkg in sorted({pkg for pkg, _ in cases})]
@@ -106,9 +110,12 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(pattern.returncode, 0)
         self.assertRegex(name, pattern.stdout.strip())
         for driver in ("mysql", "postgres"):
-            leaf = f"{name}/{driver}"
+            parent = f"{name}/{driver}"
+            leaf = f"{parent}/{suffix}" if suffix else parent
             passed = event("pass", package, leaf)
             incomplete = [row for row in complete if row != passed]
+            if suffix:
+                incomplete.append(event("pass", package, parent))
             for state, report in (
                 ("missing", incomplete),
                 ("skipped", incomplete + [event("skip", package, leaf)]),
