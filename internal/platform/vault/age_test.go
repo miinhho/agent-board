@@ -2,6 +2,7 @@ package vault
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"io"
 	"os"
@@ -99,6 +100,52 @@ func TestExplicitCustodyWithoutSourceFallback(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestReadX25519PinnedAuthenticatesExactInputs(t *testing.T) {
+	t.Parallel()
+	identity := newIdentity(t)
+	key := identity.String() + "\r\n"
+	ciphertext := encryptFixture(t, []byte(validJSON), identity.Recipient())
+	ciphertextPin, keyPin := sha256.Sum256(ciphertext), sha256.Sum256([]byte(key))
+	got, err := ReadX25519Pinned(bytes.NewReader(ciphertext), strings.NewReader(key), binding(), ciphertextPin, keyPin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, err := got.Resolve(Ref{ID: entryID, Type: DatabasePassword})
+	if err != nil || string(value) != "pass" {
+		t.Fatal("selected ciphertext did not resolve the expected value")
+	}
+
+	otherKey := newIdentity(t).String() + "\r\n"
+	malformed := "test-secret-do-not-echo"
+	otherCiphertext := encryptFixture(t, []byte(validJSON), identity.Recipient())
+	for _, tc := range []struct {
+		name                  string
+		ciphertext, key       io.Reader
+		ciphertextPin, keyPin [sha256.Size]byte
+		want                  error
+	}{
+		{"ciphertext substitution", bytes.NewReader(otherCiphertext), strings.NewReader(key), ciphertextPin, keyPin, ErrContentMismatch},
+		{"byte-only identity substitution", bytes.NewReader(ciphertext), strings.NewReader(identity.String() + "\n"), ciphertextPin, keyPin, ErrContentMismatch},
+		{"stale pin before key parsing", bytes.NewReader(ciphertext), strings.NewReader(malformed), ciphertextPin, keyPin, ErrContentMismatch},
+		{"pinned malformed key", bytes.NewReader(ciphertext), strings.NewReader(malformed), ciphertextPin, sha256.Sum256([]byte(malformed)), ErrCredential},
+		{"pinned wrong key", bytes.NewReader(ciphertext), strings.NewReader(otherKey), ciphertextPin, sha256.Sum256([]byte(otherKey)), ErrUnlock},
+		{"oversize ciphertext", strings.NewReader(strings.Repeat("a", maxCiphertextBytes+1)), strings.NewReader(key), ciphertextPin, keyPin, ErrTooLarge},
+		{"oversize identity", bytes.NewReader(ciphertext), strings.NewReader(strings.Repeat("a", maxIdentityBytes+1)), ciphertextPin, keyPin, ErrTooLarge},
+		{"ciphertext terminal error", &terminalErrorReader{Reader: bytes.NewReader(ciphertext)}, strings.NewReader(key), ciphertextPin, keyPin, ErrRead},
+		{"identity terminal error", bytes.NewReader(ciphertext), &terminalErrorReader{Reader: strings.NewReader(key)}, ciphertextPin, keyPin, ErrRead},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			snapshot, err := ReadX25519Pinned(tc.ciphertext, tc.key, binding(), tc.ciphertextPin, tc.keyPin)
+			requireRejected(t, snapshot, err, tc.want)
+		})
+	}
+
+	otherScope := binding()
+	otherScope.ScopeID = "another-deployment"
+	got, err = ReadX25519Pinned(bytes.NewReader(ciphertext), strings.NewReader(key), otherScope, ciphertextPin, keyPin)
+	requireRejected(t, got, err, ErrBindingMismatch)
 }
 
 func TestAgeRejectsUnauthenticatedOrAdditionalData(t *testing.T) {

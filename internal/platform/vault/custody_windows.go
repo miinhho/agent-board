@@ -1,7 +1,6 @@
 package vault
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -72,20 +71,11 @@ func ReadWindowsLocalX25519(bundlePath, identityPath string, custody WindowsCust
 	if rootsOverlap(bundleDir, identityDir) {
 		return nil, ErrWindowsCustody
 	}
-	ciphertext, err := io.ReadAll(&boundedReader{src: bundle, remaining: maxCiphertextBytes})
-	if err != nil {
-		return nil, err
-	}
-	var private [maxIdentityBytes + 1]byte
-	defer clear(private[:])
-	key, err := readIdentityBytes(identity, &private)
-	if err != nil {
-		return nil, err
-	}
-	if sha256.Sum256(ciphertext) != pins.ciphertext || sha256.Sum256(key) != pins.identity {
+	snapshot, err := ReadX25519Pinned(bundle, identity, expected, pins.ciphertext, pins.identity)
+	if errors.Is(err, ErrContentMismatch) {
 		return nil, ErrWindowsCustody
 	}
-	return readX25519(bytes.NewReader(ciphertext), key, expected)
+	return snapshot, err
 }
 
 func (c WindowsCustody) accounts() (provisioner, daemon, custodian *windows.SID, err error) {

@@ -2,6 +2,7 @@ package vault
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"io"
@@ -21,10 +22,16 @@ type wireSnapshot struct {
 // ReadMounted decodes one snapshot from a handle already selected and opened
 // under the caller's trust policy. It does not open, reopen, or close anything.
 func ReadMounted(src io.Reader, expected Binding) (*Snapshot, error) {
-	return readSnapshot(src, expected)
+	return readSnapshot(src, expected, nil)
 }
 
-func readSnapshot(src io.Reader, expected Binding) (*Snapshot, error) {
+// ReadMountedPinned authenticates the complete mounted input against the
+// launcher's immutable content pin before interpreting its contents.
+func ReadMountedPinned(src io.Reader, expected Binding, pin [sha256.Size]byte) (*Snapshot, error) {
+	return readSnapshot(src, expected, &pin)
+}
+
+func readSnapshot(src io.Reader, expected Binding, pin *[sha256.Size]byte) (*Snapshot, error) {
 	expected, err := normalizeBinding(expected)
 	if err != nil {
 		return nil, err
@@ -33,6 +40,9 @@ func readSnapshot(src io.Reader, expected Binding) (*Snapshot, error) {
 	defer clear(data)
 	if err != nil {
 		return nil, err
+	}
+	if pin != nil && sha256.Sum256(data) != *pin {
+		return nil, ErrContentMismatch
 	}
 
 	d := json.NewDecoder(bytes.NewReader(data))

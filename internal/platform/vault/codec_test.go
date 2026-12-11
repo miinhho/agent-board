@@ -2,8 +2,10 @@ package vault
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -19,6 +21,24 @@ const (
 
 func binding() Binding {
 	return Binding{ScopeID: "deployment-01", Roles: []string{"inbox", "workspace"}}
+}
+
+func TestReadMountedPinnedRejectsSameScopeSubstitution(t *testing.T) {
+	t.Parallel()
+	pin := sha256.Sum256([]byte(validJSON))
+	snapshot, err := ReadMountedPinned(strings.NewReader(validJSON), binding(), pin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, err := snapshot.Resolve(Ref{ID: entryID, Type: DatabasePassword})
+	if err != nil || string(value) != "pass" {
+		t.Fatal("the pinned snapshot did not resolve the expected value")
+	}
+	substitution := strings.Replace(validJSON, "cGFzcw==", "cGFzczI=", 1)
+	_, err = ReadMountedPinned(strings.NewReader(substitution), binding(), pin)
+	if !errors.Is(err, ErrContentMismatch) {
+		t.Fatalf("substituted value under the same binding and generation: %v", err)
+	}
 }
 
 func TestSnapshotMetadataAndTypedResolution(t *testing.T) {

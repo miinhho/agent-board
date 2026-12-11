@@ -21,6 +21,7 @@ const (
 var (
 	ErrInvalidSnapshot = errors.New("invalid secret snapshot")
 	ErrBindingMismatch = errors.New("secret snapshot scope or roles do not match deployment")
+	ErrContentMismatch = errors.New("secret snapshot content does not match enrollment")
 	ErrTooLarge        = errors.New("secret input exceeds size limit")
 	ErrRead            = errors.New("cannot read or authenticate secret input")
 	ErrEntryNotFound   = errors.New("required secret entry is absent")
