@@ -16,6 +16,37 @@ d() { timeout -k 2s 20s "$docker" "$@"; }
 k() { timeout -k 2s 10s "$kctl" --kubeconfig "$scratch/kubeconfig" "$@"; }
 n() { d exec "$node" "$@"; }
 ctr() { n ctr --namespace k8s.io "$@"; }
+wait_for_probe_image() {
+  local image=$1 expected=$2 attempt evidence
+  # ctr import/tag and CRI publication are separate; bound the same readiness
+  # check used by the provider harness, but require this exact config ID.
+  for attempt in {1..10}; do
+    if evidence=$(timeout --foreground -k 1s 2s "$docker" exec "$node" crictl inspecti "$image" 2>/dev/null); then
+      jq -e --arg id "$expected" '.status.id == $id' <<< "$evidence" >/dev/null
+      return $?
+    fi
+    sleep 0.2
+  done
+  printf 'mounted runtime CRI did not publish the probe image\n' >&2
+  return 1
+}
+
+reap_probe() {
+  local id=$1 listed
+  listed=$(n crictl ps -a --id "$id" -o json) || return 1
+  if jq -e '.containers | type == "array" and length == 0' <<< "$listed" >/dev/null; then
+    return 0
+  fi
+  jq -e --arg id "$id" --arg ns "$run" '
+    .containers | select(length == 1) | .[0] | .id == $id and
+    .labels["io.kubernetes.pod.namespace"] == $ns and .metadata.name == "probe" and .state == "CONTAINER_EXITED"' \
+    <<< "$listed" >/dev/null || return 1
+  # Kubelet may remove it concurrently. Absence, not the rm reply, decides.
+  n crictl rm "$id" >/dev/null || :
+  listed=$(n crictl ps -a --id "$id" -o json) || return 1
+  jq -e '.containers | type == "array" and length == 0' <<< "$listed" >/dev/null
+}
+
 cleanup() {
   local status=$? failure=0 containers pod gone
   trap '' HUP INT TERM
@@ -24,10 +55,11 @@ cleanup() {
     k delete namespace "$run" --ignore-not-found --wait=true --timeout=8s >/dev/null || failure=1
     gone=$(k get namespace "$run" --ignore-not-found -o name) || failure=1
     [[ -z ${gone:-} ]] || failure=1
-    for pod in "${pods[@]}"; do
-      gone=$(n crictl ps -a --id "$pod" -q) || failure=1
-      [[ -z ${gone:-} ]] || failure=1
-    done
+    if (( failure == 0 )); then
+      for pod in "${pods[@]}"; do
+        reap_probe "$pod" || failure=1
+      done
+    fi
   fi
   containers=$(d ps -aq --filter "label=$label=$run" --filter "label=agent-board.mounted-probe=$run") || failure=1
   if [[ -n ${containers:-} ]]; then
@@ -113,7 +145,7 @@ if ! grep -Fq "$ref " "$scratch/imported-images"; then
   [[ $(manifest_of "$tag" "$scratch/imported-images") == "$manifest" ]]
   ctr images tag "$tag" "$ref" >/dev/null
 fi
-n crictl inspecti "$ref" | jq -e --arg id "$config" '.status.id == $id' >/dev/null
+wait_for_probe_image "$ref" "$config"
 # Preload the exact K3s release's configured pause image before freezing the
 # image store. The probe reference itself is never pulled.
 pause=docker.io/rancher/mirrored-pause:3.6
@@ -197,7 +229,6 @@ for name in k3s_secret_subpath k3s_secret_directory; do
     .state.terminated.exitCode==$exit and .state.terminated.signal==null and .state.terminated.reason!="OOMKilled") |
     .containerID | select(startswith("containerd://")) | ltrimstr("containerd://")' "$scratch/pod.json")
   [[ "$id" =~ ^[0-9a-f]{64}$ ]]
-  pods+=("$id")
   n crictl inspect "$id" > "$scratch/cri.json"
   jq -e --arg uid "$uid" --arg id "$id" --arg image "$ref" --argjson exit "$expect" '
     . as $c | .status | .id==$id and .labels["io.kubernetes.pod.uid"]==$uid and .metadata.name=="probe" and
@@ -221,5 +252,6 @@ for name in k3s_secret_subpath k3s_secret_directory; do
   fi
   jq -c 'del(.Digest)' "$scratch/probe.jsonl"
   [[ $(k -n "$run" get pod "$pod" -o jsonpath='{.metadata.uid}:{.status.containerStatuses[0].containerID}') == "$uid:containerd://$id" ]]
+  pods+=("$id")
   printf 'mounted-reader/%s=%s pod=%s container=%s image=%s snapshot=%s\n' "$name" "$result" "$uid" "$id" "$manifest" "$snap"
 done
