@@ -16,14 +16,14 @@ export function useBoardSignOut({
   confirmSignOut,
   onSignOutFailure,
   onSignOutUnconfirmed,
-}: BoardSignOut & { area: string; generation: string }) {
+}: BoardSignOut & { area: string; generation: string | undefined }) {
   const router = useRouter();
   const operation = useSyncExternalStore(
     router.accountOperation.subscribe,
     router.accountOperation.get,
     () => undefined,
   );
-  const phase = operation?.generation === generation ? operation.phase : undefined;
+  const phase = operation && operation.generation === generation ? operation.phase : undefined;
   const busy = phase === "revoking" || phase === "checking";
   // Gateway owns its editor's write barrier while the POST is in flight.
   // After a lost reply, no protected work is shown before re-verification.
@@ -57,7 +57,7 @@ export function useBoardSignOut({
   }
 
   async function handleSignOut(recheck: boolean) {
-    if (busy || (!recheck && confirmSignOut && !confirmSignOut())) return;
+    if (!generation || busy || (!recheck && confirmSignOut && !confirmSignOut())) return;
     const attempt = router.accountOperation.begin(generation, recheck);
     if (!attempt) return;
     function currentSession() {
@@ -80,6 +80,20 @@ export function useBoardSignOut({
 
     const session = await readSession().catch(() => ({ state: "unavailable" }) as const);
     if (!currentAttempt()) return;
+    if (router.latestLocation.pathname === "/admin/access") {
+      if (session.state === "unavailable") {
+        attempt.update("unconfirmed");
+      } else {
+        router.adminWorkbenchChange?.(session);
+        if (session.state === "signed-out" || session.generation !== generation) {
+          clearSessionWork();
+          attempt.clear();
+        } else {
+          attempt.update("failed");
+        }
+      }
+      return;
+    }
     if (session.state === "signed-out") {
       await finishSignOut();
       attempt.clear();

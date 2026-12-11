@@ -1,10 +1,12 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import {
+  accessConfigured,
   beginAccessSession,
   beginSession,
   endAccessSession,
   endSession,
+  verifyAccessNavigation,
   verifySession,
 } from "../../server/session.server";
 import { privateResponse } from "../../server/private-response";
@@ -34,6 +36,14 @@ export const signOut = createServerFn({ method: "POST" })
 export const readSession = createServerFn({ method: "GET" })
   .middleware([privateResponse])
   .handler(() => verifySession());
+
+export const readAccessConfiguration = createServerFn({ method: "GET" })
+  .middleware([privateResponse])
+  .handler(() => accessConfigured());
+
+export const readAccessNavigation = createServerFn({ method: "GET" })
+  .middleware([privateResponse])
+  .handler(() => verifyAccessNavigation());
 
 export const signInToAccess = createServerFn({ method: "POST" })
   .middleware([privateResponse])
