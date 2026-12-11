@@ -95,7 +95,7 @@ func TestA2AVerificationDispatchFence(t *testing.T) {
 	store := &shiftingA2ARegistry{Store: db, shift: func(ctx context.Context) error {
 		return db.PutUpstream(ctx, op.Namespace, repointed)
 	}}
-	svc := gateway.NewService(store, func(p identity.Actor) bool { return p == op })
+	svc := gateway.NewService(store, func(_ context.Context, p identity.Actor) bool { return p == op })
 	must(t, svc.PutUpstream(ctx, op, first))
 	allowAgent(t, svc, op)
 	grant := gateway.Grant{SubjectID: alice.SubjectID, Kind: alice.Kind, Permission: "send"}

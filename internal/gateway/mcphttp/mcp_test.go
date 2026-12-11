@@ -89,7 +89,7 @@ func TestStreamableHTTPProjectsAndCallsOnlyAuthorizedAliases(t *testing.T) {
 	store, err := gateway.OpenSQLite(ctx, filepath.Join(t.TempDir(), "gateway.sqlite"))
 	must(t, err)
 	t.Cleanup(func() { must(t, store.Close()) })
-	svc := gateway.NewService(store, func(p identity.Actor) bool { return p == operator })
+	svc := gateway.NewService(store, func(_ context.Context, p identity.Actor) bool { return p == operator })
 	must(t, svc.PutUpstream(ctx, operator, gateway.Upstream{ID: "provider", Protocol: gateway.MCP, Endpoint: provider.URL + "/provider"}))
 	target := gateway.CommandTarget{ID: "format", Revision: "v1"}
 	command := &recordingCommand{actor: alice, target: target, inputSchema: json.RawMessage(registeredSchema)}
@@ -281,7 +281,7 @@ func TestReauthorizeUpstreamAfterHandshake(t *testing.T) {
 			store, err := gateway.OpenSQLite(ctx, filepath.Join(t.TempDir(), "registry.sqlite"))
 			must(t, err)
 			t.Cleanup(func() { must(t, store.Close()) })
-			svc := gateway.NewService(store, func(p identity.Actor) bool { return p == actor })
+			svc := gateway.NewService(store, func(_ context.Context, p identity.Actor) bool { return p == actor })
 			grant := gateway.Grant{Kind: actor.Kind, SubjectID: actor.SubjectID, Permission: "read"}
 			bind := func(rev string) error {
 				return svc.PutVirtualServer(ctx, actor, gateway.VirtualServer{ID: "catalog", Tools: []gateway.ToolBinding{{Alias: "published", CapabilityID: "lookup", Revision: rev}}})

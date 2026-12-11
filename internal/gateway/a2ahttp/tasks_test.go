@@ -163,7 +163,7 @@ func TestTaskLifecycleAcrossGatewayReopen(t *testing.T) {
 		t.Helper()
 		store, err := gateway.OpenSQLite(ctx, db)
 		must(t, err)
-		svc = gateway.NewService(store, func(p identity.Actor) bool { return p == operator(p.Namespace) })
+		svc = gateway.NewService(store, func(_ context.Context, p identity.Actor) bool { return p == operator(p.Namespace) })
 		return store
 	}
 	store := open()

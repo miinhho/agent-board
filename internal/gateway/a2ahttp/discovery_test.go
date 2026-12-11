@@ -1,6 +1,7 @@
 package a2ahttp_test
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -20,7 +21,7 @@ func TestDiscoveryRequiresOperatorApprovedCompatibleCard(t *testing.T) {
 	must(t, err)
 	t.Cleanup(func() { must(t, store.Close()) })
 	operator := admin(alice.Namespace)
-	s := gateway.NewService(store, func(p identity.Actor) bool { return p == operator })
+	s := gateway.NewService(store, func(_ context.Context, p identity.Actor) bool { return p == operator })
 	mux := http.NewServeMux()
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)

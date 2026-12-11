@@ -1,6 +1,7 @@
 package gateway_test
 
 import (
+	"context"
 	"errors"
 	"path/filepath"
 	"slices"
@@ -42,7 +43,7 @@ func TestManagedMcpUpstreamUses(t *testing.T) {
 			op := principal("work", "operator", identity.User)
 			otherOp := principal("other", "operator", identity.User)
 			caller := principal("work", "consumer", identity.User)
-			isOperator := func(a identity.Actor) bool { return a == op || a == otherOp }
+			isOperator := func(_ context.Context, a identity.Actor) bool { return a == op || a == otherOp }
 			svc := gateway.NewService(store, isOperator)
 			upstream := func(actor identity.Actor, id string, protocol gateway.Protocol) {
 				must(t, svc.PutUpstream(ctx, actor, gateway.Upstream{ID: id, Protocol: protocol, Endpoint: "https://example.test/endpoint"}))
