@@ -171,10 +171,18 @@ test("wait rejects interrupted or mismatched terminal snapshots", async () => {
 	});
 });
 
-test("temporary cleanup ignores the user's aborted signal and preserves both errors", async () => {
+test("temporary preserves errors and only cleans up an identified Workspace", async () => {
 	const peer = new Server();
+	const deletions: string[] = [];
 	peer.addService(workspace.WorkspaceServiceService, {
 		createWorkspace({ request }, reply) {
+			if (request.operationId === "ambiguous") {
+				reply({
+					code: status.FAILED_PRECONDITION,
+					details: "create outcome unknown",
+				});
+				return;
+			}
 			reply(null, {
 				workspace: {
 					id: "allocated",
@@ -185,6 +193,7 @@ test("temporary cleanup ignores the user's aborted signal and preserves both err
 			});
 		},
 		deleteWorkspace({ request }, reply) {
+			deletions.push(request.workspaceId);
 			reply({
 				code:
 					request.workspaceId === "allocated"
@@ -215,6 +224,18 @@ test("temporary cleanup ignores the user's aborted signal and preserves both err
 			{ code: status.PERMISSION_DENIED, details: "cleanup refused" },
 		],
 	});
+	await expect(
+		workspaces.temporary(
+			{ operationId: "ambiguous", image: "test" },
+			async () => {
+				throw new Error("operation called without a Workspace ID");
+			},
+		),
+	).rejects.toMatchObject({
+		code: status.FAILED_PRECONDITION,
+		details: "create outcome unknown",
+	});
+	expect(deletions).toEqual(["allocated"]);
 });
 
 test("Run IDs request the next cursor only when the current page is consumed", async () => {

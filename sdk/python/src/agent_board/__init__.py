@@ -1,17 +1,19 @@
 """Agent Board workflows and generated gRPC bindings."""
 
 from ._app import AgentBoard
-from ._execution import (
+from ._execution import Execution
+from ._execution.runs import (
     Attempt,
     AttemptReason,
-    Execution,
-    Publisher,
     Run,
     RunIdPage,
     RunPart,
     RunSizeLimitError,
     RunSummary,
     RunSummaryPage,
+)
+from ._execution.tasks import (
+    Publisher,
     Schedule,
     ScheduleKind,
     Task,
@@ -19,62 +21,67 @@ from ._execution import (
     TaskPage,
     Tasks,
     TaskSpec,
-    Worker,
 )
+from ._execution.worker import Worker
 from ._gateway import (
     A2ACardReceipt,
     AdminCapabilities,
-    Capabilities,
-    Capability,
-    CommandTarget,
     ConfiguredGrantPage,
     ConfiguredGrantPrincipal,
     Gateway,
     GatewayAdmin,
     Grant,
     Grants,
-    InvocationResult,
-    JSONObject,
-    JSONValue,
     ManagedMcpTarget,
     ManagedMcpUpstreamUse,
     ManagedMcpUpstreamUsesPage,
     ManagedVirtualServer,
     McpUpstreamTarget,
-    Protocol,
-    ToolBinding,
-    ToolResult,
-    Tools,
     Upstream,
     Upstreams,
     VirtualServer,
     VirtualServers,
 )
+from ._gateway_caller import (
+    Capabilities,
+    Capability,
+    CommandTarget,
+    InvocationResult,
+    JSONObject,
+    JSONValue,
+    Protocol,
+    ToolBinding,
+    ToolResult,
+    Tools,
+)
 from ._inbox import (
-    Delivery,
+    Inbox,
+    PublicationReceipt,
+    SubscriptionReceipt,
+    SubscriptionWorkloadPage,
+)
+from ._inbox_inspection import (
     DeliveryDetail,
     DeliveryPage,
     DeliveryState,
     DeliverySummary,
-    Inbox,
-    Lease,
     PublicationDeliveryPage,
     PublicationDeliverySummary,
-    PublicationReceipt,
     SubscriptionPage,
-    SubscriptionReceipt,
     SubscriptionSummary,
-    SubscriptionWorkloadPage,
 )
+from ._inbox_leases import Delivery, Lease
 from ._transport import Instant, RoleOptions
+from ._workspace_create_policy import (
+    WorkspaceCreatePolicy,
+    WorkspaceCreatePolicyReceipt,
+    WorkspaceCreatePolicySpec,
+)
 from ._workspaces import (
     Command,
     Workspace,
     WorkspaceBinding,
     WorkspaceCleanupError,
-    WorkspaceCreatePolicy,
-    WorkspaceCreatePolicyReceipt,
-    WorkspaceCreatePolicySpec,
     WorkspaceInspection,
     WorkspacePage,
     WorkspaceProviderObservation,

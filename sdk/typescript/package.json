@@ -43,16 +43,18 @@
   },
   "scripts": {
     "generate": "buf generate ../../api --template buf.gen.yaml",
-    "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc",
+    "clean": "node scripts/clean.mjs",
+    "build": "npm run clean && tsc --project tsconfig.json",
     "format": "biome format --write .",
     "format:check": "biome format .",
     "lint": "biome lint .",
     "typecheck": "tsc --project tsconfig.test.json",
     "prepack": "npm run build",
-    "test": "vitest run",
-    "test:pack": "node --test test/packed.cjs",
-    "test:access": "node test/packed.cjs --access",
-    "test:live": "node test/packed.cjs --live"
+    "test": "vitest run test/unit/",
+    "test:pack": "node test/package/installed.mjs artifact",
+    "test:access": "node test/package/installed.mjs access",
+    "test:assignment": "node test/package/installed.mjs assignment",
+    "test:live": "node test/package/installed.mjs live"
   },
   "dependencies": {
     "@bufbuild/protobuf": "2.17.0",

@@ -73,10 +73,15 @@ to the configured endpoints.
 
 ### SDK consumers
 
-Use the [SDK workflow](../.github/workflows/sdk.yml) to reproduce a packaged
-consumer check for one language. The Workspace fixture observes cancellation
-of the command stream; only the [live OpenSandbox tests](#live-opensandbox-tests)
-check whether the process stopped.
+Use the [SDK workflow](../.github/workflows/sdk.yml) to reproduce one language's
+installed-consumer checks. The SDK tests own their assertions: they call Inbox
+over TLS and verify the exact delivery's settlement. Assignment and Workspace
+policy use explicitly composed managed receivers to test those SDK APIs; this
+does not establish that the default deployment activates them.
+
+Use the [live OpenSandbox tests](#live-opensandbox-tests) to verify provider
+process exit and restart recovery. The SDK service checks do not cover those
+provider outcomes.
 
 ### OTLP correlation
 

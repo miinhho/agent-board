@@ -1,9 +1,4 @@
-import type {
-	GetCreatePolicyResponse,
-	SetCreatePolicyResponse,
-	CreatePolicy as WireCreatePolicy,
-	WorkspaceCreatePolicyServiceClient,
-} from "./gen/workspace/v1/create_policy";
+import type { WorkspaceCreatePolicyServiceClient } from "./gen/workspace/v1/create_policy";
 import {
 	type CreateWorkspaceResponse,
 	type GetWorkspaceResponse,
@@ -15,7 +10,22 @@ import {
 	type WorkspaceServiceClient,
 } from "./gen/workspace/v1/workspace";
 import type { Duration, Timestamp } from "./time";
-import { type CallOptions, positive, type Rpc, required } from "./transport";
+import { type CallOptions, type Rpc, required } from "./transport";
+import {
+	type WorkspaceCreatePolicy,
+	type WorkspaceCreatePolicyReceipt,
+	type WorkspaceCreatePolicySpec,
+	getCreatePolicy,
+	setCreatePolicy,
+} from "./workspaces/create-policy";
+import { type TemporaryOptions, temporary } from "./workspaces/temporary";
+
+export type {
+	WorkspaceCreatePolicy,
+	WorkspaceCreatePolicyReceipt,
+	WorkspaceCreatePolicySpec,
+} from "./workspaces/create-policy";
+export type { TemporaryOptions } from "./workspaces/temporary";
 
 export interface Workspace {
 	id: string;
@@ -101,44 +111,6 @@ export interface WorkspaceSpec {
 export interface CommandOptions extends CallOptions {
 	env?: Record<string, string>;
 }
-export interface TemporaryOptions extends CallOptions {
-	cleanupTimeoutMs?: number;
-}
-
-export interface WorkspaceCreatePolicySpec {
-	defaultImage: string;
-	allowedImages: string[];
-	defaultTtl: Duration;
-	maxTtl: Duration;
-}
-
-export interface WorkspaceCreatePolicy {
-	revision: bigint;
-	spec: WorkspaceCreatePolicySpec;
-}
-
-export interface WorkspaceCreatePolicyReceipt {
-	namespace: string;
-	requestId: string;
-	expectedRevision: bigint;
-	policy: WorkspaceCreatePolicy;
-}
-
-function createPolicy(value: WireCreatePolicy): WorkspaceCreatePolicy {
-	const spec = required(value.spec, "Workspace creation policy spec");
-	return {
-		revision: required(
-			value.revision > 0n ? value.revision : undefined,
-			"Workspace creation policy revision",
-		),
-		spec: {
-			defaultImage: spec.defaultImage,
-			allowedImages: spec.allowedImages,
-			defaultTtl: required(spec.defaultTtl, "default Workspace TTL"),
-			maxTtl: required(spec.maxTtl, "maximum Workspace TTL"),
-		},
-	};
-}
 
 export class Workspaces {
 	readonly #rpc: Rpc<WorkspaceServiceClient>;
@@ -156,12 +128,7 @@ export class Workspaces {
 	async getCreatePolicy(
 		options?: CallOptions,
 	): Promise<WorkspaceCreatePolicy | undefined> {
-		const { policy } = await this.#policyRpc.unary<GetCreatePolicyResponse>(
-			(c, m, o, cb) =>
-				c.getCreatePolicy({ namespace: this.#policyRpc.namespace }, m, o, cb),
-			options,
-		);
-		return policy === undefined ? undefined : createPolicy(policy);
+		return getCreatePolicy(this.#policyRpc, options);
 	}
 
 	/** Use revision 0n for initial setup. Retry an uncertain edit with the same arguments. */
@@ -171,29 +138,13 @@ export class Workspaces {
 		spec: WorkspaceCreatePolicySpec,
 		options?: CallOptions,
 	): Promise<WorkspaceCreatePolicyReceipt> {
-		const reply = await this.#policyRpc.unary<SetCreatePolicyResponse>(
-			(c, m, o, cb) =>
-				c.setCreatePolicy(
-					{
-						namespace: this.#policyRpc.namespace,
-						requestId,
-						expectedRevision,
-						spec,
-					},
-					m,
-					o,
-					cb,
-				),
+		return setCreatePolicy(
+			this.#policyRpc,
+			requestId,
+			expectedRevision,
+			spec,
 			options,
 		);
-		return {
-			namespace: reply.namespace,
-			requestId: reply.requestId,
-			expectedRevision: reply.expectedRevision,
-			policy: createPolicy(
-				required(reply.policy, "Workspace creation policy receipt"),
-			),
-		};
 	}
 
 	async create(
@@ -330,29 +281,6 @@ export class Workspaces {
 		use: (workspace: Workspace) => Promise<T>,
 		options?: TemporaryOptions,
 	): Promise<T> {
-		const cleanupTimeoutMs = positive(
-			options?.cleanupTimeoutMs ?? 10_000,
-			"cleanupTimeoutMs",
-		);
-		const workspace = await this.create(spec, options);
-		const { id } = workspace;
-		const cleanup = () =>
-			this.delete(id, { deadline: Date.now() + cleanupTimeoutMs });
-		let result: T;
-		try {
-			result = await use(workspace);
-		} catch (primary) {
-			try {
-				await cleanup();
-			} catch (secondary) {
-				throw new AggregateError(
-					[primary, secondary],
-					"Workspace operation and cleanup both failed",
-				);
-			}
-			throw primary;
-		}
-		await cleanup();
-		return result;
+		return temporary(this, spec, use, options);
 	}
 }
