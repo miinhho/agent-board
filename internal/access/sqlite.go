@@ -120,20 +120,25 @@ WHERE kind = ? AND subject_id = ? ORDER BY namespace`, caller.Principal.Kind, ca
 
 func (s *Store) Admit(ctx context.Context, bearer, namespace string) (Admission, error) {
 	return readSnapshot(ctx, s, bearer, false, func(tx *sql.Tx, caller Caller) (Admission, error) {
-		if !identity.ValidNamespace(namespace) {
-			return Admission{}, ErrInvalidArgument
-		}
-		var role Role
-		err := tx.QueryRowContext(ctx, `SELECT role FROM access_assignments
-WHERE namespace = ? AND kind = ? AND subject_id = ?`, namespace, caller.Principal.Kind, caller.Principal.SubjectID).Scan(&role)
-		if errors.Is(err, sql.ErrNoRows) {
-			return Admission{}, ErrPermissionDenied
-		}
+		role, err := namespaceRole(ctx, tx, namespace, caller.Principal)
 		if err != nil {
 			return Admission{}, err
 		}
 		return Admission{Caller: caller, Namespace: namespace, Role: role}, nil
 	})
+}
+
+func namespaceRole(ctx context.Context, tx *sql.Tx, namespace string, p identity.Principal) (Role, error) {
+	if !identity.ValidNamespace(namespace) {
+		return "", ErrInvalidArgument
+	}
+	var role Role
+	err := tx.QueryRowContext(ctx, `SELECT role FROM access_assignments
+WHERE namespace = ? AND kind = ? AND subject_id = ?`, namespace, p.Kind, p.SubjectID).Scan(&role)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrPermissionDenied
+	}
+	return role, err
 }
 
 func readSnapshot[T any](ctx context.Context, s *Store, bearer string, admin bool, read func(*sql.Tx, Caller) (T, error)) (T, error) {
