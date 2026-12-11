@@ -354,7 +354,7 @@ func TestLinuxVaultWriterUnpinnedStageRemainsMaintenanceOnly(t *testing.T) {
 	}
 }
 
-func writerTestIdentity(t *testing.T, custody vaultDir, unlock LinuxVaultUnlock) (*os.File, []byte, LinuxVaultIdentityObject) {
+func writerTestIdentity(t *testing.T, custody vaultDir, unlock VaultUnlock) (*os.File, []byte, LinuxVaultIdentityObject) {
 	t.Helper()
 	key, err := custody.open(identityName(unlock.Identity))
 	if err != nil {

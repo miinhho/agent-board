@@ -234,6 +234,7 @@ FROM access_audit WHERE request_id = 'initial-bootstrap'`},
 			mustOK(t, s.Close())
 
 			s = openStore(t, path)
+			wantError(t, s.CheckEnrolled(ctx), ErrBootstrapHistory)
 			if tt.initialized {
 				out, err := s.ReconcileBootstrap(ctx, prior.Intent, prior, priorBearer)
 				wantError(t, err, ErrBootstrapHistory)
@@ -279,6 +280,7 @@ func TestBootstrapReconcilesHistoricalReceiptAfterAdminRevocation(t *testing.T) 
 	mustOK(t, s.Close())
 
 	s = openStore(t, path)
+	mustOK(t, s.CheckEnrolled(ctx))
 	replayed, err := s.ReconcileBootstrap(ctx, stage.Intent, stage, bearer)
 	mustOK(t, err)
 	if !reflect.DeepEqual(replayed, initial) {

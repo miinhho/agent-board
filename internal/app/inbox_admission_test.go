@@ -138,7 +138,7 @@ func testInboxLiveAuthority(t *testing.T, split bool) {
 	store, err := inbox.OpenSQLite(ctx, path)
 	mustWork(t, err)
 	t.Cleanup(func() { mustWork(t, store.Close()) })
-	server, err := newSelectedInboxServer(tlsFixture.inboxServer, store, time.Minute, authority.AuthorityID(), decisions)
+	server, _, err := newSelectedInboxServer(tlsFixture.inboxServer, store, time.Minute, authority.AuthorityID(), decisions)
 	mustWork(t, err)
 	addr, _ := serveInboxGRPC(t, server)
 	var lost atomic.Bool
@@ -493,12 +493,7 @@ func assertInboxCode(t *testing.T, err error, want codes.Code) {
 	}
 }
 
-type inboxGRPCReceiver interface {
-	Serve(net.Listener) error
-	Stop()
-}
-
-func serveInboxGRPC(t *testing.T, receiver inboxGRPCReceiver) (string, func()) {
+func serveInboxGRPC(t *testing.T, receiver roleRPCReceiver) (string, func()) {
 	t.Helper()
 	var lc net.ListenConfig
 	listener, err := lc.Listen(t.Context(), "tcp4", "127.0.0.1:0")

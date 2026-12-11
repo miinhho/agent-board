@@ -61,7 +61,7 @@ func TestSelectedSplitInboxRedeliveryAfterLostExecutionAck(t *testing.T) {
 		t.Helper()
 		inboxStore, err := inbox.OpenSQLite(ctx, inboxPath)
 		mustWork(t, err)
-		server, err := newSelectedInboxServer(certs.inboxServer, inboxStore, 500*time.Millisecond, authority.AuthorityID(), decisions)
+		server, _, err := newSelectedInboxServer(certs.inboxServer, inboxStore, 500*time.Millisecond, authority.AuthorityID(), decisions)
 		mustWork(t, err)
 		addr, stopInbox := serveInboxGRPC(t, server)
 		settlement := make(chan *inboxv1.Lease, 1)

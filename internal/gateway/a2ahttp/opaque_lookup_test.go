@@ -50,7 +50,7 @@ func TestOpaqueLookupKeys(t *testing.T) {
 				return nil, errors.New("unexpected provider request")
 			}), func(owner identity.Actor) bool { return owner == alice })
 			must(t, err)
-			h, err := relay.Handler("agent", principal(alice))
+			h, err := relay.Handler("agent", principal(alice), nil)
 			must(t, err)
 			web := httptest.NewServer(h)
 			t.Cleanup(web.Close)

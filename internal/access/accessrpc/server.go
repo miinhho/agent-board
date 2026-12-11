@@ -44,7 +44,7 @@ func newServer(store *access.Store, config *tls.Config, registerDecision func(gr
 	if store == nil || config == nil || (len(config.Certificates) == 0 && config.GetCertificate == nil && config.GetConfigForClient == nil) {
 		return nil, errors.New("access RPC requires a store and server TLS certificate")
 	}
-	rpc := grpc.NewServer(grpc.Creds(credentials.NewTLS(config)), grpc.UnaryInterceptor(requireAuthority(store.AuthorityID())))
+	rpc := grpc.NewServer(grpc.Creds(credentials.NewTLS(config)), grpc.WaitForHandlers(true), grpc.UnaryInterceptor(requireAuthority(store.AuthorityID(), "")))
 	s := &server{store: store}
 	accessv1.RegisterAccessServiceServer(rpc, s)
 	accessv1.RegisterAccessManagementServiceServer(rpc, s)
@@ -56,8 +56,8 @@ func newServer(store *access.Store, config *tls.Config, registerDecision func(gr
 
 type bearerKey struct{}
 
-func requireAuthority(authorityID string) grpc.UnaryServerInterceptor {
-	return func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, next grpc.UnaryHandler) (any, error) {
+func requireAuthority(authorityID, bearerlessMethod string) grpc.UnaryServerInterceptor {
+	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, next grpc.UnaryHandler) (any, error) {
 		p, ok := peer.FromContext(ctx)
 		if !ok {
 			return nil, errUnavailable
@@ -71,6 +71,12 @@ func requireAuthority(authorityID string) grpc.UnaryServerInterceptor {
 			return nil, errAuthorityMismatch
 		}
 		headers := metadata.ValueFromIncomingContext(ctx, "authorization")
+		if bearerlessMethod != "" && info.FullMethod == bearerlessMethod {
+			if len(headers) != 0 {
+				return nil, errUnauthenticated
+			}
+			return next(ctx, req)
+		}
 		if len(headers) != 1 {
 			return nil, errUnauthenticated
 		}

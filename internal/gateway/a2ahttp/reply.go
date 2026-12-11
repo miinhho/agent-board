@@ -22,10 +22,10 @@ const (
 )
 
 // The SDK's unary client rounds structured numbers before returning a2a.Data.
-func callUnary[T any](ctx context.Context, client *http.Client, endpoint, method string, params any) (*T, error) {
+func callUnary[T any](ctx context.Context, client *http.Client, endpoint, method string, params any, beforeSend func(context.Context) error) (*T, error) {
 	ctx, cancel := upstreamhttp.Context(ctx)
 	defer cancel()
-	resp, id, err := requestRPC(ctx, client, endpoint, method, params, "application/json")
+	resp, id, err := requestRPC(ctx, client, endpoint, method, params, "application/json", beforeSend)
 	if err != nil {
 		return nil, err
 	}
@@ -40,7 +40,7 @@ func callUnary[T any](ctx context.Context, client *http.Client, endpoint, method
 	return decodeReply[T](body, id, resp.StatusCode)
 }
 
-func requestRPC(ctx context.Context, client *http.Client, endpoint, method string, params any, accept string) (*http.Response, string, error) {
+func requestRPC(ctx context.Context, client *http.Client, endpoint, method string, params any, accept string, beforeSend func(context.Context) error) (*http.Response, string, error) {
 	id := a2a.NewMessageID()
 	payload, err := json.Marshal(struct {
 		JSONRPC string `json:"jsonrpc"`
@@ -58,6 +58,11 @@ func requestRPC(ctx context.Context, client *http.Client, endpoint, method strin
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", accept)
 	req.Header.Set("A2A-Version", string(a2a.Version))
+	if beforeSend != nil {
+		if err := beforeSend(ctx); err != nil {
+			return nil, "", err
+		}
+	}
 	resp, err := client.Do(req)
 	return resp, id, err
 }
@@ -121,14 +126,14 @@ func decodeReply[T any](body []byte, id string, status int) (*T, error) {
 	return reply.Result, nil
 }
 
-func (h *messageEndpoint) sendUnary(ctx context.Context, endpoint string, params *a2a.SendMessageRequest) (a2a.SendMessageResult, error) {
+func (h *messageEndpoint) sendUnary(ctx context.Context, scope taskScope, params *a2a.SendMessageRequest) (a2a.SendMessageResult, error) {
 	type result struct {
 		Message        *wireMessage
 		Task           *wireTask
 		StatusUpdate   *json.RawMessage
 		ArtifactUpdate *json.RawMessage
 	}
-	r, err := callUnary[result](ctx, h.upstream, endpoint, methodSendMessage, params)
+	r, err := callUnary[result](ctx, h.upstream, scope.route.Endpoint, methodSendMessage, params, h.dispatchCheck(ctx, scope))
 	if err != nil {
 		return nil, err
 	}
@@ -142,16 +147,16 @@ func (h *messageEndpoint) sendUnary(ctx context.Context, endpoint string, params
 	}
 }
 
-func (h *messageEndpoint) taskUnary(ctx context.Context, route gateway.A2ATaskRoute, id a2a.TaskID, method string, params any, historyLength *int) (*a2a.Task, error) {
-	wire, err := callUnary[wireTask](ctx, h.upstream, route.Endpoint, method, params)
+func (h *messageEndpoint) taskUnary(ctx context.Context, scope taskScope, method string, params any) (*a2a.Task, error) {
+	wire, err := callUnary[wireTask](ctx, h.upstream, scope.route.Endpoint, method, params, h.dispatchCheck(ctx, scope))
 	if err != nil {
 		return nil, publicError(err)
 	}
 	task, err := wire.task()
-	if err != nil || !matchesTask(task, route) {
+	if err != nil || !matchesTask(task, scope.route) {
 		return nil, a2a.ErrInternalError
 	}
-	projectTask(task, id, historyLength)
+	projectTask(task, scope.id, scope.history)
 	return task, nil
 }
 

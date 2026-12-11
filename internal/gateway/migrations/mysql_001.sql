@@ -72,6 +72,9 @@ CREATE TABLE IF NOT EXISTS gateway_a2a_push (
     destination LONGBLOB NOT NULL, notification_token LONGBLOB NOT NULL,
     generated_key BINARY(32), credential VARBINARY(128) NOT NULL, credential_hash BINARY(32) UNIQUE,
     attempt_owner VARBINARY(128), expires BIGINT NOT NULL,
+    access_authority VARCHAR(128), access_credential VARCHAR(128), relay_url VARCHAR(4096),
+    CHECK ((access_authority IS NULL AND access_credential IS NULL AND relay_url IS NULL)
+        OR (COALESCE(access_authority,'') <> '' AND COALESCE(access_credential,'') <> '' AND COALESCE(relay_url,'') <> '')),
     PRIMARY KEY (task_id, id), UNIQUE (task_id, generated_key),
     FOREIGN KEY (task_id) REFERENCES gateway_a2a_tasks(id),
     CHECK ((credential <> '' AND credential_hash IS NULL)

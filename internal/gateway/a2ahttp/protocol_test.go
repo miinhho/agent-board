@@ -203,7 +203,7 @@ func TestDiscoveredAgentStreamSubscriptionAndPush(t *testing.T) {
 	must(t, err)
 	mux.Handle(relay.Path(), relay)
 	for _, actor := range []identity.Actor{alice, other} {
-		h, err := relay.Handler("agent", principal(actor))
+		h, err := relay.Handler("agent", principal(actor), nil)
 		must(t, err)
 		mux.Handle("/"+actor.Namespace, h)
 	}

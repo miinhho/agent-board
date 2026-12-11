@@ -1,46 +1,24 @@
 package accessrpc
 
 import (
-	"bytes"
 	"context"
-	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
-	"errors"
 
 	"github.com/miinhho/agent-board/internal/access"
+	"github.com/miinhho/agent-board/internal/access/accessrpc/decisionv1"
 	"github.com/miinhho/agent-board/internal/access/accessrpc/executiondecisionv1"
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
-// NewExecutionAdmissionServer serves only the private pair decision for one enrolled Execution leaf.
+// NewExecutionAdmissionServer exposes scoped and pair decisions to the enrolled Execution leaf.
 func NewExecutionAdmissionServer(store *access.Store, config *tls.Config, executionLeaf *x509.Certificate) (*Receiver, error) {
-	if store == nil || config == nil || config.ClientCAs == nil || len(config.Certificates) != 1 ||
-		len(config.Certificates[0].Certificate) == 0 || config.GetConfigForClient != nil || config.GetCertificate != nil ||
-		config.VerifyConnection != nil || config.VerifyPeerCertificate != nil || executionLeaf == nil {
-		return nil, errors.New("fixed Access TLS, client trust and an enrolled Execution certificate are required")
-	}
-	listener, err := x509.ParseCertificate(config.Certificates[0].Certificate[0])
+	rpc, err := newPinnedDecisionRPC(store, config, executionLeaf, "")
 	if err != nil {
-		return nil, errors.New("invalid Access listener certificate")
+		return nil, err
 	}
-	leaf, err := x509.ParseCertificate(executionLeaf.Raw)
-	if err != nil || bytes.Equal(leaf.RawSubjectPublicKeyInfo, listener.RawSubjectPublicKeyInfo) {
-		return nil, errors.New("a distinct Execution client certificate is required")
-	}
-	config = config.Clone()
-	config.ClientAuth = tls.RequireAndVerifyClientCert
-	config.SessionTicketsDisabled = true
-	pin := sha256.Sum256(leaf.Raw)
-	config.VerifyConnection = func(state tls.ConnectionState) error {
-		if len(state.VerifiedChains) == 0 || sha256.Sum256(state.VerifiedChains[0][0].Raw) != pin {
-			return errors.New("unenrolled Execution service certificate")
-		}
-		return nil
-	}
-	rpc := grpc.NewServer(grpc.Creds(credentials.NewTLS(config)), grpc.MaxRecvMsgSize(2048),
-		grpc.UnaryInterceptor(requireAuthority(store.AuthorityID())))
 	executiondecisionv1.RegisterExecutionAdmissionServer(rpc, &executionAdmissionServer{store: store})
 	return &Receiver{rpc: rpc}, nil
 }
@@ -50,12 +28,55 @@ type executionAdmissionServer struct {
 	store *access.Store
 }
 
-func (s *executionAdmissionServer) AdmitPair(ctx context.Context, req *executiondecisionv1.AdmitPairRequest) (*executiondecisionv1.AdmitPairResponse, error) {
-	pair, err := s.store.AdmitExecutionPair(ctx, credential(ctx), req.GetNamespace(), req.GetOwnerId(), req.GetExpectedWorkloadId())
+func (s *executionAdmissionServer) Admit(ctx context.Context, req *decisionv1.AdmitRequest) (*decisionv1.AdmitResponse, error) {
+	return scopedAdmit(ctx, s.store, req)
+}
+
+func (s *executionAdmissionServer) AdmitPair(ctx context.Context, req *decisionv1.AdmitPairRequest) (*decisionv1.AdmitPairResponse, error) {
+	return admitExecutionPair(ctx, s.store, req)
+}
+
+func admitExecutionPair(ctx context.Context, store *access.Store, req *decisionv1.AdmitPairRequest) (*decisionv1.AdmitPairResponse, error) {
+	pair, err := store.AdmitExecutionPair(ctx, credential(ctx), req.GetNamespace(), req.GetOwnerId(), req.GetExpectedWorkloadId())
 	if err != nil {
 		return nil, wireError(err)
 	}
-	return &executiondecisionv1.AdmitPairResponse{
+	return &decisionv1.AdmitPairResponse{
 		AuthorityId: pair.AuthorityID, Namespace: pair.Namespace, OwnerId: pair.OwnerID, WorkloadId: pair.WorkloadID,
 	}, nil
+}
+
+type pairDecision func(context.Context, *decisionv1.AdmitPairRequest, ...grpc.CallOption) (*decisionv1.AdmitPairResponse, error)
+
+func (c *admissionClient) admitPair(ctx context.Context, call pairDecision, bearer, namespace, owner, workload string) (access.ExecutionPairAdmission, error) {
+	res, err := call(c.requestContext(ctx, bearer), &decisionv1.AdmitPairRequest{
+		Namespace: namespace, OwnerId: owner, ExpectedWorkloadId: workload,
+	}, grpc.MaxCallSendMsgSize(2048), grpc.MaxCallRecvMsgSize(2048))
+	if err != nil {
+		return access.ExecutionPairAdmission{}, err
+	}
+	if res.GetAuthorityId() != c.authority || res.GetNamespace() != namespace ||
+		res.GetOwnerId() != owner || res.GetWorkloadId() != workload {
+		return access.ExecutionPairAdmission{}, status.Error(codes.Unavailable, "Access pair decision did not match")
+	}
+	return access.ExecutionPairAdmission{AuthorityID: c.authority, Namespace: namespace, OwnerID: owner, WorkloadID: workload}, nil
+}
+
+type ExecutionAdmissionClient struct {
+	*admissionClient
+	rpc executiondecisionv1.ExecutionAdmissionClient
+}
+
+func NewExecutionAdmissionClient(target, authority string, config *tls.Config) (*ExecutionAdmissionClient, error) {
+	link, err := newAdmissionClient(target, authority, config)
+	if err != nil {
+		return nil, err
+	}
+	rpc := executiondecisionv1.NewExecutionAdmissionClient(link.conn)
+	link.admit = rpc.Admit
+	return &ExecutionAdmissionClient{admissionClient: link, rpc: rpc}, nil
+}
+
+func (c *ExecutionAdmissionClient) AdmitExecutionPair(ctx context.Context, bearer, namespace, owner, workload string) (access.ExecutionPairAdmission, error) {
+	return c.admitPair(ctx, c.rpc.AdmitPair, bearer, namespace, owner, workload)
 }

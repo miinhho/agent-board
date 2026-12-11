@@ -147,12 +147,12 @@ func TestBootstrapWindowsNativePreflight(t *testing.T) {
 				if got := bootstrapFailureCategory(err); got != tc.category || strings.Contains(err.Error(), sentinel) || strings.Contains(err.Error(), root) {
 					t.Fatalf("expected sanitized %q terminal category, got %q", tc.category, got)
 				}
-				if ready.listenerTLS != nil || ready.access.clients != nil || ready.workspace != nil || ready.inboxDatabase != "" {
+				if ready.listenerTLS != nil || ready.access.clients != nil || ready.workspace != nil || ready.databases[Inbox].selected() {
 					t.Fatal("failed custody or preflight returned activation inputs")
 				}
 			} else {
 				mustWork(t, err)
-				if ready.access.authorityID != testAuthorityID || ready.inboxDatabase != filepath.Join(root, "state", "inbox.sqlite") {
+				if ready.access.authorityID != testAuthorityID || ready.databases[Inbox].sqlite != filepath.Join(root, "state", "inbox.sqlite") {
 					t.Fatal("prepared deployment did not retain the selected Inbox store and authority pin")
 				}
 				if tc.joined {

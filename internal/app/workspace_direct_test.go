@@ -126,7 +126,7 @@ func verifyDirectWorkspace(t *testing.T, split bool) {
 		_, err = client.Admit(ctx, "", ns)
 		workspaceStatus(t, err, codes.Unauthenticated)
 		_, err = dial(otherPeer, store.AuthorityID()).Admit(ctx, ownerBearer, ns)
-		wantAdmissionReason(t, err, "WORKSPACE_TRUST_MISMATCH")
+		workspaceStatus(t, err, codes.Unavailable)
 		_, err = dial(workspacePeer, "wrong-authority").Admit(ctx, ownerBearer, ns)
 		wantAdmissionReason(t, err, "AUTHORITY_MISMATCH")
 		publicTLS := workspacePeer.Clone()
@@ -136,7 +136,7 @@ func verifyDirectWorkspace(t *testing.T, split bool) {
 		t.Cleanup(func() { mustWork(t, public.Close()) })
 		pinned := metadata.AppendToOutgoingContext(outgoingCredential(ctx, ownerBearer), accessrpc.AuthorityIDHeader, store.AuthorityID())
 		_, err = decisionv1.NewWorkspaceAdmissionClient(public).Admit(pinned, &decisionv1.AdmitRequest{Namespace: ns})
-		wantAdmissionReason(t, err, "WORKSPACE_TRUST_MISMATCH")
+		workspaceStatus(t, err, codes.Unavailable)
 
 		gateway, err := accessrpc.NewGatewayAdmissionServer(store, accessTLS, otherPeer.Certificates[0].Leaf)
 		mustWork(t, err)

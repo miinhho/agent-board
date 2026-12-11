@@ -8,4 +8,5 @@ option go_package = "github.com/miinhho/agent-board/internal/access/accessrpc/de
 
 service WorkspaceAdmission {
   rpc Admit(AdmitRequest) returns (AdmitResponse);
+  rpc AdmitPair(AdmitPairRequest) returns (AdmitPairResponse);
 }

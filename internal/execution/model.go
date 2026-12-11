@@ -159,6 +159,7 @@ type AttemptInput struct {
 	Run            Run
 	Attempt        Attempt
 	Spec           TaskSpec
+	WorkloadID     string // Installed Run's durable workload principal; empty for legacy Runs.
 	SaveCheckpoint func(context.Context, []byte) error
 	PrepareWait    func(context.Context, string) error
 }

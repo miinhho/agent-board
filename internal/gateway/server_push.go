@@ -19,6 +19,9 @@ func (s *ServerStore) PushBindingsForTask(id string) PushBindings {
 }
 
 func (b serverPushBindings) Reserve(ctx context.Context, input PushBinding, until time.Time) (PushReservation, error) {
+	if !validPushBindingRef(input) {
+		return PushReservation{}, ErrInvalid
+	}
 	var r PushReservation
 	err := b.store.transact(ctx, func(t serverTx) error {
 		// Serialize reservations on this task, including its first generated
@@ -27,7 +30,7 @@ func (b serverPushBindings) Reserve(ctx context.Context, input PushBinding, unti
 		if err := t.one(ctx, `SELECT 1 FROM gateway_a2a_tasks WHERE id=? FOR UPDATE`, b.task).Scan(&found); err != nil {
 			return classifyLookup(err)
 		}
-		const existing = `SELECT id,remote_id,destination,notification_token,credential,attempt_owner,expires FROM gateway_a2a_push WHERE task_id=? AND `
+		const existing = `SELECT ` + pushBindingFields + `,credential,attempt_owner,expires FROM gateway_a2a_push WHERE task_id=? AND `
 		q := existing + `id=? FOR UPDATE`
 		key := []byte(input.ID)
 		var generatedKey []byte
@@ -37,17 +40,21 @@ func (b serverPushBindings) Reserve(ctx context.Context, input PushBinding, unti
 		}
 		var owner sql.NullString
 		var expires int64
-		err := t.one(ctx, q, b.task, key).Scan(&r.ID, &r.RemoteID, &r.Destination, &r.Token, &r.Credential, &owner, &expires)
+		err := t.one(ctx, q, b.task, key).Scan(&r.ID, &r.RemoteID, &r.Destination, &r.Token, &r.Access.AuthorityID, &r.Access.CredentialID, &r.RelayURL, &r.Credential, &owner, &expires)
 		if errors.Is(err, sql.ErrNoRows) {
 			r.PushBinding = input
 			if r.ID == "" {
 				r.ID = rand.Text()
 			}
 			r.RemoteID, r.Credential, r.attempt = rand.Text(), rand.Text(), rand.Text()
-			return t.exec(ctx, `INSERT INTO gateway_a2a_push(task_id,id,remote_id,destination,notification_token,generated_key,credential,attempt_owner,expires) VALUES(?,?,?,?,?,?,?,?,?)`, b.task, []byte(r.ID), r.RemoteID, r.Destination, r.Token, generatedKey, r.Credential, r.attempt, until.UnixMilli())
+			return t.exec(ctx, `INSERT INTO gateway_a2a_push(task_id,id,remote_id,destination,notification_token,generated_key,credential,attempt_owner,expires,access_authority,access_credential,relay_url)
+VALUES(?,?,?,?,?,?,?,?,?,NULLIF(?,''),NULLIF(?,''),NULLIF(?,''))`, b.task, []byte(r.ID), r.RemoteID, r.Destination, r.Token, generatedKey, r.Credential, r.attempt, until.UnixMilli(), input.Access.AuthorityID, input.Access.CredentialID, input.RelayURL)
 		}
 		if err != nil {
 			return err
+		}
+		if r.Access != input.Access || r.RelayURL != input.RelayURL {
+			return ErrConflict
 		}
 		if r.Destination != input.Destination || r.Token != input.Token {
 			return ErrInvalid
@@ -90,17 +97,17 @@ func (b serverPushBindings) Settle(ctx context.Context, r PushReservation, outco
 	return requireChange(res, err, ErrConflict)
 }
 
-const confirmedBindings = `SELECT id,remote_id,destination,notification_token FROM gateway_a2a_push WHERE credential_hash IS NOT NULL AND task_id=?`
+const confirmedBindings = `SELECT ` + pushBindingFields + ` FROM gateway_a2a_push WHERE credential_hash IS NOT NULL AND task_id=?`
 
 func (b serverPushBindings) Binding(ctx context.Context, id string) (PushBinding, error) {
 	var out PushBinding
-	err := b.store.row(ctx, confirmedBindings+` AND id=?`, b.task, []byte(id)).Scan(&out.ID, &out.RemoteID, &out.Destination, &out.Token)
+	err := b.store.row(ctx, confirmedBindings+` AND id=?`, b.task, []byte(id)).Scan(&out.ID, &out.RemoteID, &out.Destination, &out.Token, &out.Access.AuthorityID, &out.Access.CredentialID, &out.RelayURL)
 	return out, classifyLookup(err)
 }
-func (b serverPushBindings) Bindings(ctx context.Context, after string, n int) ([]PushBinding, error) {
+func (b serverPushBindings) Bindings(ctx context.Context, after string, n int, accessBound bool) ([]PushBinding, error) {
 	return queryMany(ctx, b.store.query, func(rows *sql.Rows, out *PushBinding) error {
-		return rows.Scan(&out.ID, &out.RemoteID, &out.Destination, &out.Token)
-	}, confirmedBindings+` AND id>? ORDER BY id LIMIT ?`, b.task, []byte(after), n)
+		return rows.Scan(&out.ID, &out.RemoteID, &out.Destination, &out.Token, &out.Access.AuthorityID, &out.Access.CredentialID, &out.RelayURL)
+	}, confirmedBindings+` AND id>?`+pushBindingScope(accessBound)+` ORDER BY id LIMIT ?`, b.task, []byte(after), n)
 }
 func (b serverPushBindings) Remove(ctx context.Context, p PushBinding) error {
 	_, err := b.store.db.ExecContext(ctx, b.store.bind(`DELETE FROM gateway_a2a_push WHERE task_id=? AND remote_id=? AND credential_hash IS NOT NULL`), b.task, p.RemoteID)

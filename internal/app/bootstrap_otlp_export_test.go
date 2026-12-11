@@ -218,7 +218,7 @@ func checkBootstrapOTLPExporters(t *testing.T) {
 		otlpHeaderID: {Type: vault.OTLPHeader, Value: headerJSON}, otlpClientKeyID: {Type: vault.OTLPClientKey, Value: clientJSON},
 	})
 	mustWork(t, err)
-	ready, err := plan.preflight(snapshot, strings.NewReader(bootstrapTestCertificatePEM(ca)), strings.NewReader(bootstrapTestCertificatePEM(client)))
+	ready, err := plan.preflight(snapshot, strings.NewReader(bootstrapTestCertificatePEM(ca)), strings.NewReader(bootstrapTestCertificatePEM(client)), new(bootstrapTLSKeys))
 	mustWork(t, err)
 
 	t.Run("omitted", func(t *testing.T) {
@@ -322,7 +322,7 @@ func checkBootstrapOTLPExporters(t *testing.T) {
 		t.Setenv("OTEL_EXPORTER_OTLP_METRICS_HEADERS", "Authorization=fixture-unselected")
 		plan, err := (&bootstrapOTLPManifest{Origin: public.URL, Signals: []string{"traces"}, CA: "collector-ca.pem"}).plan(t.TempDir())
 		mustWork(t, err)
-		ready, err := plan.preflight(snapshot, strings.NewReader(bootstrapTestCertificatePEM(ca)), nil)
+		ready, err := plan.preflight(snapshot, strings.NewReader(bootstrapTestCertificatePEM(ca)), nil, new(bootstrapTLSKeys))
 		mustWork(t, err)
 		exporter, err := newBootstrapOTLPExporters(ctx, ready)
 		mustWork(t, err)

@@ -2,11 +2,16 @@ package opensandbox
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -69,6 +74,141 @@ func TestLifecycleCertificateVerification(t *testing.T) {
 	if result, err := trusted.Get(t.Context(), "guest"); err != nil || result.ID != "guest" {
 		t.Fatalf("Get from trusted CA returned %+v, %v", result, err)
 	}
+}
+
+func TestExplicitTLSSeparatesLifecycleAndExecd(t *testing.T) {
+	const lifecycleName = "lifecycle.example"
+	var execdHits atomic.Int32
+	execd := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		execdHits.Add(1)
+		if r.Header.Get("OPEN-SANDBOX-API-KEY") != "" || r.Header.Get("X-Execd-Access-Token") != "execd-token" {
+			t.Error("execd did not receive only its scoped credential")
+		}
+		if r.Method != http.MethodPost || r.URL.Path != "/command" {
+			t.Errorf("unexpected execd request: %s %s", r.Method, r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprint(w, "data: {\"type\":\"init\",\"text\":\"handle\"}\n\ndata: {\"type\":\"execution_complete\",\"exit_code\":0}\n\n")
+	}))
+	t.Cleanup(execd.Close)
+
+	var lifecycleHits, plainHits atomic.Int32
+	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		plainHits.Add(1)
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(plain.Close)
+	wrongExecdName := strings.Replace(execd.URL, "127.0.0.1", "wrong.example", 1)
+	lifecycle := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		lifecycleHits.Add(1)
+		if r.TLS.ServerName != lifecycleName || r.Header.Get("OPEN-SANDBOX-API-KEY") != "lifecycle-key" ||
+			r.Header.Get("X-Execd-Access-Token") != "" {
+			t.Error("lifecycle did not receive the configured TLS identity and only its own credential")
+		}
+		endpoints := map[string]string{
+			"/v1/sandboxes/guest/endpoints/44772":      execd.URL,
+			"/v1/sandboxes/wrong-name/endpoints/44772": wrongExecdName,
+			"/v1/sandboxes/plain/endpoints/44772":      plain.URL,
+		}
+		switch {
+		case r.URL.Path == "/v1/sandboxes/redirect":
+			http.Redirect(w, r, execd.URL, http.StatusTemporaryRedirect)
+		case endpoints[r.URL.Path] != "":
+			if r.URL.Query().Get("use_server_proxy") != "false" {
+				t.Error("endpoint resolution did not select direct execd")
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"endpoint": endpoints[r.URL.Path],
+				"headers": map[string]string{
+					"X-Execd-Access-Token": "execd-token",
+					"oPeN-sAnDbOx-aPi-KeY": "lifecycle-key",
+				},
+			})
+		default:
+			_, _ = fmt.Fprint(w, `{"id":"guest","expiresAt":"2100-01-01T00:00:00Z"}`)
+		}
+	}))
+	lifecycle.TLS = &tls.Config{Certificates: []tls.Certificate{lifecycleTestCertificate(t, lifecycleName)}}
+	lifecycle.StartTLS()
+	t.Cleanup(lifecycle.Close)
+
+	lifecycleRoots, execdRoots := x509.NewCertPool(), x509.NewCertPool()
+	lifecycleRoots.AddCert(lifecycle.Certificate())
+	execdRoots.AddCert(execd.Certificate())
+	policy := TLSConfig{LifecycleRootCAs: lifecycleRoots, LifecycleServerName: lifecycleName, ExecdRootCAs: execdRoots}
+	newProvider := func(policy TLSConfig) *Provider {
+		return testProvider(t, Config{URL: lifecycle.URL, APIKey: "lifecycle-key", TLS: &policy})
+	}
+	unknownCA := x509.UnknownAuthorityError{}
+	hostnameErr := x509.HostnameError{}
+	untrustedLifecycle := policy
+	untrustedLifecycle.LifecycleRootCAs = execdRoots
+	if _, err := newProvider(untrustedLifecycle).Get(t.Context(), "guest"); !errors.As(err, &unknownCA) {
+		t.Fatalf("lifecycle with execd roots: want unknown authority, got %v", err)
+	}
+	wrongLifecycleName := policy
+	wrongLifecycleName.LifecycleServerName = "wrong.example"
+	if _, err := newProvider(wrongLifecycleName).Get(t.Context(), "guest"); !errors.As(err, &hostnameErr) {
+		t.Fatalf("lifecycle with wrong name: want hostname error, got %v", err)
+	}
+	if n := lifecycleHits.Load(); n != 0 {
+		t.Fatalf("unverified lifecycle received %d requests", n)
+	}
+
+	p := newProvider(policy)
+	if got, err := p.Get(t.Context(), "guest"); err != nil || got.ID != "guest" {
+		t.Fatalf("pinned lifecycle Get: %+v, %v", got, err)
+	}
+	if _, err := p.Get(t.Context(), "redirect"); err == nil || !strings.Contains(err.Error(), "redirects are not allowed") {
+		t.Fatalf("pinned lifecycle redirect: got %v", err)
+	}
+	command := workspace.Command{Argv: []string{"fixture-command"}}
+	untrustedExecd := policy
+	untrustedExecd.ExecdRootCAs = lifecycleRoots
+	if _, err := newProvider(untrustedExecd).Run(t.Context(), "guest", command); !errors.As(err, &unknownCA) {
+		t.Fatalf("execd with lifecycle roots: want unknown authority, got %v", err)
+	}
+	for _, tr := range fixtureTransports(p) {
+		dial := tr.DialContext
+		tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if strings.HasPrefix(addr, "wrong.example:") {
+				addr = execd.Listener.Addr().String()
+			}
+			return dial(ctx, network, addr)
+		}
+	}
+	if _, err := p.Run(t.Context(), "wrong-name", command); !errors.As(err, &hostnameErr) {
+		t.Fatalf("execd with wrong advertised name: want hostname error, got %v", err)
+	}
+	if _, err := p.Run(t.Context(), "plain", command); !errors.Is(err, errHTTPSRequired) {
+		t.Fatalf("explicit execd plaintext: got %v", err)
+	}
+	if tls, plain := execdHits.Load(), plainHits.Load(); tls != 0 || plain != 0 {
+		t.Fatalf("rejected requests reached execd: TLS=%d plaintext=%d", tls, plain)
+	}
+	if result, err := p.Run(t.Context(), "guest", command); err != nil || result.ExitCode != 0 || execdHits.Load() != 1 {
+		t.Fatalf("separate execd TLS: %+v, %v (hits %d)", result, err, execdHits.Load())
+	}
+}
+
+func lifecycleTestCertificate(t *testing.T, name string) tls.Certificate {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	cert := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		NotBefore:    now.Add(-time.Hour), NotAfter: now.Add(time.Hour),
+		DNSNames: []string{name},
+		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, cert, cert, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
 }
 
 func TestCommandTransportRejectsPlaintextWithoutSendingRequests(t *testing.T) {

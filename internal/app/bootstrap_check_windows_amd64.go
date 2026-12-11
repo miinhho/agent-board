@@ -41,10 +41,8 @@ func checkWindowsManifest(path string) error {
 	if err != nil {
 		return err
 	}
-	var in bootstrapInputs
-	var inbox, workspace io.Reader
-	var storage [7]windowsBootstrapPublicInput
-	selected := plan.selectWindowsBootstrapPublic(&in, &inbox, &workspace, storage[:0])
+	var storage [maxBootstrapPublicFiles]bootstrapPublicFile
+	selected := plan.publicFiles(storage[:0])
 	if len(selected) != len(enrollment.public) {
 		return errBootstrapCustody
 	}
@@ -57,21 +55,11 @@ func checkWindowsManifest(path string) error {
 	if err != nil {
 		return err
 	}
-	for _, input := range selected {
-		data, err := readPinnedWindowsBootstrapFile(input.path, enrollment.public[input.slot], maxCertificateBytes, supervisor, daemon)
-		if err != nil {
-			return err
-		}
-		*input.destination = bytes.NewReader(data)
-	}
-	if plan.access.remote != nil {
-		in.accessCerts = make(map[Role]io.Reader, len(plan.access.remote.clients))
-		if inbox != nil {
-			in.accessCerts[Inbox] = inbox
-		}
-		if workspace != nil {
-			in.accessCerts[Workspace] = workspace
-		}
+	in, err := readBootstrapPublic(selected, func(file bootstrapPublicFile) ([]byte, error) {
+		return readPinnedWindowsBootstrapFile(file.path, enrollment.public[file.slot], maxCertificateBytes, supervisor, daemon)
+	})
+	if err != nil {
+		return err
 	}
 	if _, err := plan.preflightSnapshot(in, snapshot); err != nil {
 		return err
@@ -85,36 +73,6 @@ func checkWindowsManifest(path string) error {
 		return errBootstrapCustody
 	}
 	return nil
-}
-
-type windowsBootstrapPublicInput struct {
-	slot, path  string
-	destination *io.Reader
-}
-
-func (p bootstrapPlan) selectWindowsBootstrapPublic(in *bootstrapInputs, inbox, workspace *io.Reader, files []windowsBootstrapPublicInput) []windowsBootstrapPublicInput {
-	if p.listenerTLS != nil {
-		files = append(files, windowsBootstrapPublicInput{bootstrapPublicListener, p.listenerTLS.Cert, &in.listenerCert})
-	}
-	if access := p.access.remote; access != nil {
-		files = append(files, windowsBootstrapPublicInput{bootstrapPublicAccessCA, access.ca, &in.accessCA})
-		if client, ok := access.clients[Inbox]; ok {
-			files = append(files, windowsBootstrapPublicInput{bootstrapPublicInbox, client.Cert, inbox})
-		}
-		if client, ok := access.clients[Workspace]; ok {
-			files = append(files, windowsBootstrapPublicInput{bootstrapPublicWork, client.Cert, workspace})
-		}
-	}
-	if p.workspace != nil {
-		files = append(files, windowsBootstrapPublicInput{bootstrapPublicProvider, p.workspace.ca, &in.providerCA})
-	}
-	if p.telemetry != nil {
-		files = append(files, windowsBootstrapPublicInput{bootstrapPublicOTLPCA, p.telemetry.ca, &in.otlpCA})
-		if client := p.telemetry.clientTLS; client != nil {
-			files = append(files, windowsBootstrapPublicInput{bootstrapPublicOTLPCert, client.Cert, &in.otlpClientCert})
-		}
-	}
-	return files
 }
 
 func readPinnedWindowsBootstrapFile(path string, expected [sha256.Size]byte, limit int, supervisor, daemon *windows.SID) ([]byte, error) {

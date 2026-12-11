@@ -320,7 +320,7 @@ func (s *Service) Run(ctx context.Context, actor identity.Actor, id string, comm
 	ctx, cancel := context.WithDeadline(ctx, record.ExpiresAt)
 	defer cancel()
 	if command.AttemptID != "" {
-		return s.runAttempt(ctx, record, command)
+		return s.runAttempt(ctx, record, command, nil)
 	}
 	return s.provider.Run(ctx, record.ProviderID, command)
 }

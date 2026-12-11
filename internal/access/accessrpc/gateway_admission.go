@@ -20,6 +20,7 @@ import (
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/peer"
+	"google.golang.org/protobuf/types/known/emptypb"
 )
 
 // NewGatewayAdmissionServer enrolls exactly one Gateway client certificate.
@@ -29,10 +30,39 @@ func NewGatewayAdmissionServer(store *access.Store, config *tls.Config, gatewayL
 	if err != nil {
 		return nil, err
 	}
-	base := admissionServer{store: store, leaf: leaf, trustError: errGatewayTrustMismatch}
+	base := &gatewayAdmissionServer{store: store, checkPeer: func(ctx context.Context) error {
+		return verifyGatewayPeer(ctx, leaf)
+	}}
 	return newServer(store, config, func(server grpc.ServiceRegistrar) {
-		decisionv1.RegisterGatewayAdmissionServer(server, &gatewayAdmissionServer{admissionServer: base})
+		decisionv1.RegisterGatewayAdmissionServer(server, base)
 	})
+}
+
+// NewSelectedGatewayAdmissionServer reserves an exact mTLS endpoint for
+// scoped Gateway decisions and caller discovery, not Access management.
+func NewSelectedGatewayAdmissionServer(store *access.Store, config *tls.Config, leaf *x509.Certificate) (*Receiver, error) {
+	rpc, err := newPinnedDecisionRPC(store, config, leaf, decisionv1.GatewayPushDecision_CheckPushCredential_FullMethodName)
+	if err != nil {
+		return nil, err
+	}
+	decisionv1.RegisterGatewayAdmissionServer(rpc, &gatewayAdmissionServer{store: store})
+	decisionv1.RegisterGatewayPushDecisionServer(rpc, &gatewayPushDecisionServer{store: store})
+	return &Receiver{rpc: rpc}, nil
+}
+
+type gatewayPushDecisionServer struct {
+	decisionv1.UnimplementedGatewayPushDecisionServer
+	store *access.Store
+}
+
+func (s *gatewayPushDecisionServer) CheckPushCredential(ctx context.Context, req *decisionv1.CheckPushCredentialRequest) (*emptypb.Empty, error) {
+	owner := identity.Actor{Namespace: req.GetNamespace(), Principal: identity.Principal{
+		Kind: identity.Kind(req.GetPrincipalKind()), SubjectID: req.GetSubjectId(),
+	}}
+	if err := s.store.CheckPushCredential(ctx, s.store.AuthorityID(), owner, req.GetCredentialId()); err != nil {
+		return nil, wireError(err)
+	}
+	return &emptypb.Empty{}, nil
 }
 
 func decisionPeer(config *tls.Config, leaf *x509.Certificate) ([sha256.Size]byte, error) {
@@ -50,45 +80,44 @@ func decisionPeer(config *tls.Config, leaf *x509.Certificate) ([sha256.Size]byte
 
 type gatewayAdmissionServer struct {
 	decisionv1.UnimplementedGatewayAdmissionServer
-	admissionServer
-}
-
-type admissionServer struct {
-	store      *access.Store
-	leaf       [sha256.Size]byte
-	trustError error
+	store     *access.Store
+	checkPeer func(context.Context) error // the legacy shared listener authenticates the role here
 }
 
 var errGatewayTrustMismatch = statusReason(codes.Unavailable, "Gateway service trust did not match", "GATEWAY_TRUST_MISMATCH")
 
-func (s *admissionServer) checkPeer(ctx context.Context) error {
+func verifyGatewayPeer(ctx context.Context, leaf [sha256.Size]byte) error {
 	p, ok := peer.FromContext(ctx)
 	if !ok {
-		return s.trustError
+		return errGatewayTrustMismatch
 	}
 	info, ok := p.AuthInfo.(credentials.TLSInfo)
-	if !ok || len(info.State.VerifiedChains) == 0 || sha256.Sum256(info.State.VerifiedChains[0][0].Raw) != s.leaf {
-		return s.trustError
+	if !ok || len(info.State.VerifiedChains) == 0 || sha256.Sum256(info.State.VerifiedChains[0][0].Raw) != leaf {
+		return errGatewayTrustMismatch
 	}
 	return nil
 }
 
 func (s *gatewayAdmissionServer) GetCaller(ctx context.Context, _ *accessv1.GetCallerRequest) (*accessv1.GetCallerResponse, error) {
-	if err := s.checkPeer(ctx); err != nil {
-		return nil, err
+	if s.checkPeer != nil {
+		if err := s.checkPeer(ctx); err != nil {
+			return nil, err
+		}
 	}
 	return ReadCaller(ctx, s.store, credential(ctx))
 }
 
 func (s *gatewayAdmissionServer) Admit(ctx context.Context, req *decisionv1.AdmitRequest) (*decisionv1.AdmitResponse, error) {
-	return s.admit(ctx, req)
+	if s.checkPeer != nil {
+		if err := s.checkPeer(ctx); err != nil {
+			return nil, err
+		}
+	}
+	return scopedAdmit(ctx, s.store, req)
 }
 
-func (s *admissionServer) admit(ctx context.Context, req *decisionv1.AdmitRequest) (*decisionv1.AdmitResponse, error) {
-	if err := s.checkPeer(ctx); err != nil {
-		return nil, err
-	}
-	admission, err := s.store.Admit(ctx, credential(ctx), req.GetNamespace())
+func scopedAdmit(ctx context.Context, store *access.Store, req *decisionv1.AdmitRequest) (*decisionv1.AdmitResponse, error) {
+	admission, err := store.Admit(ctx, credential(ctx), req.GetNamespace())
 	if err != nil {
 		return nil, wireError(err)
 	}
@@ -111,7 +140,8 @@ func (s *admissionServer) admit(ctx context.Context, req *decisionv1.AdmitReques
 // A bearer is forwarded only for the single scoped decision, never for service identity.
 type GatewayAdmissionClient struct {
 	*admissionClient
-	rpc decisionv1.GatewayAdmissionClient
+	rpc  decisionv1.GatewayAdmissionClient
+	push decisionv1.GatewayPushDecisionClient
 }
 
 type admissionClient struct {
@@ -127,7 +157,7 @@ func NewGatewayAdmissionClient(target, authority string, config *tls.Config) (*G
 	}
 	rpc := decisionv1.NewGatewayAdmissionClient(link.conn)
 	link.admit = rpc.Admit
-	return &GatewayAdmissionClient{admissionClient: link, rpc: rpc}, nil
+	return &GatewayAdmissionClient{admissionClient: link, rpc: rpc, push: decisionv1.NewGatewayPushDecisionClient(link.conn)}, nil
 }
 
 func newAdmissionClient(target, authority string, config *tls.Config) (*admissionClient, error) {
@@ -154,6 +184,17 @@ func (c *admissionClient) requestContext(ctx context.Context, bearer string) con
 
 func (c *GatewayAdmissionClient) GetCaller(ctx context.Context, bearer string) (*accessv1.GetCallerResponse, error) {
 	return c.rpc.GetCaller(c.requestContext(ctx, bearer), &accessv1.GetCallerRequest{})
+}
+
+func (c *GatewayAdmissionClient) CheckPushCredential(ctx context.Context, authority string, owner identity.Actor, credentialID string) error {
+	if authority != c.authority {
+		return errAuthorityMismatch
+	}
+	call := metadata.NewOutgoingContext(ctx, metadata.Pairs(AuthorityIDHeader, authority))
+	_, err := c.push.CheckPushCredential(call, &decisionv1.CheckPushCredentialRequest{
+		Namespace: owner.Namespace, PrincipalKind: string(owner.Kind), SubjectId: owner.SubjectID, CredentialId: credentialID,
+	}, grpc.MaxCallSendMsgSize(512), grpc.MaxCallRecvMsgSize(128))
+	return err
 }
 
 func (c *admissionClient) Admit(ctx context.Context, bearer, namespace string) (access.Admission, error) {

@@ -91,7 +91,7 @@ func OpenSQLite(ctx context.Context, path string) (*SQLiteStore, error) {
 	if path == "" || path == ":memory:" {
 		return nil, fmt.Errorf("%w: gateway SQLite requires a database file", ErrInvalid)
 	}
-	db, err := schemainit.OpenSQLite(ctx, path, "gateway", sqliteSchema+a2aSchema)
+	db, err := schemainit.OpenSQLite(ctx, path, "gateway", sqliteSchema+a2aSchema+a2aPushSchema)
 	if err != nil {
 		return nil, err
 	}
@@ -215,6 +215,14 @@ func (s *SQLiteStore) PutVirtualServer(ctx context.Context, namespace string, se
 }
 
 func (s *SQLiteStore) WriteVirtualServer(ctx context.Context, namespace string, server VirtualServer, expectedTag *string) error {
+	return s.writeVirtualServer(ctx, namespace, server, expectedTag, true)
+}
+
+func (s *SQLiteStore) writeDirectPublication(ctx context.Context, namespace string, server VirtualServer, expectedTag *string) error {
+	return s.writeVirtualServer(ctx, namespace, server, expectedTag, false)
+}
+
+func (s *SQLiteStore) writeVirtualServer(ctx context.Context, namespace string, server VirtualServer, expectedTag *string, allowCommands bool) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -238,8 +246,9 @@ func (s *SQLiteStore) WriteVirtualServer(ctx context.Context, namespace string, 
 	}
 	for _, binding := range server.Tools {
 		res, err := tx.ExecContext(ctx, `INSERT INTO gateway_publications(namespace,server_id,alias,capability_id,public_revision)
-SELECT namespace, ?, ?, id, public_revision FROM gateway_tool_revisions WHERE namespace=? AND id=? AND public_revision=?`,
-			server.ID, binding.Alias, namespace, binding.CapabilityID, binding.Revision)
+SELECT namespace, ?, ?, id, public_revision FROM gateway_tool_revisions WHERE namespace=? AND id=? AND public_revision=?
+  AND (? OR command_id='')`,
+			server.ID, binding.Alias, namespace, binding.CapabilityID, binding.Revision, allowCommands)
 		if err := requireChange(res, err, ErrNotFound); err != nil {
 			return fmt.Errorf("bind virtual tool %q: %w", binding.Alias, err)
 		}

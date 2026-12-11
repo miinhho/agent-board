@@ -80,6 +80,8 @@ type Store struct {
 	now func() time.Time
 }
 
+// OpenSQLite opens a provisioned store or creates a fresh authority. Do not
+// use it to start an installed Access service.
 func OpenSQLite(ctx context.Context, path string) (*Store, error) {
 	if path == "" || path == ":memory:" {
 		return nil, ErrInvalidArgument
@@ -88,11 +90,44 @@ func OpenSQLite(ctx context.Context, path string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open access store: %w", err)
 	}
-	s := &Store{db: db, now: time.Now}
-	if err := db.QueryRowContext(ctx, `SELECT id FROM access_authority WHERE singleton = 1`).Scan(&s.id); err != nil {
-		return nil, errors.Join(fmt.Errorf("read access authority ID: %w", err), db.Close())
+	id, err := readAuthorityID(ctx, db)
+	if err != nil {
+		return nil, errors.Join(err, db.Close())
 	}
-	return s, nil
+	return &Store{db: db, id: id, now: time.Now}, nil
+}
+
+// OpenInstalledSQLite opens an existing Access store bound to the caller's
+// independently pinned authority ID. The caller must supply a path in a
+// validated, pinned parent directory with a daemon-exclusive SQLite namespace
+// (database and sidecars), and must preserve that custody while the store is open.
+// It does not create or repair a database, or enroll an administrator.
+func OpenInstalledSQLite(ctx context.Context, path, expectedAuthorityID string) (*Store, error) {
+	if path == "" || path == ":memory:" || expectedAuthorityID == "" {
+		return nil, ErrInvalidArgument
+	}
+	db, err := schemainit.OpenExistingSQLite(ctx, path, "access", func(ctx context.Context, conn schemainit.Conn) error {
+		id, err := readAuthorityID(ctx, conn)
+		if err != nil {
+			return err
+		}
+		if id != expectedAuthorityID {
+			return ErrAuthorityMismatch
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("open installed access store: %w", err)
+	}
+	return &Store{db: db, id: expectedAuthorityID, now: time.Now}, nil
+}
+
+func readAuthorityID(ctx context.Context, conn schemainit.Conn) (string, error) {
+	var id string
+	if err := conn.QueryRowContext(ctx, `SELECT id FROM access_authority WHERE singleton = 1`).Scan(&id); err != nil {
+		return "", fmt.Errorf("read access authority ID: %w", err)
+	}
+	return id, nil
 }
 
 func (s *Store) Close() error        { return s.db.Close() }
@@ -126,6 +161,31 @@ func (s *Store) Admit(ctx context.Context, bearer, namespace string) (Admission,
 		}
 		return Admission{Caller: caller, Namespace: namespace, Role: role}, nil
 	})
+}
+
+// CheckPushCredential rechecks an exact credential bound to a Gateway push.
+// Its result cannot authenticate a caller or grant a task or destination.
+func (s *Store) CheckPushCredential(ctx context.Context, authority string, owner identity.Actor, credentialID string) error {
+	if authority != s.id {
+		return ErrAuthorityMismatch
+	}
+	if !identity.ValidNamespace(owner.Namespace) || !validPrincipal(owner.Principal) || !validText(credentialID, 128) {
+		return ErrInvalidArgument
+	}
+	var expires sql.NullInt64
+	err := s.db.QueryRowContext(ctx, `SELECT c.expires_at FROM access_credentials c
+JOIN access_principals p ON (p.kind, p.subject_id) = (c.kind, c.subject_id)
+JOIN access_assignments a ON (a.kind, a.subject_id) = (c.kind, c.subject_id)
+WHERE c.id = ? AND c.kind = ? AND c.subject_id = ? AND a.namespace = ?
+  AND c.revoked_at IS NULL AND p.enabled = 1`,
+		credentialID, owner.Kind, owner.SubjectID, owner.Namespace).Scan(&expires)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrPermissionDenied
+	}
+	if err == nil && expires.Valid && !s.now().Before(fromUnixNano(expires.Int64)) {
+		return ErrPermissionDenied
+	}
+	return err
 }
 
 func namespaceRole(ctx context.Context, tx *sql.Tx, namespace string, p identity.Principal) (Role, error) {

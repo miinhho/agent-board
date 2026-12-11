@@ -27,9 +27,11 @@ type scopedAdmission interface {
 // The composition owner supplies either its joined Access store or a dedicated
 // split Access client. Domain endpoints own neither resource.
 type gatewayAdmission struct {
-	authority string
-	source    scopedAdmission
-	caller    func(context.Context, string) (*accessv1.GetCallerResponse, error)
+	authority      string
+	source         scopedAdmission
+	caller         func(context.Context, string) (*accessv1.GetCallerResponse, error)
+	pushCredential func(context.Context, string, identity.Actor, string) error
+	installed      bool
 }
 
 type operatorKey struct{}
@@ -71,6 +73,22 @@ func decideScope(ctx context.Context, source scopedAdmission, authority, bearer,
 	return admission, nil
 }
 
+func (a *gatewayAdmission) checkPushCredential(ctx context.Context, owner identity.Actor, ref gateway.PushCredentialRef) error {
+	if ref.AuthorityID != a.authority {
+		return gateway.ErrForbidden
+	}
+	call, cancel := context.WithTimeout(ctx, admissionTimeout)
+	defer cancel()
+	err := a.pushCredential(call, ref.AuthorityID, owner, ref.CredentialID)
+	if err == nil && call.Err() == nil {
+		return nil
+	}
+	if errors.Is(err, access.ErrPermissionDenied) || status.Code(err) == codes.PermissionDenied {
+		return gateway.ErrForbidden
+	}
+	return gateway.ErrAuthorityUnavailable
+}
+
 func (a *gatewayAdmission) admit(ctx context.Context, bearer, namespace string) (context.Context, error) {
 	admission, err := a.decide(ctx, bearer, namespace)
 	if err != nil {
@@ -80,6 +98,27 @@ func (a *gatewayAdmission) admit(ctx context.Context, bearer, namespace string) 
 	ctx = context.WithValue(ctx, actorKey{}, actor)
 	if admission.Role == access.Operator {
 		ctx = context.WithValue(ctx, operatorKey{}, actor)
+	}
+	if a.installed {
+		ctx = a2ahttp.WithPushCredential(ctx, gateway.PushCredentialRef{AuthorityID: admission.AuthorityID, CredentialID: admission.CredentialID})
+		ctx = gateway.WithDispatchAdmission(ctx, func(call context.Context, requireOperator bool) error {
+			current, err := a.decide(call, bearer, namespace)
+			if call.Err() != nil {
+				return call.Err()
+			}
+			switch status.Code(err) {
+			case codes.OK:
+				if current.Principal == actor.Principal && current.CredentialID == admission.CredentialID &&
+					(!requireOperator || current.Role == access.Operator) {
+					return nil
+				}
+				return gateway.ErrForbidden
+			case codes.Unauthenticated, codes.PermissionDenied:
+				return gateway.ErrForbidden
+			default:
+				return gateway.ErrAuthorityUnavailable
+			}
+		})
 	}
 	return ctx, nil
 }
@@ -181,7 +220,7 @@ func (s resolvedSettings) admitGatewayHTTP(w http.ResponseWriter, r *http.Reques
 		var scoped context.Context
 		scoped, err = a.admit(ctx, bearer, namespace)
 		if err == nil {
-			if protectStream {
+			if protectStream && !a.installed {
 				actor, _ := actorFrom(scoped)
 				scoped = a2ahttp.WithStreamAdmission(scoped, func(call context.Context) error {
 					current, err := a.decide(call, bearer, actor.Namespace)

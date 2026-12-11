@@ -29,7 +29,7 @@ func ensureSQLiteGrantPageIndex(ctx context.Context, db *sql.DB) error {
 	return tx.Commit()
 }
 
-func ensurePostgresGrantPageIndex(ctx context.Context, db *sql.DB) error {
+func ensurePostgresGatewayUpgrade(ctx context.Context, db *sql.DB) error {
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return err

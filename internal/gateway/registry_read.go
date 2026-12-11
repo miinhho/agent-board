@@ -250,11 +250,11 @@ func (s *registryReader) A2AFeatures(ctx context.Context, p identity.Actor, capa
 
 func (s *registryReader) ResolvePushDelivery(ctx context.Context, hash [sha256.Size]byte) (PushDelivery, error) {
 	var d PushDelivery
-	err := s.row(ctx, `SELECT t.namespace,t.kind,t.subject,t.capability_id,t.id,b.destination,b.notification_token,t.endpoint,t.upstream_id,t.context_id
+	err := s.row(ctx, `SELECT t.namespace,t.kind,t.subject,t.capability_id,t.id,b.id,b.remote_id,b.destination,b.notification_token,t.endpoint,t.upstream_id,t.context_id,u.id,COALESCE(b.access_authority,''),COALESCE(b.access_credential,''),COALESCE(b.relay_url,'')
 	FROM gateway_a2a_push b JOIN gateway_a2a_tasks t ON t.id=b.task_id
 	JOIN gateway_capabilities c ON c.namespace=t.namespace AND c.id=t.capability_id AND c.protocol='a2a'
 	JOIN gateway_upstreams u ON u.namespace=c.namespace AND u.id=c.upstream_id AND u.endpoint=t.endpoint
 	JOIN gateway_grants g ON g.namespace=t.namespace AND g.kind=t.kind AND g.subject=t.subject AND g.permission=c.permission
-	WHERE b.credential_hash=?`, hash[:]).Scan(&d.Owner.Namespace, &d.Owner.Kind, &d.Owner.SubjectID, &d.Capability, &d.Task, &d.Destination, &d.Token, &d.Endpoint, &d.UpstreamID, &d.ContextID)
+	WHERE b.credential_hash=?`, hash[:]).Scan(&d.Owner.Namespace, &d.Owner.Kind, &d.Owner.SubjectID, &d.Capability, &d.Task, &d.ID, &d.RemoteID, &d.Destination, &d.Token, &d.Endpoint, &d.UpstreamID, &d.ContextID, &d.RegistryUpstreamID, &d.Access.AuthorityID, &d.Access.CredentialID, &d.RelayURL)
 	return d, classifyLookup(err)
 }

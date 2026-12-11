@@ -84,6 +84,57 @@ func TestBootstrapWorkspaceManifestRejectsInvalidRoleTopology(t *testing.T) {
 	}
 }
 
+func TestBootstrapManagedWorkspaceManifest(t *testing.T) {
+	dir := t.TempDir()
+	baseline := workspaceBootstrapDocument(t, []string{"workspace"}, "127.0.0.1:8080", "tls://access.test:443", "https://provider.test", `{"source":"mounted","path":"bundle"}`)
+	baseline = strings.Replace(baseline, `"address":"tls://access.test:443","ca":"trust/access.pem"`,
+		`"workspace_peer":{"address":"tls://access.test:443","ca":"trust/access.pem","server_cert":"trust/access-leaf.pem"}`, 1)
+	baseline = strings.Replace(baseline, `"default_image":"sandbox:test","default_ttl":"2m","max_ttl":"10m"`,
+		`"create_limits":{"approved_images":["sandbox:test"],"max_ttl":"10m"}`, 1)
+	baseline = strings.Replace(baseline, `"ca":"trust/provider.pem"`, `"ca":"trust/provider.pem","execd_ca":"trust/execd.pem"`, 1)
+	baseline = strings.Replace(baseline, `"grpc":"127.0.0.1:8080"`,
+		fmt.Sprintf(`"grpc":"127.0.0.1:8080","tls":{"cert":"workspace.pem","key_ref":{"id":%q,"type":"tls_private_key"}}`, listenerKeyID), 1)
+	plan, err := parseBootstrapManifest([]byte(baseline), dir)
+	mustWork(t, err)
+	mustWork(t, plan.validateInstalledListeners())
+	for _, tc := range []struct{ name, from, to string }{
+		{"legacy defaults", `"create_limits"`, `"default_image":"sandbox:test","create_limits"`},
+		{"missing execd roots", `,"execd_ca":"trust/execd.pem"`, ""},
+		{"missing pinned decision leaf", `,"server_cert":"trust/access-leaf.pem"`, ""},
+		{"legacy shared peer", `"workspace_peer":{"address":"tls://access.test:443","ca":"trust/access.pem","server_cert":"trust/access-leaf.pem"}`, `"address":"tls://access.test:443","ca":"trust/access.pem"`},
+		{"fractional TTL", `"10m"`, `"60.5s"`},
+		{"inactive command limit", `"max_ttl":"10m"`, `"max_ttl":"10m","max_command_ttl":"1m"`},
+		{"zero decision port", `"tls://access.test:443"`, `"tls://access.test:0"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := strings.Replace(baseline, tc.from, tc.to, 1)
+			if input == baseline {
+				t.Fatal("fixture did not exercise replacement")
+			}
+			_, err := parseBootstrapManifest([]byte(input), dir)
+			if !errors.Is(err, errBootstrapManifest) {
+				t.Fatalf("expected manifest rejection; got %v", err)
+			}
+		})
+	}
+	mixed := strings.Replace(baseline, `["workspace"]`, `["workspace","inbox"]`, 1)
+	mixed = strings.Replace(mixed, `"access":{`, `"access":{"address":"tls://access.test:444","ca":"trust/inbox-access.pem","inbox_server_cert":"trust/inbox-access-leaf.pem",`, 1)
+	mixed = strings.Replace(mixed, `"clients":{`, fmt.Sprintf(`"clients":{"inbox":{"cert":"inbox-client.pem","key_ref":{"id":%q,"type":"tls_private_key"}},`, accessKeyID), 1)
+	mixed = strings.Replace(mixed, `"workspace":{"database"`, `"inbox":{"database":{"driver":"sqlite","data_dir":"inbox-state"}},"workspace":{"database"`, 1)
+	if _, err := parseBootstrapManifest([]byte(mixed), dir); !errors.Is(err, errBootstrapManifest) {
+		t.Fatalf("combined split roles without secondary Workspace listener: %v", err)
+	}
+	extra := fmt.Sprintf(`"workspace":{"grpc":"127.0.0.1:8081","tls":{"cert":"workspace-secondary.pem","key_ref":{"id":%q,"type":"tls_private_key"}}},`, "f123456789abcdef0123456789abcdef")
+	mixed = strings.Replace(mixed, `"listeners":{`, `"listeners":{`+extra, 1)
+	plan, err = parseBootstrapManifest([]byte(mixed), dir)
+	mustWork(t, err)
+	mustWork(t, plan.validateInstalledListeners())
+	colliding := strings.Replace(mixed, `"127.0.0.1:8081"`, `"127.0.0.1:8080"`, 1)
+	if _, err := parseBootstrapManifest([]byte(colliding), dir); !errors.Is(err, errBootstrapManifest) {
+		t.Fatalf("combined roles with overlapping bind addresses: %v", err)
+	}
+}
+
 func TestBootstrapWorkspacePreflightBindsCredentialAndSeparateTrustOffline(t *testing.T) {
 	t.Setenv("OPEN_SANDBOX_API_KEY", "unrequested-synthetic-ambient-key")
 	open := func() *net.TCPListener {
@@ -200,7 +251,7 @@ func TestBootstrapWorkspacePreflightBindsCredentialAndSeparateTrustOffline(t *te
 						if err == nil || tc.want != nil && !errors.Is(err, tc.want) || tc.message != "" && !strings.Contains(err.Error(), tc.message) || strings.Contains(err.Error(), providerFixtureKey) {
 							t.Fatalf("expected a sanitized preflight rejection, got %v", err)
 						}
-						if ready.workspace != nil || ready.access.clients != nil || ready.inboxDatabase != "" {
+						if ready.workspace != nil || ready.access.clients != nil || ready.databases[Inbox].selected() {
 							t.Fatal("preflight returned partially prepared settings after rejection")
 						}
 					} else {
@@ -208,7 +259,7 @@ func TestBootstrapWorkspacePreflightBindsCredentialAndSeparateTrustOffline(t *te
 						if len(ready.access.clients) != len(roles) {
 							t.Fatal("preflight prepared a client outside the selected split roles")
 						}
-						if !slices.Contains(roles, "inbox") && ready.inboxDatabase != "" || slices.Contains(roles, "inbox") && ready.inboxDatabase != filepath.Join(dir, "state", "inbox.sqlite") {
+						if !slices.Contains(roles, "inbox") && ready.databases[Inbox].selected() || slices.Contains(roles, "inbox") && ready.databases[Inbox].sqlite != filepath.Join(dir, "state", "inbox.sqlite") {
 							t.Fatal("preflight prepared a store outside the selected Inbox scope")
 						}
 						if !wantWorkspace {
@@ -217,8 +268,8 @@ func TestBootstrapWorkspacePreflightBindsCredentialAndSeparateTrustOffline(t *te
 							}
 						} else {
 							work := ready.workspace
-							if work == nil || work.database != filepath.Join(dir, "state", "workspace.sqlite") || work.config.DefaultImage != "sandbox:test" || work.origin != origin || work.apiKey != providerFixtureKey {
-								t.Fatal("expected selected Workspace store, policy and destination-bound credential")
+							if work == nil || ready.databases[Workspace].sqlite != filepath.Join(dir, "state", "workspace.sqlite") || work.limits != nil || work.origin != origin || work.apiKey != providerFixtureKey {
+								t.Fatal("expected offline legacy Workspace and destination-bound credential, not managed policy")
 							}
 							if strings.Contains(fmt.Sprintf("%#v %#v", ready, work), providerFixtureKey) {
 								t.Fatal("ready settings formatting leaks provider credentials")

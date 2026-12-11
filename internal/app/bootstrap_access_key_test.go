@@ -11,6 +11,7 @@ import (
 	"encoding/asn1"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"io"
 	"math/big"
 	"strings"
@@ -71,7 +72,7 @@ func TestBootstrapSplitAccessRejectsEquivalentEncodedTLSKeys(t *testing.T) {
 				if len(ready.access.clients) != 2 {
 					t.Fatal("distinct keys did not prepare both clients")
 				}
-			} else if err == nil || !strings.Contains(err.Error(), "client identity is reused") || ready.access.clients != nil {
+			} else if !errors.Is(err, errBootstrapTLSKeyReuse) || ready.access.clients != nil {
 				t.Fatalf("preflight did not refuse the duplicated parsed identity: %v", err)
 			}
 		})

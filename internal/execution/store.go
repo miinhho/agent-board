@@ -20,8 +20,9 @@ var sqliteSchema string
 
 type sqlStore struct {
 	queries
-	db  *sql.DB
-	now func() time.Time // SQLite clock, or an explicit override in store tests.
+	db        *sql.DB
+	now       func() time.Time // SQLite clock, or an explicit override in store tests.
+	installed bool
 }
 
 // Open opens the configured SQLite file without starting consumers.
@@ -29,7 +30,7 @@ func Open(ctx context.Context, config Config) (*Service, error) {
 	if config.ManagedInboxFor != nil {
 		return nil, ErrInvalid
 	}
-	s, err := newService(config)
+	s, err := newService(config, false)
 	if err != nil {
 		return nil, err
 	}
@@ -204,6 +205,11 @@ func (s *sqlStore) CreateTask(ctx context.Context, actor identity.Actor, key str
 		return Task{}, err
 	}
 	err = s.write(ctx, func(tx queries) error {
+		if s.installed {
+			if err := tx.lockAssignmentNamespace(ctx, actor.Namespace); err != nil {
+				return err
+			}
+		}
 		return s.reserveTask(ctx, tx, &reservation, "", origin)
 	})
 	if err != nil {
@@ -388,6 +394,11 @@ func (s *sqlStore) ListRuns(ctx context.Context, actor identity.Actor, taskID st
 func (s *sqlStore) StartRun(ctx context.Context, actor identity.Actor, taskID, key string, input []byte, origin RunOrigin) (Run, error) {
 	var run Run
 	err := s.write(ctx, func(tx queries) error {
+		if s.installed {
+			if err := tx.lockAssignmentNamespace(ctx, actor.Namespace); err != nil {
+				return err
+			}
+		}
 		task, err := scanTask(tx.taskRow(ctx, actor, taskID, taskColumns, true))
 		if err != nil {
 			return err
@@ -417,6 +428,14 @@ func (s *sqlStore) StartRun(ctx context.Context, actor identity.Actor, taskID, k
 }
 
 func (s *sqlStore) createRun(ctx context.Context, tx queries, task Task, trigger, key string, input []byte, now, due time.Time, origin RunOrigin) (Run, error) {
+	var workload string
+	if s.installed {
+		var err error
+		workload, err = runWorkloadForTask(ctx, tx, task)
+		if err != nil {
+			return Run{}, err
+		}
+	}
 	run := Run{ID: rand.Text(), TaskID: task.ID, Owner: task.Owner, Status: RunQueued, CreatedAt: now, ReadyAt: due,
 		Deadline: clockTime(due.Add(task.Spec.RunTimeout)), Input: input}
 	if !now.Before(run.Deadline) {
@@ -430,6 +449,11 @@ func (s *sqlStore) createRun(ctx context.Context, tx queries, task Task, trigger
 		tx.value(run.ID), tx.value(run.TaskID), trigger, tx.key(key), run.Status, micros(now), micros(due), micros(run.Deadline), input, micros(run.FinishedAt), run.Error, traceContext)
 	if err != nil {
 		return Run{}, err
+	}
+	if s.installed {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO execution_run_workloads (run_id, workload_id) VALUES (?, ?)`, tx.value(run.ID), tx.value(workload)); err != nil {
+			return Run{}, err
+		}
 	}
 	return run, nil
 }

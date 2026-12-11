@@ -3,12 +3,25 @@ syntax = "proto3";
 package agentboard.internal.access.decision.v1;
 
 import "access/v1/access.proto";
+import "google/protobuf/empty.proto";
 
 option go_package = "github.com/miinhho/agent-board/internal/access/accessrpc/decisionv1";
 
 service GatewayAdmission {
   rpc Admit(AdmitRequest) returns (AdmitResponse);
   rpc GetCaller(.access.v1.GetCallerRequest) returns (.access.v1.GetCallerResponse);
+}
+
+// GatewayPushDecision is registered only on the pinned Gateway listener.
+service GatewayPushDecision {
+  rpc CheckPushCredential(CheckPushCredentialRequest) returns (google.protobuf.Empty);
+}
+
+message CheckPushCredentialRequest {
+  string namespace = 1;
+  string principal_kind = 2;
+  string subject_id = 3;
+  string credential_id = 4;
 }
 
 message AdmitRequest {
@@ -28,4 +41,17 @@ message AdmitResponse {
   string subject_id = 4;
   string credential_id = 5;
   NamespaceRole role = 6;
+}
+
+message AdmitPairRequest {
+  string namespace = 1;
+  string owner_id = 2;
+  string expected_workload_id = 3;
+}
+
+message AdmitPairResponse {
+  string authority_id = 1;
+  string namespace = 2;
+  string owner_id = 3;
+  string workload_id = 4;
 }

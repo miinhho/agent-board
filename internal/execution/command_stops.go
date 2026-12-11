@@ -25,10 +25,11 @@ var errStaleCommandStop = errors.New("command stop lease is no longer current")
 type CommandStopClaim struct {
 	Owner                         identity.Actor
 	RunID, AttemptID, WorkspaceID string
+	WorkloadID                    string
 	Token                         string
 }
 
-func (s *Service) commandStopLoop(ctx context.Context, stopper ProgramStopper) {
+func (s *Service) commandStopLoop(ctx context.Context) {
 	timer := time.NewTimer(0)
 	defer timer.Stop()
 	for {
@@ -44,7 +45,7 @@ func (s *Service) commandStopLoop(ctx context.Context, stopper ProgramStopper) {
 				break
 			}
 			if err == nil {
-				_, err = s.performCommandStop(ctx, stopper, claim)
+				_, err = s.performCommandStop(ctx, claim)
 			}
 			if err != nil && !errors.Is(err, errStaleCommandStop) {
 				if ctx.Err() == nil {
@@ -57,9 +58,9 @@ func (s *Service) commandStopLoop(ctx context.Context, stopper ProgramStopper) {
 	}
 }
 
-func (s *Service) performCommandStop(ctx context.Context, stopper ProgramStopper, claim CommandStopClaim) (bool, error) {
+func (s *Service) performCommandStop(ctx context.Context, claim CommandStopClaim) (bool, error) {
 	call, cancel := context.WithTimeout(ctx, commandStopTimeout)
-	confirmed, err := stopper.StopAttempt(call, claim.Owner, claim.WorkspaceID, claim.AttemptID)
+	confirmed, err := s.stopClaim(call, claim)
 	cancel()
 	confirmed = err == nil && confirmed
 	settle, done := context.WithTimeout(ctx, time.Second)
@@ -150,6 +151,10 @@ func (s *sqlStore) ClaimCommandStop(ctx context.Context, runID, attemptID string
 		err = tx.QueryRowContext(ctx, `SELECT t.namespace, t.owner, t.spec
 			FROM execution_runs r JOIN execution_tasks t ON t.id = r.task_id WHERE r.id = ?`, tx.value(target.RunID)).
 			Scan(&target.Owner.Namespace, &target.Owner.SubjectID, &raw)
+		if err != nil {
+			return err
+		}
+		target.WorkloadID, err = s.runWorkload(ctx, tx, target.RunID)
 		if err != nil {
 			return err
 		}

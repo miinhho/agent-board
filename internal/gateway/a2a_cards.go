@@ -25,6 +25,14 @@ CREATE TABLE IF NOT EXISTS gateway_a2a_cards (
 CREATE TRIGGER IF NOT EXISTS clear_a2a_card AFTER UPDATE ON gateway_upstreams
 WHEN NEW.protocol = 'a2a'
 BEGIN DELETE FROM gateway_a2a_cards WHERE namespace=NEW.namespace AND upstream_id=NEW.id; END;
+`
+
+const pushAccessCheck = `CHECK (
+    (access_authority IS NULL AND access_credential IS NULL AND relay_url IS NULL)
+    OR (COALESCE(access_authority,'') <> '' AND COALESCE(access_credential,'') <> '' AND COALESCE(relay_url,'') <> '')
+)`
+
+const a2aPushSchema = `
 CREATE TABLE IF NOT EXISTS gateway_a2a_push (
     task_id TEXT NOT NULL REFERENCES gateway_a2a_tasks(id),
     id TEXT NOT NULL,
@@ -32,6 +40,8 @@ CREATE TABLE IF NOT EXISTS gateway_a2a_push (
     credential_hash BLOB NOT NULL UNIQUE,
     destination TEXT NOT NULL,
     notification_token TEXT NOT NULL,
+    access_authority TEXT, access_credential TEXT, relay_url TEXT,
+    ` + pushAccessCheck + `,
     PRIMARY KEY (task_id, id)
 );
 CREATE TABLE IF NOT EXISTS gateway_a2a_push_pending (
@@ -42,6 +52,8 @@ CREATE TABLE IF NOT EXISTS gateway_a2a_push_pending (
     destination TEXT NOT NULL,
     notification_token TEXT NOT NULL,
     generated_id INTEGER NOT NULL,
+    access_authority TEXT, access_credential TEXT, relay_url TEXT,
+    ` + pushAccessCheck + `,
     PRIMARY KEY (task_id, id)
 );
 CREATE TABLE IF NOT EXISTS gateway_a2a_push_generated (
@@ -119,6 +131,7 @@ func (r *CardRegistrar) RegisterA2ACard(ctx context.Context, actor identity.Acto
 	if !ok {
 		return A2ACardReceipt{}, ErrNotFound
 	}
+	check := DispatchAdmissionFrom(ctx)
 	ctx, cancel := upstreamhttp.Context(ctx)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.CardURL, nil)
@@ -126,6 +139,11 @@ func (r *CardRegistrar) RegisterA2ACard(ctx context.Context, actor identity.Acto
 		return A2ACardReceipt{}, err
 	}
 	req.Header.Set("Accept", "application/json")
+	if check != nil {
+		if err := check(ctx, true); err != nil {
+			return A2ACardReceipt{}, err
+		}
+	}
 	resp, err := r.client.Do(req)
 	if err != nil {
 		return A2ACardReceipt{}, fmt.Errorf("%w: Agent Card request failed", ErrUpstream)

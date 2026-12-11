@@ -241,6 +241,9 @@ func newCommandRouter(in commandRouterInputs, settings resolvedSettings, program
 }
 
 func (r *commandRouter) find(target gateway.CommandTarget) (commandBackend, bool) {
+	if r == nil {
+		return commandBackend{}, false
+	}
 	if r.local != nil {
 		if command, ok := r.local.commands[target]; ok {
 			return commandBackend{commandPolicy: command.commandPolicy}, true

@@ -21,6 +21,7 @@ const (
 var (
 	ErrInvalidSnapshot = errors.New("invalid secret snapshot")
 	ErrBindingMismatch = errors.New("secret snapshot scope or roles do not match deployment")
+	ErrContentMismatch = errors.New("secret snapshot content does not match enrollment")
 	ErrTooLarge        = errors.New("secret input exceeds size limit")
 	ErrRead            = errors.New("cannot read or authenticate secret input")
 	ErrEntryNotFound   = errors.New("required secret entry is absent")
@@ -48,12 +49,15 @@ const (
 	WorkspaceAPIKey        EntryType = "workspace_api_key"
 	WorkloadBearer         EntryType = "workload_bearer"
 	WorkspaceDelegationKey EntryType = "workspace_delegation_key"
+	TrackedRunGrantKey     EntryType = "tracked_run_grant_key"
+	TrackedStopGrantKey    EntryType = "tracked_stop_grant_key"
 	CommandDelegationKey   EntryType = "command_delegation_key"
 	GatewayPushBearer      EntryType = "gateway_push_bearer"
 	GatewayRuntimeBearer   EntryType = "gateway_runtime_bearer"
 	OTLPHeader             EntryType = "otlp_header"
 	OTLPClientKey          EntryType = "otlp_client_key"
 	ProxyCredential        EntryType = "proxy_credential"
+	FirstAdminArtifact     EntryType = "first_admin_artifact"
 )
 
 // Ref is the typed, nonsecret reference carried by a manifest. The planner
@@ -97,7 +101,7 @@ func NewSnapshot(binding Binding, generation uint64, entries map[EntryID]Entry) 
 	total := 0
 	tooLarge := false
 	for id, entry := range entries {
-		if !validID(id) || !validType(entry.Type) || len(entry.Value) == 0 {
+		if !validID(id) || !entry.Type.Valid() || len(entry.Value) == 0 {
 			return nil, ErrInvalidSnapshot
 		}
 		if len(entry.Value) > maxEntryBytes || len(entry.Value) > maxValueBytes-total {
@@ -190,11 +194,12 @@ func validID(id EntryID) bool {
 	return true
 }
 
-func validType(typ EntryType) bool {
-	switch typ {
+// Valid reports whether the entry type is supported by the snapshot format.
+func (t EntryType) Valid() bool {
+	switch t {
 	case TLSPrivateKey, DatabasePassword, DatabaseClientKey, WorkspaceAPIKey, WorkloadBearer,
-		WorkspaceDelegationKey, CommandDelegationKey, GatewayPushBearer, GatewayRuntimeBearer,
-		OTLPHeader, OTLPClientKey, ProxyCredential:
+		WorkspaceDelegationKey, TrackedRunGrantKey, TrackedStopGrantKey, CommandDelegationKey, GatewayPushBearer, GatewayRuntimeBearer,
+		OTLPHeader, OTLPClientKey, ProxyCredential, FirstAdminArtifact:
 		return true
 	default:
 		return false

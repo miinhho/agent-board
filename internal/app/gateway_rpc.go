@@ -355,5 +355,6 @@ func gatewayError(err error) error {
 	return publicError(err,
 		errorCode{gateway.ErrInvalid, codes.InvalidArgument}, errorCode{gateway.ErrUnauthenticated, codes.Unauthenticated},
 		errorCode{gateway.ErrForbidden, codes.PermissionDenied}, errorCode{gateway.ErrNotFound, codes.NotFound},
-		errorCode{gateway.ErrConflict, codes.AlreadyExists}, errorCode{gateway.ErrStalePublication, codes.Aborted})
+		errorCode{gateway.ErrConflict, codes.AlreadyExists}, errorCode{gateway.ErrStalePublication, codes.Aborted},
+		errorCode{gateway.ErrAuthorityUnavailable, codes.Unavailable})
 }

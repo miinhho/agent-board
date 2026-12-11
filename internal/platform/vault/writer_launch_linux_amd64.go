@@ -50,7 +50,7 @@ func captureWriterIdentity(key *os.File) ([]byte, error) {
 	return io.ReadAll(&boundedReader{src: key, remaining: maxIdentityBytes})
 }
 
-func (w *LinuxVaultWriter) readStageSnapshot(ciphertext []byte, target LinuxVaultUnlock, key *os.File, stage *vaultStage, preparing bool) (*Snapshot, error) {
+func (w *LinuxVaultWriter) readStageSnapshot(ciphertext []byte, target VaultUnlock, key *os.File, stage *vaultStage, preparing bool) (*Snapshot, error) {
 	pinPurpose := VaultCustodyRevalidateLaunchPin
 	if preparing {
 		pinPurpose = VaultCustodyStageLaunchPin

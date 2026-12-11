@@ -216,7 +216,7 @@ func checkGatewayApprovedCardRegistration(t *testing.T) {
 		}
 		delivery, err := service.ResolvePushDelivery(t.Context(), callbackBearer)
 		mustWork(t, err)
-		if delivery.Task != handle || delivery.Owner != op || delivery.A2ATaskRoute != original {
+		if delivery.Task != handle || delivery.Owner != op || delivery.A2ATaskRoute != want {
 			t.Fatalf("callback route changed: %+v", delivery)
 		}
 	}

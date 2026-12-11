@@ -49,11 +49,23 @@ func OpenServerStore(ctx context.Context, driver, dsn string) (*ServerStore, err
 	if err != nil {
 		return nil, err
 	}
+	return initializeServerStore(ctx, driver, db, false)
+}
+
+func OpenInstalledServer(ctx context.Context, connector serverdb.Connector) (*ServerStore, error) {
+	db, err := connector.Open(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return initializeServerStore(ctx, connector.Driver(), db, true)
+}
+
+func initializeServerStore(ctx context.Context, driver string, db *sql.DB, installed bool) (*ServerStore, error) {
 	s := &ServerStore{db: db, dialect: mysql}
 	if driver == "postgres" {
 		s.dialect = postgres
 	}
-	if err := s.initSchema(ctx, driver); err != nil {
+	if err := s.initSchema(ctx, driver, installed); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("initialize inbox database: %w", err)
 	}
@@ -67,12 +79,12 @@ func OpenServerStore(ctx context.Context, driver, dsn string) (*ServerStore, err
 
 func (s *ServerStore) Close() error { return s.db.Close() }
 
-func (s *ServerStore) initSchema(ctx context.Context, driver string) error {
+func (s *ServerStore) initSchema(ctx context.Context, driver string, installed bool) error {
 	schema := mysqlSchema
 	if s.dialect == postgres {
 		schema = postgresSchema + postgresPublicationIndex
 	}
-	return schemainit.InitServer(ctx, s.db, driver, "inbox", postgresInitLock, func(conn schemainit.Conn) error {
+	init := func(conn schemainit.Conn) error {
 		for statement := range strings.SplitSeq(schema, ";") {
 			if statement = strings.TrimSpace(statement); statement != "" {
 				if _, err := conn.ExecContext(ctx, statement); err != nil {
@@ -81,7 +93,11 @@ func (s *ServerStore) initSchema(ctx context.Context, driver string) error {
 			}
 		}
 		return nil
-	})
+	}
+	if installed {
+		return schemainit.InitInstalledServer(ctx, s.db, driver, "inbox", "inbox", postgresInitLock, nil, init)
+	}
+	return schemainit.InitServer(ctx, s.db, driver, "inbox", postgresInitLock, init)
 }
 
 func ensurePublicationIndex(ctx context.Context, db *sql.DB, existsSQL, createSQL, lockSQL string) error {

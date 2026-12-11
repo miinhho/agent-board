@@ -2,18 +2,15 @@ package app
 
 import (
 	"context"
+	"crypto/tls"
 
 	wire "github.com/miinhho/agent-board/gen/go/execution/v1"
 	"github.com/miinhho/agent-board/internal/execution"
-	"github.com/miinhho/agent-board/internal/platform/auth"
 	"github.com/miinhho/agent-board/internal/platform/identity"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
+	"google.golang.org/grpc"
 )
 
-// Managed receivers must be composed with live Access decisions and, when
-// required, manifest-enrolled workload credential bindings. The production
-// app does not select this mode until launch and Inbox honor those bindings.
+// Managed receivers share one service and its live Access decisions.
 func newManagedExecutionReceivers(ctx context.Context, store *execution.WorkloadAssignmentStore, cfg execution.Config, operator func(context.Context, identity.Actor) (bool, error), admit execution.WorkloadAssignmentAdmission) (*executionRPC, *executionAssignmentRPC, error) {
 	tasks, assignments, err := execution.NewManagedWorkloadAssignmentServices(ctx, store, cfg, operator, admit)
 	if err != nil {
@@ -27,16 +24,17 @@ type executionAssignmentRPC struct {
 	svc *execution.WorkloadAssignmentService
 }
 
-func assignmentCaller(ctx context.Context, namespace string) (identity.Actor, error) {
-	principal, ok := auth.Principal(ctx)
-	if !ok {
-		return identity.Actor{}, status.Error(codes.Unauthenticated, "missing verified caller")
-	}
-	return identity.Actor{Namespace: namespace, Principal: principal}, nil
+func newSelectedExecutionServer(tlsConfig *tls.Config, tasks *executionRPC, assignments *executionAssignmentRPC, authority string, source scopedAdmission, opts ...grpc.ServerOption) *grpc.Server {
+	admission := gatewayAdmission{authority: authority, source: source}
+	server := roleGRPC(tlsConfig, append(opts, grpc.WaitForHandlers(true), grpc.UnaryInterceptor(admission.unary()),
+		grpc.StreamInterceptor(scopedStream(admission.admitRPC)))...)
+	wire.RegisterExecutionServiceServer(server, tasks)
+	wire.RegisterExecutionWorkloadAssignmentServiceServer(server, assignments)
+	return server
 }
 
 func (r *executionAssignmentRPC) GetWorkloadAssignment(ctx context.Context, req *wire.GetWorkloadAssignmentRequest) (*wire.GetWorkloadAssignmentResponse, error) {
-	actor, err := assignmentCaller(ctx, req.GetNamespace())
+	actor, err := actorFrom(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -48,7 +46,7 @@ func (r *executionAssignmentRPC) GetWorkloadAssignment(ctx context.Context, req 
 }
 
 func (r *executionAssignmentRPC) SetWorkloadAssignment(ctx context.Context, req *wire.SetWorkloadAssignmentRequest) (*wire.SetWorkloadAssignmentResponse, error) {
-	actor, err := assignmentCaller(ctx, req.GetNamespace())
+	actor, err := actorFrom(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -66,7 +64,7 @@ func (r *executionAssignmentRPC) SetWorkloadAssignment(ctx context.Context, req 
 }
 
 func (r *executionAssignmentRPC) ClearWorkloadAssignment(ctx context.Context, req *wire.ClearWorkloadAssignmentRequest) (*wire.ClearWorkloadAssignmentResponse, error) {
-	actor, err := assignmentCaller(ctx, req.GetNamespace())
+	actor, err := actorFrom(ctx)
 	if err != nil {
 		return nil, err
 	}

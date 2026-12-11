@@ -43,20 +43,20 @@ func inboxAdmissionForActor(ctx context.Context, actor identity.Actor) (admitted
 
 // The selected Inbox receiver neither registers neighboring roles nor accepts
 // legacy auth middleware. Startup owns the store and authority lifetimes.
-func newSelectedInboxServer(tlsConfig *tls.Config, store inbox.Store, duration time.Duration, authorityID string, source inboxAuthority) (*grpc.Server, error) {
+func newSelectedInboxServer(tlsConfig *tls.Config, store inbox.Store, duration time.Duration, authorityID string, source inboxAuthority, opts ...grpc.ServerOption) (*grpc.Server, *inbox.Service, error) {
 	if tlsConfig == nil || authorityID == "" || source == nil || source.AuthorityID() != authorityID {
-		return nil, errors.New("selected Inbox requires TLS and its pinned Access authority")
+		return nil, nil, errors.New("selected Inbox requires TLS and its pinned Access authority")
 	}
 	svc, err := inbox.NewLiveService(store, duration, inboxAdmissionForActor)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	admission := selectedInboxAdmission{source: source, authority: authorityID}
-	server := roleGRPC(tlsConfig, grpc.UnaryInterceptor(admission.unary), grpc.StreamInterceptor(inboxHealthStream))
+	server := roleGRPC(tlsConfig, append(opts, grpc.WaitForHandlers(true), grpc.UnaryInterceptor(admission.unary), grpc.StreamInterceptor(inboxHealthStream))...)
 	inboxv1.RegisterInboxServiceServer(server, &inboxRPC{svc: svc, admission: source})
 	accessv1.RegisterAccessServiceServer(server, admission)
 	healthpb.RegisterHealthServer(server, health.NewServer())
-	return server, nil
+	return server, svc, nil
 }
 
 type selectedInboxAdmission struct {
@@ -89,21 +89,33 @@ func (a selectedInboxAdmission) unary(ctx context.Context, req any, info *grpc.U
 		inboxv1.InboxService_ListDeliveries_FullMethodName, inboxv1.InboxService_SearchDeliveries_FullMethodName,
 		inboxv1.InboxService_GetDelivery_FullMethodName, inboxv1.InboxService_ListPublicationDeliveries_FullMethodName:
 		namespace := req.(interface{ GetNamespace() string }).GetNamespace()
-		decision, err := inboxDecision(ctx, func(call context.Context, bearer string) (access.InboxAdmission, error) {
-			return a.source.AdmitInbox(call, bearer, namespace)
-		})
+		token, err := admissionBearer(metadata.ValueFromIncomingContext(ctx, "authorization"))
 		if err != nil {
 			return nil, err
 		}
-		if decision.AuthorityID != a.authority || decision.Actor.Namespace != namespace || !identity.ValidNamespace(namespace) ||
-			!decision.Actor.Valid() || (decision.Role != access.Member && decision.Role != access.Operator) {
-			return nil, status.Error(codes.Unavailable, "Inbox Access decision mismatch")
+		scoped, _, err := a.admitScope(ctx, token, namespace)
+		if err != nil {
+			return nil, err
 		}
-		ctx = context.WithValue(ctx, inboxDecisionKey{}, inboxRequestAdmission{actor: decision.Actor, operator: decision.Role == access.Operator})
-		return next(context.WithValue(ctx, actorKey{}, decision.Actor), req)
+		return next(scoped, req)
 	default:
 		return nil, status.Error(codes.Unimplemented, "unsupported selected Inbox operation")
 	}
+}
+
+func (a selectedInboxAdmission) admitScope(ctx context.Context, bearer, namespace string) (context.Context, identity.Actor, error) {
+	call, cancel := context.WithTimeout(ctx, admissionTimeout)
+	defer cancel()
+	decision, err := a.source.AdmitInbox(call, bearer, namespace)
+	if err != nil || call.Err() != nil {
+		return nil, identity.Actor{}, inboxAdmissionError(ctx, err)
+	}
+	if decision.AuthorityID != a.authority || decision.Actor.Namespace != namespace || !identity.ValidNamespace(namespace) ||
+		!decision.Actor.Valid() || (decision.Role != access.Member && decision.Role != access.Operator) {
+		return nil, identity.Actor{}, status.Error(codes.Unavailable, "Inbox Access decision mismatch")
+	}
+	ctx = context.WithValue(ctx, inboxDecisionKey{}, inboxRequestAdmission{actor: decision.Actor, operator: decision.Role == access.Operator})
+	return context.WithValue(ctx, actorKey{}, decision.Actor), decision.Actor, nil
 }
 
 func inboxHealthStream(srv any, stream grpc.ServerStream, info *grpc.StreamServerInfo, next grpc.StreamHandler) error {
@@ -138,17 +150,21 @@ func inboxDecision[T any](ctx context.Context, decide func(context.Context, stri
 	if err == nil && call.Err() == nil {
 		return result, nil
 	}
+	return zero, inboxAdmissionError(ctx, err)
+}
+
+func inboxAdmissionError(ctx context.Context, err error) error {
 	if ctx.Err() != nil {
-		return zero, status.FromContextError(ctx.Err()).Err()
+		return status.FromContextError(ctx.Err()).Err()
 	}
 	switch {
 	case errors.Is(err, access.ErrUnauthenticated) || status.Code(err) == codes.Unauthenticated:
-		return zero, status.Error(codes.Unauthenticated, auth.ErrUnauthenticated.Error())
+		return status.Error(codes.Unauthenticated, auth.ErrUnauthenticated.Error())
 	case errors.Is(err, access.ErrPermissionDenied) || status.Code(err) == codes.PermissionDenied:
-		return zero, status.Error(codes.PermissionDenied, "Inbox access denied")
+		return status.Error(codes.PermissionDenied, "Inbox access denied")
 	case errors.Is(err, access.ErrInvalidArgument) || status.Code(err) == codes.InvalidArgument:
-		return zero, status.Error(codes.InvalidArgument, "invalid Inbox request")
+		return status.Error(codes.InvalidArgument, "invalid Inbox request")
 	default:
-		return zero, status.Error(codes.Unavailable, "Inbox Access authority unavailable")
+		return status.Error(codes.Unavailable, "Inbox Access authority unavailable")
 	}
 }

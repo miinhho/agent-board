@@ -192,7 +192,7 @@ func startBrowserDomainReceiver(t *testing.T, role, dir string, setup browserRec
 			Certificates: []tls.Certificate{browserCertificate(t, dir, "receiver")},
 			MinVersion:   tls.VersionTLS12,
 		}
-		server, err := newSelectedInboxServer(config, broker, time.Minute, setup.AuthorityID, decision)
+		server, _, err := newSelectedInboxServer(config, broker, time.Minute, setup.AuthorityID, decision)
 		mustWork(t, err)
 		addr, _ = serveInboxGRPC(t, server)
 		conn = dial(addr)

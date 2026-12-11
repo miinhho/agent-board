@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/miinhho/agent-board/internal/platform/schemainit"
+	"github.com/miinhho/agent-board/internal/platform/serverdb"
 )
 
 type PolicyServerStore struct {
@@ -17,7 +18,7 @@ type PolicyServerStore struct {
 // OpenServerStoreWithCreatePolicy upgrades a compatible server store before
 // returning it. Legacy writers must be stopped before enabling managed policy.
 func OpenServerStoreWithCreatePolicy(ctx context.Context, driver, dsn string) (*PolicyServerStore, error) {
-	store, err := openServerStore(ctx, driver, dsn, true)
+	store, err := openServerStore(ctx, driver, dsn, upgradePolicyServerSchema)
 	if err != nil {
 		return nil, err
 	}
@@ -34,9 +35,31 @@ func OpenServerStoreWithCreatePolicy(ctx context.Context, driver, dsn string) (*
 			return nil, errors.Join(fmt.Errorf("upgrade Workspace creation policy: %w", err), store.Close())
 		}
 	}
+	return newPolicyServerStore(store), nil
+}
+
+// OpenInstalledServer opens a policy-capable Workspace database. An existing
+// database without a completed managed policy format needs an explicit offline upgrade.
+func OpenInstalledServer(ctx context.Context, connector serverdb.Connector) (*PolicyServerStore, error) {
+	db, err := connector.Open(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return initializeInstalledServer(ctx, connector.Driver(), db)
+}
+
+func initializeInstalledServer(ctx context.Context, driver string, db *sql.DB) (*PolicyServerStore, error) {
+	store, err := initializeServerStore(ctx, driver, db, installedServerSchema)
+	if err != nil {
+		return nil, err
+	}
+	return newPolicyServerStore(store), nil
+}
+
+func newPolicyServerStore(store *ServerStore) *PolicyServerStore {
 	return &PolicyServerStore{ServerStore: store, policySQLStore: policySQLStore{
 		pool: store.db, queries: &serverPolicyQueries[store.dialect], server: true,
-	}}, nil
+	}}
 }
 
 var serverPolicyQueries = newServerPolicyQueries()
@@ -86,17 +109,22 @@ func serverCreatePolicyDDL(dialect int) [4]string {
 
 var errMySQLCreatePolicyEngine = errors.New("Workspace creation policy requires InnoDB tables")
 
+const (
+	readServerCreatePolicyFormat    = `SELECT version FROM workspace_create_policy_format WHERE id = 1`
+	serverCreatePolicyFormatVersion = 1
+)
+
 func upgradeServerCreatePolicy(ctx context.Context, conn schemainit.Conn, dialect int) error {
 	ddl := serverCreatePolicyDDL(dialect)
 	if _, err := conn.ExecContext(ctx, ddl[0]); err != nil {
 		return err
 	}
 	var version int
-	if err := conn.QueryRowContext(ctx, `SELECT version FROM workspace_create_policy_format WHERE id = 1`).Scan(&version); !errors.Is(err, sql.ErrNoRows) {
+	if err := conn.QueryRowContext(ctx, readServerCreatePolicyFormat).Scan(&version); !errors.Is(err, sql.ErrNoRows) {
 		if err != nil {
 			return err
 		}
-		if version != 1 {
+		if version != serverCreatePolicyFormatVersion {
 			return errors.New("unsupported Workspace creation policy format")
 		}
 		if dialect == mySQL {
@@ -153,15 +181,7 @@ func verifyMySQLCreatePolicy(ctx context.Context, conn schemainit.Conn) error {
 	if err := verifyMySQLCreatePolicyEngines(ctx, conn); err != nil {
 		return err
 	}
-	// Validate the columns the managed paths use, including for a table that
-	// was already present when CREATE TABLE IF NOT EXISTS was replayed.
-	rows, err := conn.QueryContext(ctx, `SELECT p.namespace, p.revision, p.policy, r.request_key, r.namespace, r.operator_id,
-		r.request_id, r.expected_revision, r.committed_revision, r.policy, i.workspace_id, i.effective_ttl, i.policy_revision
-		FROM workspace_create_policies p CROSS JOIN workspace_create_policy_receipts r CROSS JOIN workspace_create_inputs i WHERE FALSE`)
-	if err != nil {
-		return err
-	}
-	if err := rows.Close(); err != nil {
+	if err := verifyServerCreatePolicyColumns(ctx, conn); err != nil {
 		return err
 	}
 	var total, expected int
@@ -184,4 +204,73 @@ func verifyMySQLCreatePolicy(ctx context.Context, conn schemainit.Conn) error {
 		return errors.New("incomplete Workspace creation policy schema")
 	}
 	return nil
+}
+
+func verifyServerCreatePolicyColumns(ctx context.Context, conn schemainit.Conn) error {
+	// Validate the columns the managed paths use, including for a table that
+	// was already present when CREATE TABLE IF NOT EXISTS was replayed.
+	rows, err := conn.QueryContext(ctx, `SELECT p.namespace, p.revision, p.policy, r.request_key, r.namespace, r.operator_id,
+		r.request_id, r.expected_revision, r.committed_revision, r.policy, i.workspace_id, i.effective_ttl, i.policy_revision
+		FROM workspace_create_policies p CROSS JOIN workspace_create_policy_receipts r CROSS JOIN workspace_create_inputs i WHERE FALSE`)
+	if err != nil {
+		return err
+	}
+	return rows.Close()
+}
+
+func (s *ServerStore) initInstalledSchema(ctx context.Context, driver string, initialize func(schemainit.Conn) error) error {
+	var reopening bool
+	return schemainit.InitInstalledServer(ctx, s.db, driver, "workspace", "workspace", workspaceServerSchemaLock,
+		func(conn schemainit.Conn, marked bool) error {
+			reopening = marked
+			return verifyInstalledWorkspaceSchema(ctx, conn, s.dialect, marked)
+		}, func(conn schemainit.Conn) error {
+			// MySQL normally replays baseline DDL for a marked database, but
+			// installed admission only accepts an already complete layout.
+			if reopening {
+				return nil
+			}
+			return initialize(conn)
+		})
+}
+
+var errInstalledWorkspaceFormat = fmt.Errorf("installed Workspace requires a completed managed policy format or a pristine database: %w", schemainit.ErrIncompatible)
+
+func verifyInstalledWorkspaceSchema(ctx context.Context, conn schemainit.Conn, dialect int, marked bool) error {
+	const tables = `('workspace_schema_namespace_v1', 'workspaces', 'workspace_attempt_commands', 'workspace_provider',
+		'workspace_create_policy_format', 'workspace_create_policies', 'workspace_create_policy_receipts', 'workspace_create_inputs')`
+	// A policy marker is only meaningful alongside the complete set of base
+	// tables. Include other relation kinds when checking for pristine storage.
+	query := `SELECT COUNT(*), COUNT(CASE WHEN table_type = 'BASE TABLE' AND CAST(table_name AS BINARY) IN ` + tables + `
+		THEN 1 END) FROM information_schema.tables WHERE table_schema = DATABASE()
+		AND (@@lower_case_table_names != 0 OR CAST(table_schema AS BINARY) = CAST(DATABASE() AS BINARY))`
+	if dialect == postgres {
+		query = `SELECT COUNT(*), COUNT(CASE WHEN c.relkind = 'r' AND c.relname IN ` + tables + `
+			THEN 1 END) FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON c.relnamespace = n.oid
+			WHERE n.nspname = pg_catalog.current_schema() AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S')`
+	}
+	var total, known int
+	if err := conn.QueryRowContext(ctx, query).Scan(&total, &known); err != nil {
+		return err
+	}
+	if !marked && total == 0 {
+		return nil
+	}
+	if !marked || total != 8 || known != 8 {
+		return errInstalledWorkspaceFormat
+	}
+	var version int
+	if err := conn.QueryRowContext(ctx, readServerCreatePolicyFormat).Scan(&version); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return errInstalledWorkspaceFormat
+		}
+		return err
+	}
+	if version != serverCreatePolicyFormatVersion {
+		return errInstalledWorkspaceFormat
+	}
+	if dialect == mySQL {
+		return verifyMySQLCreatePolicy(ctx, conn)
+	}
+	return verifyServerCreatePolicyColumns(ctx, conn)
 }

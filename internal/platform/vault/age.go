@@ -2,6 +2,7 @@ package vault
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"io"
@@ -49,6 +50,25 @@ func ReadX25519(src, identitySrc io.Reader, expected Binding) (*Snapshot, error)
 	return readX25519(src, key, expected)
 }
 
+// ReadX25519Pinned authenticates both complete inputs against trusted enrollment
+// pins and unlocks only the verified bytes. The caller owns both handles.
+func ReadX25519Pinned(src, identitySrc io.Reader, expected Binding, ciphertextPin, identityPin [sha256.Size]byte) (*Snapshot, error) {
+	ciphertext, err := io.ReadAll(&boundedReader{src: src, remaining: maxCiphertextBytes})
+	if err != nil {
+		return nil, err
+	}
+	var storage [maxIdentityBytes + 1]byte
+	defer clear(storage[:])
+	key, err := readIdentityBytes(identitySrc, &storage)
+	if err != nil {
+		return nil, err
+	}
+	if sha256.Sum256(ciphertext) != ciphertextPin || sha256.Sum256(key) != identityPin {
+		return nil, ErrContentMismatch
+	}
+	return readX25519(bytes.NewReader(ciphertext), key, expected)
+}
+
 func readIdentityBytes(src io.Reader, storage *[maxIdentityBytes + 1]byte) ([]byte, error) {
 	n, err := io.ReadFull(&boundedReader{src: src, remaining: maxIdentityBytes}, storage[:])
 	if n > maxIdentityBytes {
@@ -80,7 +100,7 @@ func readAge(src io.Reader, stanzaType string, identity age.Identity, expected B
 		}
 		return nil, ErrUnlock
 	}
-	snapshot, err := readSnapshot(plain, expected)
+	snapshot, err := readSnapshot(plain, expected, nil)
 	if ciphertext.err != nil && ciphertext.err != io.EOF {
 		return nil, ciphertext.err
 	}

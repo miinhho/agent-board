@@ -5,6 +5,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -100,7 +101,7 @@ func TestBootstrapManifestRejectsAmbiguousOrUnsafeInputs(t *testing.T) {
 		{"raw TLS key", `"cert":"access-client.pem"`, `"cert":"access-client.pem","key":"redact-test-sentinel"`},
 		{"duplicate roles", `["inbox"]`, `["inbox","inbox"]`},
 		{"disabled role section", `"version": 1`, `"version": 1, "workspace":{}`},
-		{"unimplemented storage", `"sqlite"`, `"postgres"`},
+		{"missing server storage credentials", `"sqlite"`, `"postgres"`},
 		{"non-loopback plain bind", `"tls": {"cert":"inbox.pem", "key_ref":{"id":"0123456789abcdef0123456789abcdef","type":"tls_private_key"}}`, `"tls":null`},
 		{"plaintext authority", `tls://access.example.test:443`, `127.0.0.1:443`},
 		{"credential in authority URL", `tls://access.example.test:443`, `tls://redact-test-sentinel@access.example.test:443`},
@@ -119,6 +120,75 @@ func TestBootstrapManifestRejectsAmbiguousOrUnsafeInputs(t *testing.T) {
 				t.Fatalf("expected sanitized manifest rejection, got %v", err)
 			}
 		})
+	}
+}
+
+func TestBootstrapMountedSourceRequiresExactSlotsAndPins(t *testing.T) {
+	dir := filepath.ToSlash(t.TempDir())
+	pin := strings.Repeat("12", 32)
+	pinned := json.RawMessage(fmt.Sprintf("%q", pin))
+	mounted := bootstrapSecretSource{Source: "mounted", Path: dir + "/secrets.json"}
+	encrypted := bootstrapSecretSource{Source: "age", Path: dir + "/secrets.age", Unlock: "identity", IdentityPath: dir + "/identity.age"}
+	for _, tc := range []struct {
+		name                     string
+		source                   bootstrapSecretSource
+		bundlePin                string
+		identityPin              json.RawMessage
+		wantBundle, wantIdentity string
+	}{
+		{"mounted v1", mounted, pin, nil, "secrets.json", ""},
+		{"age identity", encrypted, pin, pinned, "secrets.age", "identity.age"},
+		{"mounted extraneous pin", mounted, pin, pinned, "", ""},
+		{"mounted explicit null pin", mounted, pin, json.RawMessage("null"), "", ""},
+		{"mounted explicit empty pin", mounted, pin, json.RawMessage(`""`), "", ""},
+		{"age absent pin", encrypted, pin, nil, "", ""},
+		{"age invalid pin", encrypted, pin, json.RawMessage(`"bad"`), "", ""},
+		{"age malformed ciphertext pin", encrypted, strings.Repeat("z", 64), pinned, "", ""},
+		{"age relative ciphertext", bootstrapSecretSource{Source: "age", Path: "secrets.age", Unlock: "identity", IdentityPath: encrypted.IdentityPath}, pin, pinned, "", ""},
+		{"age relative identity", bootstrapSecretSource{Source: "age", Path: encrypted.Path, Unlock: "identity", IdentityPath: "identity.age"}, pin, pinned, "", ""},
+		{"age passphrase", bootstrapSecretSource{Source: "age", Path: encrypted.Path, Unlock: "passphrase"}, pin, pinned, "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if !tc.source.plan(dir) {
+				t.Fatal("fixture was not syntactically valid")
+			}
+			selected, err := tc.source.selectMounted(dir, tc.bundlePin, tc.identityPin)
+			if tc.wantBundle == "" {
+				if !errors.Is(err, errBootstrapCustody) {
+					t.Fatalf("unexpected refusal: %v", err)
+				}
+				return
+			}
+			mustWork(t, err)
+			if selected.bundle != tc.wantBundle || selected.identity != tc.wantIdentity {
+				t.Fatal("the declared source did not select its enrolled slots")
+			}
+		})
+	}
+}
+
+func TestBootstrapMountedAgeRefusesWrongIdentity(t *testing.T) {
+	key, wrong := bootstrapTestIdentity(t), bootstrapTestIdentity(t)
+	binding := vault.Binding{ScopeID: "inbox-test", Roles: []string{"inbox"}}
+	bundle := bootstrapTestBundle(t, binding, map[vault.EntryID]vault.Entry{}, key.Recipient())
+	plan := bootstrapPlan{binding: binding, secrets: bootstrapSecretSource{Source: "age", Unlock: "identity"}}
+	source := bootstrapMountedSource{bundle: "secrets.age", identity: "identity.age", bundlePin: sha256.Sum256(bundle)}
+	open := func(slot string) (io.ReadCloser, error) {
+		if slot == source.bundle {
+			return io.NopCloser(bytes.NewReader(bundle)), nil
+		}
+		if slot == source.identity {
+			return io.NopCloser(strings.NewReader(wrong.String())), nil
+		}
+		return nil, errBootstrapCustody
+	}
+	source.identityPin = sha256.Sum256([]byte(key.String()))
+	if _, err := plan.preflightMounted(bootstrapInputs{}, source, open); bootstrapFailureCategory(err) != "secret-custody" {
+		t.Fatalf("unpinned identity: %v", err)
+	}
+	source.identityPin = sha256.Sum256([]byte(wrong.String()))
+	if _, err := plan.preflightMounted(bootstrapInputs{}, source, open); bootstrapFailureCategory(err) != "secret-unlock" {
+		t.Fatalf("pinned wrong identity: %v", err)
 	}
 }
 
@@ -249,7 +319,7 @@ func TestBootstrapPreflightPinsScopedSourcesWithoutActivation(t *testing.T) {
 					ready, err := plan.preflight(in, nil)
 					if failure == "" {
 						mustWork(t, err)
-						if ready.inboxDatabase != filepath.Join(dir, "state", "inbox.sqlite") || ready.inboxLease != 20*time.Second {
+						if ready.databases[Inbox].sqlite != filepath.Join(dir, "state", "inbox.sqlite") || ready.inboxLease != 20*time.Second {
 							t.Fatal("preflight did not prepare the selected Inbox storage and lease")
 						}
 						if ready.listen != bind.Addr().String() || ready.access.target != peer.Addr().String() || ready.access.authorityID != testAuthorityID {

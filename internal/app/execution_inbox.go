@@ -3,30 +3,22 @@ package app
 import (
 	"context"
 
-	inboxv1 "github.com/miinhho/agent-board/gen/go/inbox/v1"
-	"github.com/miinhho/agent-board/internal/access/accessrpc"
-	"github.com/miinhho/agent-board/internal/access/accessrpc/executiondecisionv1"
 	"github.com/miinhho/agent-board/internal/execution"
+	"github.com/miinhho/agent-board/internal/inbox"
 	"github.com/miinhho/agent-board/internal/platform/identity"
-	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
 
-// Both clients belong to the selected split deployment. The resolver is scoped
-// to this authority and Inbox consumer purpose and has no legacy source.
+// Pair and lease operations share the exact scoped bearer chosen for the binding.
 type managedExecutionInbox struct {
 	authority string
-	access    executiondecisionv1.ExecutionAdmissionClient
-	inbox     inboxv1.InboxServiceClient
+	access    executionPairAdmission
+	consumer  func(identity.Actor, string) execution.Inbox
 	bearer    func(context.Context, identity.Actor) (string, error)
 }
 
 func (s managedExecutionInbox) bind(ctx context.Context, binding execution.InboxBinding, workerID string) (execution.ManagedInboxConsumer, error) {
-	if s.authority == "" || s.access == nil || s.inbox == nil || s.bearer == nil {
-		return execution.ManagedInboxConsumer{}, execution.ErrAssignmentAuthorityUnavailable
-	}
 	worker := identity.Actor{Namespace: binding.Owner.Namespace, Principal: identity.Principal{Kind: identity.Workload, SubjectID: workerID}}
 	token, err := s.bearer(ctx, worker)
 	if err != nil {
@@ -39,28 +31,57 @@ func (s managedExecutionInbox) bind(ctx context.Context, binding execution.Inbox
 		return execution.ManagedInboxConsumer{}, execution.ErrUnauthorized
 	}
 	return execution.ManagedInboxConsumer{
-		Inbox: remoteInbox{client: s.inbox, token: token, expected: worker},
-		Admit: func(ctx context.Context) error {
-			call := metadata.NewOutgoingContext(ctx, metadata.Pairs(accessrpc.AuthorityIDHeader, s.authority, "authorization", "Bearer "+token))
-			result, err := s.access.AdmitPair(call, &executiondecisionv1.AdmitPairRequest{
-				Namespace: worker.Namespace, OwnerId: binding.Owner.SubjectID, ExpectedWorkloadId: worker.SubjectID,
-			}, grpc.MaxCallSendMsgSize(2048), grpc.MaxCallRecvMsgSize(2048))
-			if err != nil {
-				if ctx.Err() != nil {
-					return ctx.Err()
-				}
-				switch status.Code(err) {
-				case codes.Unauthenticated, codes.PermissionDenied, codes.InvalidArgument:
-					return execution.ErrUnauthorized
-				default:
-					return execution.ErrAssignmentAuthorityUnavailable
-				}
-			}
-			if result.GetAuthorityId() != s.authority || result.GetNamespace() != worker.Namespace ||
-				result.GetOwnerId() != binding.Owner.SubjectID || result.GetWorkloadId() != worker.SubjectID {
-				return execution.ErrAssignmentAuthorityUnavailable
-			}
-			return nil
+		Inbox: s.consumer(worker, token),
+		Admit: func(call context.Context) error {
+			return admitInstalledPair(call, s.access, s.authority, token, binding.Owner, worker.SubjectID)
 		},
 	}, nil
+}
+
+type liveLocalInbox struct {
+	localInbox
+	admission selectedInboxAdmission
+	token     string
+}
+
+func (b liveLocalInbox) authorize(ctx context.Context) (context.Context, error) {
+	ctx, actor, err := b.admission.admitScope(ctx, b.token, b.actor.Namespace)
+	if err != nil {
+		return nil, err
+	}
+	if actor != b.actor {
+		return nil, status.Error(codes.PermissionDenied, "Inbox workload credential mismatch")
+	}
+	return ctx, nil
+}
+
+func (b liveLocalInbox) Claim(ctx context.Context, subscription string) (execution.Delivery, bool, error) {
+	scoped, err := b.authorize(ctx)
+	if err != nil {
+		return execution.Delivery{}, false, err
+	}
+	return b.localInbox.Claim(scoped, subscription)
+}
+
+func (b liveLocalInbox) Ack(ctx context.Context, lease execution.Lease) error {
+	scoped, err := b.authorize(ctx)
+	if err != nil {
+		return err
+	}
+	return b.localInbox.Ack(scoped, lease)
+}
+
+func (b liveLocalInbox) Reject(ctx context.Context, lease execution.Lease, reason string) error {
+	scoped, err := b.authorize(ctx)
+	if err != nil {
+		return err
+	}
+	return b.localInbox.Reject(scoped, lease, reason)
+}
+
+func joinedExecutionInbox(svc *inbox.Service, source inboxAuthority, authority string) func(identity.Actor, string) execution.Inbox {
+	return func(worker identity.Actor, token string) execution.Inbox {
+		return liveLocalInbox{localInbox: localInbox{svc: svc, actor: worker},
+			admission: selectedInboxAdmission{source: source, authority: authority}, token: token}
+	}
 }

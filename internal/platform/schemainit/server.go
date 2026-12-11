@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -15,15 +16,69 @@ import (
 // role's initialization lock. MySQL init must be replayable: a marker there
 // means the installation was started, not that every DDL statement committed.
 func InitServer(ctx context.Context, db *sql.DB, driver, role, postgresLockSQL string, init func(Conn) error) error {
-	f, err := namespaceFormat(role)
+	return initServer(ctx, db, driver, role, role, postgresLockSQL, false, nil, init)
+}
+
+// InitInstalledServer admits the selected schema before publishing its format
+// marker, under the same initialization lock as InitServer. The lock identity
+// is role, even when formatRole selects an incompatible layout. admit runs on
+// every open; init runs on new PostgreSQL targets and on every MySQL open.
+func InitInstalledServer(ctx context.Context, db *sql.DB, driver, role, formatRole, postgresLockSQL string, admit func(Conn, bool) error, init func(Conn) error) error {
+	return initServer(ctx, db, driver, role, formatRole, postgresLockSQL, true, admit, init)
+}
+
+func initServer(ctx context.Context, db *sql.DB, driver, role, formatRole, postgresLockSQL string, strict bool, admit func(Conn, bool) error, init func(Conn) error) error {
+	if _, err := namespaceFormat(role); err != nil {
+		return err
+	}
+	f, err := namespaceFormat(formatRole)
 	if err != nil {
 		return err
 	}
+	if strict && formatRole != role && !strings.HasPrefix(formatRole, role+"_") {
+		return fmt.Errorf("schema format %q is not owned by role %q", formatRole, role)
+	}
+	if role == "execution" && formatRole == role {
+		f.incompatiblePrefix = "execution_installed_schema_namespace_v"
+	}
+	initialize := func(conn Conn, catalog string) error {
+		var ownedRole string
+		if strict {
+			ownedRole = role
+		}
+		current, err := f.inspectLayout(ctx, conn, catalog, ownedRole)
+		if err != nil {
+			return err
+		}
+		if admit != nil {
+			if err := admit(conn, current); err != nil {
+				return err
+			}
+		}
+		if current && driver == "postgres" {
+			return nil
+		}
+		if !current {
+			if strict && driver == "mysql" {
+				_, err = conn.ExecContext(ctx, `CREATE TABLE `+f.marker+` (version INTEGER NOT NULL) ENGINE=InnoDB`)
+			} else {
+				err = f.createMarker(ctx, conn)
+			}
+			if err != nil {
+				return err
+			}
+		}
+		return init(conn)
+	}
 	switch driver {
 	case "postgres":
-		return f.initPostgres(ctx, db, postgresLockSQL, init)
+		return withPostgresLock(ctx, db, postgresLockSQL, func(conn Conn) error {
+			return initialize(conn, postgresCatalog)
+		})
 	case "mysql":
-		return f.initMySQL(ctx, db, init)
+		return withMySQLLock(ctx, db, role, func(conn Conn) error {
+			return initialize(conn, mysqlCatalog)
+		})
 	default:
 		return fmt.Errorf("unsupported schema database driver %q", driver)
 	}
@@ -33,7 +88,7 @@ const postgresCatalog = `SELECT c.relname, c.relkind IN ('r', 'p')
 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON c.relnamespace = n.oid
 WHERE n.nspname = pg_catalog.current_schema() AND c.relkind IN ('r', 'p', 'v', 'm', 'f')`
 
-func (f format) initPostgres(ctx context.Context, db *sql.DB, lockSQL string, init func(Conn) error) error {
+func withPostgresLock(ctx context.Context, db *sql.DB, lockSQL string, init func(Conn) error) error {
 	// A waiter must see the transaction that installed the schema before
 	// releasing the advisory lock, even if the DSN has a different default.
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
@@ -42,13 +97,6 @@ func (f format) initPostgres(ctx context.Context, db *sql.DB, lockSQL string, in
 	}
 	defer func() { _ = tx.Rollback() }()
 	if _, err := tx.ExecContext(ctx, lockSQL); err != nil {
-		return err
-	}
-	current, err := f.inspect(ctx, tx, postgresCatalog)
-	if err != nil || current {
-		return err
-	}
-	if err := f.createMarker(ctx, tx); err != nil {
 		return err
 	}
 	if err := init(tx); err != nil {
@@ -61,7 +109,7 @@ const mysqlCatalog = `SELECT table_name, table_type = 'BASE TABLE' FROM informat
 WHERE table_schema = DATABASE()
   AND (@@lower_case_table_names != 0 OR CAST(table_schema AS BINARY) = CAST(DATABASE() AS BINARY))`
 
-func (f format) initMySQL(ctx context.Context, db *sql.DB, init func(Conn) error) (err error) {
+func withMySQLLock(ctx context.Context, db *sql.DB, role string, init func(Conn) error) (err error) {
 	conn, err := db.Conn(ctx)
 	if err != nil {
 		return err
@@ -75,7 +123,7 @@ func (f format) initMySQL(ctx context.Context, db *sql.DB, init func(Conn) error
 	if !database.Valid {
 		return errors.New("MySQL schema initialization requires a database in the DSN")
 	}
-	lock := mysqlLockName(f.role, database.String)
+	lock := mysqlLockName(role, database.String)
 	var acquired sql.NullInt64
 	if err := conn.QueryRowContext(ctx, `SELECT GET_LOCK(?, 10)`, lock).Scan(&acquired); err != nil {
 		// The server could have acquired the lock just as the caller was
@@ -84,7 +132,7 @@ func (f format) initMySQL(ctx context.Context, db *sql.DB, init func(Conn) error
 		return err
 	}
 	if !acquired.Valid || acquired.Int64 != 1 {
-		return fmt.Errorf("could not acquire MySQL %s schema initialization lock", f.role)
+		return fmt.Errorf("could not acquire MySQL %s schema initialization lock", role)
 	}
 	defer func() {
 		if releaseErr := releaseMySQLLock(ctx, conn, lock); releaseErr != nil {
@@ -93,15 +141,6 @@ func (f format) initMySQL(ctx context.Context, db *sql.DB, init func(Conn) error
 		}
 	}()
 
-	current, err := f.inspect(ctx, conn, mysqlCatalog)
-	if err != nil {
-		return err
-	}
-	if !current {
-		if err := f.createMarker(ctx, conn); err != nil {
-			return err
-		}
-	}
 	return init(conn)
 }
 

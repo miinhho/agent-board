@@ -1,16 +1,40 @@
 package main
 
 import (
+	"context"
 	"flag"
+	"io"
 	"log/slog"
 	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/miinhho/agent-board/internal/app"
 )
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "config" {
-		os.Exit(runConfigCommand(os.Args[2:], os.Stdout, os.Stderr))
+	if len(os.Args) > 1 {
+		var run func(context.Context, []string, io.Writer, io.Writer) int
+		switch os.Args[1] {
+		case "config":
+			os.Exit(runConfigCommand(os.Args[2:], os.Stdout, os.Stderr))
+		case "access":
+			run = runAccessCommand
+		case "vault":
+			run = runVaultCommand
+		case "gateway":
+			run = func(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+				return runGatewayCommand(ctx, args, os.Stdin, stdout, stderr)
+			}
+		case "start":
+			run = runStartCommand
+		}
+		if run != nil {
+			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+			code := run(ctx, os.Args[2:], os.Stdout, os.Stderr)
+			stop()
+			os.Exit(code)
+		}
 	}
 
 	role := flag.String("role", "all", "deployment roles: all or a comma-separated list of gateway, workspace, inbox, execution")

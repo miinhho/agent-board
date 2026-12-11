@@ -132,7 +132,7 @@ type bootstrapOTLPClientKey struct {
 	KeyPEM      []byte                   `json:"key_pem"`
 }
 
-func (p *bootstrapOTLPPlan) preflight(snapshot *vault.Snapshot, ca, clientCert io.Reader) (*bootstrapOTLPReady, error) {
+func (p *bootstrapOTLPPlan) preflight(snapshot bootstrapSecretResolver, ca, clientCert io.Reader, keys *bootstrapTLSKeys) (*bootstrapOTLPReady, error) {
 	roots, err := bootstrapRoots(ca)
 	if err != nil {
 		return nil, fmt.Errorf("CA: %w", err)
@@ -158,12 +158,15 @@ func (p *bootstrapOTLPPlan) preflight(snapshot *vault.Snapshot, ca, clientCert i
 		if err != nil {
 			return nil, fmt.Errorf("client TLS: %w", err)
 		}
+		if err := keys.add(cert.Leaf); err != nil {
+			return nil, fmt.Errorf("client TLS: %w", err)
+		}
 		ready.tls.Certificates = []tls.Certificate{cert}
 	}
 	return &ready, nil
 }
 
-func (p *bootstrapOTLPPlan) header(snapshot *vault.Snapshot) (string, string, error) {
+func (p *bootstrapOTLPPlan) header(snapshot bootstrapSecretResolver) (string, string, error) {
 	payload, err := snapshot.Resolve(*p.headerRef)
 	if err != nil {
 		return "", "", err
@@ -191,7 +194,7 @@ func validBootstrapOTLPHeader(header bootstrapOTLPHeader) bool {
 	}) < 0
 }
 
-func (p *bootstrapOTLPPlan) clientCertificate(snapshot *vault.Snapshot, cert io.Reader) (tls.Certificate, error) {
+func (p *bootstrapOTLPPlan) clientCertificate(snapshot bootstrapSecretResolver, cert io.Reader) (tls.Certificate, error) {
 	payload, err := snapshot.Resolve(p.clientTLS.KeyRef)
 	if err != nil {
 		return tls.Certificate{}, err

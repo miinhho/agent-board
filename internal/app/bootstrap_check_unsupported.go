@@ -1,4 +1,4 @@
-//go:build !windows || !amd64
+//go:build !amd64 || (!linux && !windows)
 
 package app
 

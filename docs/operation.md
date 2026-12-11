@@ -28,6 +28,83 @@ rotating it does not reconfigure a running process. See the
 [configuration definitions](../internal/app/settings.go) for the full schema
 and the [Inbox quickstart](quickstart.md) for a complete example.
 
+### Start from an enrolled manifest
+
+On Linux/amd64, the installed manifest profile runs Agent Board as the
+unprivileged PID 1 of a supervised deployment. Have the launcher supply the
+manifest, enrollment, and public trust inputs as individual read-only mounts.
+Use the same mounts and service account for the offline check and startup:
+
+```sh
+agent-board config check --manifest /etc/agent-board/input/deployment.json
+agent-board start --manifest /etc/agent-board/input/deployment.json
+```
+
+Choose either a platform-provided plaintext snapshot (`mounted`) or an
+encrypted age snapshot with X25519 identity unlock (`age`). For age, mount the
+ciphertext and the identity separately; keep the private identity apart from
+backups and out of the image, arguments, and environment. The launcher pins both
+inputs in its enrollment. See the [mounted source selection](../internal/app/bootstrap_mounted_source.go)
+for the exact input locations and enrollment rules.
+
+Rotate by deploying a new pinned snapshot and replacing the service process.
+Run the offline check on the replacement before admitting traffic, then perform
+an authenticated operation that uses the new credential. The offline check does
+not connect to peers or open a database, so it cannot establish that the remote
+service accepts the credential. Agent Board does not reload mounted credentials
+in place.
+
+The installed manifest uses a separate database for each role. Access uses
+SQLite. For Inbox, Workspace, Execution, or Gateway, select SQLite with
+`data_dir` or select `mysql` or `postgres` with an explicit server target,
+enrolled CA, and a password reference. Supply the client certificate and
+private-key reference together if your database requires mutual TLS. The
+[manifest and vault entry types](../internal/app/bootstrap_database.go)
+define the exact fields. Each vault entry names the role, database, user, and
+TLS destination it is allowed to authenticate to. Do not put a DSN or a
+password in the manifest.
+
+Provision a dedicated database and role-scoped account before starting. Set
+PostgreSQL to require SCRAM over TLS and omit `HOME` and PostgreSQL connection
+environment variables from the installed service process. Configure the
+MySQL account to require a password and your chosen client certificate policy.
+Installed startup does not adopt a legacy Execution database or perform a
+Workspace policy cutover. If a store is refused, leave it in place and use an
+explicit migration or a dedicated fresh database.
+
+## Maintain an enrolled Vault offline
+
+On Linux/amd64, `agent-board vault --help` lists the offline operations. These
+commands require a host administrator to qualify the dedicated local ext4
+volume, enroll the separate provisioner and custodian accounts, and install
+the root-owned [maintenance record](../internal/app/vault_maintenance_profile_linux_amd64.go).
+The maintenance record pins the deployment manifest and its public inputs.
+The command does not activate a service or write Vaults on Windows.
+
+On a pristine volume, run `vault install-authority` as the enrolled
+provisioner under an installation-purpose record. Have the host administrator
+switch the record to maintenance before creating a location. Retain the
+location returned by `vault new-location`; use that exact location with
+`vault enroll` and `vault init`. Never reinstall authority to recover damaged
+or missing control data.
+
+`init`, `set`, `rekey`, and `restore` prepare a revision and print its receipt.
+Use `vault publish pristine PROPOSED_RECEIPT` for the first revision, or
+`vault publish PREVIOUS_RECEIPT PROPOSED_RECEIPT` to replace one. Receipt IDs
+are the `proposed.id` values. Keep both receipts until the outcome is known.
+`vault list RECEIPT` checks the selected revision and prints metadata, not
+credential values. When prompted for a value in base64, supply the encoded
+bytes through the controlling terminal; base64 is not encryption.
+
+`vault backup RECEIPT` copies encrypted bytes for the selected revision.
+Keep the corresponding receipt independently of that copy, and keep its
+unlock material separately. `vault restore` takes both the current and
+archived receipt IDs and prepares a new revision without replacing the
+current one until publication succeeds. After an interrupted publication,
+`vault reconcile` reports what is visible; it does not prove that a storage
+barrier completed. Use the exact retained receipt to resume a reservation,
+or cancel an ordinary reservation with its original revision still selected.
+
 ## Admit principals to namespaces
 
 A credential identifies a user or workload, not a namespace. Admit the
@@ -146,3 +223,36 @@ Check node and volume identity before admitting traffic. Do not force-detach
 or move the state while the old writer can still reach it. The file lock is
 local fencing, not a cross-host failover mechanism. Active/active access to
 the same namespace and automatic failover are not supported by this layout.
+
+### Recover a pending Gateway A2A push registration on SQLite
+
+Use this procedure when the provider may have accepted a Create, Gateway
+lost the response, and the creating credential has since been revoked.
+For a confirmed registration, use the authenticated A2A Delete operation.
+
+1. Withdraw Gateway ingress and callbacks, stop the writer, and preserve a
+   fresh cold backup outside the state directory. Do not ignore WAL sidecars.
+2. On Linux/amd64, as the non-root state owner, run the commands below against
+   the absolute path in the private `0700` Gateway state directory. The
+   `push-inventory` emits one JSON record per pending configuration, with
+   the exact provider task and configuration IDs. Use the output only if
+   the command exits zero.
+3. Using independently authorized provider administration, confirm that
+   the original Create cannot still commit. Delete the exact configuration
+   if present, then verify its absence. A Not Found response while the
+   original Create may still be in flight proves nothing. If the provider
+   cannot establish quiescence, stop; do not retire the local record.
+4. Save the matching JSON line verbatim as `record.json`. Run `push-retire`
+   only after completing the provider check and preserving the backup.
+   The two flags attest to work you already did; the command does not
+   contact the provider or take a backup. On `record-changed`, inventory
+   again and repeat the exact provider checks. Never force the deletion.
+
+```sh
+agent-board gateway push-inventory --offline-sqlite /var/lib/agent-board/gateway/gateway.sqlite
+agent-board gateway push-retire --offline-sqlite /var/lib/agent-board/gateway/gateway.sqlite \
+  --provider-quiesced-and-absent --cold-backup-preserved < record.json
+```
+
+Restart Gateway and verify the replacement registration and callback before
+restoring traffic. These commands operate on SQLite only.

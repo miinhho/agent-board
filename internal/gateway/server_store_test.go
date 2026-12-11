@@ -252,6 +252,10 @@ func TestServerTaskAndPushRecovery(t *testing.T) {
 			_, err = gateway.NewService(p[1], nil).BindA2ATask(ctx, alice, c.ID, newRoute)
 			wantError(t, err, gateway.ErrUpstream)
 			b := gateway.PushBinding{Destination: "https://receiver.test/" + strings.Repeat("A", 4000), Token: strings.Repeat("T", 4096)}
+			b.Access = gateway.PushCredentialRef{AuthorityID: "authority", CredentialID: "creator"}
+			b.RelayURL = "https://relay.example/callback"
+			rebound := b
+			rebound.Access.CredentialID = "later-credential"
 			until := time.Now().Add(time.Hour)
 			var reservations [2]gateway.PushReservation
 			es = concurrently(func(i int) error {
@@ -279,6 +283,12 @@ func TestServerTaskAndPushRecovery(t *testing.T) {
 			must(t, err)
 			p = p.reopen(t, driver, dsn)
 			task = p[0].PushBindingsForTask(h)
+			_, err = task.Reserve(ctx, rebound, until)
+			wantError(t, err, gateway.ErrConflict)
+			movedRelay := b
+			movedRelay.RelayURL += "/changed"
+			_, err = task.Reserve(ctx, movedRelay, until)
+			wantError(t, err, gateway.ErrConflict)
 			recovered, err := task.Reserve(ctx, b, until)
 			must(t, err)
 			if !recovered.Retry || recovered.PushBinding != first.PushBinding || recovered.Credential != first.Credential {
@@ -296,9 +306,12 @@ func TestServerTaskAndPushRecovery(t *testing.T) {
 			}
 			d, err := svc.ResolvePushDelivery(ctx, first.Credential)
 			must(t, err)
-			if d.Task != h || d.Capability != c.ID || d.Owner != alice || d.A2ATaskRoute != route || d.Token != b.Token || d.Destination != b.Destination {
+			route.RegistryUpstreamID = u.ID
+			if d.Task != h || d.Capability != c.ID || d.Owner != alice || d.A2ATaskRoute != route || d.Token != b.Token || d.Destination != b.Destination || d.Access != b.Access || d.RelayURL != b.RelayURL {
 				t.Fatal("delivery changed owner, route or callback data")
 			}
+			_, err = task.Reserve(ctx, rebound, until)
+			wantError(t, err, gateway.ErrConflict)
 			wrong := b
 			wrong.ID = first.ID
 			wrong.Token = strings.ToLower(b.Token)
@@ -315,12 +328,12 @@ func TestServerTaskAndPushRecovery(t *testing.T) {
 				t.Fatal("rejected provider identity reused")
 			}
 			must(t, task.Settle(ctx, r2, gateway.PushConfirmed))
-			rows, err := task.Bindings(ctx, "", 1)
+			rows, err := task.Bindings(ctx, "", 1, true)
 			must(t, err)
 			if len(rows) != 1 {
 				t.Fatalf("first push page length: %d", len(rows))
 			}
-			more, err := task.Bindings(ctx, rows[0].ID, 10)
+			more, err := task.Bindings(ctx, rows[0].ID, 10, true)
 			must(t, err)
 			if len(more) != 1 || rows[0].ID >= more[0].ID {
 				t.Fatal("push pagination missing or repeating binding")

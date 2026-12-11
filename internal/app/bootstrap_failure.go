@@ -22,7 +22,7 @@ func bootstrapFailureCategory(err error) string {
 		return "manifest-invalid"
 	case errors.Is(err, errBootstrapSource):
 		return "source-unsupported"
-	case errors.Is(err, errBootstrapCustody):
+	case errors.Is(err, errBootstrapCustody), errors.Is(err, vault.ErrContentMismatch):
 		return "secret-custody"
 	case errors.Is(err, vault.ErrCredential), errors.Is(err, vault.ErrUnlock):
 		return "secret-unlock"

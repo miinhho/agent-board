@@ -21,7 +21,7 @@ import (
 // ServerStore persists Gateway state in MySQL or PostgreSQL.
 type ServerStore struct{ registryReader }
 
-var _ Store = (*ServerStore)(nil)
+var _ DirectStore = (*ServerStore)(nil)
 
 //go:embed migrations/mysql_001.sql
 var mysqlSchema string
@@ -34,12 +34,25 @@ func OpenServerStore(ctx context.Context, driver, dsn string) (*ServerStore, err
 	if err != nil {
 		return nil, err
 	}
+	return openServerStore(ctx, db, driver, false)
+}
+
+// OpenInstalledServer opens a dedicated pristine or compatible Gateway database.
+func OpenInstalledServer(ctx context.Context, connector serverdb.Connector) (*ServerStore, error) {
+	db, err := connector.Open(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return openServerStore(ctx, db, connector.Driver(), true)
+}
+
+func openServerStore(ctx context.Context, db *sql.DB, driver string, installed bool) (*ServerStore, error) {
 	s := &ServerStore{registryReader{db: db, postgres: driver == "postgres"}}
 	schema := mysqlSchema
 	if s.postgres {
 		schema = postgresSchema
 	}
-	err = schemainit.InitServer(ctx, db, driver, "gateway", gatewayPostgresSchemaLock, func(conn schemainit.Conn) error {
+	init := func(conn schemainit.Conn) error {
 		for statement := range strings.SplitSeq(schema, ";") {
 			if q := strings.TrimSpace(statement); q != "" {
 				if _, err := conn.ExecContext(ctx, q); err != nil {
@@ -51,9 +64,15 @@ func OpenServerStore(ctx context.Context, driver, dsn string) (*ServerStore, err
 			return ensureGrantPageIndex(ctx, conn, driver)
 		}
 		return nil
-	})
+	}
+	var err error
+	if installed {
+		err = schemainit.InitInstalledServer(ctx, db, driver, "gateway", "gateway", gatewayPostgresSchemaLock, nil, init)
+	} else {
+		err = schemainit.InitServer(ctx, db, driver, "gateway", gatewayPostgresSchemaLock, init)
+	}
 	if err == nil && s.postgres {
-		err = ensurePostgresGrantPageIndex(ctx, db)
+		err = ensurePostgresGatewayUpgrade(ctx, db)
 	}
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("initialize gateway schema: %w", err), db.Close())
@@ -219,6 +238,14 @@ func (s *ServerStore) PutVirtualServer(ctx context.Context, namespace string, v 
 }
 
 func (s *ServerStore) WriteVirtualServer(ctx context.Context, namespace string, v VirtualServer, expectedTag *string) error {
+	return s.writeVirtualServer(ctx, namespace, v, expectedTag, true)
+}
+
+func (s *ServerStore) writeDirectPublication(ctx context.Context, namespace string, v VirtualServer, expectedTag *string) error {
+	return s.writeVirtualServer(ctx, namespace, v, expectedTag, false)
+}
+
+func (s *ServerStore) writeVirtualServer(ctx context.Context, namespace string, v VirtualServer, expectedTag *string, allowCommands bool) error {
 	return s.transact(ctx, func(t serverTx) error {
 		const insert = `INSERT INTO gateway_virtual_servers(namespace,id) VALUES(?,?)`
 		switch {
@@ -257,6 +284,15 @@ func (s *ServerStore) WriteVirtualServer(ctx context.Context, namespace string, 
 			return err
 		}
 		for _, b := range v.Tools {
+			if !allowCommands {
+				res, err := t.tx.ExecContext(ctx, s.bind(`INSERT INTO gateway_publications(namespace,server_id,alias,capability_id,public_revision)
+SELECT namespace, ?, ?, id, public_revision FROM gateway_tool_revisions
+WHERE namespace=? AND id=? AND public_revision=? AND command_id=''`), v.ID, b.Alias, namespace, b.CapabilityID, b.Revision)
+				if err := requireChange(res, err, ErrNotFound); err != nil {
+					return fmt.Errorf("bind virtual tool %q: %w", b.Alias, err)
+				}
+				continue
+			}
 			if err := t.exec(ctx, `INSERT INTO gateway_publications(namespace,server_id,alias,capability_id,public_revision) VALUES(?,?,?,?,?)`, namespace, v.ID, b.Alias, b.CapabilityID, b.Revision); err != nil {
 				return foreignKeyError(err)
 			}

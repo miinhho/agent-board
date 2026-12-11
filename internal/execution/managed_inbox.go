@@ -76,6 +76,11 @@ func (s *Service) consumeManagedInbox(ctx context.Context, binding InboxBinding)
 		accepted, err = s.persistInboxSignal(ctx, task, delivery, signal, func(ctx context.Context, task Task, messageID string, signal Signal, origin RunOrigin) (SignalCommit, error) {
 			var result SignalCommit
 			err := fence(ctx, func(q queries) error {
+				if store.installed && q.driver != "" {
+					if err := q.checkTaskOwner(ctx, task.Owner, task.ID, true); err != nil {
+						return err
+					}
+				}
 				var err error
 				result, err = store.recordSignal(ctx, q, task, messageID, signal, origin)
 				return err

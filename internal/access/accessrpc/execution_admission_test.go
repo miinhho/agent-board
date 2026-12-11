@@ -16,6 +16,7 @@ import (
 	accessv1 "github.com/miinhho/agent-board/gen/go/access/v1"
 	"github.com/miinhho/agent-board/internal/access"
 	"github.com/miinhho/agent-board/internal/access/accessrpc"
+	decision "github.com/miinhho/agent-board/internal/access/accessrpc/decisionv1"
 	wire "github.com/miinhho/agent-board/internal/access/accessrpc/executiondecisionv1"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"google.golang.org/grpc"
@@ -60,23 +61,26 @@ func TestExecutionAdmissionTLSUsesExactLivePair(t *testing.T) {
 		return out
 	}
 	credA, credB := issue(workerA), issue(workerB)
-	serverTLS, ordinary, enrolled, other := executionPeerTLS(t)
-	address := serveExecutionAdmission(t, s, serverTLS, enrolled.Certificates[0].Leaf)
+	userA := issue(ownerA)
+	serverTLS, ordinary, enrolled, other := decisionPeerTLS(t)
+	receiver, err := accessrpc.NewExecutionAdmissionServer(s, serverTLS, enrolled.Certificates[0].Leaf)
+	check(t, err)
+	address := serveDecision(t, receiver)
 	conn := dial(t, address, credentials.NewTLS(enrolled))
 	client := wire.NewExecutionAdmissionClient(conn)
-	req := func(ns string, owner, worker identity.Principal) *wire.AdmitPairRequest {
-		return &wire.AdmitPairRequest{Namespace: ns, OwnerId: owner.SubjectID, ExpectedWorkloadId: worker.SubjectID}
+	req := func(ns string, owner, worker identity.Principal) *decision.AdmitPairRequest {
+		return &decision.AdmitPairRequest{Namespace: ns, OwnerId: owner.SubjectID, ExpectedWorkloadId: worker.SubjectID}
 	}
 	allow := func(bearer, ns string, owner, worker identity.Principal) {
 		t.Helper()
 		out, err := client.AdmitPair(outgoing(ctx, authority, bearer), req(ns, owner, worker))
 		check(t, err)
-		want := &wire.AdmitPairResponse{AuthorityId: authority, Namespace: ns, OwnerId: owner.SubjectID, WorkloadId: worker.SubjectID}
+		want := &decision.AdmitPairResponse{AuthorityId: authority, Namespace: ns, OwnerId: owner.SubjectID, WorkloadId: worker.SubjectID}
 		if !proto.Equal(out, want) {
 			t.Fatalf("decision = %v, want %v", out, want)
 		}
 	}
-	deny := func(call context.Context, in *wire.AdmitPairRequest, code codes.Code, reason string) {
+	deny := func(call context.Context, in *decision.AdmitPairRequest, code codes.Code, reason string) {
 		t.Helper()
 		out, err := client.AdmitPair(call, in)
 		wantStatus(t, err, code, reason, admin, credA.Bearer, credB.Bearer)
@@ -85,12 +89,20 @@ func TestExecutionAdmissionTLSUsesExactLivePair(t *testing.T) {
 		}
 	}
 
+	scope := &decision.AdmitRequest{Namespace: "blue"}
+	admission, err := client.Admit(outgoing(ctx, authority, userA.Bearer), scope)
+	check(t, err)
+	if admission.GetAuthorityId() != authority || admission.GetNamespace() != "blue" ||
+		admission.GetSubjectId() != ownerA.SubjectID || admission.GetPrincipalKind() != string(ownerA.Kind) ||
+		admission.GetRole() != decision.NamespaceRole_NAMESPACE_ROLE_OPERATOR {
+		t.Fatalf("unexpected scoped decision: %v", admission)
+	}
 	allow(credA.Bearer, "red", ownerA, workerA)
 	allow(credB.Bearer, "red", ownerB, workerB)
 	allow(credB.Bearer, "blue", ownerA, workerB)
 	redA := req("red", ownerA, workerA)
 	deny(outgoing(ctx, authority, credB.Bearer), redA, codes.PermissionDenied, "")
-	deny(outgoing(ctx, authority, issue(ownerA).Bearer), redA, codes.PermissionDenied, "")
+	deny(outgoing(ctx, authority, userA.Bearer), redA, codes.PermissionDenied, "")
 	deny(outgoing(ctx, authority, credA.Bearer), req("blue", ownerA, workerA), codes.PermissionDenied, "")
 	deny(outgoing(ctx, authority, credB.Bearer), req("blue", ownerB, workerB), codes.PermissionDenied, "")
 	deny(outgoing(ctx, authority, credB.Bearer), req("red", workerB, workerB), codes.PermissionDenied, "")
@@ -102,13 +114,17 @@ func TestExecutionAdmissionTLSUsesExactLivePair(t *testing.T) {
 
 	publicAddr, _ := serve(t, s, serverTLS)
 	publicPair := wire.NewExecutionAdmissionClient(dial(t, publicAddr, credentials.NewTLS(ordinary)))
-	_, err := publicPair.AdmitPair(outgoing(ctx, authority, credA.Bearer), redA)
+	_, err = publicPair.AdmitPair(outgoing(ctx, authority, credA.Bearer), redA)
+	wantStatus(t, err, codes.Unimplemented, "")
+	_, err = publicPair.Admit(outgoing(ctx, authority, userA.Bearer), scope)
 	wantStatus(t, err, codes.Unimplemented, "")
 	_, err = accessv1.NewAccessServiceClient(conn).GetCaller(outgoing(ctx, authority, admin), &accessv1.GetCallerRequest{})
 	wantStatus(t, err, codes.Unimplemented, "")
 
 	_, err = s.RemoveAssignment(ctx, admin, "remove-blue-owner", ownerA, "blue")
 	check(t, err)
+	_, err = client.Admit(outgoing(ctx, authority, userA.Bearer), scope)
+	wantStatus(t, err, codes.PermissionDenied, "")
 	deny(outgoing(ctx, authority, credB.Bearer), req("blue", ownerA, workerB), codes.PermissionDenied, "")
 	_, err = s.RemoveAssignment(ctx, admin, "remove-red-workload", workerA, "red")
 	check(t, err)
@@ -158,10 +174,8 @@ func TestExecutionAdmissionTLSUsesExactLivePair(t *testing.T) {
 	}
 }
 
-func serveExecutionAdmission(t *testing.T, s *access.Store, config *tls.Config, leaf *x509.Certificate) string {
+func serveDecision(t *testing.T, r *accessrpc.Receiver) string {
 	t.Helper()
-	r, err := accessrpc.NewExecutionAdmissionServer(s, config, leaf)
-	check(t, err)
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	check(t, err)
 	result := make(chan error, 1)
@@ -169,13 +183,13 @@ func serveExecutionAdmission(t *testing.T, s *access.Store, config *tls.Config, 
 	t.Cleanup(func() {
 		r.Stop()
 		if err := <-result; err != nil && !errors.Is(err, grpc.ErrServerStopped) {
-			t.Errorf("Execution admission listener: %v", err)
+			t.Errorf("decision listener: %v", err)
 		}
 	})
 	return listener.Addr().String()
 }
 
-func executionPeerTLS(t *testing.T) (server, ordinary, enrolled, other *tls.Config) {
+func decisionPeerTLS(t *testing.T) (server, ordinary, enrolled, other *tls.Config) {
 	t.Helper()
 	server, ordinary = testTLS(t)
 	pub, key, err := ed25519.GenerateKey(rand.Reader)

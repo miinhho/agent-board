@@ -13,12 +13,14 @@ import (
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
 	"go.opentelemetry.io/otel/log"
 	otelmetric "go.opentelemetry.io/otel/metric"
+	metricnoop "go.opentelemetry.io/otel/metric/noop"
 	"go.opentelemetry.io/otel/propagation"
 	sdklog "go.opentelemetry.io/otel/sdk/log"
 	"go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/resource"
 	"go.opentelemetry.io/otel/sdk/trace"
 	oteltrace "go.opentelemetry.io/otel/trace"
+	tracenoop "go.opentelemetry.io/otel/trace/noop"
 	"go.uber.org/fx"
 	"google.golang.org/grpc"
 )
@@ -27,6 +29,7 @@ type telemetry struct {
 	traceProvider *trace.TracerProvider
 	meterProvider *metric.MeterProvider
 	logProvider   *sdklog.LoggerProvider
+	explicit      bool
 }
 
 func (t *telemetry) programTracer() oteltrace.Tracer {
@@ -83,9 +86,13 @@ func (t *telemetry) grpcOptions() []otelgrpc.Option {
 	options := []otelgrpc.Option{otelgrpc.WithPropagators(propagation.TraceContext{})}
 	if t.traceProvider != nil {
 		options = append(options, otelgrpc.WithTracerProvider(t.traceProvider))
+	} else if t.explicit {
+		options = append(options, otelgrpc.WithTracerProvider(tracenoop.NewTracerProvider()))
 	}
 	if t.meterProvider != nil {
 		options = append(options, otelgrpc.WithMeterProvider(t.meterProvider))
+	} else if t.explicit {
+		options = append(options, otelgrpc.WithMeterProvider(metricnoop.NewMeterProvider()))
 	}
 	return options
 }

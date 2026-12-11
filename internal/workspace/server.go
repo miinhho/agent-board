@@ -49,20 +49,32 @@ func serverInsert(q, mysqlSuffix, pgSuffix string) [2]string {
 	return queries
 }
 
+type serverSchemaMode uint8
+
+const (
+	legacyServerSchema serverSchemaMode = iota
+	upgradePolicyServerSchema
+	installedServerSchema
+)
+
 func OpenServerStore(ctx context.Context, driver, dsn string) (*ServerStore, error) {
-	return openServerStore(ctx, driver, dsn, false)
+	return openServerStore(ctx, driver, dsn, legacyServerSchema)
 }
 
-func openServerStore(ctx context.Context, driver, dsn string, managed bool) (*ServerStore, error) {
+func openServerStore(ctx context.Context, driver, dsn string, mode serverSchemaMode) (*ServerStore, error) {
 	db, err := serverdb.Open(ctx, driver, dsn)
 	if err != nil {
 		return nil, err
 	}
+	return initializeServerStore(ctx, driver, db, mode)
+}
+
+func initializeServerStore(ctx context.Context, driver string, db *sql.DB, mode serverSchemaMode) (*ServerStore, error) {
 	s := &ServerStore{db: db}
 	if driver == "postgres" {
 		s.dialect = postgres
 	}
-	if err := s.initSchema(ctx, driver, managed); err != nil {
+	if err := s.initSchema(ctx, driver, mode); err != nil {
 		return nil, errors.Join(fmt.Errorf("initialize workspace schema: %w", err), db.Close())
 	}
 	return s, nil
@@ -84,7 +96,7 @@ func (s *ServerStore) transaction(ctx context.Context, fn func(*sql.Tx) error) e
 
 const workspaceServerSchemaLock = `SELECT pg_advisory_xact_lock(hashtext('agent-board.workspace.schema'))`
 
-func (s *ServerStore) initSchema(ctx context.Context, driver string, managed bool) error {
+func (s *ServerStore) initSchema(ctx context.Context, driver string, mode serverSchemaMode) error {
 	// Workspace IDs are generated internally. Unbounded user-supplied keys
 	// need fixed-width indexes, and identity comparisons must be byte-exact.
 	id, text, hash, blob, engine := "VARBINARY(255)", "LONGBLOB", "BINARY(32)", "LONGBLOB", " ENGINE=InnoDB"
@@ -108,17 +120,21 @@ func (s *ServerStore) initSchema(ctx context.Context, driver string, managed boo
 			`ON DUPLICATE KEY UPDATE slot = 1`, `ON CONFLICT (slot) DO NOTHING`,
 		}[s.dialect],
 	}
-	return schemainit.InitServer(ctx, s.db, driver, "workspace", workspaceServerSchemaLock, func(conn schemainit.Conn) error {
+	initialize := func(conn schemainit.Conn) error {
 		for _, stmt := range stmts {
 			if _, err := conn.ExecContext(ctx, stmt); err != nil {
 				return err
 			}
 		}
-		if managed && s.dialect == mySQL {
-			return upgradeServerCreatePolicy(ctx, conn, mySQL)
+		if mode == installedServerSchema || mode == upgradePolicyServerSchema && s.dialect == mySQL {
+			return upgradeServerCreatePolicy(ctx, conn, s.dialect)
 		}
 		return nil
-	})
+	}
+	if mode == installedServerSchema {
+		return s.initInstalledSchema(ctx, driver, initialize)
+	}
+	return schemainit.InitServer(ctx, s.db, driver, "workspace", workspaceServerSchemaLock, initialize)
 }
 
 var setProviderSQL = serverSQL(`UPDATE workspace_provider SET name = ? WHERE slot = 1`)

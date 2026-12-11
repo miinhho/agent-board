@@ -91,6 +91,26 @@ func (s *Store) ReconcileBootstrap(ctx context.Context, intent BootstrapIntent, 
 	return s.reconcileBootstrap(ctx, tx, key, digest)
 }
 
+// CheckEnrolled gates serving separately from opening a pinned database.
+// The offline provisioner may open a pristine store, but no listener may
+// accept it as an authority until the enrollment transaction has committed.
+func (s *Store) CheckEnrolled(ctx context.Context) error {
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	_, verifier, err := readBootstrapHistory(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if verifier == nil {
+		return ErrBootstrapRequired
+	}
+	clear(verifier)
+	return nil
+}
+
 func (s *Store) validateBootstrap(intent BootstrapIntent, stage BootstrapStageReceipt, bearer string) (ReceiptKey, [sha256.Size]byte, error) {
 	key := ReceiptKey{RequestID: intent.RequestID, Operation: OpBootstrap, Target: Target{Principal: intent.Principal, CredentialID: intent.CredentialID}}
 	digest, ok := bearerDigest(bearer)

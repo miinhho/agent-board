@@ -19,6 +19,7 @@ import (
 	inboxv1 "github.com/miinhho/agent-board/gen/go/inbox/v1"
 	"github.com/miinhho/agent-board/internal/access"
 	"github.com/miinhho/agent-board/internal/access/accessrpc"
+	"github.com/miinhho/agent-board/internal/access/accessrpc/decisionv1"
 	pairv1 "github.com/miinhho/agent-board/internal/access/accessrpc/executiondecisionv1"
 	"github.com/miinhho/agent-board/internal/execution"
 	"github.com/miinhho/agent-board/internal/inbox"
@@ -435,7 +436,7 @@ func (f *managedPollFixture) reopenInbox() {
 		store, err = inbox.OpenServerStore(f.ctx, f.driver, f.inboxPath)
 	}
 	mustWork(f.t, err)
-	server, err := newSelectedInboxServer(f.certs.inboxServer, store, f.leaseDuration, f.authority.AuthorityID(), f.decisions)
+	server, _, err := newSelectedInboxServer(f.certs.inboxServer, store, f.leaseDuration, f.authority.AuthorityID(), f.decisions)
 	mustWork(f.t, err)
 	var stop func()
 	f.inboxAddr, stop = serveInboxGRPC(f.t, server)
@@ -481,7 +482,11 @@ func (f *managedPollFixture) openPoll(pairHook, inboxHook grpc.UnaryClientInterc
 }
 
 func (f *managedPollFixture) binder(pair pairv1.ExecutionAdmissionClient, peer inboxv1.InboxServiceClient, wrong bool) managedExecutionInbox {
-	return managedExecutionInbox{authority: f.authority.AuthorityID(), access: pair, inbox: peer, bearer: func(_ context.Context, actor identity.Actor) (string, error) {
+	authority := f.authority.AuthorityID()
+	source := testExecutionPair{rpc: pair, authority: authority}
+	return managedExecutionInbox{authority: authority, access: source, consumer: func(actor identity.Actor, token string) execution.Inbox {
+		return remoteInbox{client: peer, token: token, expected: actor}
+	}, bearer: func(_ context.Context, actor identity.Actor) (string, error) {
 		if (actor.Namespace != "red" && actor.Namespace != "blue") || actor.Kind != identity.Workload {
 			return "", execution.ErrUnauthorized
 		}
@@ -497,6 +502,18 @@ func (f *managedPollFixture) binder(pair pairv1.ExecutionAdmissionClient, peer i
 			return "", execution.ErrUnauthorized
 		}
 	}}
+}
+
+type testExecutionPair struct {
+	rpc       pairv1.ExecutionAdmissionClient
+	authority string
+}
+
+func (p testExecutionPair) AdmitExecutionPair(ctx context.Context, token, namespace, owner, workload string) (access.ExecutionPairAdmission, error) {
+	ctx = metadata.NewOutgoingContext(ctx, metadata.Pairs(accessrpc.AuthorityIDHeader, p.authority, "authorization", "Bearer "+token))
+	result, err := p.rpc.AdmitPair(ctx, &decisionv1.AdmitPairRequest{Namespace: namespace, OwnerId: owner, ExpectedWorkloadId: workload})
+	return access.ExecutionPairAdmission{AuthorityID: result.GetAuthorityId(), Namespace: result.GetNamespace(),
+		OwnerID: result.GetOwnerId(), WorkloadID: result.GetWorkloadId()}, err
 }
 
 func (f *managedPollFixture) operator(_ context.Context, actor identity.Actor) (bool, error) {

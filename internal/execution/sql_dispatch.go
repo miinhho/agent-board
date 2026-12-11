@@ -136,6 +136,10 @@ func (s *sqlStore) Claim(ctx context.Context, capacity int, commandTracked bool)
 		if err != nil {
 			return err
 		}
+		workload, err := s.runWorkload(ctx, tx, r.ID)
+		if err != nil {
+			return err
+		}
 		var sampledAt time.Time
 		if tx.driver != "" {
 			// Start the lease only after both locks and recheck the window:
@@ -165,7 +169,7 @@ func (s *sqlStore) Claim(ctx context.Context, capacity int, commandTracked bool)
 			return err
 		}
 		r.Status, r.ActiveAttemptID, r.AttemptCount, r.ExitCode, r.Error = RunRunning, a.ID, a.Number, nil, ""
-		input = ClaimedAttempt{AttemptInput: AttemptInput{Run: r.Run, Attempt: a, Spec: task.Spec}, TraceContext: r.traceContext}
+		input = ClaimedAttempt{AttemptInput: AttemptInput{Run: r.Run, Attempt: a, Spec: task.Spec, WorkloadID: workload}, TraceContext: r.traceContext}
 		if !sampledAt.IsZero() {
 			input.localDeadline = sampledAt.Add(end.Sub(now))
 		}
@@ -238,6 +242,9 @@ func overdueRuns(ctx context.Context, tx queries, now int64) ([]storedRun, error
 }
 
 func (s *sqlStore) ScheduleOccurrences(ctx context.Context, origin RunOrigin) error {
+	if s.installed && s.driver != "" {
+		return s.scheduleInstalledServerOccurrences(ctx, origin)
+	}
 	return s.write(ctx, func(tx queries) error {
 		now, err := s.currentTime(ctx, tx)
 		if err != nil {
@@ -268,18 +275,75 @@ func (s *sqlStore) ScheduleOccurrences(ctx context.Context, origin RunOrigin) er
 			if err != nil {
 				return err
 			}
-			slot, next, err := recurrenceSlots(task.Spec.Schedule, instant(occurrence.due), now, task.Spec.RunTimeout)
-			if err != nil {
-				return err
-			}
-			_, err = s.createRun(ctx, tx, task, "recurring", strconv.FormatInt(micros(slot), 10), nil, now, slot, origin)
-			if err != nil {
-				return err
-			}
-			if _, err := tx.ExecContext(ctx, `UPDATE execution_tasks SET next_at = ? WHERE id = ?`, micros(next), tx.value(task.ID)); err != nil {
+			if err := s.scheduleTaskOccurrence(ctx, tx, task, occurrence.due, now, origin); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
+}
+
+func (s *sqlStore) scheduleInstalledServerOccurrences(ctx context.Context, origin RunOrigin) error {
+	now, err := s.currentTime(ctx, s.queries)
+	if err != nil {
+		return err
+	}
+	rows, err := s.QueryContext(ctx, `SELECT id, namespace, next_at FROM execution_tasks WHERE next_at <> 0 AND next_at <= ? ORDER BY next_at, id LIMIT 32`, micros(now))
+	if err != nil {
+		return err
+	}
+	type candidate struct {
+		id, namespace string
+		due           int64
+	}
+	var candidates []candidate
+	for rows.Next() {
+		var next candidate
+		if err := rows.Scan(&next.id, &next.namespace, &next.due); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		candidates = append(candidates, next)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	// The snapshot is only a hint. Recheck after taking a namespace and its
+	// Task in that order; release both before visiting another candidate.
+	for _, next := range candidates {
+		if err := s.write(ctx, func(tx queries) error {
+			if err := tx.lockAssignmentNamespace(ctx, next.namespace); err != nil {
+				return err
+			}
+			task, err := scanTask(tx.QueryRowContext(ctx, `SELECT `+taskColumns+` FROM execution_tasks
+				WHERE id = ? AND namespace = ? AND next_at = ? FOR UPDATE SKIP LOCKED`, tx.value(next.id), tx.value(next.namespace), next.due))
+			if errors.Is(err, ErrNotFound) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			now, err := s.currentTime(ctx, tx)
+			if err != nil || now.Before(instant(next.due)) {
+				return err
+			}
+			return s.scheduleTaskOccurrence(ctx, tx, task, next.due, now, origin)
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *sqlStore) scheduleTaskOccurrence(ctx context.Context, tx queries, task Task, due int64, now time.Time, origin RunOrigin) error {
+	slot, next, err := recurrenceSlots(task.Spec.Schedule, instant(due), now, task.Spec.RunTimeout)
+	if err != nil {
+		return err
+	}
+	_, err = s.createRun(ctx, tx, task, "recurring", strconv.FormatInt(micros(slot), 10), nil, now, slot, origin)
+	if err != nil && !errors.Is(err, ErrAssignmentUnavailable) {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE execution_tasks SET next_at = ? WHERE id = ?`, micros(next), tx.value(task.ID))
+	return err
 }

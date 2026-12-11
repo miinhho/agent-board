@@ -33,15 +33,6 @@ type linuxVaultIdentityPinReply struct {
 	IdentitySHA256 string          `json:"identity_sha256"`
 }
 
-// A stage approval is deliberately not permission to activate it.
-const (
-	VaultCustodyRead                = "read"
-	VaultCustodyStage               = "stage"
-	VaultCustodyActivate            = "activate"
-	VaultCustodyStageLaunchPin      = "stage-launch-pin-v1"
-	VaultCustodyRevalidateLaunchPin = "revalidate-launch-pin-v1"
-)
-
 // LinuxVaultCustodyChannel is a connected, supervisor-selected AF_UNIX
 // SOCK_SEQPACKET endpoint. Socket paths and user-supplied peer assertions are
 // never interpreted here. A pre-fork socketpair cannot attest an exec'd actor.

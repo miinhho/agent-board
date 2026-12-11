@@ -172,13 +172,17 @@ type gatewayProtocols struct {
 }
 
 func newGatewayProtocols(t *telemetry, direct gatewayDirectTransport) (gatewayProtocols, error) {
+	return gatewayProtocolsWithTransport(t, direct.Transport)
+}
+
+func gatewayProtocolsWithTransport(t *telemetry, upstream http.RoundTripper) (gatewayProtocols, error) {
 	observations, err := newGatewayTelemetry(t)
 	if err != nil {
 		return gatewayProtocols{}, err
 	}
 	return gatewayProtocols{
-		mcp: mcphttp.NewAdapter(observations.upstreamTransport("mcp", direct.Transport)),
-		a2a: observations.upstreamTransport("a2a", direct.Transport),
+		mcp: mcphttp.NewAdapter(observations.upstreamTransport("mcp", upstream)),
+		a2a: observations.upstreamTransport("a2a", upstream),
 		tel: observations,
 	}, nil
 }
@@ -188,11 +192,8 @@ type gatewayHTTP struct {
 	address net.Addr
 }
 
-func newGatewayHTTP(shutdown fx.Shutdowner, settings resolvedSettings, service *gateway.Service, commands *commandRouter, protocols gatewayProtocols) (*gatewayHTTP, error) {
+func gatewayHTTPHandler(settings resolvedSettings, service *gateway.Service, commands *commandRouter, protocols gatewayProtocols, relay *a2ahttp.PushRelay) (http.Handler, error) {
 	cfg := settings.Gateway
-	if cfg.HTTPListen == "" {
-		return nil, nil
-	}
 	scopeRoute := func(name string, protectStream bool, next http.Handler) http.Handler {
 		return settings.gatewayHTTPAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if ctx, ok := settings.admitGatewayHTTP(w, r, name, protectStream); ok {
@@ -212,7 +213,6 @@ func newGatewayHTTP(shutdown fx.Shutdowner, settings resolvedSettings, service *
 		}
 		routes[path] = protocols.tel.handler("mcp", scopeRoute(route.Namespace, false, handler))
 	}
-	var relay *a2ahttp.PushRelay
 	if cfg.A2APush != nil {
 		var err error
 		relay, err = a2ahttp.NewPushRelay(service, *cfg.A2APush, protocols.a2a, func(actor identity.Actor) bool {
@@ -222,6 +222,8 @@ func newGatewayHTTP(shutdown fx.Shutdowner, settings resolvedSettings, service *
 		if err != nil {
 			return nil, err
 		}
+	}
+	if relay != nil {
 		routes[relay.Path()] = relay
 	}
 	verification := mountA2AOperator(settings, service, routes)
@@ -231,7 +233,7 @@ func newGatewayHTTP(shutdown fx.Shutdowner, settings resolvedSettings, service *
 		if verification != nil {
 			handler, err = verification.NewHandler(service, path, scopedActor, protocols.a2a, relay)
 		} else if relay != nil {
-			handler, err = relay.Handler(route.CapabilityID, scopedActor)
+			handler, err = relay.Handler(route.CapabilityID, scopedActor, protocols.a2a)
 		} else {
 			handler, err = a2ahttp.NewHandlerWithTransport(service, route.CapabilityID, scopedActor, protocols.a2a)
 		}
@@ -240,13 +242,25 @@ func newGatewayHTTP(shutdown fx.Shutdowner, settings resolvedSettings, service *
 		}
 		routes[path] = protocols.tel.handler("a2a", scopeRoute(route.Namespace, true, handler))
 	}
-	server := &http.Server{TLSConfig: settings.tlsConfig, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: time.Minute, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if handler := routes[r.URL.Path]; handler != nil {
 			handler.ServeHTTP(w, r)
 			return
 		}
 		http.NotFound(w, r)
-	})}
+	}), nil
+}
+
+func newGatewayHTTP(shutdown fx.Shutdowner, settings resolvedSettings, service *gateway.Service, commands *commandRouter, protocols gatewayProtocols) (*gatewayHTTP, error) {
+	cfg := settings.Gateway
+	if cfg.HTTPListen == "" {
+		return nil, nil
+	}
+	handler, err := gatewayHTTPHandler(settings, service, commands, protocols, nil)
+	if err != nil {
+		return nil, err
+	}
+	server := gatewayHTTPServer(settings.tlsConfig, handler)
 	bound := new(gatewayHTTP)
 	bound.Hook = fx.Hook{
 		OnStart: func(ctx context.Context) error {
@@ -281,6 +295,10 @@ func newGatewayHTTP(shutdown fx.Shutdowner, settings resolvedSettings, service *
 		},
 	}
 	return bound, nil
+}
+
+func gatewayHTTPServer(config *tls.Config, handler http.Handler) *http.Server {
+	return &http.Server{TLSConfig: config, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: time.Minute, Handler: handler}
 }
 
 type componentStarts struct {

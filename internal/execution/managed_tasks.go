@@ -25,9 +25,11 @@ func NewManagedWorkloadAssignmentServices(ctx context.Context, store *WorkloadAs
 	if err != nil {
 		return nil, nil, err
 	}
-	// The storage cutover already owns Task discovery initialization.
-	if err := store.store.initializeRuntimeSchema(ctx, ensureCommandStopDispatch); err != nil {
-		return nil, nil, err
+	if !store.store.installed {
+		// The storage cutover already owns Task discovery initialization.
+		if err := store.store.initializeRuntimeSchema(ctx, ensureCommandStopDispatch); err != nil {
+			return nil, nil, err
+		}
 	}
 	return service, assignments, nil
 }

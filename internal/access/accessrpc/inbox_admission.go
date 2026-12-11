@@ -21,28 +21,36 @@ import (
 
 // NewInboxAdmissionServer exposes only Inbox decisions, to the enrolled client leaf.
 func NewInboxAdmissionServer(store *access.Store, config *tls.Config, inboxLeaf *x509.Certificate) (*Receiver, error) {
+	rpc, err := newPinnedDecisionRPC(store, config, inboxLeaf, "")
+	if err != nil {
+		return nil, err
+	}
+	inboxdecisionv1.RegisterInboxAdmissionServer(rpc, &inboxAdmissionServer{store: store})
+	return &Receiver{rpc: rpc}, nil
+}
+
+func newPinnedDecisionRPC(store *access.Store, config *tls.Config, leaf *x509.Certificate, bearerlessMethod string) (*grpc.Server, error) {
 	if store == nil || config == nil || config.ClientCAs == nil || len(config.Certificates) != 1 ||
 		len(config.Certificates[0].Certificate) == 0 || config.GetConfigForClient != nil || config.GetCertificate != nil ||
-		config.VerifyConnection != nil || config.VerifyPeerCertificate != nil || inboxLeaf == nil || len(inboxLeaf.Raw) == 0 {
-		return nil, errors.New("fixed Access TLS, client trust and an enrolled Inbox certificate are required")
+		config.VerifyConnection != nil || config.VerifyPeerCertificate != nil || leaf == nil || len(leaf.Raw) == 0 {
+		return nil, errors.New("fixed Access TLS, client trust and an enrolled role certificate are required")
 	}
 	listenerLeaf, err := x509.ParseCertificate(config.Certificates[0].Certificate[0])
-	if err != nil || bytes.Equal(inboxLeaf.RawSubjectPublicKeyInfo, listenerLeaf.RawSubjectPublicKeyInfo) {
-		return nil, errors.New("a distinct Inbox client certificate is required")
+	if err != nil || bytes.Equal(leaf.RawSubjectPublicKeyInfo, listenerLeaf.RawSubjectPublicKeyInfo) {
+		return nil, errors.New("a distinct role client certificate is required")
 	}
 	config = config.Clone()
 	config.ClientAuth = tls.RequireAndVerifyClientCert
-	pin := sha256.Sum256(inboxLeaf.Raw)
+	config.SessionTicketsDisabled = true
+	pin := sha256.Sum256(leaf.Raw)
 	config.VerifyConnection = func(state tls.ConnectionState) error {
 		if len(state.VerifiedChains) == 0 || sha256.Sum256(state.VerifiedChains[0][0].Raw) != pin {
-			return errors.New("unenrolled Inbox service certificate")
+			return errors.New("unenrolled role certificate")
 		}
 		return nil
 	}
-	rpc := grpc.NewServer(grpc.Creds(credentials.NewTLS(config)),
-		grpc.UnaryInterceptor(requireAuthority(store.AuthorityID())))
-	inboxdecisionv1.RegisterInboxAdmissionServer(rpc, &inboxAdmissionServer{store: store})
-	return &Receiver{rpc: rpc}, nil
+	return grpc.NewServer(grpc.Creds(credentials.NewTLS(config)), grpc.WaitForHandlers(true),
+		grpc.UnaryInterceptor(requireAuthority(store.AuthorityID(), bearerlessMethod))), nil
 }
 
 type inboxAdmissionServer struct {

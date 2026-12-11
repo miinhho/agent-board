@@ -104,6 +104,34 @@ func TestAdmissionTracksCredentialAndExactNamespaceAcrossReopen(t *testing.T) {
 	wantError(t, err, ErrConflict)
 }
 
+func TestPushCredentialExpiresAtItsStoredBoundary(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	s := openStore(t, filepath.Join(t.TempDir(), "access.sqlite"))
+	manager, _ := enrollAdmin(t, s, user("admin"))
+	owner := identity.Actor{Namespace: "red", Principal: user("publisher")}
+	_, err := s.CreatePrincipal(ctx, manager, "create-owner", owner.Principal)
+	mustOK(t, err)
+	_, err = s.CreateNamespace(ctx, manager, "create-namespace", owner.Namespace)
+	mustOK(t, err)
+	_, err = s.SetAssignment(ctx, manager, "assign-owner", owner.Principal, owner.Namespace, Member)
+	mustOK(t, err)
+	expires := time.Now().Add(time.Hour).UTC()
+	first := issue(t, s, manager, "expiring", owner.Principal, CredentialSpec{Label: "expiring", ExpiresAt: expires})
+	current := issue(t, s, manager, "current", owner.Principal, CredentialSpec{Label: "current"})
+	firstID := first.Receipt.Event.Result.Credential.ID
+	currentID := current.Receipt.Event.Result.Credential.ID
+	s.now = func() time.Time { return expires.Add(-time.Nanosecond) }
+	mustOK(t, s.CheckPushCredential(ctx, s.AuthorityID(), owner, firstID))
+	s.now = func() time.Time { return expires }
+	wantError(t, s.CheckPushCredential(ctx, s.AuthorityID(), owner, firstID), ErrPermissionDenied)
+	mustOK(t, s.CheckPushCredential(ctx, s.AuthorityID(), owner, currentID))
+	_, err = s.DisablePrincipal(ctx, manager, "disable-owner", owner.Principal)
+	mustOK(t, err)
+	wantError(t, s.CheckPushCredential(ctx, s.AuthorityID(), owner, currentID), ErrPermissionDenied)
+	wantError(t, s.CheckPushCredential(ctx, "different-authority", owner, currentID), ErrAuthorityMismatch)
+}
+
 func TestAdmissionUsesOneReadSnapshotWhilePolicyChanges(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

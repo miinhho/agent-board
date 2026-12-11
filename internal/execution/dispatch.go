@@ -26,8 +26,8 @@ func (s *Service) Start(ctx context.Context) error {
 		if s.managedInbox != nil || s.config.InboxFor != nil {
 			consumers.Go(func() { s.inboxLoop(life) })
 		}
-		if stopper, ok := s.config.Runner.(ProgramStopper); ok {
-			consumers.Go(func() { s.commandStopLoop(life, stopper) })
+		if s.stopClaim != nil {
+			consumers.Go(func() { s.commandStopLoop(life) })
 		}
 		s.runLoop(life)
 		consumers.Wait()
@@ -224,6 +224,5 @@ func (s *Service) finishProgram(ctx context.Context, in AttemptInput, outcome Ou
 }
 
 func (s *Service) claim(ctx context.Context) (ClaimedAttempt, error) {
-	_, tracked := s.config.Runner.(ProgramStopper)
-	return s.store.Claim(ctx, s.config.MaxConcurrent, tracked)
+	return s.store.Claim(ctx, s.config.MaxConcurrent, s.stopClaim != nil)
 }

@@ -27,7 +27,7 @@ type directCommandCheckKey struct{}
 
 // The selected receiver shares the managed service but not the legacy auth
 // chain. The launcher owns its listener, Access link, service and store.
-func newDirectWorkspaceReceiver(tlsConfig *tls.Config, service *workspace.PolicyService, authority string, source scopedAdmission) (*grpc.Server, error) {
+func newDirectWorkspaceReceiver(tlsConfig *tls.Config, service *workspace.PolicyService, authority string, source scopedAdmission, opts ...grpc.ServerOption) (*grpc.Server, error) {
 	if tlsConfig == nil || len(tlsConfig.Certificates) == 0 || service == nil || authority == "" || source == nil {
 		return nil, errors.New("direct Workspace requires TLS, a managed service and a selected Access authority")
 	}
@@ -39,7 +39,7 @@ func newDirectWorkspaceReceiver(tlsConfig *tls.Config, service *workspace.Policy
 		return nil, err
 	}
 	receiver := &directWorkspace{workspaceRPC: workspaceRPC{svc: service.Service}, service: service, authority: authority, source: source}
-	server := roleGRPC(tlsConfig, grpc.UnaryInterceptor(receiver.admit))
+	server := roleGRPC(tlsConfig, append(opts, grpc.UnaryInterceptor(receiver.admit), grpc.WaitForHandlers(true))...)
 	workspacev1.RegisterWorkspaceServiceServer(server, receiver)
 	workspacev1.RegisterWorkspaceCreatePolicyServiceServer(server, policy)
 	return server, nil

@@ -54,6 +54,7 @@ type Store interface {
 type Service struct {
 	store        Store
 	managedInbox *managedTaskStore
+	stopClaim    func(context.Context, CommandStopClaim) (bool, error)
 	config       Config
 	now          func() time.Time
 	wake         chan struct{}
@@ -68,22 +69,22 @@ func NewService(store Store, config Config) (*Service, error) {
 	if store == nil {
 		return nil, ErrInvalid
 	}
-	s, err := newService(config)
+	managed, _ := store.(*managedTaskStore)
+	s, err := newService(config, managed != nil && managed.installed)
 	if err != nil {
 		return nil, err
 	}
 	s.store = store
 	if config.ManagedInboxFor != nil {
-		var ok bool
-		s.managedInbox, ok = store.(*managedTaskStore)
-		if !ok {
+		if managed == nil {
 			return nil, ErrInvalid
 		}
+		s.managedInbox = managed
 	}
 	return s, nil
 }
 
-func newService(config Config) (*Service, error) {
+func newService(config Config, installed bool) (*Service, error) {
 	hasInbox := config.InboxFor != nil || config.ManagedInboxFor != nil
 	if config.Runner == nil || config.MaxConcurrent < 0 || config.PollInterval < 0 ||
 		hasInbox != (config.DecodeSignal != nil) || (config.InboxFor != nil && config.ManagedInboxFor != nil) {
@@ -98,7 +99,19 @@ func newService(config Config) (*Service, error) {
 	if config.Logger == nil {
 		config.Logger = slog.Default()
 	}
-	return &Service{config: config, now: time.Now, wake: make(chan struct{}, 1)}, nil
+	service := &Service{config: config, now: time.Now, wake: make(chan struct{}, 1)}
+	if installed {
+		stopper, ok := config.Runner.(CommandClaimStopper)
+		if !ok {
+			return nil, ErrInvalid
+		}
+		service.stopClaim = stopper.StopClaim
+	} else if stopper, ok := config.Runner.(ProgramStopper); ok {
+		service.stopClaim = func(ctx context.Context, claim CommandStopClaim) (bool, error) {
+			return stopper.StopAttempt(ctx, claim.Owner, claim.WorkspaceID, claim.AttemptID)
+		}
+	}
+	return service, nil
 }
 
 func (s *Service) Close() error { return s.store.Close() }
@@ -310,8 +323,7 @@ func (s *Service) CancelRun(ctx context.Context, actor identity.Actor, id string
 		return Run{}, err
 	}
 	s.nudge()
-	stopper, ok := s.config.Runner.(ProgramStopper)
-	if attemptID == "" || !ok {
+	if attemptID == "" || s.stopClaim == nil {
 		return run, nil
 	}
 	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), commandStopTimeout+2*time.Second)
@@ -323,7 +335,7 @@ func (s *Service) CancelRun(ctx context.Context, actor identity.Actor, id string
 	if claim.RunID == "" {
 		return run, nil
 	}
-	confirmed, err := s.performCommandStop(stopCtx, stopper, claim)
+	confirmed, err := s.performCommandStop(stopCtx, claim)
 	if err != nil && !errors.Is(err, errStaleCommandStop) {
 		return Run{}, err
 	}

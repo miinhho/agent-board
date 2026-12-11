@@ -30,25 +30,30 @@ func (s *WorkloadAssignmentStore) Close() error { return s.store.Close() }
 
 func (s *WorkloadAssignmentStore) write(ctx context.Context, namespace string, operation func(queries) error) error {
 	return s.store.write(ctx, func(q queries) error {
-		const ensureNamespace = `INSERT INTO execution_workload_assignment_namespaces (namespace) VALUES (?)`
-		switch q.driver {
-		case "mysql":
-			// A duplicate-key error takes a shared record lock in InnoDB.
-			// Acquire the exclusive lock directly to avoid a promotion deadlock.
-			if _, err := q.ExecContext(ctx, ensureNamespace+` ON DUPLICATE KEY UPDATE namespace = namespace`, q.value(namespace)); err != nil {
-				return err
-			}
-		case "postgres":
-			if _, err := q.insertUnique(ctx, ensureNamespace, q.value(namespace)); err != nil {
-				return err
-			}
-			var found string
-			if err := q.QueryRowContext(ctx, `SELECT namespace FROM execution_workload_assignment_namespaces WHERE namespace = ? FOR UPDATE`, q.value(namespace)).Scan(&found); err != nil {
-				return err
-			}
+		if err := q.lockAssignmentNamespace(ctx, namespace); err != nil {
+			return err
 		}
 		return operation(q)
 	})
+}
+
+func (q queries) lockAssignmentNamespace(ctx context.Context, namespace string) error {
+	const ensureNamespace = `INSERT INTO execution_workload_assignment_namespaces (namespace) VALUES (?)`
+	switch q.driver {
+	case "mysql":
+		// A duplicate-key error takes a shared record lock in InnoDB.
+		// Acquire the exclusive lock directly to avoid a promotion deadlock.
+		_, err := q.ExecContext(ctx, ensureNamespace+` ON DUPLICATE KEY UPDATE namespace = namespace`, q.value(namespace))
+		return err
+	case "postgres":
+		if _, err := q.insertUnique(ctx, ensureNamespace, q.value(namespace)); err != nil {
+			return err
+		}
+		var found string
+		return q.QueryRowContext(ctx, `SELECT namespace FROM execution_workload_assignment_namespaces WHERE namespace = ? FOR UPDATE`, q.value(namespace)).Scan(&found)
+	default: // SQLite already holds the write lock.
+		return nil
+	}
 }
 
 // Server identities can exceed native index keys. Hashes locate rows; every
@@ -329,6 +334,10 @@ func (p assignmentCutoverPlan) commit(ctx context.Context, q queries) error {
 			return err
 		}
 	}
+	return recordAssignmentFormat(ctx, q)
+}
+
+func recordAssignmentFormat(ctx context.Context, q queries) error {
 	_, err := q.ExecContext(ctx, `INSERT INTO execution_workload_assignment_format (id, version) VALUES (1, ?)`, workloadAssignmentVersion)
 	return err
 }
