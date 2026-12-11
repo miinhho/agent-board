@@ -15,6 +15,7 @@
   "ignorePatterns": [
     "src/routeTree.gen.ts",
     "src/astryx-themes.ts",
+    "src/themes/agent-board/agent-board.*",
     ".output/**",
     "storybook-static/**"
   ],

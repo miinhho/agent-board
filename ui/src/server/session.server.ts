@@ -73,12 +73,15 @@ export const beginSession = createServerOnlyFn(async (token: string) => {
   return { ok: true } as const;
 });
 
-export const endSession = createServerOnlyFn(() => {
-  revoke();
+export const endSession = createServerOnlyFn((generation: string) => {
+  const id = getCookie(cookie().name);
+  if (!id || sessions.get(id)?.generation !== generation) return;
+  // Invalidate this credential without an old response clearing a newer session cookie.
+  sessions.delete(id);
 });
 
 type Authenticated = { state: "signed-in"; user: SessionUser; token: string; generation: string };
-type Authentication = Authenticated | { state: "signed-out" | "unavailable" };
+type Authentication = Authenticated | { state: "signed-out" } | { state: "unavailable" };
 type Session = Omit<Authenticated, "token"> | Exclude<Authentication, Authenticated>;
 
 async function authenticate(): Promise<Authentication> {
@@ -101,6 +104,13 @@ async function authenticate(): Promise<Authentication> {
     return { state: "unavailable" };
   }
 }
+
+export const verifySession = createServerOnlyFn(async (): Promise<Session> => {
+  const auth = await authenticate();
+  if (auth.state !== "signed-in") return auth;
+  const { state, user, generation } = auth;
+  return { state, user, generation };
+});
 
 export type ApiFailure =
   | "signed-out"

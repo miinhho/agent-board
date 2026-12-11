@@ -2,11 +2,13 @@ import {
   button,
   consolePath,
   expect,
+  expectAccount,
   guest,
   heading,
   link,
   owner,
   signIn,
+  signOut,
   test,
   text,
   unique,
@@ -281,7 +283,7 @@ test("Inbox: a deep second-page return keeps the focused delivery in view", asyn
   }
 
   await signIn(page, consoleURL);
-  await button(page, "Open console navigation").click();
+  await button(page, "Open navigation").click();
   await link(page, "Inbox").click();
   const topicFilter = page.getByRole("textbox", { name: "Topic", exact: true });
   await topicFilter.fill(topic);
@@ -601,8 +603,8 @@ for (const subject of [guest, owner]) {
     // Replace the shared cookie without clearing the original tab's document storage.
     const replacement = await context.newPage();
     await replacement.goto(consolePath(consoleURL, "/"));
-    await expect(text(replacement.getByRole("banner"), owner)).toBeVisible();
-    await button(replacement, "Sign out").click();
+    await expectAccount(replacement, owner);
+    await signOut(replacement);
     await expect(heading(replacement, "Sign in to Agent Board")).toBeVisible();
     await signIn(replacement, consoleURL, subject);
 
@@ -614,10 +616,10 @@ for (const subject of [guest, owner]) {
     });
     await page.goBack();
     await expect(page).toHaveURL(opaqueURL);
-    await expect(text(page.getByRole("banner"), subject)).toBeVisible();
     await expect(page.getByRole("alert")).toHaveText(
       "This Inbox search has expired. Enter the filters again.",
     );
+    await expectAccount(page, subject);
     await expect(topicInput).toHaveValue("");
     await expect(link(page, subscription)).toHaveCount(0);
     expect(await page.evaluate(() => performance.timeOrigin)).toBe(documentStart);
@@ -639,13 +641,13 @@ test("Inbox: rejects an opaque POST if the session changes after verification", 
   const topicInput = page.getByRole("textbox", { name: "Topic", exact: true });
   const replacement = await context.newPage();
   await replacement.goto(consolePath(consoleURL, "/"));
-  await expect(text(replacement.getByRole("banner"), owner)).toBeVisible();
+  await expectAccount(replacement, owner);
 
   await page.route("**/_serverFn/**", async (route) => {
     const request = route.request();
     const data = request.postData();
     if (!data?.includes(topic)) return route.fallback();
-    await button(replacement, "Sign out").click();
+    await signOut(replacement);
     await expect(heading(replacement, "Sign in to Agent Board")).toBeVisible();
     await signIn(replacement, consoleURL);
 
@@ -660,7 +662,7 @@ test("Inbox: rejects an opaque POST if the session changes after verification", 
   await expect(page.getByRole("alert")).toHaveText(
     "This Inbox search has expired. Enter the filters again.",
   );
-  await expect(text(page.getByRole("banner"), owner)).toBeVisible();
+  await expectAccount(page, owner);
   await expect(topicInput).toHaveValue("");
   await expect(link(page, subscription)).toHaveCount(0);
 });
@@ -671,7 +673,7 @@ test("Inbox: a read outage is not an empty search or denial", async ({
 }) => {
   await signIn(page, inboxUnavailableURL);
   await page.goto(consolePath(inboxUnavailableURL, "/inbox", { topic: unique("outage") }));
-  await expect(text(page.getByRole("banner"), owner)).toBeVisible();
+  await expectAccount(page, owner);
   const subscriptions = page.getByRole("region", { name: "Subscriptions", exact: true });
   await expect(subscriptions.getByRole("alert")).toHaveText("Inbox is unavailable. Try again.");
   await expect(button(subscriptions, "Try again")).toBeVisible();

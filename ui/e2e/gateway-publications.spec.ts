@@ -10,6 +10,7 @@ import {
   namespace,
   owner,
   signIn,
+  signOut as revokeSession,
   signOutOriginNamespace,
   test,
   text,
@@ -135,8 +136,9 @@ test("Gateway: lock an editor opened from the list while sign-out is pending", a
     await dialog.dismiss();
   });
   try {
-    await button(page, "Sign out").click();
+    await revokeSession(page);
     await signOut.waiting;
+    await button(page, "Close account").click();
     await link(page, publication).click();
     await expect(heading(page, publication)).toBeVisible();
     await expect(alias).toBeDisabled();
@@ -165,8 +167,9 @@ for (const outcome of ["fail", "lost-reply"] as const) {
 
     const signOut = await holdRequest(page, "POST", outcome);
     try {
-      await answerDiscard(page, true, () => button(page, "Sign out").click());
+      await answerDiscard(page, true, () => revokeSession(page));
       await signOut.waiting;
+      await button(page, "Close account").click();
       await answerDiscard(page, true, () => link(page, "All managed publications").click());
       await link(page, destination).click();
       await expect(heading(page, destination)).toBeVisible();
@@ -178,7 +181,7 @@ for (const outcome of ["fail", "lost-reply"] as const) {
       try {
         signOut.release();
         await check.waiting;
-        await expect(text(page, "Checking publication access…")).toBeVisible();
+        await expect(text(page, "Checking session…")).toBeVisible();
         await expect(alias).toHaveCount(0);
         await expect(button(page, "Replace publication")).toHaveCount(0);
       } finally {
@@ -189,7 +192,9 @@ for (const outcome of ["fail", "lost-reply"] as const) {
         await expect(page.getByLabel("User token")).toBeVisible();
         await expect(heading(page, destination)).toHaveCount(0);
       } else {
-        await expect(page.getByRole("alert")).toHaveText("Sign-out failed. Try again.");
+        await expect(page.getByRole("alert")).toHaveText(
+          "Sign-out failed. Try again from Account.",
+        );
         await expect(heading(page, destination)).toBeVisible();
         await expect(alias).toHaveValue("");
         await expect(alias).toBeEditable();
@@ -229,8 +234,9 @@ test("Gateway: verify the current namespace when the originating namespace loses
 
   const signOut = await holdRequest(page, "POST", "fail");
   try {
-    await answerDiscard(page, true, () => button(page, "Sign out").click());
+    await answerDiscard(page, true, () => revokeSession(page));
     await signOut.waiting;
+    await button(page, "Close account").click();
     await page.getByRole("combobox", { name: "Namespace", exact: true }).click();
     await answerDiscard(page, true, () =>
       page.getByRole("option", { name: namespace, exact: true }).click(),
@@ -249,13 +255,13 @@ test("Gateway: verify the current namespace when the originating namespace loses
     try {
       signOut.release();
       await check.waiting;
-      await expect(text(page, "Checking publication access…")).toBeVisible();
+      await expect(text(page, "Checking session…")).toBeVisible();
       await expect(alias).toHaveCount(0);
     } finally {
       check.release();
     }
 
-    await expect(page.getByRole("alert")).toHaveText("Sign-out failed. Try again.");
+    await expect(page.getByRole("alert")).toHaveText("Sign-out failed. Try again from Account.");
     await expect(alias).toHaveValue("");
     await expect(alias).toBeEditable();
     await button(page, "Remove published-echo").click();
@@ -359,7 +365,8 @@ test("Gateway: confirm sign-out before losing the session and its draft", async 
   await openManaged(page, consoleURL, "console-mcp-legacy");
   const alias = page.getByRole("textbox", { name: /^Alias\b/ });
   await alias.fill("unsaved-at-sign-out");
-  await answerDiscard(page, false, () => button(page, "Sign out").click());
+  await answerDiscard(page, false, () => revokeSession(page));
+  await button(page, "Close account").click();
   await expect(alias).toHaveValue("unsaved-at-sign-out");
   await expect(link(page, "All managed publications")).toBeVisible();
   const sameSession = await page.context().newPage();
@@ -371,17 +378,17 @@ test("Gateway: confirm sign-out before losing the session and its draft", async 
 
   const signOut = await holdRequest(page, "POST", "fail");
   try {
-    await answerDiscard(page, true, () => button(page, "Sign out").click());
+    await answerDiscard(page, true, () => revokeSession(page));
     await signOut.waiting;
     await expect(alias).toBeDisabled();
     await expect(button(page, "Replace publication")).toBeDisabled();
   } finally {
     signOut.release();
   }
-  await expect(page.getByRole("alert")).toHaveText("Sign-out failed. Try again.");
+  await expect(page.getByRole("alert")).toHaveText("Sign-out failed. Try again from Account.");
   await expect(alias).toHaveValue("unsaved-at-sign-out");
   await expect(alias).toBeEditable();
-  await answerDiscard(page, true, () => button(page, "Sign out").click());
+  await answerDiscard(page, true, () => revokeSession(page));
   await expect(page.getByLabel("User token")).toBeVisible();
 });
 
@@ -402,7 +409,7 @@ test("Gateway: verify admission before unlocking a failed sign-out after an outa
   const signOut = await holdRequest(page, "POST", "fail");
   const check = await holdRequest(page, "GET", "fail");
   try {
-    await answerDiscard(page, true, () => button(page, "Sign out").click());
+    await answerDiscard(page, true, () => revokeSession(page));
     await signOut.waiting;
     signOut.release();
     await check.waiting;
@@ -412,11 +419,11 @@ test("Gateway: verify admission before unlocking a failed sign-out after an outa
     check.release();
   }
 
-  await expect(page.getByRole("alert")).toHaveText("Gateway did not return a response.");
+  await expect(page.getByRole("alert")).toHaveText("Sign-out status is unconfirmed.");
   await expect(alias).toHaveCount(0);
   const recertification = await holdRequest(page, "GET");
   try {
-    await button(page, "Try again").click();
+    await button(page, "Check session").click();
     await recertification.waiting;
     await expect(alias).toHaveCount(0);
   } finally {
@@ -661,10 +668,10 @@ test("Gateway: distinguish an empty live endpoint from an unmapped route", async
   await page.goto(consolePath(consoleURL, "/gateway", { area: "mcp", publication }));
   await expect(text(page, empty)).toBeVisible();
   await expect(link(page, alias)).toHaveCount(0);
-  await expect(link(page, "Configuration")).toHaveCount(0);
+  await expect(link(page, "Managed MCP publications")).toHaveCount(0);
   await page.goto(consolePath(consoleURL, "/gateway", { area: "mcp", publication: "sdk-tools" }));
   await expect(page.getByRole("alert")).toContainText("no live MCP route configured");
-  await button(page, "Sign out").click();
+  await revokeSession(page);
   await signIn(page, consoleURL);
   try {
     await openManaged(page, consoleURL, publication);

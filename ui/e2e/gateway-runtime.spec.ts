@@ -5,12 +5,14 @@ import {
   button,
   consolePath,
   expect,
+  expectAccount,
   fixtureValue,
   heading,
   link,
   owner,
   providerWitness,
   signIn,
+  signOut,
   test,
   text,
 } from "./console";
@@ -37,8 +39,10 @@ for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 844 });
     await signIn(page, consoleURL);
     await page.goto(consolePath(consoleURL, "/gateway", { area: "upstreams" }));
-    if (width === 390) await link(page, inventory).press("Enter");
-    else await link(page, inventory).click();
+    if (width === 390) {
+      await button(page, "Open navigation").press("Enter");
+      await link(page.getByRole("dialog", { name: "Agent Board" }), inventory).press("Enter");
+    } else await link(page, inventory).click();
     let submissions = 0;
     page.on("request", (request) => {
       if (request.method() === "POST" && request.url().includes("/_serverFn/")) submissions++;
@@ -192,12 +196,12 @@ test("Registered commands: a replacement operator must review before invoking fr
   const other = await page.context().newPage();
   try {
     await other.goto(consolePath(consoleURL, "/"));
-    await button(other, "Sign out").click();
+    await signOut(other);
     await other
       .getByLabel("User token")
       .fill(fixtureValue("AGENT_BOARD_VERIFY_RUNTIME_OPERATOR_TOKEN"));
     await button(other, "Sign in").press("Enter");
-    await expect(text(other, replacementSubject)).toBeVisible();
+    await expectAccount(other, replacementSubject);
     await other.goto(revisionURL);
     await expect(button(other, "Invoke tool")).toBeEnabled();
     await expect(text(other, artifactDigest("r1"))).toBeVisible();
@@ -205,7 +209,7 @@ test("Registered commands: a replacement operator must review before invoking fr
       .poll(async () => (await runtimeRPCs()).InspectCommandRevision)
       .toBe(baseline.InspectCommandRevision + 1);
 
-    await expect(text(page, owner)).toBeVisible();
+    await expectAccount(page, owner);
     await invoke.click();
     await expect(heading(result, "Account changed")).toBeVisible();
     await expect(result.getByRole("alert")).toContainText("The signed-in account changed.");
@@ -214,7 +218,7 @@ test("Registered commands: a replacement operator must review before invoking fr
     await expect(marker).toHaveCount(0);
     await button(result, "Review current command").click();
     await expect(page).toHaveURL(revisionURL);
-    await expect(text(page, replacementSubject)).toBeVisible();
+    await expectAccount(page, replacementSubject);
     await expect(text(page, artifactDigest("r1"))).toBeVisible();
     await expect(text(result, "Not invoked")).toBeVisible();
     await expect

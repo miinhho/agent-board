@@ -4,14 +4,17 @@ import {
   button,
   consolePath,
   expect,
+  expectAccount,
   fixtureValue,
   foreignNamespace,
+  gatewayWorkspace,
   guest,
   heading,
   link,
   namespace,
   owner,
   signIn,
+  signOut,
   test,
   text,
   unique,
@@ -90,7 +93,7 @@ async function signInHere(page: Page, subject: string) {
     fixtureValue(subject === guest ? "AGENT_BOARD_VERIFY_GUEST_TOKEN" : "AGENT_BOARD_SDK_TOKEN"),
   );
   await button(page, "Sign in").press("Enter");
-  await expect(text(page, subject)).toBeVisible();
+  await expectAccount(page, subject);
 }
 
 for (const delivery of ["while away", "after returning"] as const) {
@@ -119,7 +122,7 @@ for (const delivery of ["while away", "after returning"] as const) {
         newer.id,
       );
 
-      await link(page, "Gateway").click();
+      await (await gatewayWorkspace(page, "Tool catalog")).click();
       await expect(heading(page, "Gateway")).toBeVisible();
       if (delivery === "while away") {
         held.release();
@@ -185,7 +188,10 @@ test("Execution: retry a lost Start reply without creating another Run", async (
     expect(held.requests[1]).toBe(held.requests[0]);
     expect(await onlyRun(operator, task.id)).toBe(runId);
 
-    await link(page, "Back to Task").click();
+    await link(
+      page.getByRole("navigation", { name: "Execution breadcrumbs" }),
+      "sdk-finish",
+    ).click();
     await expect(link(page, "Open Run")).toBeVisible();
     await button(page, "Start another Run").press("Enter");
     await expect(page.getByLabel("Run input")).toHaveValue("");
@@ -226,13 +232,13 @@ test("Execution: fence a late Start reply across Task, namespace, and account ch
     await expect(text(page, "Starting Run…")).toBeVisible();
     await expect(page.getByLabel("Run input")).toHaveValue(runInput);
 
-    await button(page, "Sign out").click();
+    await signOut(page);
     await signInHere(page, guest);
     await selectNamespace(page, namespace);
     await expect(heading(page, "Execution")).toBeVisible();
     await expect(page.locator(`[id="task-${task.id}"]`)).toHaveCount(0);
     await expect(link(page, "Open Run")).toHaveCount(0);
-    await button(page, "Sign out").click();
+    await signOut(page);
     await signInHere(page, owner);
     await selectNamespace(page, namespace);
     await page.locator(`[id="task-${task.id}"]`).click();
@@ -241,7 +247,7 @@ test("Execution: fence a late Start reply across Task, namespace, and account ch
     held.release();
     await held.delivered;
     await (await reply).finished();
-    await link(page, "Gateway").click();
+    await (await gatewayWorkspace(page, "Tool catalog")).click();
     await expect(heading(page, "Gateway")).toBeVisible();
     await page.goBack();
     await expect(page).toHaveURL(returnedToTask);

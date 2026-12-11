@@ -6,6 +6,7 @@ import {
   fixtureImage,
   heading,
   fixtureValue,
+  gatewayWorkspace,
   link,
   owner,
   signIn,
@@ -51,7 +52,7 @@ test("Navigation: retry a failed route loader without losing its scope", async (
     if (blocked++ === 0) await route.abort("failed");
     else await route.continue();
   });
-  await link(page, "Gateway").click();
+  await (await gatewayWorkspace(page, "Tool catalog")).click();
   const retry = button(page, "Try again");
   await expect(retry).toBeVisible();
   await retry.click();

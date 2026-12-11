@@ -11,6 +11,7 @@ dist-ssr
 .vinxi
 __unconfig*
 todos.json
+src/themes/agent-board/agent-board.*
 
 *storybook.log
 storybook-static

@@ -19,14 +19,29 @@ import { useState } from "react";
 import type { FormEvent, MouseEvent, ReactNode } from "react";
 import type { ApiResult } from "../../server/session.server";
 import type { ExecutionSearch } from "./execution-search";
-import { ExecutionLink, Problem, Time, executionStyles, runStateLabel } from "./execution-ui";
+import { ExecutionLink, Problem, Time, executionStyles } from "./execution-ui";
+import { RunOutcome } from "./RunStatus";
 import { runElapsed } from "./run-elapsed";
 import type { TaskDiscoveryPage } from "./task-discovery";
 import { scheduleLabels } from "./task-spec";
+import type { ExecutionListSource } from "./use-execution-navigation";
 
 const ActionLink = createLink(Button);
 const styles = stylex.create({
-  lists: { display: "grid", gap: spacingVars["--spacing-7"], minWidth: 0 },
+  lists: {
+    display: "grid",
+    gridTemplateColumns: "minmax(0, 1fr)",
+    alignItems: "start",
+    gap: spacingVars["--spacing-7"],
+    minWidth: 0,
+  },
+  overview: {
+    gridTemplateColumns: {
+      default: null,
+      "@container (min-width: 57rem)": "minmax(17rem, min(34%, 40rem)) minmax(0, 1fr)",
+    },
+  },
+  wrap: { minInlineSize: 0, overflowWrap: "anywhere" },
   elapsed: { whiteSpace: "nowrap" },
   filter: { display: "flex", flexWrap: "wrap", alignItems: "end", gap: spacingVars["--spacing-2"] },
   disclosure: { cursor: "pointer", marginBlockEnd: spacingVars["--spacing-2"] },
@@ -182,6 +197,7 @@ export function ExecutionLists({
   runs,
   taskName,
   search,
+  listSource,
   onSearch,
   refresh,
 }: {
@@ -189,6 +205,7 @@ export function ExecutionLists({
   runs: ApiResult<RunSummaryPage>;
   taskName?: string;
   search: ExecutionSearch;
+  listSource?: ExecutionListSource;
   onSearch: (search: ExecutionSearch) => void;
   refresh: () => void;
 }) {
@@ -197,7 +214,10 @@ export function ExecutionLists({
   );
   const taskPage = tasks?.ok ? tasks.value : undefined;
   return (
-    <section {...stylex.props(styles.lists)} aria-label="Execution records">
+    <section
+      {...stylex.props(styles.lists, tasks && styles.overview)}
+      aria-label="Execution records"
+    >
       {tasks && (
         <section {...stylex.props(executionStyles.stack)} aria-labelledby="tasks-heading">
           <header {...stylex.props(executionStyles.header)}>
@@ -246,10 +266,14 @@ export function ExecutionLists({
                         <Link
                           to="/"
                           search={{ ...search, task: task.id }}
-                          state={{ executionTaskReturn: true }}
+                          state={
+                            listSource && {
+                              executionRowSource: { ...listSource, rowId: `task-${task.id}` },
+                            }
+                          }
                           preload={false}
                           id={`task-${task.id}`}
-                          {...stylex.props(executionStyles.link)}
+                          {...stylex.props(executionStyles.link, styles.wrap)}
                         >
                           {task.executable || task.id}
                         </Link>
@@ -325,7 +349,12 @@ export function ExecutionLists({
         )}
         {runs.ok ? (
           runs.value.runs.length ? (
-            <Table density="compact">
+            <Table
+              id="execution-run-comparison"
+              aria-label="Run comparison"
+              density="compact"
+              hasHover
+            >
               <TableHeader>
                 <TableRow>
                   {!search.runTask && <TableHeaderCell>Task</TableHeaderCell>}
@@ -355,7 +384,11 @@ export function ExecutionLists({
                       <Link
                         to="/"
                         search={{ ...search, run: run.id }}
-                        state={{ executionRunReturn: true }}
+                        state={
+                          listSource && {
+                            executionRowSource: { ...listSource, rowId: `run-${run.id}` },
+                          }
+                        }
                         preload={false}
                         id={`run-${run.id}`}
                         {...stylex.props(executionStyles.link)}
@@ -368,7 +401,7 @@ export function ExecutionLists({
                       </Link>
                     </TableCell>
                     <TableCell>
-                      <Text weight="semibold">{runStateLabel(run.state)}</Text>
+                      <RunOutcome state={run.state} />
                     </TableCell>
                     <TableCell>
                       <Text hasTabularNumbers xstyle={styles.elapsed}>

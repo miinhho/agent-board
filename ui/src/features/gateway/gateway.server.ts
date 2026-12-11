@@ -56,7 +56,13 @@ async function loadPublication(
 export const loadGateway = createServerOnlyFn(async (selection: GatewaySelection) => {
   const { namespace, area = "tools", publication, create, capability, revision } = selection;
   if (area === "a2a") {
-    const { session, result: routes } = await loadA2ARoutes(namespace);
+    const [{ session, result: routes }, admission] = await Promise.all([
+      loadA2ARoutes(namespace),
+      scoped(namespace, async ({ admin }, signal) => {
+        await admin.upstreams.list({ signal });
+        return null;
+      }),
+    ]);
     if (
       session.state !== "signed-in" ||
       !namespace ||
@@ -67,7 +73,11 @@ export const loadGateway = createServerOnlyFn(async (selection: GatewaySelection
         result: { ok: false, reason: routes.ok ? "denied" : routes.reason } as const,
       };
     }
-    const view: GatewayView = { area, routes, access: routes.ok ? operatorAccess : routes };
+    const access =
+      admission.session.state === "signed-in" && admission.session.generation === session.generation
+        ? admission.result
+        : ({ ok: false, reason: "unavailable" } as const);
+    const view: GatewayView = { area, routes, access };
     return { session, result: { ok: true, value: view } as const };
   }
   return scoped(namespace, async (gateway, signal): Promise<GatewayView> => {

@@ -61,7 +61,7 @@ test("Inbox: page and inspect 55 deliveries across work area widths", async ({
 
   await page.setViewportSize({ width: 390, height: 844 });
   await signIn(page, consoleURL);
-  await button(page, "Open console navigation").click();
+  await button(page, "Open navigation").click();
   await link(page, "Inbox").click();
   const topicFilter = page.getByRole("textbox", { name: "Topic", exact: true });
   await topicFilter.fill(topic);

@@ -1,9 +1,9 @@
 import { Button } from "@astryxdesign/core/Button";
+import { BreadcrumbItem, Breadcrumbs } from "@astryxdesign/core/Breadcrumbs";
 import { Heading } from "@astryxdesign/core/Heading";
 import * as stylex from "@stylexjs/stylex";
-import { Link, useRouter, useRouterState } from "@tanstack/react-router";
-import { useEffect, useRef } from "react";
-import type { MouseEvent } from "react";
+import { Link, createLink } from "@tanstack/react-router";
+import { useRef } from "react";
 import type { ApiResult } from "../../server/session.server";
 import { ExecutionLists } from "./ExecutionLists";
 import { RunDetail } from "./RunDetail";
@@ -12,13 +12,14 @@ import { TaskEditor } from "./TaskEditor";
 import type { ExecutionSearch } from "./execution-search";
 import type { ExecutionView } from "./execution.server";
 import { ExecutionLink, Problem, executionStyles } from "./execution-ui";
+import { useExecutionNavigation } from "./use-execution-navigation";
 
-declare module "@tanstack/history" {
-  interface HistoryState {
-    executionRunReturn?: boolean;
-    executionTaskReturn?: boolean;
-  }
-}
+const Ancestor = createLink(BreadcrumbItem);
+const styles = stylex.create({
+  workArea: { containerType: "inline-size", inlineSize: "100%" },
+  breadcrumb: { minInlineSize: 0, maxInlineSize: "100%", overflowWrap: "anywhere" },
+  heading: { minInlineSize: 0, overflowWrap: "anywhere" },
+});
 
 export function ExecutionConsole({
   subject,
@@ -38,34 +39,7 @@ export function ExecutionConsole({
   refresh: () => void;
 }) {
   const pane = useRef<HTMLElement>(null);
-  const router = useRouter();
-  const fromRunList = useRouterState({
-    select: (state) => state.location.state.executionRunReturn,
-  });
-  const fromTaskList = useRouterState({
-    select: (state) => state.location.state.executionTaskReturn,
-  });
-  const selected = search.create
-    ? "create"
-    : search.run
-      ? `run-${search.run}`
-      : search.task
-        ? `task-${search.task}`
-        : "";
-  const previous = useRef(selected);
-
-  useEffect(() => {
-    const prior = previous.current;
-    previous.current = selected;
-    if (selected === prior) return;
-    const resultsHeading =
-      prior.startsWith("run-") || search.runTask ? "runs-heading" : "tasks-heading";
-    const focus =
-      (!selected && (document.getElementById(prior) ?? document.getElementById(resultsHeading))) ||
-      pane.current;
-    focus?.focus({ preventScroll: true });
-  }, [selected, search.runTask]);
-
+  const selected = Boolean(search.create || search.run || search.task);
   const lists = { ...search, create: undefined, task: undefined, run: undefined };
   const detail = result.ok ? result.value : undefined;
   const page = search.create
@@ -81,63 +55,73 @@ export function ExecutionConsole({
       : detail?.mode === "task" && detail.task.ok
         ? detail.task.value.spec.argv[0]
         : undefined;
-  const returnToRuns = {
-    ...lists,
-    runTask: fromRunList
-      ? lists.runTask
-      : (lists.runTask ??
-        (detail?.mode === "run" && detail.run.ok ? detail.run.value.taskId : undefined)),
-  };
-
-  function historyReturn(event: MouseEvent<HTMLAnchorElement>) {
-    if (
-      !router.history.canGoBack() ||
-      event.button !== 0 ||
-      event.ctrlKey ||
-      event.metaKey ||
-      event.shiftKey ||
-      event.altKey
-    )
-      return;
-    event.preventDefault();
-    router.history.back();
-  }
+  const parentTask = detail?.mode === "run" && detail.run.ok ? detail.run.value.taskId : undefined;
+  const inventory = search.runTask ? { ...lists, runTask: undefined, runPage: undefined } : lists;
+  const view = search.create
+    ? "create"
+    : search.run
+      ? `run-${search.run}`
+      : search.task
+        ? `task-${search.task}`
+        : search.runTask
+          ? "comparison"
+          : "inventory";
+  const { key, listSource, returnToList } = useExecutionNavigation(pane, view, selected, lists);
 
   return (
-    <section ref={pane} tabIndex={-1} aria-label={page} {...stylex.props(executionStyles.stack)}>
+    <section ref={pane} aria-label={page} {...stylex.props(executionStyles.stack, styles.workArea)}>
       {selected && (
-        <nav {...stylex.props(executionStyles.row)} aria-label="Execution navigation">
-          {search.run ? (
-            <Link
+        <Breadcrumbs label="Execution breadcrumbs" variant="supporting">
+          <Ancestor
+            to="/"
+            search={inventory}
+            preload={false}
+            isCurrent={false}
+            activeOptions={{ exact: true }}
+          >
+            Execution
+          </Ancestor>
+          {!search.create && parentTask && (
+            <Ancestor
               to="/"
-              search={returnToRuns}
+              search={{ ...lists, task: parentTask }}
               preload={false}
-              onClick={fromRunList ? historyReturn : undefined}
-              {...stylex.props(executionStyles.link)}
+              isCurrent={false}
+              activeOptions={{ exact: true }}
+              xstyle={styles.breadcrumb}
             >
-              Back to runs
-            </Link>
-          ) : (
-            <Link
-              to="/"
-              search={lists}
-              preload={false}
-              onClick={fromTaskList ? historyReturn : undefined}
-              {...stylex.props(executionStyles.link)}
-            >
-              Back to Execution
-            </Link>
+              {taskName || "Task"}
+            </Ancestor>
           )}
-          {search.run && search.task && (
-            <ExecutionLink search={{ ...search, run: undefined }}>Back to Task</ExecutionLink>
-          )}
-        </nav>
+          <BreadcrumbItem isCurrent>{page}</BreadcrumbItem>
+        </Breadcrumbs>
       )}
       {(selected || !search.runTask || detail?.mode !== "lists") && (
         <header {...stylex.props(executionStyles.header)}>
-          <Heading level={1}>{taskName ? `${page}: ${taskName}` : page}</Heading>
+          <Heading level={1} tabIndex={-1} xstyle={styles.heading}>
+            {taskName ? `${page}: ${taskName}` : page}
+          </Heading>
           {!selected && <Button label="Refresh lists" size="sm" onClick={refresh} />}
         </header>
+      )}
+      {selected && (
+        <nav {...stylex.props(executionStyles.row)} aria-label="Execution return">
+          <Link
+            to="/"
+            search={lists}
+            state={{ executionReturnFor: key }}
+            preload={false}
+            onClick={returnToList}
+            {...stylex.props(executionStyles.link)}
+          >
+            {search.run && !search.create ? "Back to runs" : "Back to Execution"}
+          </Link>
+          {parentTask && (
+            <ExecutionLink search={{ ...lists, runTask: parentTask, runPage: undefined }}>
+              Runs for this Task
+            </ExecutionLink>
+          )}
+        </nav>
       )}
       {!result.ok ? (
         <Problem reason={result.reason} retry={refresh} />
@@ -147,6 +131,7 @@ export function ExecutionConsole({
           runs={result.value.runs}
           taskName={result.value.taskName}
           search={search}
+          listSource={listSource}
           onSearch={onSearch}
           refresh={refresh}
         />
@@ -173,9 +158,7 @@ export function ExecutionConsole({
           key={result.value.run.value.id}
           run={result.value.run.value}
           attempts={result.value.attempts}
-          taskName={result.value.taskName}
           namespace={namespace}
-          search={search}
           refresh={refresh}
         />
       ) : (
