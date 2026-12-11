@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as GatewayRouteImport } from './routes/gateway'
 import { Route as InboxRouteImport } from './routes/inbox'
 import { Route as SandboxRouteImport } from './routes/sandbox'
+import { Route as AdminAccessRouteImport } from './routes/admin.access'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -34,18 +35,25 @@ const SandboxRoute = SandboxRouteImport.update({
   path: '/sandbox',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AdminAccessRoute = AdminAccessRouteImport.update({
+  id: '/admin/access',
+  path: '/admin/access',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/gateway': typeof GatewayRoute
   '/inbox': typeof InboxRoute
   '/sandbox': typeof SandboxRoute
+  '/admin/access': typeof AdminAccessRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/gateway': typeof GatewayRoute
   '/inbox': typeof InboxRoute
   '/sandbox': typeof SandboxRoute
+  '/admin/access': typeof AdminAccessRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -53,13 +61,14 @@ export interface FileRoutesById {
   '/gateway': typeof GatewayRoute
   '/inbox': typeof InboxRoute
   '/sandbox': typeof SandboxRoute
+  '/admin/access': typeof AdminAccessRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/gateway' | '/inbox' | '/sandbox'
+  fullPaths: '/' | '/gateway' | '/inbox' | '/sandbox' | '/admin/access'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/gateway' | '/inbox' | '/sandbox'
-  id: '__root__' | '/' | '/gateway' | '/inbox' | '/sandbox'
+  to: '/' | '/gateway' | '/inbox' | '/sandbox' | '/admin/access'
+  id: '__root__' | '/' | '/gateway' | '/inbox' | '/sandbox' | '/admin/access'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -67,6 +76,7 @@ export interface RootRouteChildren {
   GatewayRoute: typeof GatewayRoute
   InboxRoute: typeof InboxRoute
   SandboxRoute: typeof SandboxRoute
+  AdminAccessRoute: typeof AdminAccessRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -99,6 +109,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SandboxRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/admin/access': {
+      id: '/admin/access'
+      path: '/admin/access'
+      fullPath: '/admin/access'
+      preLoaderRoute: typeof AdminAccessRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -107,6 +124,7 @@ const rootRouteChildren: RootRouteChildren = {
   GatewayRoute: GatewayRoute,
   InboxRoute: InboxRoute,
   SandboxRoute: SandboxRoute,
+  AdminAccessRoute: AdminAccessRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
