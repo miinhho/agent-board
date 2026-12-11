@@ -668,6 +668,27 @@ async fn verify_workspaces(workspaces: &Workspaces, config: &ConnectionOptions) 
         WorkspaceProviderObservationStatus::Absent
     );
     assert!(observed.provider_observation.checked_at.is_some());
+    let operation_id = "rust-lost-create-reply";
+    let image = Some("sdk:lost-create-reply");
+    let failure = workspaces
+        .temporary(
+            operation_id,
+            image,
+            None,
+            async |_| -> Result<(), SdkError> {
+                panic!("temporary operation ran without a Workspace ID");
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(failure, TemporaryError::Create { operation_id: recorded, source }
+        if recorded == operation_id && source.code() == Some(Code::FailedPrecondition))
+    );
+    let reconciled = workspaces.create(operation_id, image, None).await?;
+    assert_eq!(Some(reconciled.image.as_str()), image);
+    workspaces.delete(&reconciled.id).await?;
+
     let remaining = workspaces.list(WorkspaceListOptions::default()).await?;
     assert_eq!(
         remaining
@@ -1042,8 +1063,9 @@ async fn verify_assignment() -> Check {
         "http://{}",
         env::var("AGENT_BOARD_ASSIGNMENT_ENDPOINT")?
     ));
-    options.execution.credential =
-        Some(Credential::Bearer(env::var("AGENT_BOARD_ASSIGNMENT_TOKEN")?));
+    options.execution.credential = Some(Credential::Bearer(env::var(
+        "AGENT_BOARD_ASSIGNMENT_TOKEN",
+    )?));
     let app = AgentBoard::new("sdk-assignment", options)?;
     let execution = app.execution();
     let initial = execution.get_workload_assignment("owner").await?;

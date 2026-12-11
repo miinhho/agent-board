@@ -850,6 +850,20 @@ try {
 	assert.deepEqual(observed.workspace, recorded.workspace);
 	assert.equal(observed.providerObservation.status, "absent");
 	assert.ok(observed.providerObservation.checkedAt);
+	const ambiguous = {
+		operationId: `${id}-lost-create-reply`,
+		image: "sdk:lost-create-reply",
+	};
+	await assert.rejects(
+		app.workspaces.temporary(ambiguous, async () =>
+			assert.fail("temporary operation ran without a Workspace ID"),
+		),
+		{ code: RpcStatus.FAILED_PRECONDITION },
+	);
+	const reconciled = await app.workspaces.create(ambiguous);
+	assert.equal(reconciled.image, ambiguous.image);
+	await app.workspaces.delete(reconciled.id);
+
 	const remaining = await app.workspaces.list();
 	assert.deepEqual(
 		remaining.workspaces.map(({ id }) => id),
