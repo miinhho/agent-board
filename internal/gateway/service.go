@@ -104,6 +104,7 @@ type Store interface {
 	// Otherwise the complete publication must match the tag before replacement.
 	WriteVirtualServer(ctx context.Context, namespace string, server VirtualServer, expectedTag *string) error
 	ListGrants(ctx context.Context, namespace string) ([]Grant, error)
+	ReadConfiguredGrantContext(ctx context.Context, namespace string, source ConfiguredGrantSource, pageSize int, pageToken string) (ConfiguredGrantPage, error)
 	ListManagedVirtualServers(ctx context.Context, namespace string) ([]string, error)
 	GetManagedVirtualServer(ctx context.Context, namespace, id string) (Publication, error)
 	ListManagedMcpTargets(ctx context.Context, namespace string) ([]ManagedMcpTarget, error)
