@@ -2,10 +2,16 @@ import { RpcError, RpcStatus } from "@agent-board/sdk";
 import type { AgentBoard, PublicationDeliveryPage, inbox } from "@agent-board/sdk";
 import { createServerOnlyFn } from "@tanstack/react-start";
 import { getRequest } from "@tanstack/react-start/server";
-import { withScopedApi, withScopedUser } from "../../server/session.server";
-import type { ApiResult } from "../../server/session.server";
+import { withScopedApi, withScopedSession } from "../../server/session.server";
+import type { ApiFailure, ApiResult, ScopedSession } from "../../server/session.server";
 import { hasInvalidInboxCursor } from "./inbox-input";
-import type { InboxQueryIssue, InboxRead, InboxSearch, InboxWrite } from "./inbox-input";
+import type {
+  InboxQueryIssue,
+  InboxRead,
+  InboxSearch,
+  InboxWorkloadRequest,
+  InboxWrite,
+} from "./inbox-input";
 import type { InboxWriteReceipt } from "./inbox-receipt";
 
 export type DeliveryDetail = {
@@ -26,13 +32,13 @@ export type InboxResult = ApiResult<InboxPage> | { ok: false; reason: InboxQuery
 
 function scoped<T>(
   namespace: string | undefined,
-  action: (client: AgentBoard["inbox"], signal: AbortSignal, generation: string) => Promise<T>,
+  action: (client: AgentBoard["inbox"], signal: AbortSignal, session: ScopedSession) => Promise<T>,
 ) {
   const signal = getRequest().signal;
   return withScopedApi(
     namespace,
     { role: "inbox", address: process.env.AGENT_BOARD_INBOX_ADDRESS || undefined },
-    (api, generation) => action(api.inbox, signal, generation),
+    (client, session) => action(client, signal, session),
   );
 }
 
@@ -51,34 +57,37 @@ function formatPreview(payload: Buffer): DeliveryDetail["preview"] {
 }
 
 export const verifyInboxScope = createServerOnlyFn((namespace: string | undefined) =>
-  withScopedUser<null, never>(namespace, async () => ({ ok: true, value: null })),
+  withScopedSession<null, never>(namespace, async () => ({ ok: true, value: null })),
 );
 
 export const loadInbox = createServerOnlyFn(async (search: InboxRead) => {
   const issue = search.issue ?? (hasInvalidInboxCursor(search) ? "invalid-cursor" : undefined);
   if (issue) {
-    return withScopedUser<never, InboxQueryIssue>(search.namespace, async () => ({
+    return withScopedSession<never, InboxQueryIssue>(search.namespace, async () => ({
       ok: false,
       reason: issue,
     }));
   }
-  const { session, result } = await scoped(search.namespace, async (client, signal, generation) => {
-    if (search.generation !== undefined && search.generation !== generation) {
-      return "query-expired" as const;
-    }
-    try {
-      return await inspectInbox(search, client, signal);
-    } catch (error) {
-      if (
-        error instanceof RpcError &&
-        error.code === RpcStatus.INVALID_ARGUMENT &&
-        error.details === "invalid inbox cursor"
-      ) {
-        return "invalid-cursor" as const;
+  const { session, result } = await scoped(
+    search.namespace,
+    async (client, signal, { generation }) => {
+      if (search.generation !== undefined && search.generation !== generation) {
+        return "query-expired" as const;
       }
-      throw error;
-    }
-  });
+      try {
+        return await inspectInbox(search, client, signal);
+      } catch (error) {
+        if (
+          error instanceof RpcError &&
+          error.code === RpcStatus.INVALID_ARGUMENT &&
+          error.details === "invalid inbox cursor"
+        ) {
+          return "invalid-cursor" as const;
+        }
+        throw error;
+      }
+    },
+  );
   const inspection: InboxResult = !result.ok
     ? result
     : typeof result.value === "string"
@@ -151,29 +160,69 @@ async function inspectInbox(
   };
 }
 
-export const applyInboxChange = createServerOnlyFn(async ({ change, generation }: InboxWrite) => {
-  const { result } = await scoped<InboxWriteReceipt>(
-    change.namespace,
-    async (client, signal, current) => {
-      if (generation !== current)
-        throw new RpcError(RpcStatus.PERMISSION_DENIED, "Inbox session changed");
-      if (change.action === "register") {
-        const receipt = await client.registerSubscriptionWithReceipt(
+export type InboxWorkloadFailure = ApiFailure | "session-changed" | "unsupported";
+type WorkloadPage = { workloadIds: string[]; nextPageToken: string };
+export type InboxWorkloadResult = ApiResult<WorkloadPage, InboxWorkloadFailure>;
+
+export const listInboxWorkloads = createServerOnlyFn(
+  async (request: InboxWorkloadRequest): Promise<InboxWorkloadResult> => {
+    const { result } = await scoped<InboxWorkloadResult>(
+      request.namespace,
+      async (client, signal, current) => {
+        if (
+          current.generation !== request.generation ||
+          current.subject !== request.subject ||
+          current.inboxBinding !== request.binding
+        )
+          return { ok: false, reason: "session-changed" };
+        try {
+          const value = await client.listSubscriptionWorkloads({
+            pageToken: request.pageToken,
+            pageSize: 50,
+            signal,
+          });
+          return { ok: true, value };
+        } catch (error) {
+          if (error instanceof RpcError && error.code === RpcStatus.UNIMPLEMENTED) {
+            return { ok: false, reason: "unsupported" };
+          }
+          throw error;
+        }
+      },
+    );
+    return result.ok ? result.value : result;
+  },
+);
+
+export const applyInboxChange = createServerOnlyFn(
+  async ({ change, generation, subject, binding }: InboxWrite) => {
+    const { result } = await scoped<InboxWriteReceipt>(
+      change.namespace,
+      async (client, signal, current) => {
+        if (
+          generation !== current.generation ||
+          binding !== current.inboxBinding ||
+          (binding !== undefined && subject !== current.subject)
+        )
+          throw new RpcError(RpcStatus.PERMISSION_DENIED, "Inbox session changed");
+        if (change.action === "register") {
+          const receipt = await client.registerSubscriptionWithReceipt(
+            change.topic,
+            change.subscriptionId,
+            change.workloadId,
+            { signal },
+          );
+          return { action: "register", subscriptionId: receipt.subscriptionId };
+        }
+        const receipt = await client.publishWithReceipt(
           change.topic,
-          change.subscriptionId,
-          change.workloadId,
+          change.messageId,
+          Buffer.from(change.payload, "utf8"),
           { signal },
         );
-        return { action: "register", subscriptionId: receipt.subscriptionId };
-      }
-      const receipt = await client.publishWithReceipt(
-        change.topic,
-        change.messageId,
-        Buffer.from(change.payload, "utf8"),
-        { signal },
-      );
-      return { action: "publish", messageId: receipt.messageId };
-    },
-  );
-  return result;
-});
+        return { action: "publish", messageId: receipt.messageId };
+      },
+    );
+    return result;
+  },
+);

@@ -40,11 +40,27 @@ func ReadPassphrase(src io.Reader, passphrase []byte, expected Binding) (*Snapsh
 // Identity input is one native age X25519 key line (optional LF or CRLF). The
 // caller owns path/ACL validation, isolation of the two handles, and closing.
 func ReadX25519(src, identitySrc io.Reader, expected Binding) (*Snapshot, error) {
-	key, err := io.ReadAll(&boundedReader{src: identitySrc, remaining: maxIdentityBytes})
-	defer clear(key)
+	var storage [maxIdentityBytes + 1]byte
+	defer clear(storage[:])
+	key, err := readIdentityBytes(identitySrc, &storage)
 	if err != nil {
 		return nil, err
 	}
+	return readX25519(src, key, expected)
+}
+
+func readIdentityBytes(src io.Reader, storage *[maxIdentityBytes + 1]byte) ([]byte, error) {
+	n, err := io.ReadFull(&boundedReader{src: src, remaining: maxIdentityBytes}, storage[:])
+	if n > maxIdentityBytes {
+		return nil, ErrTooLarge
+	}
+	if err != io.EOF && err != io.ErrUnexpectedEOF {
+		return nil, err
+	}
+	return storage[:n], nil
+}
+
+func readX25519(src io.Reader, key []byte, expected Binding) (*Snapshot, error) {
 	if line, found := bytes.CutSuffix(key, []byte("\n")); found {
 		key, _ = bytes.CutSuffix(line, []byte("\r"))
 	}

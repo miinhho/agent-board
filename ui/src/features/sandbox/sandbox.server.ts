@@ -3,7 +3,7 @@ import type { AgentBoard } from "@agent-board/sdk";
 import { createServerOnlyFn } from "@tanstack/react-start";
 import { getRequest } from "@tanstack/react-start/server";
 import { createHash } from "node:crypto";
-import { withScopedApi, withScopedUser } from "../../server/session.server";
+import { withScopedApi, withScopedSession } from "../../server/session.server";
 import type { CreateAttempt, DeleteRequest, InspectRequest, SandboxSearch } from "./sandbox-input";
 import type {
   CreateResult,
@@ -26,7 +26,7 @@ function workspaceApi<T>(
   return withScopedApi(
     namespace,
     { role: "workspaces", address: process.env.AGENT_BOARD_WORKSPACE_ADDRESS || undefined },
-    (api) => action(api.workspaces, signal),
+    (workspaces) => action(workspaces, signal),
   );
 }
 
@@ -36,7 +36,7 @@ function taskReferences(namespace: string | undefined, workspaceId: string) {
   return withScopedApi(
     namespace,
     { role: "execution", address: process.env.AGENT_BOARD_EXECUTION_ADDRESS || undefined },
-    async ({ execution }) => {
+    async (execution) => {
       const deadline = Date.now() + scanTimeoutMs;
       const tokens = new Set<string>();
       const seen = new Set<string>();
@@ -77,7 +77,7 @@ export const loadSandbox = createServerOnlyFn(async (search: SandboxSearch) => {
   if (search.create) {
     return {
       mode: "create" as const,
-      ...(await withScopedUser<null, never>(namespace, allowScope)),
+      ...(await withScopedSession<null, never>(namespace, allowScope)),
     };
   }
   if (!workspace) {
@@ -110,7 +110,7 @@ async function allowScope() {
 
 export const observeSandbox = createServerOnlyFn(async (request: InspectRequest) => {
   const { namespace, subject, workspace } = request;
-  const scope = await withScopedUser<null, never>(namespace, allowScope);
+  const scope = await withScopedSession<null, never>(namespace, allowScope);
   if (!scope.result.ok) return scope.result;
   if (scope.session.state !== "signed-in" || scope.session.user.subject !== subject) {
     return { ok: false, reason: "denied" } as const;
@@ -124,7 +124,7 @@ export const observeSandbox = createServerOnlyFn(async (request: InspectRequest)
 export const createSandbox = createServerOnlyFn(
   async (attempt: CreateAttempt): Promise<CreateResult> => {
     const { namespace, subject, operationId, image, ttlSeconds } = attempt;
-    const scope = await withScopedUser<null, never>(namespace, allowScope);
+    const scope = await withScopedSession<null, never>(namespace, allowScope);
     if (!scope.result.ok) return scope.result;
     if (scope.session.state !== "signed-in" || scope.session.user.subject !== subject) {
       return { ok: false, reason: "denied" };

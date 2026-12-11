@@ -6,7 +6,7 @@ import { AgentBoardShell } from "../components/AgentBoardShell";
 import { AccessScreen } from "../features/access/AccessScreen";
 import { AccessReturn } from "../features/access/AccessReturn";
 import { observeAccessSession } from "../features/access/access-session-events";
-import { observeTabReturn } from "../features/access/observe-tab-return";
+import { observeTabReturn } from "../features/auth/observe-tab-return";
 import { readSession } from "../features/auth/session.functions";
 import { getAccess } from "../features/access/access.functions";
 import { accessSearch } from "../features/access/access-input";

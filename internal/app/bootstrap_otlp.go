@@ -1,0 +1,210 @@
+package app
+
+import (
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+
+	"github.com/miinhho/agent-board/internal/platform/vault"
+)
+
+var bootstrapOTLPSignalNames = [...]string{"traces", "metrics", "logs"}
+
+type bootstrapOTLPSignals uint8
+
+func parseBootstrapOTLPSignals(names []string) bootstrapOTLPSignals {
+	var chosen bootstrapOTLPSignals
+	for _, name := range names {
+		var flag bootstrapOTLPSignals
+		for i, supported := range bootstrapOTLPSignalNames {
+			if name == supported {
+				flag = 1 << i
+				break
+			}
+		}
+		if flag == 0 || chosen&flag != 0 {
+			return 0
+		}
+		chosen |= flag
+	}
+	return chosen
+}
+
+// The pinned HTTP exporters can read environment-backed client keys and CAs
+// before options are applied. Check names only, and repeat this guard at the
+// constructor boundary when activating the prepared exporters.
+func (signals bootstrapOTLPSignals) rejectAmbient() error {
+	const prefix = "OTEL_EXPORTER_OTLP_"
+	check := func(scope string) error {
+		for _, setting := range [...]string{"ENDPOINT", "CERTIFICATE", "CLIENT_CERTIFICATE", "CLIENT_KEY", "HEADERS", "INSECURE", "COMPRESSION", "PROTOCOL", "TIMEOUT"} {
+			name := prefix + scope + setting
+			if _, exists := os.LookupEnv(name); exists {
+				return fmt.Errorf("telemetry: ambient %s is not allowed with explicit OTLP configuration", name)
+			}
+		}
+		return nil
+	}
+	if err := check(""); err != nil {
+		return err
+	}
+	for i, signal := range bootstrapOTLPSignalNames {
+		if signals&(1<<i) != 0 {
+			if err := check(strings.ToUpper(signal) + "_"); err != nil {
+				return err
+			}
+			if signal == "metrics" {
+				for _, suffix := range [...]string{"METRICS_TEMPORALITY_PREFERENCE", "METRICS_DEFAULT_HISTOGRAM_AGGREGATION"} {
+					if _, exists := os.LookupEnv(prefix + suffix); exists {
+						return fmt.Errorf("telemetry: ambient %s is not allowed with explicit OTLP configuration", prefix+suffix)
+					}
+				}
+			}
+		}
+	}
+	return nil
+}
+
+type bootstrapOTLPManifest struct {
+	Origin    string            `json:"origin"`
+	Signals   []string          `json:"signals"`
+	CA        string            `json:"ca"`
+	HeaderRef *vault.Ref        `json:"header_ref"`
+	ClientTLS *bootstrapKeyPair `json:"client_tls"`
+}
+
+type bootstrapOTLPPlan struct {
+	origin, serverName, ca string
+	signals                bootstrapOTLPSignals
+	headerRef              *vault.Ref
+	clientTLS              *bootstrapKeyPair
+}
+
+type bootstrapOTLPReady struct {
+	endpoints               [len(bootstrapOTLPSignalNames)]string
+	signals                 bootstrapOTLPSignals
+	headerName, headerValue string
+	tls                     *tls.Config
+}
+
+func (bootstrapOTLPReady) Format(out fmt.State, _ rune) {
+	_, _ = io.WriteString(out, "[redacted OTLP settings]")
+}
+
+func (m *bootstrapOTLPManifest) plan(dir string) (*bootstrapOTLPPlan, error) {
+	host, ok := bootstrapHTTPSOrigin(m.Origin)
+	signals := parseBootstrapOTLPSignals(m.Signals)
+	if !ok || signals == 0 || !validBootstrapFilePath(m.CA) {
+		return nil, fmt.Errorf("%w: telemetry requires an HTTPS origin, distinct signals and CA", errBootstrapManifest)
+	}
+	if m.HeaderRef != nil && !validBootstrapRef(*m.HeaderRef, vault.OTLPHeader) {
+		return nil, fmt.Errorf("%w: telemetry.header_ref", errBootstrapManifest)
+	}
+	if m.ClientTLS != nil && !m.ClientTLS.plan(dir, vault.OTLPClientKey) {
+		return nil, fmt.Errorf("%w: telemetry.client_tls", errBootstrapManifest)
+	}
+	return &bootstrapOTLPPlan{
+		origin: m.Origin, serverName: host, ca: resolvePath(dir, m.CA), signals: signals,
+		headerRef: m.HeaderRef, clientTLS: m.ClientTLS,
+	}, nil
+}
+
+type bootstrapOTLPDestination struct {
+	Origin  string   `json:"origin"`
+	Signals []string `json:"signals"`
+}
+
+func (p *bootstrapOTLPPlan) matches(destination bootstrapOTLPDestination) bool {
+	return destination.Origin == p.origin && parseBootstrapOTLPSignals(destination.Signals) == p.signals
+}
+
+type bootstrapOTLPHeader struct {
+	Destination bootstrapOTLPDestination `json:"destination"`
+	Name        string                   `json:"name"`
+	Value       string                   `json:"value"`
+}
+
+type bootstrapOTLPClientKey struct {
+	Destination bootstrapOTLPDestination `json:"destination"`
+	KeyPEM      []byte                   `json:"key_pem"`
+}
+
+func (p *bootstrapOTLPPlan) preflight(snapshot *vault.Snapshot, ca, clientCert io.Reader) (*bootstrapOTLPReady, error) {
+	roots, err := bootstrapRoots(ca)
+	if err != nil {
+		return nil, fmt.Errorf("CA: %w", err)
+	}
+	ready := bootstrapOTLPReady{
+		signals: p.signals,
+		tls:     &tls.Config{RootCAs: roots, ServerName: p.serverName, MinVersion: tls.VersionTLS12},
+	}
+	for i, signal := range bootstrapOTLPSignalNames {
+		if p.signals&(1<<i) != 0 {
+			ready.endpoints[i] = p.origin + "/v1/" + signal
+		}
+	}
+	if p.headerRef != nil {
+		name, value, err := p.header(snapshot)
+		if err != nil {
+			return nil, fmt.Errorf("header: %w", err)
+		}
+		ready.headerName, ready.headerValue = name, value
+	}
+	if p.clientTLS != nil {
+		cert, err := p.clientCertificate(snapshot, clientCert)
+		if err != nil {
+			return nil, fmt.Errorf("client TLS: %w", err)
+		}
+		ready.tls.Certificates = []tls.Certificate{cert}
+	}
+	return &ready, nil
+}
+
+func (p *bootstrapOTLPPlan) header(snapshot *vault.Snapshot) (string, string, error) {
+	payload, err := snapshot.Resolve(*p.headerRef)
+	if err != nil {
+		return "", "", err
+	}
+	defer clear(payload)
+	var header bootstrapOTLPHeader
+	if !decodeBootstrapJSON(payload, &header) || !validBootstrapOTLPHeader(header) {
+		return "", "", errors.New("invalid OTLP header payload")
+	}
+	if !p.matches(header.Destination) {
+		return "", "", errors.New("OTLP header destination does not match configured origin and signals")
+	}
+	return header.Name, header.Value, nil
+}
+
+func validBootstrapOTLPHeader(header bootstrapOTLPHeader) bool {
+	switch strings.ToLower(header.Name) {
+	case "", "host", "connection", "proxy-connection", "proxy-authorization", "content-length", "transfer-encoding", "trailer", "te", "upgrade", "expect", "content-type", "content-encoding", "accept-encoding":
+		return false
+	}
+	return strings.IndexFunc(header.Name, func(r rune) bool {
+		return !bootstrapASCIIAlphanumeric(r) && !strings.ContainsRune("!#$%&'*+-.^_`|~", r)
+	}) < 0 && header.Value != "" && strings.TrimSpace(header.Value) == header.Value && strings.IndexFunc(header.Value, func(r rune) bool {
+		return r < ' ' || r > '~'
+	}) < 0
+}
+
+func (p *bootstrapOTLPPlan) clientCertificate(snapshot *vault.Snapshot, cert io.Reader) (tls.Certificate, error) {
+	payload, err := snapshot.Resolve(p.clientTLS.KeyRef)
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	defer clear(payload)
+	var key bootstrapOTLPClientKey
+	valid := decodeBootstrapJSON(payload, &key)
+	defer clear(key.KeyPEM)
+	if !valid || len(key.KeyPEM) == 0 {
+		return tls.Certificate{}, errors.New("invalid OTLP client key payload")
+	}
+	if !p.matches(key.Destination) {
+		return tls.Certificate{}, errors.New("OTLP client key destination does not match configured origin and signals")
+	}
+	return bootstrapCertificateWithKey(cert, key.KeyPEM, x509.ExtKeyUsageClientAuth)
+}
