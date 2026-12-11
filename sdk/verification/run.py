@@ -543,12 +543,22 @@ def go_command(directory, env):
     with zipfile.ZipFile(versions / f"{version}.zip", "w", zipfile.ZIP_DEFLATED) as archive:
         for path in files:
             archive.write(ROOT / path, f"{module}@{version}/{path.as_posix()}")
-    env["GOPROXY"] = proxy.as_uri() + "," + subprocess.check_output(["go", "env", "GOPROXY"], text=True).strip()
-    env["GONOSUMDB"] = module
+    proxy_chain = proxy.as_uri() + "," + subprocess.check_output(["go", "env", "GOPROXY"], text=True).strip()
+    package_env = {**env, "GOPROXY": proxy_chain, "GONOSUMDB": module}
     (consumer / "go.mod").write_text(
         f'module sdk-smoke.invalid/consumer\n\ngo 1.26.0\n\nrequire {module} {version}\n', encoding="utf-8",
     )
-    return ["go", "-C", str(consumer), "run", "-mod=mod", "main.go"]
+    binary = consumer / ("sdk-consumer.exe" if os.name == "nt" else "sdk-consumer")
+    subprocess.run(["go", "build", "-mod=mod", "-o", str(binary), "main.go"],
+                   cwd=consumer, env=package_env, check=True)
+    return [str(binary)]
+
+
+def verify_workspace_policy(directory, command, env):
+    fixture = directory / ("workspace-policy.exe" if os.name == "nt" else "workspace-policy")
+    subprocess.run(["go", "build", "-o", str(fixture), str(HERE / "workspace_policy_fixture.go")],
+                   cwd=ROOT, env=env, check=True)
+    subprocess.run([str(fixture), *command], env=env, timeout=60, check=True)
 
 
 def main(command, *, console=False):
@@ -568,8 +578,11 @@ def main(command, *, console=False):
         directory = Path(tmp)
         binary = directory / ("agent-board.exe" if os.name == "nt" else "agent-board")
         build_env = {key: value for key, value in os.environ.items()
-                     if not key.startswith(("AGENT_BOARD_SDK_", "AGENT_BOARD_VERIFY_"))}
+                     if not key.startswith(("AGENT_BOARD_SDK_", "AGENT_BOARD_VERIFY_", "AGENT_BOARD_POLICY_"))}
         build_env["GOWORK"] = "off"
+        consumer = command or go_command(directory, build_env)
+        if not console:
+            verify_workspace_policy(directory, consumer, build_env)
         fixture_build = []
         trust_fixture_ca = console or split_required
         windows_fixture_ca = trust_fixture_ca and os.name == "nt"
@@ -764,7 +777,7 @@ def main(command, *, console=False):
                     with subprocess.Popen([str(seed)], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as fixture:
                         try:
                             env.update(json.loads(fixture.stdout.readline()))
-                            subprocess.run(command or go_command(directory, env), env=env,
+                            subprocess.run(consumer, env=env,
                                            timeout=480 if console else 120, check=True)
                         finally:
                             fixture.stdin.close()

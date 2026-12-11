@@ -1,0 +1,48 @@
+syntax = "proto3";
+
+package workspace.v1;
+
+import "google/protobuf/duration.proto";
+
+option go_package = "github.com/miinhho/agent-board/gen/go/workspace/v1;workspacev1";
+
+// Manages creation policy without changing provider deployment or existing bindings.
+service WorkspaceCreatePolicyService {
+  rpc GetCreatePolicy(GetCreatePolicyRequest) returns (GetCreatePolicyResponse);
+  rpc SetCreatePolicy(SetCreatePolicyRequest) returns (SetCreatePolicyResponse);
+}
+
+message CreatePolicySpec {
+  string default_image = 1;
+  repeated string allowed_images = 2;
+  google.protobuf.Duration default_ttl = 3;
+  google.protobuf.Duration max_ttl = 4;
+}
+
+message CreatePolicy {
+  int64 revision = 1;
+  CreatePolicySpec spec = 2;
+}
+
+message GetCreatePolicyRequest {
+  string namespace = 100;
+}
+message GetCreatePolicyResponse {
+  // Absent when this namespace has never set a policy.
+  CreatePolicy policy = 1;
+}
+
+message SetCreatePolicyRequest {
+  string request_id = 1;
+  // Required. Use zero to create the initial policy. Reuse this revision
+  // and request_id with the same spec to recover an earlier receipt.
+  optional int64 expected_revision = 2;
+  CreatePolicySpec spec = 3;
+  string namespace = 100;
+}
+message SetCreatePolicyResponse {
+  string request_id = 1;
+  int64 expected_revision = 2;
+  CreatePolicy policy = 3;
+  string namespace = 100;
+}

@@ -9,6 +9,7 @@ export * from "./gateway";
 export * as execution from "./gen/execution/v1/execution";
 export * as gateway from "./gen/gateway/v1/gateway";
 export * as inbox from "./gen/inbox/v1/inbox";
+export * as workspaceCreatePolicy from "./gen/workspace/v1/create_policy";
 export * as workspace from "./gen/workspace/v1/workspace";
 export * from "./inbox";
 export type { JsonObject, JsonValue } from "./json";

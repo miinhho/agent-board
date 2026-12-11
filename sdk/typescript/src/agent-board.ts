@@ -3,6 +3,7 @@ import { Gateway } from "./gateway";
 import { ExecutionServiceClient } from "./gen/execution/v1/execution";
 import { GatewayServiceClient } from "./gen/gateway/v1/gateway";
 import { InboxServiceClient } from "./gen/inbox/v1/inbox";
+import { WorkspaceCreatePolicyServiceClient } from "./gen/workspace/v1/create_policy";
 import { WorkspaceServiceClient } from "./gen/workspace/v1/workspace";
 import { Inbox } from "./inbox";
 import { type AgentBoardOptions, Transports } from "./transport";
@@ -26,6 +27,11 @@ export class AgentBoard {
 		);
 		this.workspaces = new Workspaces(
 			this.#transports.role(options, "workspaces", WorkspaceServiceClient),
+			this.#transports.role(
+				options,
+				"workspaces",
+				WorkspaceCreatePolicyServiceClient,
+			),
 		);
 		this.execution = new Execution(
 			this.#transports.role(options, "execution", ExecutionServiceClient),
