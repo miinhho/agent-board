@@ -265,10 +265,14 @@ func (x linuxLaunchInput) valid(limit int) bool {
 }
 
 func decodeLinuxLaunchPin(text string, out *[sha256.Size]byte) bool {
-	if len(text) != 2*sha256.Size || strings.IndexFunc(text, func(r rune) bool {
-		return !(r >= '0' && r <= '9' || r >= 'a' && r <= 'f')
-	}) >= 0 {
+	if len(text) != 2*sha256.Size {
 		return false
+	}
+	for i := range len(text) {
+		c := text[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
 	}
 	if out != nil {
 		_, err := hex.Decode(out[:], []byte(text))
