@@ -159,7 +159,7 @@ func (f *fixture) startNode(startup context.Context, nodeImage string, args ...s
 	if err != nil {
 		return netip.Addr{}, err
 	}
-	if bridgeInfo.Network.Driver != "bridge" || bridgeInfo.Network.Labels[ownerLabel] != f.run {
+	if bridgeInfo.Network.ID != bridge.ID || bridgeInfo.Network.Driver != "bridge" || bridgeInfo.Network.Labels[ownerLabel] != f.run {
 		return netip.Addr{}, fmt.Errorf("network %s is not the owned bridge", bridge.ID)
 	}
 	var gateway netip.Addr
@@ -182,13 +182,14 @@ func (f *fixture) startNode(startup context.Context, nodeImage string, args ...s
 		testcontainers.WithEnv(map[string]string{"K3S_KUBECONFIG_MODE": "600"}),
 		testcontainers.WithCmd(append([]string{"server", "--disable=traefik,servicelb,metrics-server", "--tls-san=127.0.0.1"}, args...)...),
 		testcontainers.CustomizeRequestOption(func(req *testcontainers.GenericContainerRequest) error {
-			req.Networks = []string{bridgeInfo.Network.Name}
+			req.Networks = []string{bridge.ID}
 			// The module exposes both 6443 and 8443 by default. Adding a port
 			// would leave the second one implicitly published by the provider.
 			req.ExposedPorts = []string{"6443/tcp"}
 			return nil
 		}),
 		testcontainers.WithHostConfigModifier(func(config *container.HostConfig) {
+			config.NetworkMode = container.NetworkMode(bridge.ID)
 			config.PortBindings = network.PortMap{apiPort: {{HostIP: loopback, HostPort: "0"}}}
 		}),
 	)
@@ -202,9 +203,11 @@ func (f *fixture) startNode(startup context.Context, nodeImage string, args ...s
 	}
 	f.recordVolumes(info.Mounts)
 	settings := info.NetworkSettings
-	attached := settings.Networks[bridgeInfo.Network.Name]
-	if len(settings.Networks) != 1 || attached == nil || attached.NetworkID != bridge.ID {
-		return netip.Addr{}, fmt.Errorf("K3s node %s is not attached only to its run bridge %s", nodeID, bridge.ID)
+	if settings == nil {
+		return netip.Addr{}, fmt.Errorf("K3s node %s has no network settings", nodeID)
+	}
+	if err := verifyNodeBridge(settings.Networks, bridge.ID); err != nil {
+		return netip.Addr{}, fmt.Errorf("inspect K3s node %s: %w", nodeID, err)
 	}
 	ports := settings.Ports[apiPort]
 	if len(settings.Ports) != 1 || len(ports) != 1 || ports[0].HostIP != loopback {
@@ -219,6 +222,21 @@ func (f *fixture) startNode(startup context.Context, nodeImage string, args ...s
 		return netip.Addr{}, err
 	}
 	return gateway, nil
+}
+
+func verifyNodeBridge(networks map[string]*network.EndpointSettings, bridgeID string) error {
+	if len(networks) != 1 {
+		return fmt.Errorf("expected exactly one attachment to owned bridge %s, found %d", bridgeID, len(networks))
+	}
+	for key, endpoint := range networks {
+		if endpoint == nil {
+			return fmt.Errorf("attachment %q has no endpoint for owned bridge %s", key, bridgeID)
+		}
+		if endpoint.NetworkID != bridgeID {
+			return fmt.Errorf("attachment %q identifies network %q, not owned bridge %s", key, endpoint.NetworkID, bridgeID)
+		}
+	}
+	return nil
 }
 
 func (f *fixture) writeKubeConfig(ctx context.Context) error {
