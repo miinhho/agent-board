@@ -14,8 +14,9 @@ class OversizePeer(grpc_wire.ExecutionServiceServicer):
 
     def ReadRun(self, request, context):
         assert request.part == wire.RUN_PART_FULL
+        run_id = "another-run" if request.run_id == "mismatched" else request.run_id
         snapshot = wire.Run(
-            id=request.run_id, state="succeeded", input=b"\xff" * 1024
+            id=run_id, state="succeeded", input=b"\xff" * 1024
         ).SerializeToString()
         yield wire.ReadRunResponse(data=snapshot[:100])
         yield wire.ReadRunResponse(data=snapshot[100:])
@@ -40,6 +41,10 @@ def test_wait_returns_only_complete_snapshots_within_budget():
                     runs.wait("clean", timeout=5, max_bytes=2048).input
                     == b"\xff" * 1024
                 )
+                with pytest.raises(
+                    RuntimeError, match="full Run snapshot with the wrong ID"
+                ):
+                    runs.wait("mismatched", timeout=5, max_bytes=2048)
                 with pytest.raises(grpc.RpcError) as failure:
                     runs.wait("broken", timeout=5, max_bytes=2048)
                 assert isinstance(failure.value, grpc.Call)

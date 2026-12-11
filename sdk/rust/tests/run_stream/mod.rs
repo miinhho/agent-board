@@ -87,7 +87,10 @@ impl UnaryService<GetRunRequest> for GetRun {
     type Future = std::future::Ready<Result<Response<GetRunResponse>, Status>>;
 
     fn call(&mut self, request: Request<GetRunRequest>) -> Self::Future {
-        assert_eq!(request.into_inner().run_id, "interrupted");
+        assert!(matches!(
+            request.into_inner().run_id.as_str(),
+            "interrupted" | "mismatched"
+        ));
         std::future::ready(Err(Status::resource_exhausted("unary snapshot limit")))
     }
 }
@@ -149,6 +152,17 @@ impl ServerStreamingService<ReadRunRequest> for ExecutionPeer {
                     Err(Status::aborted("snapshot did not complete")),
                 ]))
             }
+            "mismatched" => {
+                assert_eq!(request.part, WirePart::Full as i32);
+                let run = Run {
+                    id: "another-run".into(),
+                    state: "succeeded".into(),
+                    ..Default::default()
+                };
+                Box::pin(stream::iter([Ok(ReadRunResponse {
+                    data: run.encode_to_vec(),
+                })]))
+            }
             "raw" => {
                 assert_eq!(request.part, WirePart::Input as i32);
                 let notify = NotifyOnDrop(self.dropped.lock().unwrap().take());
@@ -177,7 +191,7 @@ impl ServerStreamingService<ReadRunRequest> for ExecutionPeer {
 }
 
 #[tokio::test]
-async fn interrupted_snapshot_is_an_error_and_dropping_raw_stream_stops_read() {
+async fn bad_snapshots_are_errors_and_dropping_raw_stream_stops_read() {
     let socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let mut config =
         ConnectionOptions::new(format!("http://{}", socket.local_addr().unwrap()), "test");
@@ -203,6 +217,14 @@ async fn interrupted_snapshot_is_an_error_and_dropping_raw_stream_stops_read() {
         error.status().unwrap().message(),
         "snapshot did not complete"
     );
+    let error = runs
+        .wait("mismatched", WaitOptions::default())
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        agent_board_sdk::Error::Protocol("full Run snapshot has the wrong ID")
+    ));
 
     let mut raw = Box::pin(runs.read("raw", RunPart::Input).await.unwrap());
     assert_eq!(

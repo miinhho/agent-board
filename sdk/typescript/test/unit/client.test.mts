@@ -134,7 +134,7 @@ test("Gateway rejects unsafe JSON numbers without sending lossy arguments", asyn
 	});
 });
 
-test("wait surfaces a stream failure even after receiving bytes for a terminal Run", async () => {
+test("wait rejects interrupted or mismatched terminal snapshots", async () => {
 	const peer = new Server();
 	peer.addService(execution.ExecutionServiceService, {
 		getRun(_call, reply) {
@@ -146,6 +146,11 @@ test("wait surfaces a stream failure even after receiving bytes for a terminal R
 					execution.Run.create({ id: "oversized", state: "succeeded" }),
 				).finish(),
 			);
+			if (call.request.runId === "mismatched") {
+				call.write({ data });
+				call.end();
+				return;
+			}
 			call.write({ data }, () =>
 				call.emit("error", {
 					code: status.UNAVAILABLE,
@@ -160,6 +165,9 @@ test("wait surfaces a stream failure even after receiving bytes for a terminal R
 	await expect(runs.wait("oversized")).rejects.toMatchObject({
 		code: status.UNAVAILABLE,
 		details: "stream interrupted",
+	});
+	await expect(runs.wait("mismatched")).rejects.toMatchObject({
+		code: status.DATA_LOSS,
 	});
 });
 
