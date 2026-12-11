@@ -22,29 +22,45 @@ const postgresInitLock = `SELECT pg_advisory_xact_lock(638203850542001)`
 // OpenServerStore opens or initializes Execution in a MySQL or PostgreSQL database.
 // The caller owns the pool through Store.Close; no consumers are started.
 func OpenServerStore(ctx context.Context, driver, dsn string) (Store, error) {
-	initializeRuntimeSchema := func(ctx context.Context, q queries) error {
-		if err := ensureCommandStopDispatch(ctx, q); err != nil {
-			return err
-		}
-		return ensureTaskDiscoveryIndex(ctx, q)
-	}
-	store, err := openServerStore(ctx, driver, dsn, initializeRuntimeSchema)
+	store, err := openServerStore(ctx, driver, dsn, ensureExecutionRuntimeSchema)
 	if err != nil {
 		return nil, err
 	}
 	if driver == "postgres" {
-		// The initial schema callback is skipped when a format marker already exists.
-		err := store.write(ctx, func(q queries) error {
-			if _, err := q.ExecContext(ctx, postgresInitLock); err != nil {
-				return err
-			}
-			return initializeRuntimeSchema(ctx, q)
-		})
-		if err != nil {
-			return nil, errors.Join(fmt.Errorf("initialize execution discovery and command stop dispatch: %w", err), store.Close())
+		// Native PostgreSQL schema extensions run in a dedicated locked transaction.
+		if err := store.initializeRuntimeSchema(ctx, ensureExecutionRuntimeSchema); err != nil {
+			return nil, errors.Join(err, store.Close())
 		}
 	}
 	return store, nil
+}
+
+func ensureExecutionRuntimeSchema(ctx context.Context, q queries) error {
+	if err := ensureTaskDiscoveryIndex(ctx, q); err != nil {
+		return fmt.Errorf("initialize execution Task discovery: %w", err)
+	}
+	if err := ensureCommandStopDispatch(ctx, q); err != nil {
+		return fmt.Errorf("initialize execution command stop dispatch: %w", err)
+	}
+	return nil
+}
+
+func (s *sqlStore) initializeRuntimeSchema(ctx context.Context, initialize func(context.Context, queries) error) error {
+	switch s.driver {
+	case "postgres":
+		return s.write(ctx, func(q queries) error {
+			if _, err := q.ExecContext(ctx, postgresInitLock); err != nil {
+				return err
+			}
+			return initialize(ctx, q)
+		})
+	case "mysql":
+		return schemainit.InitServer(ctx, s.db, s.driver, "execution", postgresInitLock, func(conn schemainit.Conn) error {
+			return initialize(ctx, queries{conn: conn, driver: s.driver})
+		})
+	default:
+		return initialize(ctx, s.queries)
+	}
 }
 
 func openServerStore(ctx context.Context, driver, dsn string, afterMySQLInit func(context.Context, queries) error) (*sqlStore, error) {
