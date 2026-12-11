@@ -145,16 +145,26 @@ async function currentReceiver(options: ReturnType<typeof connectionOptions>) {
 	);
 	assert.strictEqual(tokenReads, 1);
 
-	const legacyOptions = { ...options, address: env("AB_LEGACY_ADDRESS") };
-	const legacyCaller = await getCaller(legacyOptions);
-	assert.strictEqual(legacyCaller.subjectId, caller.subjectId);
-	assert.deepEqual(legacyCaller.namespaces, ["legacy"]);
-	const legacy = connect(legacyOptions);
-	await expect(legacy.getCaller()).rejects.toSatisfy(
+	const inboxOptions = { ...options, address: env("AB_INBOX_ADDRESS") };
+	const inboxCaller = await getCaller(inboxOptions);
+	assert.strictEqual(inboxCaller.subjectId, caller.subjectId);
+	assert.strictEqual(inboxCaller.authorityId, env("AB_INBOX_AUTHORITY"));
+	assert.deepEqual(inboxCaller.namespaces, ["inbox-sdk"]);
+	assert.strictEqual(inboxCaller.accessAdmin, false);
+	assert.deepEqual(inboxCaller.admissions, []);
+	const wrongEndpoint = connect(inboxOptions);
+	await expect(wrongEndpoint.getCaller()).rejects.toSatisfy(
+		statusIs(RpcStatus.UNAVAILABLE),
+	);
+	const inbox = connect({
+		...inboxOptions,
+		authorityId: inboxCaller.authorityId,
+	});
+	await expect(inbox.getCaller()).rejects.toSatisfy(
 		statusIs(RpcStatus.UNAVAILABLE),
 	);
 	await expect(
-		legacy.listPrincipals(ListPrincipalsRequest.fromPartial({})),
+		inbox.listPrincipals(ListPrincipalsRequest.fromPartial({})),
 	).rejects.toSatisfy(statusIs(RpcStatus.UNAVAILABLE));
 
 	const principal = {
@@ -248,7 +258,7 @@ async function currentReceiver(options: ReturnType<typeof connectionOptions>) {
 		role: NamespaceRole.NAMESPACE_ROLE_MEMBER,
 		expectedCurrentRole: AssignmentState.ASSIGNMENT_STATE_OPERATOR,
 	});
-	await rejectWithoutResolverPolicy(options, legacyOptions, stale);
+	await rejectWithoutResolverPolicy(options, inboxOptions, stale);
 	assert.deepEqual((await operator.getCaller()).admissions, []);
 	const explicit = await admin.setAssignmentIfCurrent(
 		SetAssignmentIfCurrentRequest.fromPartial({
@@ -296,7 +306,7 @@ async function currentReceiver(options: ReturnType<typeof connectionOptions>) {
 
 async function rejectWithoutResolverPolicy(
 	options: AccessAuthorityOptions,
-	legacy: AccessAuthorityOptions,
+	inbox: AccessAuthorityOptions,
 	stale: SetAssignmentIfCurrentRequest,
 ) {
 	const resolveTxt = dns.resolveTxt;
@@ -343,7 +353,7 @@ async function rejectWithoutResolverPolicy(
 			"pinned client must not consult DNS service policy",
 		);
 		// The ordinary endpoint is a positive control for the resolver fixture.
-		await getCaller(legacy);
+		await getCaller(inbox);
 		assert(
 			offered > 0,
 			"ordinary transport did not consult the fixture resolver",

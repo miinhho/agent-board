@@ -39,19 +39,3 @@ func (r *buildResources) HandleError(buildErr error) {
 		slog.Error("close resources after graph failure", "build_error", buildErr, "cleanup_error", cleanupErr)
 	}
 }
-
-type componentStarts struct {
-	fx.In
-	Lifecycle fx.Lifecycle
-	Gateway   *gatewayHTTP      `optional:"true"`
-	Execution *executionProcess `optional:"true"`
-}
-
-func startComponents(components componentStarts) {
-	if components.Gateway != nil {
-		components.Lifecycle.Append(components.Gateway.Hook)
-	}
-	if components.Execution != nil {
-		components.Lifecycle.Append(components.Execution.workers)
-	}
-}

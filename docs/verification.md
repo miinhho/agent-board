@@ -48,28 +48,17 @@ actions and expected outcome in a named Go regression test.
 
 ### Split-role TLS
 
-On Linux, run:
+Run the [installed Execution scenario](../internal/app/integration/bootstrap_execution_test.go)
+to check the split deployment through its manifest, and the
+[tracked Workspace boundary](../internal/app/tracked_workspace_boundary_test.go)
+to verify TLS trust, hostname and client identity rejection. Neither requires
+modifying the system trust store or running a real OpenSandbox provider.
 
-```sh
-go test -count=1 -v -run '^TestSplitExecutionTLS$' ./internal/app
-```
+### SQLite writer exclusion
 
-This checks Execution calls across separate services using temporary CA roots.
-It does not change the system trust store or use a real OpenSandbox provider.
-
-### Linux SQLite shard guard
-
-From the repository root, run:
-
-```sh
-go test -count=1 -v -run '^TestSQLiteShardGuard$' ./scripts
-```
-
-The test builds `agent-board` and exercises both the wrapper and the binary.
-It checks config symlink rotation, starts from different working directories,
-and verifies a second writer cannot open a live shard. The config-only
-checks leave records and locks alone and do not bind listeners or connect
-to the configured endpoints.
+The [deployment start and restart test](../internal/app/integration/bootstrap_files_test.go)
+verifies offline check without binding or opening state, rejection of a second
+writer and an incorrect Access authority, and reopening the original state.
 
 ### SDK consumers
 
@@ -85,12 +74,9 @@ provider outcomes.
 
 ### OTLP correlation
 
-Run `go test -count=1 -run '^TestGatewayInboxOTLP$' ./internal/app` to verify
-decoded traces, events, logs and metric exemplars. To verify a stock Collector
-in the path, set `AGENT_BOARD_TEST_OTLP_SINK_LISTEN` to the test receiver address
-and `AGENT_BOARD_TEST_OTLP_RELAY_ENDPOINT` to the Collector's OTLP/HTTP receiver.
-Configure its traces, logs, and metrics pipelines to forward OTLP/HTTP
-without compression to the test receiver. Use isolated addresses.
+Run `go test -count=1 -run '^TestGatewayInboxOTLP$' ./internal/app/integration`
+to verify decoded traces, events, logs and metric exemplars from an installed
+deployment exporting to a TLS test collector.
 
 ## Database recovery
 
@@ -113,20 +99,20 @@ passing parent test is not evidence of recovery if those subtests were skipped.
 ## Live OpenSandbox tests
 
 On a disposable Linux/amd64 host with a local rootful Docker daemon, Go, Bash,
-`curl`, OpenSSL, and `jq`, use the OpenSandbox charts pinned in the
+`curl`, OpenSSL, `socat`, and `jq`, use the OpenSandbox charts pinned in the
 [workflow](../.github/workflows/opensandbox.yml). From the Agent Board root:
 
 ```sh
 bash scripts/test-opensandbox.sh /path/to/OpenSandbox/manifests/charts
 ```
 
-The runner starts one disposable K3s cluster with Testcontainers and runs
-both scenarios:
+The runner starts one disposable K3s cluster with Testcontainers and verifies
+Workspace lifecycle, cancellation, and joined and split waitpoint recovery:
 
-- [Cancellation](../internal/app/opensandbox_cancel_live_test.go): observe the
+- [Cancellation](../internal/app/integration/opensandbox_cancel_live_test.go): observe the
   target command and its child exit while another command in the same
   Workspace remains alive.
-- [Waitpoint recovery](../internal/app/opensandbox_waitpoint_live_test.go):
+- [Waitpoint recovery](../internal/app/integration/opensandbox_waitpoint_live_test.go):
   a shell program saves a checkpoint, the Execution process is killed and
   restarted, and an Inbox signal resumes the same Run exactly once.
 

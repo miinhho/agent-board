@@ -1,106 +1,177 @@
 # Inbox quickstart
 
-Run Inbox by itself, then publish, claim, and acknowledge one message with the
-Python SDK. This demo uses SQLite and plaintext gRPC on loopback. It does not
-require a sandbox, an external database, or an external API key. For a deployment,
-see [Operations](operation.md) for TLS and workload credentials.
+Run Access and Inbox together, then publish, claim, and acknowledge one
+message with the Python SDK. Both services use SQLite and listen on loopback
+with TLS. You need Linux, Bash, OpenSSL, the [Python SDK prerequisites](../sdk/python/pyproject.toml),
+and the Go version in [`go.mod`](../go.mod). No sandbox, external database,
+or API key is needed.
 
-## Start Inbox
+## Prepare the deployment
 
-From the repository root, create a local demo directory:
+From the repository root, create a fresh private demo directory and build the
+binary:
 
 ```sh
 umask 077
-mkdir .agent-board-inbox-demo
+demo="$(pwd -P)/.agent-board-inbox-demo"
+mkdir "$demo" &&
+  mkdir "$demo/access" "$demo/inbox" &&
+  go build -o "$demo/agent-board" ./cmd/agent-board
 ```
 
-Save this as `.agent-board-inbox-demo/config.json`. Replace `<demo-token>`
-with a random bearer token of at least 32 characters, for example the output
-of `openssl rand -hex 32`. Don't commit the file.
-
-```json
-{
-  "data_dir": ".",
-  "credentials": [
-    {
-      "token": "<demo-token>",
-      "principal": {"kind": "workload", "subject_id": "reader"}
-    }
-  ],
-  "namespaces": {
-    "demo": {
-      "members": [{"kind": "workload", "subject_id": "reader"}]
-    }
-  },
-  "inbox": {}
-}
-```
-
-From the repository root, check the config and start Inbox with Go (see
-[`go.mod`](../go.mod)). The relative data directory is resolved from the
-config file, so the database is created next to it.
+Create a local CA and a distinct server key and certificate for each listener.
+These certificates are only for this demo; pass the CA directly to the client
+instead of installing it in your system trust store.
 
 ```sh
-go run ./cmd/agent-board -check-config -role inbox -listen 127.0.0.1:8080 \
-  -config .agent-board-inbox-demo/config.json
+(
+  cd "$demo" || exit
+  openssl req -x509 -newkey rsa:2048 -nodes -days 7 -subj /CN=Inbox-demo-CA \
+    -addext 'basicConstraints=critical,CA:TRUE' -keyout ca.key -out ca.pem
+  printf 'subjectAltName=IP:127.0.0.1\nextendedKeyUsage=serverAuth\n' > server.ext
+  for role in access inbox; do
+    openssl req -new -newkey rsa:2048 -nodes -subj "/CN=$role-demo" \
+      -keyout "$role.key" -out "$role.csr"
+    openssl x509 -req -in "$role.csr" -CA ca.pem -CAkey ca.key \
+      -CAcreateserial -days 7 -extfile server.ext -out "$role.pem"
+  done
+)
+```
 
-go run ./cmd/agent-board -role inbox -listen 127.0.0.1:8080 \
-  -config .agent-board-inbox-demo/config.json
+Initialize the Access database and enroll its first administrator before
+starting the server. For this disposable demo, keep the key only in an
+unexported shell variable; keep this terminal open and leave shell tracing
+off. For an authority you intend to keep, follow the
+[Access enrollment procedure](operation.md#enroll-the-first-access-administrator)
+and retain the key in a secret manager.
+
+```sh
+authority_id=$("$demo/agent-board" access initialize-store \
+  --database "$demo/access/access.sqlite" |
+  python3 -c 'import json, sys; print(json.load(sys.stdin)["authority_id"])')
+admin_key=$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')
+printf '%s\n' "$admin_key" |
+  "$demo/agent-board" access enroll --database "$demo/access/access.sqlite" \
+    --authority-id "$authority_id" --administrator first-admin \
+    --credential-id first-admin-key --request-id first-enrollment
+```
+
+Write the manifest using that authority ID. Its relative paths are based on
+the manifest directory.
+
+```sh
+cat > "$demo/deployment.json" <<EOF
+{
+  "version": 1,
+  "roles": ["access", "inbox"],
+  "listeners": {
+    "grpc": "127.0.0.1:8080",
+    "tls": {"cert": "access.pem", "key_file": "access.key"},
+    "inbox": {
+      "grpc": "127.0.0.1:8081",
+      "tls": {"cert": "inbox.pem", "key_file": "inbox.key"}
+    }
+  },
+  "access": {
+    "authority_id": "$authority_id",
+    "database": {"driver": "sqlite", "data_dir": "access"}
+  },
+  "inbox": {"database": {"driver": "sqlite", "data_dir": "inbox"}}
+}
+EOF
+"$demo/agent-board" config check --manifest "$demo/deployment.json"
+```
+
+In a second terminal at the repository root, start the deployment and leave
+it running:
+
+```sh
+.agent-board-inbox-demo/agent-board start \
+  --manifest .agent-board-inbox-demo/deployment.json
 ```
 
 ## Deliver a message
 
-Once the first terminal reports `gRPC listening`, install the SDK from this
-checkout into a virtual environment in the second terminal. In Git Bash on
-Windows, use `venv/Scripts/activate` instead of `venv/bin/activate`:
+Back in the first terminal, install the Python SDK from this checkout:
 
 ```sh
-python -m venv .agent-board-inbox-demo/venv
-. .agent-board-inbox-demo/venv/bin/activate
-python -m pip install ./sdk/python
+python3 -m venv "$demo/venv"
+"$demo/venv/bin/python" -m pip install ./sdk/python
 ```
 
-Save the following Python example as `.agent-board-inbox-demo/inbox_demo.py`.
-The local workload is both publisher and subscriber.
+Save the following as `.agent-board-inbox-demo/inbox_demo.py`. It calls the
+[Access management API](../api/access/v1/access.proto) with the administrator
+key and authority pin, then uses the issued workload credential for Inbox.
+The workload is a namespace member and subscribes on its own behalf.
 
 ```python
-from os import environ
+from pathlib import Path
+import sys
 from uuid import uuid4
 
-from agent_board import AgentBoard
+import grpc
 
+from agent_board import AgentBoard
+from agent_board.access.v1 import access_pb2 as access
+from agent_board.access.v1.access_pb2_grpc import AccessManagementServiceStub
+
+roots = Path(__file__).with_name("ca.pem").read_bytes()
+metadata = (
+    ("authorization", "Bearer " + sys.stdin.readline().strip()),
+    ("x-agent-board-authority-id", sys.argv[1]),
+)
+namespace = "demo"
+workload = access.PrincipalKey(kind=access.PRINCIPAL_KIND_WORKLOAD, subject_id="reader")
+with grpc.secure_channel("127.0.0.1:8080", grpc.ssl_channel_credentials(roots)) as channel:
+    grpc.channel_ready_future(channel).result(timeout=10)
+    management = AccessManagementServiceStub(channel)
+    options = {"metadata": metadata, "timeout": 5}
+    management.CreateNamespace(access.CreateNamespaceRequest(
+        request_id="create-demo", namespace=namespace,
+    ), **options)
+    management.CreatePrincipal(access.CreatePrincipalRequest(
+        request_id="create-reader", principal=workload,
+    ), **options)
+    management.SetAssignment(access.SetAssignmentRequest(
+        request_id="assign-reader", principal=workload, namespace=namespace,
+        role=access.NAMESPACE_ROLE_MEMBER,
+    ), **options)
+    credential = management.IssueCredential(access.IssueCredentialRequest(
+        request_id=uuid4().hex, principal=workload, label="inbox-demo",
+    ), **options)
+    if not credential.bearer:
+        raise RuntimeError("Access did not return a workload bearer")
+
+demo_id = uuid4().hex
 with AgentBoard(
-    "127.0.0.1:8080",
-    environ["AGENT_BOARD_TOKEN"],
-    namespace=environ["AGENT_BOARD_NAMESPACE"],
-    insecure=True,
+    "127.0.0.1:8081",
+    credential.bearer,
+    namespace=namespace,
+    root_certificates=roots,
     timeout=5,
 ) as board:
     inbox = board.inbox
-    inbox.subscribe("jobs", "reader")
-    inbox.publish("jobs", uuid4().hex, b"build complete")
-    delivery = inbox.claim("reader")
+    inbox.subscribe(demo_id, demo_id)
+    inbox.publish(demo_id, demo_id, b"build complete")
+    delivery = inbox.claim(demo_id)
     if delivery is None:
         raise RuntimeError("No message was delivered")
     print(delivery.payload.decode())
     delivery.ack()
-    print("queue empty:", inbox.claim("reader") is None)
+    print("queue empty:", inbox.claim(demo_id) is None)
 ```
 
-In Bash, enter the token from `config.json` at the hidden prompt, then run
-the script:
+Run it from the first terminal:
 
 ```sh
-read -rsp 'Inbox demo token: ' AGENT_BOARD_TOKEN
-printf '\n'
-export AGENT_BOARD_TOKEN
-export AGENT_BOARD_NAMESPACE=demo
-python .agent-board-inbox-demo/inbox_demo.py
+printf '%s\n' "$admin_key" |
+  "$demo/venv/bin/python" "$demo/inbox_demo.py" "$authority_id"
 ```
 
-Expect `build complete`, then `queue empty: True`. Stop Inbox with Ctrl+C. To
-reuse the database, start Inbox again with the same `go run` command; don't
-recreate the config. To discard the demo, remove the demo directory and its
-credential after stopping the server.
+Expect `build complete`, then `queue empty: True`. Stop the deployment with
+Ctrl+C in the server terminal. To reuse the databases, start again with the
+same manifest; do not initialize or enroll Access again. To discard the
+demo, remove the demo directory after stopping the server and run
+`unset admin_key` in the first terminal.
 
 See the [SDK guide](sdk.md) for other Agent Board workflows.

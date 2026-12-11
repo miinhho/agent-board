@@ -38,6 +38,8 @@ type fixture struct {
 	port                network.Port
 	containerEnv        map[string]string
 	dsnKey, dsnTemplate string
+	files               []testcontainers.ContainerFile
+	entrypoint, args    []string
 	id                  string
 	createAttempted     bool
 }
@@ -70,6 +72,15 @@ func withDatabases(ctx context.Context, run func([]string) error) (err error) {
 
 	mysql, _ := network.PortFrom(3306, network.TCP)
 	postgres, _ := network.PortFrom(5432, network.TCP)
+	tlsDir, err := os.MkdirTemp("", "agent-board-postgres-tls-")
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, os.RemoveAll(tlsDir)) }()
+	postgresCA, postgresFiles, err := postgresTLS(tlsDir)
+	if err != nil {
+		return err
+	}
 	fixtures := []fixture{
 		{
 			name:         "agent-board-db-" + invocation + "-mysql",
@@ -88,10 +99,19 @@ func withDatabases(ctx context.Context, run func([]string) error) (err error) {
 			containerEnv: map[string]string{"POSTGRES_PASSWORD": "local-test"},
 			dsnKey:       "AGENT_BOARD_TEST_POSTGRES_DSN",
 			dsnTemplate:  "postgres://postgres:local-test@%s/postgres?sslmode=disable",
+			files:        postgresFiles,
+			entrypoint:   []string{"/bin/sh", "-ec"},
+			args: []string{`
+install -m 644 -o postgres -g postgres /tmp/fixture-cert.pem /tmp/postgres-cert.pem
+install -m 600 -o postgres -g postgres /tmp/fixture-key.pem /tmp/postgres-key.pem
+rm /tmp/fixture-cert.pem /tmp/fixture-key.pem
+exec docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file=/tmp/postgres-cert.pem -c ssl_key_file=/tmp/postgres-key.pem
+`},
 		},
 	}
 	defer func() { err = errors.Join(err, cleanFixtures(docker.Client, invocation, fixtures)) }()
-	env := make([]string, 0, len(fixtures))
+	env := make([]string, 0, len(fixtures)+1)
+	env = append(env, postgresCAEnv+"="+postgresCA)
 	for i := range fixtures {
 		f := &fixtures[i]
 		dsn, err := f.start(startup, invocation)
@@ -141,6 +161,9 @@ func (f *fixture) start(ctx context.Context, invocation string) (string, error) 
 			Env:          f.containerEnv,
 			Labels:       map[string]string{fixtureLabel: invocation},
 			ExposedPorts: []string{f.port.String()},
+			Files:        f.files,
+			Entrypoint:   f.entrypoint,
+			Cmd:          f.args,
 			HostConfigModifier: func(cfg *container.HostConfig) {
 				cfg.PortBindings = network.PortMap{f.port: {{HostIP: loopback, HostPort: "0"}}}
 			},

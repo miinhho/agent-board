@@ -6,7 +6,9 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/pem"
+	"fmt"
 	"math/big"
 	"net"
 	"os"
@@ -42,6 +44,7 @@ func BootstrapTestCertificate(t *testing.T, serial int64, parent *x509.Certifica
 	now := time.Now()
 	template := &x509.Certificate{
 		SerialNumber: big.NewInt(serial), NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour),
+		Subject:               pkix.Name{CommonName: fmt.Sprintf("Agent Board test certificate %d", serial)},
 		BasicConstraintsValid: true, KeyUsage: x509.KeyUsageDigitalSignature,
 		IPAddresses: []net.IP{net.ParseIP("127.0.0.1")},
 		DNSNames:    names,

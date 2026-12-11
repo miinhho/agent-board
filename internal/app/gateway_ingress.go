@@ -73,10 +73,6 @@ func (r *installedGatewayRuntime) closeTransports() {
 	}
 }
 
-func newGatewayProtocols(t *telemetry, direct gatewayDirectTransport) (httptransport.GatewayProtocols, error) {
-	return gatewayProtocolsWithTransport(t, direct.Transport)
-}
-
 func gatewayProtocolsWithTransport(t *telemetry, upstream http.RoundTripper) (httptransport.GatewayProtocols, error) {
 	var tracing trace.TracerProvider
 	var metrics metric.MeterProvider
@@ -91,12 +87,8 @@ func gatewayProtocolsWithTransport(t *telemetry, upstream http.RoundTripper) (ht
 	return httptransport.NewGatewayProtocols(upstream, tracing, metrics)
 }
 
-func gatewayHTTPAccess(settings config.Settings) httptransport.GatewayAccess {
-	return httptransport.GatewayAccess{Credentials: settings.Credentials, Namespaces: settings.Identity}
-}
-
 func newGatewayIngress(routes *config.GatewayRoutes, admission httptransport.GatewayAccess, svc *gateway.Service, commands gateway.CommandProvider, protocols httptransport.GatewayProtocols, relay *a2ahttp.PushRelay) (http.Handler, error) {
 	return protocols.NewHandler(svc, commands, httptransport.GatewayMounts{
-		MCP: routes.MCP, A2A: routes.A2A, A2AOperator: routes.A2AOperator, ConfiguredPush: routes.A2APush,
+		MCP: routes.MCP, A2A: routes.A2A, A2AOperator: routes.A2AOperator,
 	}, admission, relay)
 }

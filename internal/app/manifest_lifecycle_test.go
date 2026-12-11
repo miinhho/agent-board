@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/miinhho/agent-board/internal/app/config"
+	"github.com/miinhho/agent-board/internal/app/config/configtest"
 	"github.com/miinhho/agent-board/internal/app/config/manifest"
 	"google.golang.org/grpc"
 )
@@ -75,8 +76,8 @@ func (l manifestAcceptWitness) Accept() (net.Conn, error) {
 func TestInstalledGatewayHTTPForcesPartialBodyAndJoinsHandler(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	ca, key := bootstrapTestCertificate(t, 1, nil, nil, 0)
-	leaf, _ := bootstrapTestCertificate(t, 2, ca.Leaf, key, x509.ExtKeyUsageServerAuth)
+	ca, key := configtest.BootstrapTestCertificate(t, 1, nil, nil, 0)
+	leaf, _ := configtest.BootstrapTestCertificate(t, 2, ca.Leaf, key, x509.ExtKeyUsageServerAuth)
 	roots := x509.NewCertPool()
 	roots.AddCert(ca.Leaf)
 	reading, closed, release := make(chan struct{}), make(chan error, 1), make(chan struct{})

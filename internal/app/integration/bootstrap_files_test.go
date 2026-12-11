@@ -56,6 +56,14 @@ func TestBootstrapDeploymentCheckAndStart(t *testing.T) {
 	authority := store.AuthorityID()
 	configtest.MustWork(t, store.Close())
 	configtest.WriteBootstrapFiles(t, dir, map[string][]byte{"deployment.json": document(address, authority), "second.json": document("127.0.0.1:0", authority)})
+	wrong := filepath.Join(dir, "wrong-authority.json")
+	configtest.WriteBootstrapFiles(t, dir, map[string][]byte{"wrong-authority.json": document("127.0.0.1:0", configtest.TestAuthorityID)})
+	if category := app.CheckManifest(wrong); category != "" {
+		t.Fatalf("offline check read state or rejected a well-formed pin: %s", category)
+	}
+	if category := app.StartManifest(t.Context(), wrong); category != "authority-mismatch" {
+		t.Fatalf("wrong Access authority: %s", category)
+	}
 	for range 2 {
 		func() {
 			ctx, stop := context.WithTimeout(t.Context(), 5*time.Second)

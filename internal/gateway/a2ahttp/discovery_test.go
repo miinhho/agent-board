@@ -2,12 +2,14 @@ package a2ahttp_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/a2aproject/a2a-go/v2/a2asrv"
@@ -104,4 +106,79 @@ func TestDiscoveryRequiresOperatorApprovedCompatibleCard(t *testing.T) {
 	if calls.Load() != 1 {
 		t.Fatal("explicit registration retained obsolete card capabilities")
 	}
+}
+
+func TestCardRefreshPreservesBindingsOnlyForTheOriginalEndpoint(t *testing.T) {
+	ctx := t.Context()
+	svc := registry(t)
+	operator := admin(alice.Namespace)
+	var selected atomic.Pointer[a2a.AgentCard]
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if err := json.NewEncoder(w).Encode(selected.Load()); err != nil {
+			t.Errorf("write Agent Card: %v", err)
+		}
+	}))
+	t.Cleanup(provider.Close)
+	endpointA, endpointB := provider.URL+"/agent/a", provider.URL+"/agent/b"
+	selectInterface := func(endpoint string, streaming, push bool) {
+		selected.Store(&a2a.AgentCard{
+			Name: "Card refresh fixture", Version: "1", Capabilities: a2a.AgentCapabilities{Streaming: streaming, PushNotifications: push},
+			SupportedInterfaces: []*a2a.AgentInterface{a2a.NewAgentInterface(endpoint, a2a.TransportProtocolJSONRPC)},
+		})
+	}
+	transport := &http.Transport{}
+	t.Cleanup(transport.CloseIdleConnections)
+	discovery := gateway.NewCardRegistrar(svc, gateway.CardTargets{alice.Namespace: {"provider": {
+		CardURL: provider.URL + "/card", ApprovedEndpoints: []string{endpointA, endpointB},
+	}}}, transport)
+	register := func() {
+		t.Helper()
+		_, err := discovery.RegisterA2ACard(ctx, operator, "provider")
+		must(t, err)
+	}
+	selectInterface(endpointA, false, true)
+	register()
+	allowAgent(t, svc, alice)
+
+	route := gateway.A2ATaskRoute{Endpoint: endpointA, RegistryUpstreamID: "provider", UpstreamID: "remote-task", ContextID: "remote-context"}
+	handle, err := svc.BindA2ATask(ctx, alice, "agent", route)
+	must(t, err)
+	task, err := svc.ResolvePushTask(ctx, alice, "agent", handle)
+	must(t, err)
+	callback, err := task.Reserve(ctx, gateway.PushBinding{ID: "notifications", Destination: provider.URL + "/callback"}, time.Now().Add(time.Minute))
+	must(t, err)
+	must(t, task.Settle(ctx, callback, gateway.PushConfirmed))
+	checkBindings := func() {
+		t.Helper()
+		got, err := svc.ResolveA2ATask(ctx, alice, "agent", handle)
+		must(t, err)
+		if got != route {
+			t.Fatalf("task route = %+v, want %+v", got, route)
+		}
+		delivery, err := svc.ResolvePushDelivery(ctx, callback.Credential)
+		must(t, err)
+		if delivery.Task != handle || delivery.Owner != alice || delivery.A2ATaskRoute != route {
+			t.Fatalf("callback did not retain its task, owner and route: %+v", delivery)
+		}
+	}
+	checkBindings()
+
+	selectInterface(endpointA, true, false)
+	register()
+	checkBindings()
+	selectInterface(endpointB, false, false)
+	register()
+	if _, err := svc.ResolveA2ATask(ctx, alice, "agent", handle); !errors.Is(err, gateway.ErrNotFound) {
+		t.Fatalf("card endpoint replacement left the previous task accessible: %v", err)
+	}
+	if _, err := svc.ResolvePushDelivery(ctx, callback.Credential); !errors.Is(err, gateway.ErrNotFound) {
+		t.Fatalf("card endpoint replacement left the previous callback authorized: %v", err)
+	}
+	must(t, svc.PutUpstream(ctx, operator, gateway.Upstream{ID: "provider", Protocol: gateway.A2A, Endpoint: endpointA}))
+	streaming, push, err := svc.A2AFeatures(ctx, alice, "agent", endpointA)
+	must(t, err)
+	if !streaming || !push {
+		t.Fatalf("explicit registration retained stale card features: streaming=%t push=%t", streaming, push)
+	}
+	checkBindings()
 }

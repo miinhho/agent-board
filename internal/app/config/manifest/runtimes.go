@@ -69,7 +69,7 @@ func preflightBootstrapRuntimes(items []config.RegisteredRuntimeSettings, grants
 			return nil, fmt.Errorf("%w: duplicate Gateway command target", errBootstrapManifest)
 		}
 		targets[target] = struct{}{}
-		runtime, err := item.Prepare(nil, grants)
+		runtime, err := item.Prepare(grants)
 		if err != nil {
 			return nil, fmt.Errorf("gateway.registered_runtimes entry %d: %w", i+1, err)
 		}

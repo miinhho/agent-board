@@ -21,6 +21,7 @@ import (
 	workspacev1 "github.com/miinhho/agent-board/gen/go/workspace/v1"
 	"github.com/miinhho/agent-board/internal/access"
 	accessstorage "github.com/miinhho/agent-board/internal/access/storage"
+	"github.com/miinhho/agent-board/internal/app/apptest"
 	"github.com/miinhho/agent-board/internal/app/config"
 	"github.com/miinhho/agent-board/internal/execution"
 	"github.com/miinhho/agent-board/internal/platform/auth"
@@ -53,13 +54,13 @@ func testTrackedWorkspacePeerBoundary(t *testing.T, split bool) {
 	mustWork(t, err)
 	closeAccess := sync.OnceFunc(func() { mustWork(t, accessStore.Close()) })
 	t.Cleanup(closeAccess)
-	admin := bootstrapInboxAuthority(t, accessStore)
+	admin := apptest.BootstrapAuthority(t, accessStore)
 	const ns = "red"
 	_, err = accessStore.CreateNamespace(ctx, admin, "add-red", ns)
 	mustWork(t, err)
-	owner := addInboxAuthorityPrincipal(t, accessStore, admin, "owner", identity.User, ns, access.Operator)
-	worker := addInboxAuthorityPrincipal(t, accessStore, admin, "worker", identity.Workload, ns, access.Member)
-	other := addInboxAuthorityPrincipal(t, accessStore, admin, "other", identity.Workload, ns, access.Member)
+	owner := apptest.AddPrincipal(t, accessStore, admin, "owner", identity.User, ns, access.Operator)
+	worker := apptest.AddPrincipal(t, accessStore, admin, "worker", identity.Workload, ns, access.Member)
+	other := apptest.AddPrincipal(t, accessStore, admin, "other", identity.Workload, ns, access.Member)
 	issue := func(principal identity.Principal) access.Issuance {
 		out, err := accessStore.IssueCredential(ctx, admin, "issue-"+principal.SubjectID, principal, func() (access.CredentialSpec, error) {
 			return access.CredentialSpec{Label: principal.SubjectID}, nil
@@ -352,6 +353,16 @@ func splitTrackedWorkspace(t *testing.T, ctx context.Context, commands *workspac
 	if status.Code(err) != codes.Unavailable {
 		t.Fatalf("unenrolled peer reached Workspace receiver: %v", err)
 	}
+	badName := worker.Clone()
+	badName.ServerName = "wrong-name.invalid"
+	badRoot := worker.Clone()
+	badRoot.RootCAs = x509.NewCertPool()
+	for _, bad := range []*tls.Config{badName, badRoot} {
+		_, err := dial(bad).Stop(ctx, workspace.TrackedStop{})
+		if status.Code(err) != codes.Unavailable {
+			t.Fatalf("peer with wrong server identity or trust reached Workspace receiver: %v", err)
+		}
+	}
 	return dial(worker)
 }
 
@@ -411,16 +422,16 @@ func TestJoinedTrackedWorkspaceDrainsBeforeObservers(t *testing.T) {
 		t.Fatal(ctx.Err())
 	}
 	shutdown()
-	awaitManagedPoll(t, ctx, canceled)
+	apptest.Await(t, ctx, canceled)
 	select {
 	case <-observersStopped:
 		t.Fatal("Workspace observer cleanup ran while the private RPC handler was still active")
 	default:
 	}
 	finishHandler()
-	mustWork(t, awaitManagedPoll(t, ctx, done))
-	awaitManagedPoll(t, ctx, observersStopped)
-	if err := awaitManagedPoll(t, ctx, call); err == nil {
+	mustWork(t, apptest.Await(t, ctx, done))
+	apptest.Await(t, ctx, observersStopped)
+	if err := apptest.Await(t, ctx, call); err == nil {
 		t.Fatal("in-flight RPC reported success after shutdown")
 	}
 }

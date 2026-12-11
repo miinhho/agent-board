@@ -6,4 +6,4 @@
 
 ## Verify changes
 
-Run focused tests in `./internal/app` and the affected component. For role or auth changes, start with `TestNamespaceAdmissionAcrossRPCAndHTTP`; for split Execution peer wiring, use `TestSplitExecutionTLS`. See the [TLS prerequisites](../../docs/verification.md#split-role-tls).
+Run focused tests in `./internal/app`, `./internal/app/integration`, and the affected component. For role or auth changes, start with `TestNamespaceAdmissionAcrossRPCAndHTTP`; for split peer wiring, use the [TLS checks](../../docs/verification.md#split-role-tls).

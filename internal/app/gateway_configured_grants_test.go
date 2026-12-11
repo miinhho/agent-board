@@ -21,6 +21,9 @@ import (
 	"github.com/miinhho/agent-board/internal/access"
 	accessstorage "github.com/miinhho/agent-board/internal/access/storage"
 	"github.com/miinhho/agent-board/internal/app/config"
+	"github.com/miinhho/agent-board/internal/gateway"
+	"github.com/miinhho/agent-board/internal/gateway/a2ahttp"
+	gatewaystorage "github.com/miinhho/agent-board/internal/gateway/storage"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/miinhho/agent-board/internal/platform/rpcauth"
 	"google.golang.org/grpc"
@@ -54,10 +57,12 @@ func TestGatewayConfiguredGrantAdapters(t *testing.T) {
 			}
 			provider.StartTLS()
 			t.Cleanup(provider.Close)
-			gatewayA := startConfiguredGrantGateway(t, ctx, operator, member, decision)
+			providerRoots := x509.NewCertPool()
+			providerRoots.AddCert(provider.Certificate())
+			gatewayA := startConfiguredGrantGateway(t, ctx, providerRoots, decision)
 			operatorCall := rpcauth.Outgoing(ctx, operatorBearer)
 			memberCall := rpcauth.Outgoing(ctx, memberBearer)
-			seedConfiguredGrantGateway(t, operatorCall, gatewayA.rpc, provider.URL, "a", member.SubjectID)
+			seedConfiguredGrantGateway(t, operatorCall, gatewayA, provider.URL, "a", member.SubjectID)
 
 			read := func(call context.Context, req *gatewayv1.ReadConfiguredGrantContextRequest, want codes.Code) *gatewayv1.ReadConfiguredGrantContextResponse {
 				t.Helper()
@@ -138,8 +143,8 @@ func TestGatewayConfiguredGrantAdapters(t *testing.T) {
 				t.Fatalf("case-only A2A sibling was conflated: %+v", lower)
 			}
 			if mode == "split" {
-				gatewayB := startConfiguredGrantGateway(t, ctx, operator, member, decision)
-				seedConfiguredGrantGateway(t, operatorCall, gatewayB.rpc, provider.URL, "b", member.SubjectID)
+				gatewayB := startConfiguredGrantGateway(t, ctx, providerRoots, decision)
+				seedConfiguredGrantGateway(t, operatorCall, gatewayB, provider.URL, "b", member.SubjectID)
 				gatewayB.grant(t, ctx, operatorBearer, selected, http.StatusBadRequest, "invalid")
 				independent := gatewayB.grant(t, ctx, operatorBearer, grantFixtureRoute("/Agent", "agent", "2", ""), http.StatusOK, "")
 				if independent.Permission != "agent-permission" || len(independent.Principals) != 2 || independent.Principals[1].SubjectID != "b-worker" {
@@ -202,31 +207,25 @@ type configuredGrantTestGateway struct {
 	rpc  gatewayv1.GatewayServiceClient
 	web  string
 	http *http.Client
+	path string
 }
 
-func startConfiguredGrantGateway(t *testing.T, ctx context.Context, op, member identity.Principal, decision *gatewayAdmission) configuredGrantTestGateway {
+func startConfiguredGrantGateway(t *testing.T, ctx context.Context, providerRoots *x509.CertPool, decision *gatewayAdmission) configuredGrantTestGateway {
 	t.Helper()
 	dir := t.TempDir()
-	writeSplitTLSChain(t, dir, "grants")
-	// The legacy fixture roles deliberately disagree with Access.
-	legacyOperator := identity.Actor{Namespace: "red", Principal: member}
-	legacyMember := identity.Actor{Namespace: "red", Principal: op}
-	settings := fixtureAdmission(serviceSettings{DataDir: t.TempDir(), TLS: tlsFiles{
-		Cert: filepath.Join(dir, "grants-leaf.pem"), Key: filepath.Join(dir, "grants-key.pem"),
-	}, Gateway: &gatewaySettings{
-		HTTPListen: "127.0.0.1:0",
-		A2A: map[string]a2aRoute{
+	ca, signer := writeTestTLSIssuer(t, dir, "grants")
+	writeSplitTLSLeaf(t, dir, "grants", "127.0.0.1", ca, signer)
+	serverTLS := &tls.Config{Certificates: []tls.Certificate{browserCertificate(t, dir, "grants")}, MinVersion: tls.VersionTLS12}
+	routes := &config.GatewayRoutes{
+		A2A: map[string]a2ahttp.Route{
 			"/Agent":      {Namespace: "red", CapabilityID: "agent"},
 			"/agent":      {Namespace: "red", CapabilityID: "sibling"},
 			"/unresolved": {Namespace: "red", CapabilityID: "missing"},
 		},
-		A2AOperator: &a2aOperatorSettings{IndexPath: "/ops/a2a"},
-	}}, []fixtureCredential{{Token: strings.Repeat("l", 32), Principal: legacyOperator}, {Token: strings.Repeat("m", 32), Principal: legacyMember}}, legacyOperator)
-	fixtureMember(&settings, legacyMember)
-	cfg := Config{Role: Gateway, Listen: "127.0.0.1:0", ConfigFile: writeTestSettings(t, settings)}
-	resolved, err := config.Resolve(cfg)
-	mustWork(t, err)
-	rpcAddress, webAddress := startLiveGatewayFixture(t, ctx, resolved.Deployment, decision)
+		A2AOperator: &a2ahttp.OperatorSettings{IndexPath: "/ops/a2a"},
+	}
+	path := filepath.Join(dir, "gateway.sqlite")
+	rpcAddress, webAddress := startLiveGatewayFixture(t, ctx, path, serverTLS, providerRoots, routes, decision)
 	roots := x509.NewCertPool()
 	pem, err := os.ReadFile(filepath.Join(dir, "grants-ca.pem"))
 	mustWork(t, err)
@@ -239,7 +238,7 @@ func startConfiguredGrantGateway(t *testing.T, ctx context.Context, op, member i
 	t.Cleanup(func() { mustWork(t, conn.Close()) })
 	httpTransport := &http.Transport{TLSClientConfig: tlsConfig.Clone()}
 	t.Cleanup(httpTransport.CloseIdleConnections)
-	return configuredGrantTestGateway{gatewayv1.NewGatewayServiceClient(conn), "https://" + webAddress + "/ops/a2a", &http.Client{Transport: httpTransport, Timeout: 4 * time.Second}}
+	return configuredGrantTestGateway{gatewayv1.NewGatewayServiceClient(conn), "https://" + webAddress + "/ops/a2a", &http.Client{Transport: httpTransport, Timeout: 4 * time.Second}, path}
 }
 
 func grantFixtureRoute(path, capability, size, token string) url.Values {
@@ -289,8 +288,9 @@ func (g configuredGrantTestGateway) grant(t *testing.T, ctx context.Context, bea
 	return result
 }
 
-func seedConfiguredGrantGateway(t *testing.T, ctx context.Context, client gatewayv1.GatewayServiceClient, endpoint, prefix, member string) {
+func seedConfiguredGrantGateway(t *testing.T, ctx context.Context, fixture configuredGrantTestGateway, endpoint, prefix, member string) {
 	t.Helper()
+	client := fixture.rpc
 	for id, protocol := range map[string]gatewayv1.Protocol{"mcp": gatewayv1.Protocol_PROTOCOL_MCP, "a2a": gatewayv1.Protocol_PROTOCOL_A2A} {
 		_, err := client.PutUpstream(ctx, &gatewayv1.PutUpstreamRequest{Namespace: "red", Upstream: &gatewayv1.Upstream{Id: id, Endpoint: endpoint, Protocol: protocol}})
 		mustWork(t, err)
@@ -302,14 +302,18 @@ func seedConfiguredGrantGateway(t *testing.T, ctx context.Context, client gatewa
 		_, err := client.PutCapability(ctx, capability)
 		mustWork(t, err)
 	}
+	// Already-recorded command revisions remain readable after their
+	// deployment binding disappears. The current receiver refuses new ones.
+	store, err := gatewaystorage.OpenSQLite(ctx, fixture.path)
+	mustWork(t, err)
 	for _, revision := range []string{"r1", "r2"} {
-		_, err := client.PutCapability(ctx, &gatewayv1.PutCapabilityRequest{Namespace: "red", Capability: &gatewayv1.Capability{
-			Id: "runtime", Revision: revision, Permission: "command-" + revision,
-			Command: &gatewayv1.CommandTarget{Id: "provider", Revision: "frozen"}, InputSchemaJson: []byte(grantFixtureSchema), OutputSchemaJson: []byte(grantFixtureSchema),
-		}})
-		mustWork(t, err)
+		mustWork(t, store.PutCapability(ctx, "red", gateway.Capability{
+			ID: "runtime", Revision: revision, Permission: "command-" + revision,
+			Command: &gateway.CommandTarget{ID: "provider", Revision: "frozen"}, InputSchema: grantFixtureSchema, OutputSchema: grantFixtureSchema,
+		}))
 	}
-	_, err := client.PutVirtualServer(ctx, &gatewayv1.PutVirtualServerRequest{Namespace: "red", VirtualServer: &gatewayv1.VirtualServer{
+	mustWork(t, store.Close())
+	_, err = client.PutVirtualServer(ctx, &gatewayv1.PutVirtualServerRequest{Namespace: "red", VirtualServer: &gatewayv1.VirtualServer{
 		Id: "publication", Tools: []*gatewayv1.ToolBinding{{Alias: "alias", CapabilityId: "tool"}, {Alias: "versioned", CapabilityId: "tool", Revision: "r1"}},
 	}})
 	mustWork(t, err)

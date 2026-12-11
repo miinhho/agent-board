@@ -4,7 +4,6 @@ import (
 	"crypto/tls"
 	"fmt"
 	"io"
-	"slices"
 	"time"
 
 	"github.com/miinhho/agent-board/internal/gateway"
@@ -14,8 +13,9 @@ import (
 	"github.com/miinhho/agent-board/internal/workspace/opensandbox"
 )
 
-// Deployment contains the validated inputs common to both startup formats.
-// Static credentials and live Access admission remain in their own plans.
+const WorkspaceProviderName = "opensandbox"
+
+// Deployment contains validated role and adapter inputs.
 type Deployment struct {
 	Roles          []Role
 	Databases      map[Role]Database
@@ -27,7 +27,6 @@ type Deployment struct {
 	Runtimes          []RuntimeSpec
 	InboxLease        time.Duration
 	WorkspaceProvider opensandbox.Config
-	WorkspaceConfig   workspace.Config
 	WorkspaceLimits   *workspace.CreatePolicyLimits
 	WorkspaceCommands map[gateway.CommandTarget]WorkspaceCommand
 }
@@ -37,17 +36,12 @@ func (Deployment) Format(out fmt.State, _ rune) {
 	_, _ = io.WriteString(out, "[redacted deployment settings]")
 }
 
-func (d Deployment) Serves(role Role) bool { return slices.Contains(d.Roles, role) }
-
 // GatewayRoutes holds the listener and policies selected for Gateway wiring.
 type GatewayRoutes struct {
-	HTTPListen       string
-	MCP              map[string]mcphttp.Route
-	A2A              map[string]a2ahttp.Route
-	A2ACardTargets   gateway.CardTargets
-	A2AOperator      *a2ahttp.OperatorSettings
-	A2APush          *a2ahttp.PushPolicy
-	CommandWorkloads map[string]Workload
+	MCP            map[string]mcphttp.Route
+	A2A            map[string]a2ahttp.Route
+	A2ACardTargets gateway.CardTargets
+	A2AOperator    *a2ahttp.OperatorSettings
 }
 
 // ExecutionRuntime is independent of how callers authenticate to Execution's peers.

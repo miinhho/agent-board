@@ -3,41 +3,16 @@ package app
 import (
 	"context"
 	"crypto/tls"
-	"errors"
-	"fmt"
 
 	inboxv1 "github.com/miinhho/agent-board/gen/go/inbox/v1"
-	workspacev1 "github.com/miinhho/agent-board/gen/go/workspace/v1"
 	"github.com/miinhho/agent-board/internal/access"
 	"github.com/miinhho/agent-board/internal/app/config"
 	"github.com/miinhho/agent-board/internal/execution"
-	"github.com/miinhho/agent-board/internal/execution/inboxclient"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	grpctransport "github.com/miinhho/agent-board/internal/transport/grpc"
-	"github.com/miinhho/agent-board/internal/workspace"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
-	"google.golang.org/grpc/credentials/insecure"
 )
-
-type localWorkspaceCommands struct {
-	service  *workspace.Service
-	workload func(identity.Actor) (string, string, error)
-}
-
-func (c localWorkspaceCommands) Run(ctx context.Context, owner identity.Actor, workspaceID string, command workspace.Command) (workspace.RunResult, error) {
-	if _, _, err := c.workload(owner); err != nil {
-		return workspace.RunResult{}, err
-	}
-	return c.service.Run(ctx, owner, workspaceID, command)
-}
-
-func (c localWorkspaceCommands) StopAttempt(ctx context.Context, owner identity.Actor, workspaceID, attemptID string) (bool, error) {
-	if _, _, err := c.workload(owner); err != nil {
-		return false, err
-	}
-	return c.service.StopAttempt(ctx, owner, workspaceID, attemptID)
-}
 
 type installedPeers struct {
 	access      config.AccessReady
@@ -130,76 +105,4 @@ func (p installedPeers) gatewayAdmission() (*gatewayAdmission, error) {
 			return grpctransport.DecodeAccessDecisionError(client.CheckPushCredential(ctx, authority, owner, id))
 		},
 	}, nil
-}
-func (a assembly) configuredExecution(targets executionTargets, result *execution.Config) (func() error, error) {
-	settings := a.configured
-	cfg, tel := settings.Execution, targets.Telemetry
-	inboxIsRemote, remoteWorkspace := a.plan.ExecutionPeers.Inbox == config.PeerSplit, a.plan.ExecutionPeers.Workspace == config.PeerSplit
-	var inboxConnection, workspaceConnection *grpc.ClientConn
-	closeConnections := func() error {
-		var err error
-		if workspaceConnection != nil {
-			err = workspaceConnection.Close()
-		}
-		if inboxConnection != nil {
-			err = errors.Join(err, inboxConnection.Close())
-		}
-		return err
-	}
-	newInbox := func(actor identity.Actor, _ string) execution.Inbox { return inboxclient.Local(targets.Inbox, actor) }
-	if inboxIsRemote {
-		var err error
-		inboxConnection, err = dialService(cfg.InboxAddress, tel.dialOptions()...)
-		if err != nil {
-			return nil, fmt.Errorf("dial inbox: %w", err)
-		}
-		client := inboxv1.NewInboxServiceClient(inboxConnection)
-		newInbox = func(actor identity.Actor, token string) execution.Inbox {
-			return grpctransport.NewInboxClient(client, actor, token)
-		}
-	}
-	admitWorker := func(owner identity.Actor) (identity.Actor, string, error) {
-		worker, _ := cfg.WorkloadFor(owner)
-		actor, err := settings.Identity.AdmitWorkload(owner, worker.SubjectID)
-		return actor, worker.Token, err
-	}
-	result.InboxFor = func(owner identity.Actor) execution.Inbox {
-		actor, token, err := admitWorker(owner)
-		if err != nil {
-			return nil
-		}
-		return newInbox(actor, token)
-	}
-	workload := func(owner identity.Actor) (string, string, error) {
-		actor, token, err := admitWorker(owner)
-		return actor.SubjectID, token, err
-	}
-	runner := execution.ConfiguredWorkspaceRunner{ControlAddress: a.plan.ControlAddress, Tracer: result.Tracer}
-	if remoteWorkspace {
-		var err error
-		workspaceConnection, err = dialService(cfg.WorkspaceAddress, tel.dialOptions()...)
-		if err != nil {
-			return nil, errors.Join(fmt.Errorf("dial workspace: %w", err), closeConnections())
-		}
-		runner.Workspace = grpctransport.ConfiguredWorkspaceClient{Client: workspacev1.NewWorkspaceServiceClient(workspaceConnection), Delegation: settings.WorkspaceDelegation, Workload: workload}
-	} else {
-		runner.Workspace = localWorkspaceCommands{service: targets.Workspace, workload: workload}
-	}
-	result.Runner = runner
-	result.DecodeSignal, result.MaxConcurrent = execution.DecodeInboxSignal, a.plan.MaxConcurrent
-	return closeConnections, nil
-}
-
-// dialService permits plaintext only with an explicit loopback address. A TLS
-// target uses system trust and hostname validation, not a supplied bearer token.
-func dialService(address string, options ...grpc.DialOption) (*grpc.ClientConn, error) {
-	target, secure, err := config.PeerTarget(address)
-	if err != nil {
-		return nil, err
-	}
-	transport := insecure.NewCredentials()
-	if secure {
-		transport = credentials.NewTLS(nil)
-	}
-	return grpc.NewClient(target, append(options, grpc.WithNoProxy(), grpc.WithTransportCredentials(transport))...)
 }

@@ -3,6 +3,7 @@
 set -euo pipefail
 umask 077
 if [[ ${1:-} != --deploy ]]; then
+  command -v socat >/dev/null || { printf 'OpenSandbox: socat is required for test TLS forwards\n' >&2; exit 1; }
   charts=$(realpath "${1:?path to manifests/charts}")
   scratch=$(mktemp -d)
   compiler=
@@ -117,6 +118,32 @@ start_forward() {
   return 1
 }
 
+# TLS terminates only on the disposable host. The other end remains the real
+# Kubernetes port-forward; bytes (including execd event streams) pass unchanged.
+start_tls_forward() {
+  local name=$1 upstream=$2 log="$scratch/tls-$1.log" line n pid
+  : > "$log"
+  timeout -k 5s 0 socat -d -d \
+    "OPENSSL-LISTEN:0,bind=127.0.0.1,reuseaddr,fork,verify=0,cert=$scratch/provider/server.pem,key=$scratch/provider/server.key" \
+    "TCP4:$upstream" >> "$log" 2>&1 &
+  pid=$!
+  forwards+=("$pid")
+  for ((n=0; n<100; n++)); do
+    while IFS= read -r line; do
+      if [[ "$line" =~ listening\ on\ AF=2\ (127\.0\.0\.1:[1-9][0-9]{0,4})$ ]]; then
+        forward_address=${BASH_REMATCH[1]}
+        printf '%s\n' "$forward_address" >> "$scratch/forward-addresses"
+        return 0
+      fi
+    done < "$log"
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 0.1
+  done
+  printf 'OpenSandbox: TLS forward for %s did not bind loopback\n' "$name" >&2
+  cat "$log" >&2
+  return 1
+}
+
 wait_for_deployment() {
   local status=0
   run_interruptibly kubectl -n "$ns" wait --for=condition=Available deployment "$@" --timeout=150s ||
@@ -173,15 +200,14 @@ build_guest() {
 
 export AGENT_BOARD_TEST_CONTROL_HOST="$control_address" AGENT_BOARD_TEST_CONTROL_BIND_HOST="$control_address"
 certificates control "$control_address"
-certificates internal 127.0.0.1
+certificates provider 127.0.0.1
 export AGENT_BOARD_TEST_CONTROL_CA="$scratch/control/ca.pem" AGENT_BOARD_TEST_CONTROL_CERT="$scratch/control/server.pem" \
   AGENT_BOARD_TEST_CONTROL_KEY="$scratch/control/server.key"
-export AGENT_BOARD_TEST_INTERNAL_CA="$scratch/internal/ca.pem" AGENT_BOARD_TEST_INTERNAL_CERT="$scratch/internal/server.pem" \
-  AGENT_BOARD_TEST_INTERNAL_KEY="$scratch/internal/server.key"
-export AGENT_BOARD_TEST_BINARY="$scratch/agent-board" AGENT_BOARD_TEST_PROGRAM_TOKEN
-AGENT_BOARD_TEST_PROGRAM_TOKEN=$(openssl rand -hex 32)
+export AGENT_BOARD_TEST_OPENSANDBOX_CA="$scratch/provider/ca.pem" AGENT_BOARD_TEST_OPENSANDBOX_EXECD_CA="$scratch/provider/ca.pem"
+export AGENT_BOARD_TEST_BINARY="$scratch/agent-board"
 run_interruptibly go build -o "$AGENT_BOARD_TEST_BINARY" ./cmd/agent-board
 export AGENT_BOARD_TEST_CANCEL_IMAGE='docker.io/library/ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391'
+export AGENT_BOARD_TEST_OPENSANDBOX_IMAGE="$AGENT_BOARD_TEST_CANCEL_IMAGE"
 export AGENT_BOARD_TEST_WAITPOINT_IMAGE="docker.io/library/$guest_image"
 build_guest
 # Copy directly to the node that runs the guest, not to a shared importer
@@ -241,8 +267,9 @@ run_interruptibly helm -n "$ns" install gateway "$charts/ingress-gateway" --set 
   --set gateway.replicaCount=1,gateway.resources.requests.memory=128Mi,gateway.resources.limits.memory=512Mi
 wait_for_deployment opensandbox-ingress-gateway
 start_forward opensandbox-ingress-gateway
+start_tls_forward opensandbox-ingress-gateway "$forward_address"
 ingress_address=$forward_address
-run_interruptibly curl --noproxy '*' -fsS --max-time 5 "http://$ingress_address/status.ok" > /dev/null
+run_interruptibly curl --noproxy '*' --cacert "$AGENT_BOARD_TEST_OPENSANDBOX_EXECD_CA" -fsS --max-time 5 "https://$ingress_address/status.ok" > /dev/null
 run_interruptibly helm -n "$ns" install server "$charts/server" --set server.image.repository=opensandbox/server \
   --set-string server.image.tag=release-1.3.0@sha256:7b7b314cc7e5e9c04f315d7b159ea2fd23cf473b09e9a50079991062a422c160 \
   --set server.resources.requests.memory=256Mi,server.resources.limits.memory=1Gi \
@@ -254,22 +281,22 @@ for image in "$AGENT_BOARD_TEST_CANCEL_IMAGE" "docker.io/$execd"; do
 done
 wait_for_deployment --all
 start_forward opensandbox-server
-export AGENT_BOARD_TEST_OPENSANDBOX_URL="http://$forward_address"
-# Only this isolated live test opts in to plaintext on the literal loopback.
-export AGENT_BOARD_TEST_OPENSANDBOX_ALLOW_LOOPBACK_HTTP=true
-run_interruptibly curl --noproxy '*' -fsS --max-time 5 "$AGENT_BOARD_TEST_OPENSANDBOX_URL/health" > /dev/null
+start_tls_forward opensandbox-server "$forward_address"
+export AGENT_BOARD_TEST_OPENSANDBOX_URL="https://$forward_address"
+run_interruptibly curl --noproxy '*' --cacert "$AGENT_BOARD_TEST_OPENSANDBOX_CA" -fsS --max-time 5 "$AGENT_BOARD_TEST_OPENSANDBOX_URL/health" > /dev/null
+lifecycle_case=TestLiveOpenSandboxLifecycle
 cancel_case=TestLiveOpenSandboxCancelRunProcess
 waitpoint_case=TestLiveOpenSandboxWaitpointAcrossRestart
 test_status=0
 run_interruptibly env NO_PROXY='*' no_proxy='*' go test -json -count=1 -timeout 5m \
-  -run "^(${cancel_case}|${waitpoint_case})$" ./internal/app > "$scratch/result.jsonl" || test_status=$?
+  -run "^(${lifecycle_case}|${cancel_case}|${waitpoint_case})$" ./internal/app/integration > "$scratch/result.jsonl" || test_status=$?
 output_status=0
 jq -jr 'select(.Output) | .Output' "$scratch/result.jsonl" || output_status=$?
 if (( test_status != 0 )); then exit "$test_status"; fi
 if (( output_status != 0 )); then exit "$output_status"; fi
 # Go can pass the parent when a required subtest is skipped, or report
 # success matching nothing. Require one passing terminal event for each leaf.
-for name in "$cancel_case" "$waitpoint_case/split=false" "$waitpoint_case/split=true"; do
+for name in "$lifecycle_case" "$cancel_case" "$waitpoint_case/split=false" "$waitpoint_case/split=true"; do
   if ! jq -se --arg name "$name" \
     '[.[] | select(.Test == $name and (.Action == "pass" or .Action == "skip" or .Action == "fail")) | .Action] == ["pass"]' \
     "$scratch/result.jsonl" > /dev/null; then

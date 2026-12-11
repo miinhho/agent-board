@@ -22,12 +22,6 @@ type ApprovedCommandPolicy struct {
 	OutputSchema json.RawMessage `json:"output_schema"`
 }
 
-type RemoteCommandSettings struct {
-	Policy  ApprovedCommandPolicy `json:"policy"`
-	Address string                `json:"address"`
-	Timeout string                `json:"timeout"`
-}
-
 type WorkspaceCommandSettings struct {
 	Policy         ApprovedCommandPolicy `json:"policy"`
 	Image          string                `json:"image"`
@@ -37,16 +31,13 @@ type WorkspaceCommandSettings struct {
 	MaxOutputBytes int                   `json:"max_output_bytes"`
 }
 
-func compileCommandPolicy(cfg ApprovedCommandPolicy, namespaces map[string]NamespaceSettings) (*gateway.CommandPolicy, error) {
+func compileCommandPolicy(cfg ApprovedCommandPolicy) (*gateway.CommandPolicy, error) {
 	if gateway.ValidateID(cfg.ID) != nil || gateway.ValidateID(cfg.Revision) != nil || len(cfg.Namespaces) == 0 {
 		return nil, errors.New("approved command requires an ID, revision, and allowed namespaces")
 	}
 	allowed := make(map[string]struct{}, len(cfg.Namespaces))
 	for _, name := range cfg.Namespaces {
-		_, known := namespaces[name]
-		if namespaces == nil {
-			known = identity.ValidNamespace(name)
-		}
+		known := identity.ValidNamespace(name)
 		_, duplicate := allowed[name]
 		if !known || duplicate {
 			return nil, errors.New("approved command namespaces must be configured and unique")
@@ -63,10 +54,10 @@ type WorkspaceCommand struct {
 }
 
 // CompileWorkspaceCommands validates configured policies and their process limits.
-func CompileWorkspaceCommands(cfg []WorkspaceCommandSettings, namespaces map[string]NamespaceSettings) (map[gateway.CommandTarget]WorkspaceCommand, error) {
+func CompileWorkspaceCommands(cfg []WorkspaceCommandSettings) (map[gateway.CommandTarget]WorkspaceCommand, error) {
 	commands := make(map[gateway.CommandTarget]WorkspaceCommand, len(cfg))
 	for _, item := range cfg {
-		policy, err := compileCommandPolicy(item.Policy, namespaces)
+		policy, err := compileCommandPolicy(item.Policy)
 		if err != nil {
 			return nil, err
 		}
@@ -95,12 +86,6 @@ func CompileWorkspaceCommands(cfg []WorkspaceCommandSettings, namespaces map[str
 	return commands, nil
 }
 
-type RemoteCommand struct {
-	*gateway.CommandPolicy
-	Address string
-	Timeout time.Duration
-}
-
 type RegisteredRuntimeSettings struct {
 	Namespace          string                `json:"namespace"`
 	Policy             ApprovedCommandPolicy `json:"policy"`
@@ -116,8 +101,8 @@ type RuntimeSpec struct {
 }
 
 // Prepare validates a runtime binding and prepares its artifact without activating it.
-func (item RegisteredRuntimeSettings) Prepare(namespaces map[string]NamespaceSettings, grants map[string]toolruntime.Grant) (RuntimeSpec, error) {
-	policy, err := compileCommandPolicy(item.Policy, namespaces)
+func (item RegisteredRuntimeSettings) Prepare(grants map[string]toolruntime.Grant) (RuntimeSpec, error) {
+	policy, err := compileCommandPolicy(item.Policy)
 	if err != nil {
 		return RuntimeSpec{}, err
 	}

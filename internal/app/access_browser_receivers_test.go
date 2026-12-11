@@ -22,6 +22,7 @@ import (
 	inboxv1 "github.com/miinhho/agent-board/gen/go/inbox/v1"
 	"github.com/miinhho/agent-board/internal/access"
 	accessstorage "github.com/miinhho/agent-board/internal/access/storage"
+	"github.com/miinhho/agent-board/internal/app/apptest"
 	"github.com/miinhho/agent-board/internal/app/config"
 	inboxstorage "github.com/miinhho/agent-board/internal/inbox/storage"
 	"github.com/miinhho/agent-board/internal/platform/identity"
@@ -56,7 +57,7 @@ func TestAccessBrowserReceivers(t *testing.T) {
 		}
 		startBrowserDomainReceiver(t, role, dir, setup, input)
 	case "provider":
-		provider, counters := browserMCPProvider(t)
+		provider, counters := browserMCPProvider(t, dir)
 		browserReceiverReady(t, dir, map[string]any{"address": provider.URL})
 		for input.Scan() {
 			if input.Text() != "provider" {
@@ -79,7 +80,7 @@ func startBrowserAccess(t *testing.T, dir string) {
 	store, err := accessstorage.OpenSQLite(ctx, filepath.Join(dir, "access.sqlite"))
 	mustWork(t, err)
 	t.Cleanup(func() { mustWork(t, store.Close()) })
-	admin := bootstrapInboxAuthority(t, store)
+	admin := apptest.BootstrapAuthority(t, store)
 	alice := identity.Principal{Kind: identity.User, SubjectID: "alice"}
 	viewer := identity.Principal{Kind: identity.User, SubjectID: "viewer"}
 	worker := identity.Principal{Kind: identity.Workload, SubjectID: "observer-worker"}
@@ -119,7 +120,7 @@ func startBrowserAccess(t *testing.T, dir string) {
 	}
 	management, err := grpctransport.NewAccessServer(store, serverTLS("public"))
 	mustWork(t, err)
-	managementAddr, _ := serveInboxGRPC(t, management)
+	managementAddr, _ := apptest.ServeRPC(t, management)
 
 	gatewayDir := filepath.Join(filepath.Dir(dir), "gateway")
 	inboxDir := filepath.Join(filepath.Dir(dir), "inbox")
@@ -129,10 +130,10 @@ func startBrowserAccess(t *testing.T, dir string) {
 	inboxPeer := writeBrowserClientCertificate(t, inboxDir, ca, signer)
 	gatewayDecisionServer, err := grpctransport.NewSelectedGatewayAdmissionServer(store, serverTLS("gateway-decision"), gatewayPeer)
 	mustWork(t, err)
-	gatewayDecisionAddr, _ := serveInboxGRPC(t, gatewayDecisionServer)
+	gatewayDecisionAddr, _ := apptest.ServeRPC(t, gatewayDecisionServer)
 	inboxDecisionServer, err := grpctransport.NewInboxAdmissionServer(store, serverTLS("inbox-decision"), inboxPeer)
 	mustWork(t, err)
-	inboxDecisionAddr, _ := serveInboxGRPC(t, inboxDecisionServer)
+	inboxDecisionAddr, _ := apptest.ServeRPC(t, inboxDecisionServer)
 
 	browserReceiverReady(t, dir, map[string]any{
 		"ca": caPath, "address": browserAddress(t, managementAddr), "authorityId": store.AuthorityID(),
@@ -169,10 +170,15 @@ func startBrowserDomainReceiver(t *testing.T, role, dir string, setup browserRec
 	var addr string
 	var conn *grpc.ClientConn
 	caller := rpcauth.Outgoing(ctx, setup.Witness)
+	serverTLS := &tls.Config{
+		Certificates: []tls.Certificate{browserCertificate(t, dir, "receiver")},
+		MinVersion:   tls.VersionTLS12,
+	}
 	switch role {
 	case "gateway":
 		decision := dialGatewayAdmission(t, setup.DecisionAddress, setup.AuthorityID, privateTLS)
-		addr = startBrowserGateway(t, ctx, dir, &gatewayAdmission{
+		providerRoots := browserRoots(t, filepath.Join(filepath.Dir(dir), "browser-provider-ca.pem"))
+		addr, _ = startLiveGatewayFixture(t, ctx, filepath.Join(dir, "gateway.sqlite"), serverTLS, providerRoots, &config.GatewayRoutes{}, &gatewayAdmission{
 			authority: setup.AuthorityID, source: decision, caller: decision.GetCaller,
 		})
 		conn = dial(addr)
@@ -188,13 +194,9 @@ func startBrowserDomainReceiver(t *testing.T, role, dir string, setup browserRec
 		broker, err := inboxstorage.OpenSQLite(ctx, filepath.Join(dir, "inbox.sqlite"))
 		mustWork(t, err)
 		t.Cleanup(func() { mustWork(t, broker.Close()) })
-		config := &tls.Config{
-			Certificates: []tls.Certificate{browserCertificate(t, dir, "receiver")},
-			MinVersion:   tls.VersionTLS12,
-		}
-		server, _, err := grpctransport.NewInboxServer(config, broker, time.Minute, setup.AuthorityID, decision)
+		server, _, err := grpctransport.NewInboxServer(serverTLS, broker, time.Minute, setup.AuthorityID, decision)
 		mustWork(t, err)
-		addr, _ = serveInboxGRPC(t, server)
+		addr, _ = apptest.ServeRPC(t, server)
 		conn = dial(addr)
 		client := inboxv1.NewInboxServiceClient(conn)
 		for _, ns := range []string{"red", "blue"} {
@@ -250,14 +252,14 @@ func browserRoots(t *testing.T, caPath string) *x509.CertPool {
 	return roots
 }
 
-func browserTLSFiles(dir, name string) tlsFiles {
-	return tlsFiles{Cert: filepath.Join(dir, name+"-leaf.pem"), Key: filepath.Join(dir, name+"-key.pem")}
+func browserTLSFiles(dir, name string) (cert, key string) {
+	return filepath.Join(dir, name+"-leaf.pem"), filepath.Join(dir, name+"-key.pem")
 }
 
 func browserCertificate(t *testing.T, dir, name string) tls.Certificate {
 	t.Helper()
-	files := browserTLSFiles(dir, name)
-	cert, err := tls.LoadX509KeyPair(files.Cert, files.Key)
+	certFile, keyFile := browserTLSFiles(dir, name)
+	cert, err := tls.LoadX509KeyPair(certFile, keyFile)
 	mustWork(t, err)
 	return cert
 }
@@ -267,28 +269,10 @@ func writeBrowserClientCertificate(t *testing.T, dir string, ca *x509.Certificat
 	cert := admissionClientCertificate(t, ca, signer)
 	key, err := x509.MarshalPKCS8PrivateKey(cert.PrivateKey)
 	mustWork(t, err)
-	files := browserTLSFiles(dir, "admission")
-	mustWork(t, os.WriteFile(files.Cert, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Leaf.Raw}), 0o600))
-	mustWork(t, os.WriteFile(files.Key, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key}), 0o600))
+	certFile, keyFile := browserTLSFiles(dir, "admission")
+	mustWork(t, os.WriteFile(certFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Leaf.Raw}), 0o600))
+	mustWork(t, os.WriteFile(keyFile, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key}), 0o600))
 	return cert.Leaf
-}
-
-func startBrowserGateway(t *testing.T, ctx context.Context, dir string, decision *gatewayAdmission) string {
-	t.Helper()
-	legacy := identity.Actor{Namespace: "legacy", Principal: identity.Principal{Kind: identity.User, SubjectID: "legacy"}}
-	settings := fixtureAdmission(serviceSettings{
-		DataDir: filepath.Join(dir, "registry"), TLS: browserTLSFiles(dir, "receiver"),
-		Gateway: &gatewaySettings{HTTPListen: "127.0.0.1:0"},
-	}, []fixtureCredential{{Token: access.GenerateBearer(), Principal: legacy}}, legacy)
-	data, err := json.Marshal(settings)
-	mustWork(t, err)
-	file := filepath.Join(dir, "service.json")
-	mustWork(t, os.WriteFile(file, data, 0o600))
-	cfg := Config{Role: Gateway, Listen: "127.0.0.1:0", ConfigFile: file}
-	resolved, err := config.Resolve(cfg)
-	mustWork(t, err)
-	address, _ := startLiveGatewayFixture(t, ctx, resolved.Deployment, decision)
-	return address
 }
 
 func seedBrowserGateway(t *testing.T, ctx context.Context, client gatewayv1.GatewayServiceClient, alice identity.Principal, ns, endpoint string) {
@@ -313,7 +297,7 @@ func seedBrowserGateway(t *testing.T, ctx context.Context, client gatewayv1.Gate
 
 type browserProviderCounters struct{ contacts, calls atomic.Int64 }
 
-func browserMCPProvider(t *testing.T) (*httptest.Server, *browserProviderCounters) {
+func browserMCPProvider(t *testing.T, dir string) (*httptest.Server, *browserProviderCounters) {
 	t.Helper()
 	counters := new(browserProviderCounters)
 	handler := func(namespace string) http.Handler {
@@ -331,7 +315,7 @@ func browserMCPProvider(t *testing.T) (*httptest.Server, *browserProviderCounter
 	mux := http.NewServeMux()
 	mux.Handle("/red", handler("red"))
 	mux.Handle("/blue", handler("blue"))
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		counters.contacts.Add(1)
 		if r.Header.Get("Authorization") != "" {
 			t.Error("caller credential reached MCP provider")
@@ -340,6 +324,15 @@ func browserMCPProvider(t *testing.T) (*httptest.Server, *browserProviderCounter
 		}
 		mux.ServeHTTP(w, r)
 	}))
+	ca, signer := writeTestTLSIssuer(t, filepath.Dir(dir), "browser-provider")
+	host, _, err := net.SplitHostPort(server.Listener.Addr().String())
+	mustWork(t, err)
+	writeSplitTLSLeaf(t, dir, "provider", host, ca, signer)
+	server.TLS = &tls.Config{
+		Certificates: []tls.Certificate{browserCertificate(t, dir, "provider")},
+		MinVersion:   tls.VersionTLS12,
+	}
+	server.StartTLS()
 	t.Cleanup(server.Close)
 	return server, counters
 }

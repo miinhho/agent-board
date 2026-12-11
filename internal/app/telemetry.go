@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"errors"
-	"os"
 	"slices"
 	"time"
 
@@ -11,9 +10,6 @@ import (
 	"github.com/miinhho/agent-board/internal/platform/tracecontext"
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp"
-	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp"
-	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
 	"go.opentelemetry.io/otel/log"
 	otelmetric "go.opentelemetry.io/otel/metric"
 	metricnoop "go.opentelemetry.io/otel/metric/noop"
@@ -35,7 +31,6 @@ type telemetry struct {
 	traceProvider *trace.TracerProvider
 	meterProvider *metric.MeterProvider
 	logProvider   *sdklog.LoggerProvider
-	explicit      bool
 }
 
 func (t *telemetry) programTracer() oteltrace.Tracer {
@@ -45,53 +40,16 @@ func (t *telemetry) programTracer() oteltrace.Tracer {
 	return t.traceProvider.Tracer("agent-board/execution")
 }
 
-func startTelemetry() (*telemetry, error) {
-	general := os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT") != ""
-	logs := os.Getenv("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT") != ""
-	if !general && !logs &&
-		os.Getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT") == "" && os.Getenv("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT") == "" {
-		return nil, nil
-	}
-	ctx := context.Background()
-	res, err := resource.New(ctx, resource.WithFromEnv(), resource.WithTelemetrySDK())
-	if err != nil {
-		return nil, err
-	}
-	t := &telemetry{}
-	if general || os.Getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT") != "" {
-		exporter, err := otlptracehttp.New(ctx)
-		if err != nil {
-			return nil, err
-		}
-		t.traceProvider = trace.NewTracerProvider(trace.WithResource(res), trace.WithBatcher(exporter))
-	}
-	if general || os.Getenv("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT") != "" {
-		exporter, err := otlpmetrichttp.New(ctx)
-		if err != nil {
-			return nil, errors.Join(err, t.stop(ctx))
-		}
-		t.meterProvider = metric.NewMeterProvider(metric.WithResource(res), metric.WithReader(metric.NewPeriodicReader(exporter)))
-	}
-	if general || logs {
-		exporter, err := otlploghttp.New(ctx)
-		if err != nil {
-			return nil, errors.Join(err, t.stop(ctx))
-		}
-		t.logProvider = sdklog.NewLoggerProvider(sdklog.WithResource(res), sdklog.WithProcessor(sdklog.NewBatchProcessor(exporter)))
-	}
-	return t, nil
-}
-
 func (t *telemetry) grpcOptions() []otelgrpc.Option {
 	options := []otelgrpc.Option{otelgrpc.WithPropagators(grpcTracePropagator{})}
 	if t.traceProvider != nil {
 		options = append(options, otelgrpc.WithTracerProvider(t.traceProvider))
-	} else if t.explicit {
+	} else {
 		options = append(options, otelgrpc.WithTracerProvider(tracenoop.NewTracerProvider()))
 	}
 	if t.meterProvider != nil {
 		options = append(options, otelgrpc.WithMeterProvider(t.meterProvider))
-	} else if t.explicit {
+	} else {
 		options = append(options, otelgrpc.WithMeterProvider(metricnoop.NewMeterProvider()))
 	}
 	return options
@@ -168,14 +126,6 @@ func (t *telemetry) signalObserver() (func(context.Context, string, string, bool
 	}, nil
 }
 
-func newAppTelemetry(lc fx.Lifecycle, resources *buildResources) (*telemetry, error) {
-	tel, err := startTelemetry()
-	if err == nil && tel != nil {
-		resources.own(lc, tel.stop)
-	}
-	return tel, err
-}
-
 func newExplicitTelemetry(ctx context.Context, lc fx.Lifecycle, resources *buildResources, roles []Role, settings *config.OTLPReady) (*telemetry, error) {
 	exports, err := newBootstrapOTLPExporters(ctx, settings)
 	if err != nil || exports == nil {
@@ -204,8 +154,7 @@ func (t *telemetry) stop(ctx context.Context) error {
 }
 
 // The providers own their exporters after the listener-reservation barrier.
-// Explicit settings keep the installed profile independent of SDK environment
-// defaults without changing the legacy exporter configuration.
+// Explicit settings keep the installed runtime independent of SDK environment defaults.
 func startInstalledTelemetry(exports *bootstrapOTLPExporters, roles []Role, settings *config.OTLPReady) *telemetry {
 	if exports == nil {
 		return nil
@@ -227,7 +176,7 @@ func startInstalledTelemetry(exports *bootstrapOTLPExporters, roles []Role, sett
 		attribute.String("service.name", "agent-board"),
 		attribute.StringSlice("agent_board.roles", roleNames),
 	)
-	tel := &telemetry{explicit: true}
+	tel := &telemetry{}
 	if exports.traces != nil {
 		sampler := trace.AlwaysSample()
 		if ratio := settings.TraceSampleRatio; ratio != nil {

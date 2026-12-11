@@ -53,7 +53,7 @@ func (m *bootstrapWorkspaceManifest) validate(dir string, plan *config.Deploymen
 	if !validBootstrapFilePath(provider.ExecdCA) {
 		return fmt.Errorf("%w: workspace.provider.execd_ca is required", errBootstrapManifest)
 	}
-	commands, err := config.CompileWorkspaceCommands(m.Commands, nil)
+	commands, err := config.CompileWorkspaceCommands(m.Commands)
 	if err != nil {
 		return fmt.Errorf("%w: workspace.commands: %w", errBootstrapManifest, err)
 	}

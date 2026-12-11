@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/miinhho/agent-board/internal/app/config"
+	"github.com/miinhho/agent-board/internal/app/config/configtest"
 	"github.com/miinhho/agent-board/internal/platform/otlphttp"
 	"github.com/miinhho/agent-board/internal/testharness/otlpfixture"
 	"go.opentelemetry.io/otel"
@@ -113,9 +114,9 @@ func checkBootstrapOTLPExporters(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer other.Close()
-	ca, signer := bootstrapTestCertificate(t, 1, nil, nil, 0)
-	leaf, _ := bootstrapTestCertificate(t, 2, ca.Leaf, signer, x509.ExtKeyUsageServerAuth, name)
-	client, _ := bootstrapTestCertificate(t, 3, ca.Leaf, signer, x509.ExtKeyUsageClientAuth)
+	ca, signer := configtest.BootstrapTestCertificate(t, 1, nil, nil, 0)
+	leaf, _ := configtest.BootstrapTestCertificate(t, 2, ca.Leaf, signer, x509.ExtKeyUsageServerAuth, name)
+	client, _ := configtest.BootstrapTestCertificate(t, 3, ca.Leaf, signer, x509.ExtKeyUsageClientAuth)
 	clientRoots := x509.NewCertPool()
 	clientRoots.AddCert(ca.Leaf)
 	collector := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
-	"log/slog"
 	"math"
 	"net"
 	"net/http"
@@ -13,18 +12,12 @@ import (
 
 	"github.com/miinhho/agent-board/internal/app/config"
 	"github.com/miinhho/agent-board/internal/app/config/manifest"
-	"github.com/miinhho/agent-board/internal/gateway"
-	"github.com/miinhho/agent-board/internal/platform/auth"
-	"github.com/miinhho/agent-board/internal/platform/identity"
 	grpctransport "github.com/miinhho/agent-board/internal/transport/grpc"
-	httptransport "github.com/miinhho/agent-board/internal/transport/http"
 	"github.com/miinhho/agent-board/internal/workspace"
 	"go.uber.org/fx"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
-	"google.golang.org/grpc/health"
-	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/test/bufconn"
 )
 
@@ -280,166 +273,9 @@ func (r *manifestHTTP) shutdown(ctx context.Context, cancelHandlers bool) error 
 	return err
 }
 
-const bootstrapService = "agent-board.bootstrap"
-
-var transportModule = fx.Module("transport",
-	fx.Provide(grpc.NewServer, newTransport),
-)
-
-type transport struct {
-	server        *grpc.Server
-	health        *health.Server
-	listener      net.Listener
-	cancelWatches context.CancelFunc
-}
-
-func newTransport(server *grpc.Server) *transport {
-	status := health.NewServer()
-	status.SetServingStatus("", healthpb.HealthCheckResponse_NOT_SERVING)
-	watches, cancel := context.WithCancel(context.Background())
-	healthpb.RegisterHealthServer(server, healthService{Server: status, watches: watches})
-	return &transport{server: server, health: status, cancelWatches: cancel}
-}
-
-// An open health watch would otherwise keep GracefulStop waiting indefinitely.
-type healthService struct {
-	*health.Server
-	watches context.Context
-}
-
-func (s healthService) Watch(request *healthpb.HealthCheckRequest, stream healthpb.Health_WatchServer) error {
-	ctx, cancel := context.WithCancel(stream.Context())
-	stop := context.AfterFunc(s.watches, cancel)
-	defer stop()
-	defer cancel()
-	return s.Server.Watch(request, healthWatch{Health_WatchServer: stream, ctx: ctx})
-}
-
-type healthWatch struct {
-	healthpb.Health_WatchServer
-	ctx context.Context
-}
-
-func (w healthWatch) Context() context.Context { return w.ctx }
-
-func reserveTransport(lc fx.Lifecycle, cfg Config, t *transport) {
-	lc.Append(fx.Hook{
-		OnStart: func(ctx context.Context) error {
-			var listen net.ListenConfig
-			listener, err := listen.Listen(ctx, "tcp", cfg.Listen)
-			if err != nil {
-				return err
-			}
-			t.listener = listener
-			return nil
-		},
-		OnStop: func(context.Context) error {
-			err := t.listener.Close()
-			if errors.Is(err, net.ErrClosed) {
-				return nil
-			}
-			return err
-		},
-	})
-}
-
-func registerTransport(lc fx.Lifecycle, shutdown fx.Shutdowner, cfg Config, t *transport) {
-	lc.Append(fx.Hook{
-		OnStart: func(context.Context) error {
-			t.health.SetServingStatus(bootstrapService, healthpb.HealthCheckResponse_SERVING)
-			go func() {
-				if err := t.server.Serve(t.listener); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
-					slog.Error("gRPC service stopped", "error", err)
-					if err := shutdown.Shutdown(fx.ExitCode(1)); err != nil {
-						slog.Error("requesting shutdown", "error", err)
-					}
-				}
-			}()
-			slog.Info("gRPC listening", "address", t.listener.Addr().String(), "role", cfg.Role)
-			return nil
-		},
-		OnStop: func(ctx context.Context) error {
-			t.health.Shutdown()
-			t.cancelWatches()
-			done := make(chan struct{})
-			go func() {
-				t.server.GracefulStop()
-				close(done)
-			}()
-			select {
-			case <-done:
-				return nil
-			case <-ctx.Done():
-				t.server.Stop()
-				return ctx.Err()
-			}
-		},
-	})
-}
-func registerReadiness(lifecycle fx.Lifecycle, transport *transport) {
-	lifecycle.Append(fx.Hook{
-		OnStart: func(context.Context) error {
-			transport.health.SetServingStatus("", healthpb.HealthCheckResponse_SERVING)
-			return nil
-		},
-		OnStop: func(context.Context) error {
-			transport.health.SetServingStatus("", healthpb.HealthCheckResponse_NOT_SERVING)
-			return nil
-		},
-	})
-}
-
-type gatewayHTTP struct {
-	fx.Hook
-	address net.Addr
-}
-
-func newGatewayHTTP(shutdown fx.Shutdowner, settings config.Settings, service *gateway.Service, commands *gateway.CommandRouter, protocols httptransport.GatewayProtocols) (*gatewayHTTP, error) {
-	cfg := settings.GatewayRoutes
-	if cfg.HTTPListen == "" {
-		return nil, nil
-	}
-	handler, err := newGatewayIngress(cfg, gatewayHTTPAccess(settings), service, commands, protocols, nil)
-	if err != nil {
-		return nil, err
-	}
-	server := newManifestHTTP(settings.RPCTLS, handler)
-	bound := new(gatewayHTTP)
-	bound.Hook = fx.Hook{
-		OnStart: func(ctx context.Context) error {
-			var listen net.ListenConfig
-			listener, err := listen.Listen(ctx, "tcp", cfg.HTTPListen)
-			if err != nil {
-				return err
-			}
-			bound.address = listener.Addr()
-			slog.Info("Gateway HTTP listening", "address", bound.address.String())
-			go func() {
-				if err := server.Serve(listener); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
-					slog.Error("Gateway HTTP stopped", "error", err)
-					if err := shutdown.Shutdown(fx.ExitCode(1)); err != nil {
-						slog.Error("requesting shutdown", "error", err)
-					}
-				}
-			}()
-			return nil
-		},
-		OnStop: func(ctx context.Context) error { return server.shutdown(ctx, false) },
-	}
-	return bound, nil
-}
-
 func gatewayHTTPServer(config *tls.Config, handler http.Handler) *http.Server {
 	return &http.Server{TLSConfig: config, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: time.Minute, Handler: handler}
 }
-func configuredGRPC(tlsConfig *tls.Config, secured *auth.Credentials, policy identity.Namespaces, telemetryOptions ...grpc.ServerOption) *grpc.Server {
-	unary, stream := grpctransport.ConfiguredNamespace(policy)
-	return roleGRPC(tlsConfig, append(telemetryOptions,
-		grpc.ChainUnaryInterceptor(secured.Unary(), unary),
-		grpc.ChainStreamInterceptor(secured.Stream(), stream),
-	)...)
-}
-
 func roleGRPC(tlsConfig *tls.Config, options ...grpc.ServerOption) *grpc.Server {
 	if tlsConfig != nil {
 		options = append(options, grpc.Creds(credentials.NewTLS(tlsConfig)))
