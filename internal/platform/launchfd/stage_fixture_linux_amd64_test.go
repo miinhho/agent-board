@@ -5,6 +5,7 @@ package launchfd
 import (
 	"bufio"
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -103,8 +104,13 @@ func TestNativeKernelStageFixture(t *testing.T) {
 		fixtureCheck(t, err)
 		t.Cleanup(func() { _ = ackWrite.Close() })
 		argv := append(append([]string(nil), args...), "-launchfd-fixture-actor=stage")
-		fixtureCheck(t, g.start(ctx, installedStage{executable: exe, argv: argv, output: w, diagnostics: os.Stderr,
-			inputs: []*os.File{profileFile, installedVolume, ackRead}}))
+		err = g.start(ctx, installedStage{executable: exe, argv: argv, output: w, diagnostics: os.Stderr,
+			inputs: []*os.File{profileFile, installedVolume, ackRead}})
+		var failure stageStartFailure
+		if errors.As(err, &failure) {
+			t.Fatalf("LAUNCHFD_START refused phase=%s errno=%d", failure.phase, failure.errno)
+		}
+		fixtureCheck(t, err)
 		fixtureCheck(t, ackRead.Close())
 		fixtureCheck(t, w.Close())
 		fixtureCheck(t, r.SetReadDeadline(time.Now().Add(7*time.Second)))

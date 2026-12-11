@@ -187,17 +187,36 @@ type installedStage struct {
 	inputs              []*os.File
 }
 
+// stageStartFailure preserves the fixed refusal while exposing only a
+// bounded phase and numeric errno to the protected fixture.
+type stageStartFailure struct {
+	phase string
+	errno unix.Errno
+}
+
+func (e stageStartFailure) Error() string { return errGate.Error() }
+func (e stageStartFailure) Unwrap() error { return errGate }
+
+func refuseStageStart(phase string, err error) error {
+	var errno unix.Errno
+	_ = errors.As(err, &errno)
+	return stageStartFailure{phase: phase, errno: errno}
+}
+
 func (g *scopeGate) start(ctx context.Context, stage installedStage) error {
 	if g.child != nil || g.lock < 0 || ctx.Err() != nil || !filepath.IsAbs(stage.executable) || filepath.Clean(stage.executable) != stage.executable {
-		return errGate
+		return refuseStageStart("preconditions", nil)
 	}
 	empty, err := g.empty()
-	if err != nil || !empty {
-		return errGate
+	if err != nil {
+		return refuseStageStart("read-events", err)
+	}
+	if !empty {
+		return refuseStageStart("scope-populated", nil)
 	}
 	read, release, err := os.Pipe()
 	if err != nil {
-		return errGate
+		return refuseStageStart("start-pipe", err)
 	}
 	defer func() { _ = read.Close(); _ = release.Close() }()
 	g.pidfd = -1
@@ -206,7 +225,7 @@ func (g *scopeGate) start(ctx context.Context, stage installedStage) error {
 		Sys: &syscall.SysProcAttr{Cloneflags: unix.CLONE_NEWNS, UseCgroupFD: true, CgroupFD: g.group, PidFD: &g.pidfd},
 	})
 	if err != nil {
-		return errGate
+		return refuseStageStart("start-process", err)
 	}
 	g.done = make(chan error, 1)
 	go func(child *os.Process, done chan error) {
@@ -217,11 +236,14 @@ func (g *scopeGate) start(ctx context.Context, stage installedStage) error {
 		done <- err
 	}(g.child, g.done)
 	// No stage mount/record operation starts until the exact child is tracked.
-	if !PIDAlive(g.pidfd) || ctx.Err() != nil {
-		return errGate
+	if !PIDAlive(g.pidfd) {
+		return refuseStageStart("child-pidfd-not-live", nil)
+	}
+	if ctx.Err() != nil {
+		return refuseStageStart("start-deadline", nil)
 	}
 	if _, err := release.Write([]byte{'1'}); err != nil {
-		return errGate
+		return refuseStageStart("release-stage", err)
 	}
 	return nil
 }
