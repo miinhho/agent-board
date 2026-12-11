@@ -68,6 +68,7 @@ COMMON = {
         "TestConcurrentCreateDoesNotResubmitMutation/{}",
         "TestCommandStopBeforeHandle/{}",
         "TestAttemptCommandFenceAndHandleSurviveRestart/{}",
+        "TestManagedAttemptWorkspaceLifecycle/{}",
         "TestApprovedCommandExactResultAndPrivateFreshSandbox/{}",
         "TestServerStoreConcurrentOpenAndProviderSelection/{}",
         "TestWorkspaceOpaqueBindings/{}",
