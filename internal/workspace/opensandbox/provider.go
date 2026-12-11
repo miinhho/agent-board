@@ -135,6 +135,10 @@ func (p *Provider) Run(ctx context.Context, providerID string, command workspace
 	return p.RunAttempt(ctx, providerID, command, nil, nil)
 }
 
+func (p *Provider) RunDirect(ctx context.Context, providerID string, command workspace.Command, beforeSubmit func() error) (workspace.RunResult, error) {
+	return p.RunAttempt(ctx, providerID, command, beforeSubmit, nil)
+}
+
 // Execd's maxScanLineBytes is 16 MiB per fragment. JSON can use six bytes
 // per source byte; leave room for the event envelope and delimiters.
 const execdOutputFrameLimit = 6*(16<<20) + 1024
