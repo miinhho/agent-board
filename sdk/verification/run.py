@@ -295,30 +295,37 @@ def go_command(directory, env):
     return [str(binary)]
 
 
-def verify_workspace_policy(directory, command, env):
-    fixture = directory / ("workspace-policy.exe" if os.name == "nt" else "workspace-policy")
-    subprocess.run(["go", "build", "-o", str(fixture), str(HERE / "workspace_policy_fixture.go")],
+def verify_peer(directory, name, command, env):
+    fixture = directory / (name + (".exe" if os.name == "nt" else ""))
+    subprocess.run(["go", "build", "-o", str(fixture), str(HERE / f"{name}_fixture.go")],
                    cwd=ROOT, env=env, check=True)
     subprocess.run([str(fixture), *command], env=env, timeout=60, check=True)
 
 
 def main(command):
-    expiry = dt.datetime(2100, 1, 1, microsecond=123456, tzinfo=dt.timezone.utc)
-    expires_at = expiry.isoformat().replace("+00:00", "Z")
-    token, worker_token = secrets.token_hex(32), secrets.token_hex(32)
-    user = {"subject_id": USER, "kind": "user"}
-    worker = {"subject_id": WORKER, "kind": "workload"}
-    split_required = os.environ.get("AGENT_BOARD_SDK_REQUIRE_SPLIT", "")
-    if split_required not in ("", "1"):
-        raise ValueError("AGENT_BOARD_SDK_REQUIRE_SPLIT must be 1 when set")
+    assignment_only = command[:1] == ["--assignment-only"]
+    if assignment_only:
+        command = command[1:]
     with tempfile.TemporaryDirectory(prefix="agent-board-sdk-") as tmp:
         directory = Path(tmp)
-        binary = directory / ("agent-board.exe" if os.name == "nt" else "agent-board")
         build_env = {key: value for key, value in os.environ.items()
-                     if not key.startswith(("AGENT_BOARD_SDK_", "AGENT_BOARD_VERIFY_", "AGENT_BOARD_POLICY_"))}
+                     if not key.startswith(("AGENT_BOARD_SDK_", "AGENT_BOARD_VERIFY_",
+                                            "AGENT_BOARD_POLICY_", "AGENT_BOARD_ASSIGNMENT_"))}
         build_env["GOWORK"] = "off"
         consumer = command or go_command(directory, build_env)
-        verify_workspace_policy(directory, consumer, build_env)
+        verify_peer(directory, "assignment", consumer, build_env)
+        if assignment_only:
+            return
+        verify_peer(directory, "workspace_policy", consumer, build_env)
+        expiry = dt.datetime(2100, 1, 1, microsecond=123456, tzinfo=dt.timezone.utc)
+        expires_at = expiry.isoformat().replace("+00:00", "Z")
+        token, worker_token = secrets.token_hex(32), secrets.token_hex(32)
+        user = {"subject_id": USER, "kind": "user"}
+        worker = {"subject_id": WORKER, "kind": "workload"}
+        split_required = os.environ.get("AGENT_BOARD_SDK_REQUIRE_SPLIT", "")
+        if split_required not in ("", "1"):
+            raise ValueError("AGENT_BOARD_SDK_REQUIRE_SPLIT must be 1 when set")
+        binary = directory / ("agent-board.exe" if os.name == "nt" else "agent-board")
         fixture_build = []
         windows_fixture_ca = split_required and os.name == "nt"
         if windows_fixture_ca:

@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import {
 	AgentBoard,
+	AttemptReason,
+	Runs,
+	Tasks,
+	Worker,
 	execution,
 	gateway,
 	inbox,
@@ -26,6 +30,7 @@ import {
 } from "@grpc/grpc-js";
 
 assert.equal(execution.ExecutionServiceClient, ExecutionServiceClient);
+assert.equal(AttemptReason, execution.AttemptReason);
 assert.equal(gateway.GatewayServiceClient, GatewayServiceClient);
 assert.equal(inbox.InboxServiceClient, InboxServiceClient);
 assert.equal(workspace.WorkspaceServiceClient, WorkspaceServiceClient);
@@ -197,6 +202,9 @@ try {
 		},
 	});
 	try {
+		assert.ok(client.execution.tasks instanceof Tasks);
+		assert.ok(client.execution.runs instanceof Runs);
+		assert.ok(client.execution.worker instanceof Worker);
 		const runs = await client.execution.runs.list("task-1");
 		assert.deepEqual(
 			runs.map((run) => run.id),

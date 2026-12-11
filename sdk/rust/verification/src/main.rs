@@ -7,6 +7,7 @@ use std::{
     time::Duration,
 };
 
+use agent_board_sdk::execution::v1::WorkloadAssignmentAction;
 use agent_board_sdk::workspace::v1::WorkspaceSummary as WireWorkspaceSummary;
 use agent_board_sdk::{
     AgentBoard, AgentBoardOptions, Capability, CommandTarget, ConfiguredGrantPrincipal,
@@ -1033,8 +1034,63 @@ async fn verify_workspace_create_policy() -> Check {
     Ok(())
 }
 
+async fn verify_assignment() -> Check {
+    let mut defaults = ConnectionOptions::new("http://127.0.0.1:1", "wrong-default");
+    defaults.tls = TlsOptions::Plaintext;
+    let mut options = AgentBoardOptions::from(defaults);
+    options.execution.endpoint = Some(format!(
+        "http://{}",
+        env::var("AGENT_BOARD_ASSIGNMENT_ENDPOINT")?
+    ));
+    options.execution.credential =
+        Some(Credential::Bearer(env::var("AGENT_BOARD_ASSIGNMENT_TOKEN")?));
+    let app = AgentBoard::new("sdk-assignment", options)?;
+    let execution = app.execution();
+    let initial = execution.get_workload_assignment("owner").await?;
+    assert_eq!(initial.owner_id, "owner");
+    assert_eq!(initial.namespace, "sdk-assignment");
+    assert_eq!(initial.workload_id, "");
+    assert_eq!(initial.revision, 0);
+
+    let set = execution
+        .set_workload_assignment("owner", "workload", "set-initial", 0)
+        .await?;
+    assert_eq!(set.action(), WorkloadAssignmentAction::Set);
+    assert_eq!(set.request_id, "set-initial");
+    assert_eq!(set.expected_revision, 0);
+    let assignment = set.assignment.unwrap();
+    assert_eq!(assignment.owner_id, "owner");
+    assert_eq!(assignment.namespace, "sdk-assignment");
+    assert_eq!(assignment.workload_id, "workload");
+    assert_eq!(assignment.revision, 1);
+
+    let clear = execution
+        .clear_workload_assignment("owner", "clear-workload", 1)
+        .await?;
+    assert_eq!(clear.action(), WorkloadAssignmentAction::Clear);
+    assert_eq!(clear.request_id, "clear-workload");
+    assert_eq!(clear.expected_revision, 1);
+    let assignment = clear.assignment.unwrap();
+    assert_eq!(assignment.owner_id, "owner");
+    assert_eq!(assignment.namespace, "sdk-assignment");
+    assert_eq!(assignment.workload_id, "");
+    assert_eq!(assignment.revision, 2);
+    assert_eq!(
+        execution
+            .clear_workload_assignment("owner", "stale-clear", 1)
+            .await
+            .unwrap_err()
+            .code(),
+        Some(Code::Aborted)
+    );
+    Ok(())
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Check {
+    if env::var("AGENT_BOARD_ASSIGNMENT_VERIFY").as_deref() == Ok("1") {
+        return verify_assignment().await;
+    }
     if env::var("AGENT_BOARD_POLICY_VERIFY").as_deref() == Ok("1") {
         return verify_workspace_create_policy().await;
     }

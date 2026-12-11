@@ -41,6 +41,11 @@ from agent_board import (
     WorkspaceProviderObservationStatus,
     WorkspaceSummary,
 )
+from agent_board.execution.v1.workload_assignment_pb2 import (
+    WORKLOAD_ASSIGNMENT_ACTION_CLEAR,
+    WORKLOAD_ASSIGNMENT_ACTION_SET,
+    WorkloadAssignment,
+)
 
 
 def expect_status(expected, rpc, *args, **options):
@@ -51,6 +56,50 @@ def expect_status(expected, rpc, *args, **options):
             raise
     else:
         raise AssertionError(f"RPC succeeded; expected {expected.name}")
+
+
+def verify_workload_assignment() -> None:
+    namespace = "sdk-assignment"
+    token = os.environ["AGENT_BOARD_ASSIGNMENT_TOKEN"]
+    assert token != "wrong-default"
+    with AgentBoard(
+        "127.0.0.1:1",
+        "wrong-default",
+        namespace=namespace,
+        insecure=True,
+        timeout=5,
+        execution=RoleOptions(
+            target=os.environ["AGENT_BOARD_ASSIGNMENT_ENDPOINT"], token=token
+        ),
+    ) as agent:
+        execution = agent.execution
+        initial = WorkloadAssignment(
+            namespace=namespace, owner_id="owner", workload_id="", revision=0
+        )
+        assert execution.get_workload_assignment("owner") == initial
+        assigned = execution.set_workload_assignment(
+            "owner", "workload", request_id="set-initial", expected_revision=0
+        )
+        assert assigned.action == WORKLOAD_ASSIGNMENT_ACTION_SET
+        assert assigned.request_id == "set-initial" and assigned.expected_revision == 0
+        assert assigned.assignment == WorkloadAssignment(
+            namespace=namespace, owner_id="owner", workload_id="workload", revision=1
+        )
+        cleared = execution.clear_workload_assignment(
+            "owner", request_id="clear-workload", expected_revision=1
+        )
+        assert cleared.action == WORKLOAD_ASSIGNMENT_ACTION_CLEAR
+        assert cleared.request_id == "clear-workload" and cleared.expected_revision == 1
+        assert cleared.assignment == WorkloadAssignment(
+            namespace=namespace, owner_id="owner", workload_id="", revision=2
+        )
+        expect_status(
+            grpc.StatusCode.ABORTED,
+            execution.clear_workload_assignment,
+            "owner",
+            request_id="stale-clear",
+            expected_revision=1,
+        )
 
 
 def verify_workspace_create_policy() -> None:
@@ -603,7 +652,9 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    if os.environ.get("AGENT_BOARD_POLICY_VERIFY") == "1":
+    if os.environ.get("AGENT_BOARD_ASSIGNMENT_VERIFY") == "1":
+        verify_workload_assignment()
+    elif os.environ.get("AGENT_BOARD_POLICY_VERIFY") == "1":
         verify_workspace_create_policy()
     else:
         main()

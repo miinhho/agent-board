@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"time"
 
+	executionv1 "github.com/miinhho/agent-board/gen/go/execution/v1"
 	agentboard "github.com/miinhho/agent-board/sdk/go"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -24,6 +25,10 @@ import (
 func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
+	if os.Getenv("AGENT_BOARD_ASSIGNMENT_VERIFY") == "1" {
+		verifyWorkloadAssignment(ctx)
+		return
+	}
 	if os.Getenv("AGENT_BOARD_POLICY_VERIFY") == "1" {
 		verifyWorkspaceCreatePolicy(ctx)
 		return
@@ -60,6 +65,36 @@ func main() {
 	remaining := must(app.Workspaces.List(ctx, agentboard.WorkspaceListOptions{}))
 	require(len(remaining.Workspaces) == 1 && remaining.Workspaces[0].ID == os.Getenv("AGENT_BOARD_SDK_WORKSPACE") &&
 		remaining.NextAfterWorkspaceID == "", "Workspace list after deletion: %+v", remaining)
+}
+
+func verifyWorkloadAssignment(ctx context.Context) {
+	const namespace, owner, workload = "sdk-assignment", "owner", "workload"
+	target, token := os.Getenv("AGENT_BOARD_ASSIGNMENT_ENDPOINT"), os.Getenv("AGENT_BOARD_ASSIGNMENT_TOKEN")
+	require(target != "" && target != "127.0.0.1:1" && token != "" && token != "wrong-default", "Assignment fixture requires an explicit Execution endpoint and operator token")
+	app := must(agentboard.New(agentboard.Config{
+		Namespace: namespace,
+		Endpoint:  agentboard.Endpoint{Target: "127.0.0.1:1", Token: "wrong-default", TLS: agentboard.TLS{Insecure: true}},
+		Execution: agentboard.EndpointOverride{Target: target, Token: token},
+	}))
+	defer app.Close()
+
+	assertAssignment := func(assignment *agentboard.WorkloadAssignment, workloadID string, revision int64) {
+		require(assignment.GetNamespace() == namespace && assignment.GetOwnerId() == owner &&
+			assignment.GetWorkloadId() == workloadID && assignment.GetRevision() == revision,
+			"Assignment for %s/%s, workload %q at revision %d: %v", namespace, owner, workloadID, revision, assignment)
+	}
+	assertAssignment(must(app.Execution.GetWorkloadAssignment(ctx, owner)), "", 0)
+	set := must(app.Execution.SetWorkloadAssignment(ctx, owner, workload, "set-initial", 0))
+	require(set.GetAction() == executionv1.WorkloadAssignmentAction_WORKLOAD_ASSIGNMENT_ACTION_SET &&
+		set.GetRequestId() == "set-initial" && set.GetExpectedRevision() == 0, "Assignment SET receipt: %v", set)
+	assertAssignment(set.GetAssignment(), workload, 1)
+	clear := must(app.Execution.ClearWorkloadAssignment(ctx, owner, "clear-workload", 1))
+	require(clear.GetAction() == executionv1.WorkloadAssignmentAction_WORKLOAD_ASSIGNMENT_ACTION_CLEAR &&
+		clear.GetRequestId() == "clear-workload" && clear.GetExpectedRevision() == 1, "Assignment CLEAR receipt: %v", clear)
+	assertAssignment(clear.GetAssignment(), "", 2)
+	_, err := app.Execution.ClearWorkloadAssignment(ctx, owner, "stale-clear", 1)
+	require(status.Code(err) == codes.Aborted, "Assignment stale revision: %v", err)
+	log.Print("Installed Go SDK: Execution workload assignment routing, receipts, and stale revision verified")
 }
 
 func verifyWorkspaceCreatePolicy(ctx context.Context) {

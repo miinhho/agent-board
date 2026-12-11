@@ -25,10 +25,16 @@ from agent_board import (
     RoleOptions,
     Run,
     ToolResult,
+    WorkloadAssignment,
+    WorkloadAssignmentReceipt,
     WorkspaceInspection,
     WorkspaceProviderObservationStatus,
 )
-from agent_board.execution.v1 import execution_pb2, execution_pb2_grpc
+from agent_board.execution.v1 import (
+    execution_pb2,
+    execution_pb2_grpc,
+    workload_assignment_pb2,
+)
 from agent_board.gateway.v1 import gateway_pb2, gateway_pb2_grpc
 from agent_board.inbox.v1 import inbox_pb2, inbox_pb2_grpc
 from agent_board.workspace.v1 import workspace_pb2, workspace_pb2_grpc
@@ -219,6 +225,11 @@ def main() -> None:
     assert files("agent_board").joinpath("py.typed").is_file()
     for component in ("execution", "gateway", "inbox", "workspace"):
         assert find_spec(component) is None, f"unexpected top-level package {component}"
+
+    assert WorkloadAssignment is workload_assignment_pb2.WorkloadAssignment
+    assert (
+        WorkloadAssignmentReceipt is workload_assignment_pb2.WorkloadAssignmentReceipt
+    )
 
     # Literal service paths and protobuf frames keep the peer independent of
     # the installed generated client and catch RPC name or field number errors.

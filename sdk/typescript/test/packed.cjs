@@ -14,6 +14,7 @@ const { dependencies } = require("../package.json");
 const sdk = resolve(__dirname, "..");
 const live = process.argv.includes("--live");
 const access = process.argv.includes("--access");
+const assignment = process.argv.includes("--assignment");
 
 function node(args, cwd) {
 	execFileSync(process.execPath, args, {
@@ -57,11 +58,13 @@ function verifyAccess(cwd, consumer, previous = false) {
 
 const proof =
 	"installed tarball compiles and exchanges protobuf messages and gRPC statuses";
-const description = access
-	? "installed SDK uses a pinned TLS Access authority without falling back"
-	: live
-		? `${proof}, then works against Agent Board over TLS`
-		: proof;
+const description = assignment
+	? "installed SDK uses its Execution role for assignment CAS"
+	: access
+		? "installed SDK uses a pinned TLS Access authority without falling back"
+		: live
+			? `${proof}, then works against Agent Board over TLS`
+			: proof;
 test(description, () => {
 	const consumer = mkdtempSync(join(tmpdir(), "agent-board-sdk-"));
 	try {
@@ -81,11 +84,13 @@ test(description, () => {
 			],
 			consumer,
 		);
-		const fixtures = access
-			? ["access.mts"]
-			: live
-				? ["consumer.mts", "live.mts", "access.mts"]
-				: ["consumer.mts"];
+		const fixtures = assignment
+			? ["live.mts"]
+			: access
+				? ["access.mts"]
+				: live
+					? ["consumer.mts", "live.mts", "access.mts"]
+					: ["consumer.mts"];
 		for (const fixture of fixtures) {
 			copyFileSync(join(__dirname, fixture), join(consumer, fixture));
 		}
@@ -101,17 +106,18 @@ test(description, () => {
 			],
 			consumer,
 		);
-		if (!access) node(["consumer.mjs"], consumer);
-		if (access || live) {
+		if (!assignment && !access) node(["consumer.mjs"], consumer);
+		if (!assignment && (access || live)) {
 			verifyAccess(resolve(sdk, "../.."), consumer);
 			const previous = process.env.AGENT_BOARD_ACCESS_SDK_PRE_CAS_DIR;
 			if (previous) verifyAccess(resolve(previous), consumer, true);
 		}
-		if (live) {
+		if (assignment || live) {
 			execFileSync(
 				"python",
 				[
 					join(sdk, "..", "verification", "run.py"),
+					...(assignment ? ["--assignment-only"] : []),
 					process.execPath,
 					join(consumer, "live.mjs"),
 				],

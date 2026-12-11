@@ -6,6 +6,7 @@ import {
 	AgentBoard,
 	RpcError,
 	RpcStatus,
+	executionWorkloadAssignment,
 	type TaskSpec,
 	type WorkspaceCreatePolicySpec,
 } from "@agent-board/sdk";
@@ -14,6 +15,66 @@ function requiredEnv(name: string): string {
 	const value = process.env[name];
 	assert.ok(value, `Missing ${name}`);
 	return value;
+}
+
+async function verifyWorkloadAssignment() {
+	const namespace = "sdk-assignment";
+	const app = new AgentBoard({
+		namespace,
+		address: "127.0.0.1:1",
+		token: "wrong-default",
+		tls: false,
+		roles: {
+			execution: {
+				address: requiredEnv("AGENT_BOARD_ASSIGNMENT_ENDPOINT"),
+				token: requiredEnv("AGENT_BOARD_ASSIGNMENT_TOKEN"),
+			},
+		},
+	});
+	const ownerId = "owner";
+	const empty = { namespace, ownerId, workloadId: "", revision: 0n };
+	const { WorkloadAssignmentAction } = executionWorkloadAssignment;
+	try {
+		assert.deepEqual(await app.execution.getWorkloadAssignment(ownerId), empty);
+		assert.deepEqual(
+			await app.execution.setWorkloadAssignment(
+				ownerId,
+				"workload",
+				"set-initial",
+				0n,
+			),
+			{
+				requestId: "set-initial",
+				expectedRevision: 0n,
+				action: WorkloadAssignmentAction.WORKLOAD_ASSIGNMENT_ACTION_SET,
+				assignment: { ...empty, workloadId: "workload", revision: 1n },
+			},
+		);
+		assert.deepEqual(
+			await app.execution.clearWorkloadAssignment(
+				ownerId,
+				"clear-workload",
+				1n,
+			),
+			{
+				requestId: "clear-workload",
+				expectedRevision: 1n,
+				action: WorkloadAssignmentAction.WORKLOAD_ASSIGNMENT_ACTION_CLEAR,
+				assignment: { ...empty, revision: 2n },
+			},
+		);
+		await assert.rejects(
+			app.execution.clearWorkloadAssignment(ownerId, "stale-clear", 1n),
+			(error) => error instanceof RpcError && error.code === RpcStatus.ABORTED,
+		);
+	} finally {
+		app.close();
+	}
+}
+
+if (process.env.AGENT_BOARD_ASSIGNMENT_VERIFY === "1") {
+	await verifyWorkloadAssignment();
+	process.exit(0);
 }
 
 async function verifyWorkspaceCreatePolicy() {
