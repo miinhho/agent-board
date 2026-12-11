@@ -1,12 +1,25 @@
-import { AgentBoard, getCaller, RpcError, RpcStatus } from "@agent-board/sdk";
+import { AccessAuthority, AgentBoard, getCaller, RpcError, RpcStatus } from "@agent-board/sdk";
 import type { Role } from "@agent-board/sdk";
+import { PrincipalKind } from "@agent-board/sdk/access/v1";
 import { createServerOnlyFn } from "@tanstack/react-start";
 import { deleteCookie, getCookie, setCookie } from "@tanstack/react-start/server";
 import { randomBytes } from "node:crypto";
 
 const ttl = 8 * 60 * 60;
 const maxSessions = 1024;
-const sessions = new Map<string, { token: string; expiresAt: number; generation: string }>();
+type AccessBinding = { subject: string; authorityId: string };
+export type AccessActor = AccessBinding & { generation: string };
+type SessionEntry = {
+  token: string;
+  expiresAt: number;
+  generation: string;
+  access?: AccessBinding;
+};
+const sessions = {
+  workbench: new Map<string, SessionEntry>(),
+  access: new Map<string, SessionEntry>(),
+};
+type SessionKind = keyof typeof sessions;
 
 function checkTransport(address: string, local: boolean) {
   if (local && !/^(127\.0\.0\.1|\[::1\]):[0-9]+$/.test(address)) {
@@ -22,7 +35,13 @@ function config() {
   return { address, local };
 }
 
-function cookie() {
+function cookie(kind: SessionKind) {
+  if (kind === "access") {
+    return {
+      name: "__Host-agent-board-access-session",
+      options: { httpOnly: true, secure: true, sameSite: "strict" as const, path: "/" },
+    };
+  }
   const local = process.env.AGENT_BOARD_LOCAL_HTTP === "1";
   const name = local ? "agent-board-session" : "__Host-agent-board-session";
   return {
@@ -31,11 +50,38 @@ function cookie() {
   };
 }
 
-function revoke() {
-  const { name, options } = cookie();
+function revoke(kind: SessionKind) {
+  const { name, options } = cookie(kind);
   const id = getCookie(name);
-  if (id) sessions.delete(id);
+  if (id) sessions[kind].delete(id);
   deleteCookie(name, options);
+}
+
+function readStoredSession(kind: SessionKind) {
+  const id = getCookie(cookie(kind).name);
+  const entry = id ? sessions[kind].get(id) : undefined;
+  if (!id || !entry) return undefined;
+  if (entry.expiresAt <= Date.now()) {
+    revoke(kind);
+    return undefined;
+  }
+  return { id, entry };
+}
+
+type AccessEndpoint = { address: string; authorityId: string; timeoutMs: number };
+
+function accessEndpoint(): AccessEndpoint | undefined {
+  const address = process.env.AGENT_BOARD_ACCESS_ADDRESS;
+  const authorityId = process.env.AGENT_BOARD_ACCESS_AUTHORITY_ID;
+  if (address === undefined && authorityId === undefined) return undefined;
+  if (!address || !authorityId || !/^[!-~]{1,128}$/.test(authorityId)) {
+    throw new Error("Access authority address and ID are both required");
+  }
+  const endpoint = new URL(address);
+  if (!endpoint.hostname || !endpoint.port || address !== `grpcs://${endpoint.host}`) {
+    throw new Error("Access requires a grpcs://host:port endpoint");
+  }
+  return { address: endpoint.host, authorityId, timeoutMs: 4000 };
 }
 
 type SessionUser = { subject: string; namespaces: string[] };
@@ -52,32 +98,62 @@ async function verifiedUser(token: string): Promise<SessionUser | null> {
   }
 }
 
-export const beginSession = createServerOnlyFn(async (token: string) => {
-  const user = await verifiedUser(token);
-  if (!user) return { ok: false, reason: "credential" } as const;
+function establishSession(kind: SessionKind, token: string, access?: AccessBinding) {
+  const store = sessions[kind];
   const now = Date.now();
-  for (const [id, entry] of sessions) {
-    if (entry.expiresAt <= now) sessions.delete(id);
+  for (const [id, entry] of store) {
+    if (entry.expiresAt <= now) store.delete(id);
   }
-  const { name, options } = cookie();
+  const { name, options } = cookie(kind);
   const previous = getCookie(name);
-  if (previous) sessions.delete(previous);
-  if (sessions.size >= maxSessions) return { ok: false, reason: "capacity" } as const;
+  if (previous) store.delete(previous);
+  if (store.size >= maxSessions) return { ok: false, reason: "capacity" } as const;
   const id = randomBytes(32).toString("base64url");
-  sessions.set(id, {
+  store.set(id, {
     token,
     expiresAt: now + ttl * 1000,
     generation: randomBytes(16).toString("base64url"),
+    access,
   });
   setCookie(name, id, { ...options, maxAge: ttl });
   return { ok: true } as const;
+}
+
+export const beginSession = createServerOnlyFn(async (token: string) => {
+  const user = await verifiedUser(token);
+  if (!user) return { ok: false, reason: "credential" } as const;
+  return establishSession("workbench", token);
+});
+
+export const beginAccessSession = createServerOnlyFn(async (token: string) => {
+  const endpoint = accessEndpoint();
+  if (!endpoint) return { ok: false, reason: "not-configured" } as const;
+  const client = new AccessAuthority({ ...endpoint, token });
+  try {
+    const caller = await client.getCaller();
+    if (caller.principalKind !== "user") return { ok: false, reason: "credential" } as const;
+    return establishSession("access", token, {
+      subject: caller.subjectId,
+      authorityId: caller.authorityId,
+    });
+  } catch (error) {
+    if (error instanceof RpcError && error.code === RpcStatus.UNAUTHENTICATED)
+      return { ok: false, reason: "credential" } as const;
+    throw error;
+  } finally {
+    client.close();
+  }
 });
 
 export const endSession = createServerOnlyFn((generation: string) => {
-  const id = getCookie(cookie().name);
-  if (!id || sessions.get(id)?.generation !== generation) return;
+  const id = getCookie(cookie("workbench").name);
+  if (!id || sessions.workbench.get(id)?.generation !== generation) return;
   // Invalidate this credential without an old response clearing a newer session cookie.
-  sessions.delete(id);
+  sessions.workbench.delete(id);
+});
+
+export const endAccessSession = createServerOnlyFn(() => {
+  revoke("access");
 });
 
 type Authenticated = { state: "signed-in"; user: SessionUser; token: string; generation: string };
@@ -85,18 +161,14 @@ type Authentication = Authenticated | { state: "signed-out" } | { state: "unavai
 type Session = Omit<Authenticated, "token"> | Exclude<Authentication, Authenticated>;
 
 async function authenticate(): Promise<Authentication> {
-  const id = getCookie(cookie().name);
-  const entry = id ? sessions.get(id) : undefined;
-  if (!id || !entry) return { state: "signed-out" };
-  if (entry.expiresAt <= Date.now()) {
-    revoke();
-    return { state: "signed-out" };
-  }
+  const session = readStoredSession("workbench");
+  if (!session) return { state: "signed-out" };
+  const { id, entry } = session;
   try {
     const user = await verifiedUser(entry.token);
-    if (sessions.get(id) !== entry) return { state: "signed-out" };
+    if (sessions.workbench.get(id) !== entry) return { state: "signed-out" };
     if (!user) {
-      revoke();
+      revoke("workbench");
       return { state: "signed-out" };
     }
     return { state: "signed-in", user, token: entry.token, generation: entry.generation };
@@ -124,6 +196,8 @@ export type ApiResult<T, Failure extends string = ApiFailure> =
   | { ok: true; value: T }
   | { ok: false; reason: Failure };
 
+export type AccessFailure = ApiFailure | "not-configured";
+
 export const rpcResult = createServerOnlyFn(async function rpcResult<T>(
   action: () => Promise<T>,
 ): Promise<ApiResult<T>> {
@@ -148,6 +222,54 @@ export const rpcResult = createServerOnlyFn(async function rpcResult<T>(
       }
     }
     return { ok: false, reason: "unavailable" };
+  }
+});
+
+export const withAccessAdmin = createServerOnlyFn(async function withAccessAdmin<
+  Result extends ApiResult<unknown, string>,
+>(
+  action: (client: AccessAuthority, actor: AccessActor) => Promise<Result>,
+  expected?: AccessActor,
+): Promise<Result | { ok: false; reason: AccessFailure }> {
+  let endpoint: AccessEndpoint | undefined;
+  try {
+    endpoint = accessEndpoint();
+  } catch {
+    return { ok: false, reason: "unavailable" };
+  }
+  if (!endpoint) return { ok: false, reason: "not-configured" };
+  const session = readStoredSession("access");
+  if (!session?.entry.access) return { ok: false, reason: "signed-out" };
+  const { id, entry } = session;
+  const { subject, authorityId } = session.entry.access;
+  const generation = entry.generation;
+  if (authorityId !== endpoint.authorityId) return { ok: false, reason: "unavailable" };
+  if (
+    expected &&
+    (expected.subject !== subject ||
+      expected.authorityId !== authorityId ||
+      expected.generation !== generation)
+  )
+    return { ok: false, reason: "denied" };
+
+  let client: AccessAuthority;
+  try {
+    client = new AccessAuthority({
+      ...endpoint,
+      token: entry.token,
+      expectedPrincipal: { kind: PrincipalKind.PRINCIPAL_KIND_USER, subjectId: subject },
+    });
+  } catch {
+    return { ok: false, reason: "unavailable" };
+  }
+  try {
+    // The SDK verifies the pinned identity; the receiver checks admin privilege.
+    const result = await action(client, { subject, authorityId, generation });
+    if (sessions.access.get(id) !== entry) return { ok: false, reason: "signed-out" };
+    if (!result.ok && result.reason === "signed-out") revoke("access");
+    return result;
+  } finally {
+    client.close();
   }
 });
 
