@@ -76,6 +76,11 @@ func mountA2AOperator(settings resolvedSettings, service *gateway.Service, route
 			return
 		}
 		actor, _ := actorFrom(ctx)
+		if query.Has("mode") || query.Has("path") || query.Has("capability") ||
+			query.Has("pageSize") || query.Has("pageToken") {
+			a2aConfiguredGrantContext(ctx, w, service, verification, actor, query)
+			return
+		}
 		rows, err := verification.Index(ctx, service, actor)
 		if errors.Is(err, gateway.ErrForbidden) {
 			http.Error(w, "operator access denied", http.StatusForbidden)

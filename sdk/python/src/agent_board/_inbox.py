@@ -59,6 +59,12 @@ class SubscriptionSummary:
 
 
 @dataclass(frozen=True)
+class SubscriptionWorkloadPage:
+    workload_ids: tuple[str, ...]
+    next_page_token: str
+
+
+@dataclass(frozen=True)
 class SubscriptionPage:
     subscriptions: tuple[SubscriptionSummary, ...]
     next_after_subscription_id: str
@@ -195,6 +201,22 @@ class Inbox:
             ),
             metadata=role.metadata,
             timeout=role.timeout,
+        )
+
+    def list_subscription_workloads(
+        self, *, page_token: str = "", page_size: int = 0
+    ) -> SubscriptionWorkloadPage:
+        """List current enabled workloads as an Access-backed namespace operator."""
+        role = self._role
+        reply = role.rpc.ListSubscriptionWorkloads(
+            wire.ListSubscriptionWorkloadsRequest(
+                namespace=role.namespace, page_token=page_token, page_size=page_size
+            ),
+            metadata=role.metadata,
+            timeout=role.timeout,
+        )
+        return SubscriptionWorkloadPage(
+            tuple(reply.workload_ids), reply.next_page_token
         )
 
     def list_subscriptions(

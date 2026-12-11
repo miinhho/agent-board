@@ -37,6 +37,7 @@ class GatewayServiceStub:
     SetGrant: _grpc.UnaryUnaryMultiCallable[_gateway_pb2.SetGrantRequest, _gateway_pb2.SetGrantResponse]
     PutVirtualServer: _grpc.UnaryUnaryMultiCallable[_gateway_pb2.PutVirtualServerRequest, _gateway_pb2.PutVirtualServerResponse]
     ListGrants: _grpc.UnaryUnaryMultiCallable[_gateway_pb2.ListGrantsRequest, _gateway_pb2.ListGrantsResponse]
+    ReadConfiguredGrantContext: _grpc.UnaryUnaryMultiCallable[_gateway_pb2.ReadConfiguredGrantContextRequest, _gateway_pb2.ReadConfiguredGrantContextResponse]
     ListManagedVirtualServers: _grpc.UnaryUnaryMultiCallable[_gateway_pb2.ListManagedVirtualServersRequest, _gateway_pb2.ListManagedVirtualServersResponse]
     GetManagedVirtualServer: _grpc.UnaryUnaryMultiCallable[_gateway_pb2.GetManagedVirtualServerRequest, _gateway_pb2.GetManagedVirtualServerResponse]
     ListManagedMcpTargets: _grpc.UnaryUnaryMultiCallable[_gateway_pb2.ListManagedMcpTargetsRequest, _gateway_pb2.ListManagedMcpTargetsResponse]
@@ -60,6 +61,7 @@ class GatewayServiceAsyncStub(GatewayServiceStub):
     SetGrant: _aio.UnaryUnaryMultiCallable[_gateway_pb2.SetGrantRequest, _gateway_pb2.SetGrantResponse]  # type: ignore[assignment]
     PutVirtualServer: _aio.UnaryUnaryMultiCallable[_gateway_pb2.PutVirtualServerRequest, _gateway_pb2.PutVirtualServerResponse]  # type: ignore[assignment]
     ListGrants: _aio.UnaryUnaryMultiCallable[_gateway_pb2.ListGrantsRequest, _gateway_pb2.ListGrantsResponse]  # type: ignore[assignment]
+    ReadConfiguredGrantContext: _aio.UnaryUnaryMultiCallable[_gateway_pb2.ReadConfiguredGrantContextRequest, _gateway_pb2.ReadConfiguredGrantContextResponse]  # type: ignore[assignment]
     ListManagedVirtualServers: _aio.UnaryUnaryMultiCallable[_gateway_pb2.ListManagedVirtualServersRequest, _gateway_pb2.ListManagedVirtualServersResponse]  # type: ignore[assignment]
     GetManagedVirtualServer: _aio.UnaryUnaryMultiCallable[_gateway_pb2.GetManagedVirtualServerRequest, _gateway_pb2.GetManagedVirtualServerResponse]  # type: ignore[assignment]
     ListManagedMcpTargets: _aio.UnaryUnaryMultiCallable[_gateway_pb2.ListManagedMcpTargetsRequest, _gateway_pb2.ListManagedMcpTargetsResponse]  # type: ignore[assignment]
@@ -116,6 +118,13 @@ class GatewayServiceServicer(metaclass=_abc_1.ABCMeta):
         request: _gateway_pb2.ListGrantsRequest,
         context: _ServicerContext,
     ) -> _typing.Union[_gateway_pb2.ListGrantsResponse, _abc.Awaitable[_gateway_pb2.ListGrantsResponse]]: ...
+
+    @_abc_1.abstractmethod
+    def ReadConfiguredGrantContext(
+        self,
+        request: _gateway_pb2.ReadConfiguredGrantContextRequest,
+        context: _ServicerContext,
+    ) -> _typing.Union[_gateway_pb2.ReadConfiguredGrantContextResponse, _abc.Awaitable[_gateway_pb2.ReadConfiguredGrantContextResponse]]: ...
 
     @_abc_1.abstractmethod
     def ListManagedVirtualServers(

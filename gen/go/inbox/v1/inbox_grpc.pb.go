@@ -22,6 +22,7 @@ const (
 	InboxService_Publish_FullMethodName                   = "/inbox.v1.InboxService/Publish"
 	InboxService_Subscribe_FullMethodName                 = "/inbox.v1.InboxService/Subscribe"
 	InboxService_RegisterSubscription_FullMethodName      = "/inbox.v1.InboxService/RegisterSubscription"
+	InboxService_ListSubscriptionWorkloads_FullMethodName = "/inbox.v1.InboxService/ListSubscriptionWorkloads"
 	InboxService_ListSubscriptions_FullMethodName         = "/inbox.v1.InboxService/ListSubscriptions"
 	InboxService_SearchSubscriptions_FullMethodName       = "/inbox.v1.InboxService/SearchSubscriptions"
 	InboxService_ListDeliveries_FullMethodName            = "/inbox.v1.InboxService/ListDeliveries"
@@ -40,6 +41,7 @@ type InboxServiceClient interface {
 	Publish(ctx context.Context, in *PublishRequest, opts ...grpc.CallOption) (*PublishResponse, error)
 	Subscribe(ctx context.Context, in *SubscribeRequest, opts ...grpc.CallOption) (*SubscribeResponse, error)
 	RegisterSubscription(ctx context.Context, in *RegisterSubscriptionRequest, opts ...grpc.CallOption) (*RegisterSubscriptionResponse, error)
+	ListSubscriptionWorkloads(ctx context.Context, in *ListSubscriptionWorkloadsRequest, opts ...grpc.CallOption) (*ListSubscriptionWorkloadsResponse, error)
 	ListSubscriptions(ctx context.Context, in *ListSubscriptionsRequest, opts ...grpc.CallOption) (*ListSubscriptionsResponse, error)
 	SearchSubscriptions(ctx context.Context, in *SearchSubscriptionsRequest, opts ...grpc.CallOption) (*SearchSubscriptionsResponse, error)
 	ListDeliveries(ctx context.Context, in *ListDeliveriesRequest, opts ...grpc.CallOption) (*ListDeliveriesResponse, error)
@@ -83,6 +85,16 @@ func (c *inboxServiceClient) RegisterSubscription(ctx context.Context, in *Regis
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(RegisterSubscriptionResponse)
 	err := c.cc.Invoke(ctx, InboxService_RegisterSubscription_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *inboxServiceClient) ListSubscriptionWorkloads(ctx context.Context, in *ListSubscriptionWorkloadsRequest, opts ...grpc.CallOption) (*ListSubscriptionWorkloadsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListSubscriptionWorkloadsResponse)
+	err := c.cc.Invoke(ctx, InboxService_ListSubscriptionWorkloads_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -186,6 +198,7 @@ type InboxServiceServer interface {
 	Publish(context.Context, *PublishRequest) (*PublishResponse, error)
 	Subscribe(context.Context, *SubscribeRequest) (*SubscribeResponse, error)
 	RegisterSubscription(context.Context, *RegisterSubscriptionRequest) (*RegisterSubscriptionResponse, error)
+	ListSubscriptionWorkloads(context.Context, *ListSubscriptionWorkloadsRequest) (*ListSubscriptionWorkloadsResponse, error)
 	ListSubscriptions(context.Context, *ListSubscriptionsRequest) (*ListSubscriptionsResponse, error)
 	SearchSubscriptions(context.Context, *SearchSubscriptionsRequest) (*SearchSubscriptionsResponse, error)
 	ListDeliveries(context.Context, *ListDeliveriesRequest) (*ListDeliveriesResponse, error)
@@ -213,6 +226,9 @@ func (UnimplementedInboxServiceServer) Subscribe(context.Context, *SubscribeRequ
 }
 func (UnimplementedInboxServiceServer) RegisterSubscription(context.Context, *RegisterSubscriptionRequest) (*RegisterSubscriptionResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method RegisterSubscription not implemented")
+}
+func (UnimplementedInboxServiceServer) ListSubscriptionWorkloads(context.Context, *ListSubscriptionWorkloadsRequest) (*ListSubscriptionWorkloadsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListSubscriptionWorkloads not implemented")
 }
 func (UnimplementedInboxServiceServer) ListSubscriptions(context.Context, *ListSubscriptionsRequest) (*ListSubscriptionsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListSubscriptions not implemented")
@@ -312,6 +328,24 @@ func _InboxService_RegisterSubscription_Handler(srv interface{}, ctx context.Con
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(InboxServiceServer).RegisterSubscription(ctx, req.(*RegisterSubscriptionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _InboxService_ListSubscriptionWorkloads_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListSubscriptionWorkloadsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(InboxServiceServer).ListSubscriptionWorkloads(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: InboxService_ListSubscriptionWorkloads_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(InboxServiceServer).ListSubscriptionWorkloads(ctx, req.(*ListSubscriptionWorkloadsRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -496,6 +530,10 @@ var InboxService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "RegisterSubscription",
 			Handler:    _InboxService_RegisterSubscription_Handler,
+		},
+		{
+			MethodName: "ListSubscriptionWorkloads",
+			Handler:    _InboxService_ListSubscriptionWorkloads_Handler,
 		},
 		{
 			MethodName: "ListSubscriptions",

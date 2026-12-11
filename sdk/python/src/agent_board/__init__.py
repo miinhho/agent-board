@@ -27,6 +27,8 @@ from ._gateway import (
     Capabilities,
     Capability,
     CommandTarget,
+    ConfiguredGrantPage,
+    ConfiguredGrantPrincipal,
     Gateway,
     GatewayAdmin,
     Grant,
@@ -62,6 +64,7 @@ from ._inbox import (
     SubscriptionPage,
     SubscriptionReceipt,
     SubscriptionSummary,
+    SubscriptionWorkloadPage,
 )
 from ._transport import Instant, RoleOptions
 from ._workspaces import (
@@ -79,6 +82,10 @@ from ._workspaces import (
     Workspaces,
     WorkspaceSummary,
 )
+from .execution.v1.workload_assignment_pb2 import (
+    WorkloadAssignment,
+    WorkloadAssignmentReceipt,
+)
 
 __all__ = [
     "A2ACardReceipt",
@@ -90,6 +97,8 @@ __all__ = [
     "Capability",
     "Command",
     "CommandTarget",
+    "ConfiguredGrantPage",
+    "ConfiguredGrantPrincipal",
     "Delivery",
     "DeliveryDetail",
     "DeliveryPage",
@@ -127,7 +136,10 @@ __all__ = [
     "SubscriptionPage",
     "SubscriptionReceipt",
     "SubscriptionSummary",
+    "SubscriptionWorkloadPage",
     "ScheduleKind",
+    "WorkloadAssignment",
+    "WorkloadAssignmentReceipt",
     "Task",
     "TaskListItem",
     "TaskPage",

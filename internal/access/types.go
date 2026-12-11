@@ -19,6 +19,7 @@ var (
 	ErrAssignmentChanged = errors.New("assignment no longer matches the expected role")
 	ErrLastAdmin         = errors.New("last enabled administrator needs a usable nonexpiring credential")
 	ErrAuthorityMismatch = errors.New("access authority does not match")
+	ErrBootstrapHistory  = errors.New("inconsistent access bootstrap history")
 )
 
 type Role string
@@ -161,8 +162,10 @@ type NamespaceDetail struct {
 	Assignments Page[Assignment, identity.Principal]
 }
 
+const maxSubjectIDBytes = 256
+
 func validPrincipal(p identity.Principal) bool {
-	return p.Valid() && validText(p.SubjectID, 256)
+	return p.Valid() && validText(p.SubjectID, maxSubjectIDBytes)
 }
 
 func validText(s string, maxBytes int) bool {

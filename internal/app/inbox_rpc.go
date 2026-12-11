@@ -17,7 +17,8 @@ import (
 
 type inboxRPC struct {
 	inboxv1.UnimplementedInboxServiceServer
-	svc *inbox.Service
+	svc       *inbox.Service
+	admission inboxAuthority
 }
 
 const (
@@ -61,13 +62,23 @@ func (r *inboxRPC) Subscribe(ctx context.Context, request *inboxv1.SubscribeRequ
 }
 
 func (r *inboxRPC) RegisterSubscription(ctx context.Context, request *inboxv1.RegisterSubscriptionRequest) (*inboxv1.RegisterSubscriptionResponse, error) {
-	actor, err := actorFrom(ctx)
-	if err != nil {
-		return nil, err
+	req := inbox.SubscribeRequest{Topic: request.GetTopic(), SubscriptionID: request.GetSubscriptionId()}
+	var err error
+	if r.admission != nil {
+		owner, decisionErr := inboxDecision(ctx, func(call context.Context, bearer string) (identity.Actor, error) {
+			return r.admission.AdmitInboxRegistration(call, bearer, request.GetNamespace(), request.GetWorkloadId())
+		})
+		if decisionErr != nil {
+			return nil, decisionErr
+		}
+		err = r.svc.RegisterAdmittedSubscription(ctx, owner, req)
+	} else {
+		actor, actorErr := actorFrom(ctx)
+		if actorErr != nil {
+			return nil, actorErr
+		}
+		err = r.svc.RegisterSubscription(ctx, actor, req, request.GetWorkloadId())
 	}
-	err = r.svc.RegisterSubscription(ctx, actor, inbox.SubscribeRequest{
-		Topic: request.GetTopic(), SubscriptionID: request.GetSubscriptionId(),
-	}, request.GetWorkloadId())
 	if err != nil {
 		return nil, inboxError(err)
 	}

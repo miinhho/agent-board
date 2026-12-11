@@ -25,6 +25,7 @@ const (
 	GatewayService_SetGrant_FullMethodName                   = "/gateway.v1.GatewayService/SetGrant"
 	GatewayService_PutVirtualServer_FullMethodName           = "/gateway.v1.GatewayService/PutVirtualServer"
 	GatewayService_ListGrants_FullMethodName                 = "/gateway.v1.GatewayService/ListGrants"
+	GatewayService_ReadConfiguredGrantContext_FullMethodName = "/gateway.v1.GatewayService/ReadConfiguredGrantContext"
 	GatewayService_ListManagedVirtualServers_FullMethodName  = "/gateway.v1.GatewayService/ListManagedVirtualServers"
 	GatewayService_GetManagedVirtualServer_FullMethodName    = "/gateway.v1.GatewayService/GetManagedVirtualServer"
 	GatewayService_ListManagedMcpTargets_FullMethodName      = "/gateway.v1.GatewayService/ListManagedMcpTargets"
@@ -50,6 +51,7 @@ type GatewayServiceClient interface {
 	SetGrant(ctx context.Context, in *SetGrantRequest, opts ...grpc.CallOption) (*SetGrantResponse, error)
 	PutVirtualServer(ctx context.Context, in *PutVirtualServerRequest, opts ...grpc.CallOption) (*PutVirtualServerResponse, error)
 	ListGrants(ctx context.Context, in *ListGrantsRequest, opts ...grpc.CallOption) (*ListGrantsResponse, error)
+	ReadConfiguredGrantContext(ctx context.Context, in *ReadConfiguredGrantContextRequest, opts ...grpc.CallOption) (*ReadConfiguredGrantContextResponse, error)
 	ListManagedVirtualServers(ctx context.Context, in *ListManagedVirtualServersRequest, opts ...grpc.CallOption) (*ListManagedVirtualServersResponse, error)
 	GetManagedVirtualServer(ctx context.Context, in *GetManagedVirtualServerRequest, opts ...grpc.CallOption) (*GetManagedVirtualServerResponse, error)
 	ListManagedMcpTargets(ctx context.Context, in *ListManagedMcpTargetsRequest, opts ...grpc.CallOption) (*ListManagedMcpTargetsResponse, error)
@@ -127,6 +129,16 @@ func (c *gatewayServiceClient) ListGrants(ctx context.Context, in *ListGrantsReq
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListGrantsResponse)
 	err := c.cc.Invoke(ctx, GatewayService_ListGrants_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *gatewayServiceClient) ReadConfiguredGrantContext(ctx context.Context, in *ReadConfiguredGrantContextRequest, opts ...grpc.CallOption) (*ReadConfiguredGrantContextResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReadConfiguredGrantContextResponse)
+	err := c.cc.Invoke(ctx, GatewayService_ReadConfiguredGrantContext_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -273,6 +285,7 @@ type GatewayServiceServer interface {
 	SetGrant(context.Context, *SetGrantRequest) (*SetGrantResponse, error)
 	PutVirtualServer(context.Context, *PutVirtualServerRequest) (*PutVirtualServerResponse, error)
 	ListGrants(context.Context, *ListGrantsRequest) (*ListGrantsResponse, error)
+	ReadConfiguredGrantContext(context.Context, *ReadConfiguredGrantContextRequest) (*ReadConfiguredGrantContextResponse, error)
 	ListManagedVirtualServers(context.Context, *ListManagedVirtualServersRequest) (*ListManagedVirtualServersResponse, error)
 	GetManagedVirtualServer(context.Context, *GetManagedVirtualServerRequest) (*GetManagedVirtualServerResponse, error)
 	ListManagedMcpTargets(context.Context, *ListManagedMcpTargetsRequest) (*ListManagedMcpTargetsResponse, error)
@@ -313,6 +326,9 @@ func (UnimplementedGatewayServiceServer) PutVirtualServer(context.Context, *PutV
 }
 func (UnimplementedGatewayServiceServer) ListGrants(context.Context, *ListGrantsRequest) (*ListGrantsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListGrants not implemented")
+}
+func (UnimplementedGatewayServiceServer) ReadConfiguredGrantContext(context.Context, *ReadConfiguredGrantContextRequest) (*ReadConfiguredGrantContextResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ReadConfiguredGrantContext not implemented")
 }
 func (UnimplementedGatewayServiceServer) ListManagedVirtualServers(context.Context, *ListManagedVirtualServersRequest) (*ListManagedVirtualServersResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListManagedVirtualServers not implemented")
@@ -478,6 +494,24 @@ func _GatewayService_ListGrants_Handler(srv interface{}, ctx context.Context, de
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(GatewayServiceServer).ListGrants(ctx, req.(*ListGrantsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _GatewayService_ReadConfiguredGrantContext_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReadConfiguredGrantContextRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GatewayServiceServer).ReadConfiguredGrantContext(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: GatewayService_ReadConfiguredGrantContext_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GatewayServiceServer).ReadConfiguredGrantContext(ctx, req.(*ReadConfiguredGrantContextRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -746,6 +780,10 @@ var GatewayService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListGrants",
 			Handler:    _GatewayService_ListGrants_Handler,
+		},
+		{
+			MethodName: "ReadConfiguredGrantContext",
+			Handler:    _GatewayService_ReadConfiguredGrantContext_Handler,
 		},
 		{
 			MethodName: "ListManagedVirtualServers",
