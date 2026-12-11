@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -56,7 +57,7 @@ func TestSelectedSplitInboxRedeliveryAfterLostExecutionAck(t *testing.T) {
 	inboxPath, executionPath := filepath.Join(dir, "inbox.sqlite"), filepath.Join(dir, "execution.sqlite")
 	owner := identity.Actor{Namespace: ns, Principal: user}
 	consumer := identity.Actor{Namespace: ns, Principal: worker}
-	start := func(dropAck bool) (*execution.Service, inboxv1.InboxServiceClient, <-chan *inboxv1.Lease, func()) {
+	start := func(dropBeforeCommit bool) (*execution.Service, inboxv1.InboxServiceClient, <-chan *inboxv1.Lease, func()) {
 		t.Helper()
 		inboxStore, err := inbox.OpenSQLite(ctx, inboxPath)
 		mustWork(t, err)
@@ -64,23 +65,28 @@ func TestSelectedSplitInboxRedeliveryAfterLostExecutionAck(t *testing.T) {
 		mustWork(t, err)
 		addr, stopInbox := serveInboxGRPC(t, server)
 		settlement := make(chan *inboxv1.Lease, 1)
+		var committedAck atomic.Bool
 		conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{RootCAs: certs.roots, ServerName: "inbox.test"})),
 			grpc.WithUnaryInterceptor(func(ctx context.Context, method string, req, reply any, conn *grpc.ClientConn, invoke grpc.UnaryInvoker, opts ...grpc.CallOption) error {
 				ack, ok := req.(*inboxv1.AckRequest)
 				if !ok {
 					return invoke(ctx, method, req, reply, conn, opts...)
 				}
-				var err error
-				if dropAck {
-					err = status.Error(codes.Unavailable, "fixture dropped ACK before it reached Inbox")
-				} else if err = invoke(ctx, method, req, reply, conn, opts...); err != nil {
-					return err
+				if !dropBeforeCommit {
+					if err := invoke(ctx, method, req, reply, conn, opts...); err != nil {
+						return err
+					}
+					// Fence any next poll before releasing the final ACK witness.
+					committedAck.Store(true)
 				}
 				select {
 				case settlement <- ack.GetLease():
 				default:
 				}
-				return err
+				if dropBeforeCommit {
+					return status.Error(codes.Unavailable, "fixture dropped ACK before it reached Inbox")
+				}
+				return status.Error(codes.Unavailable, "fixture dropped the response to a committed ACK")
 			}))
 		mustWork(t, err)
 		client := inboxv1.NewInboxServiceClient(conn)
@@ -88,7 +94,7 @@ func TestSelectedSplitInboxRedeliveryAfterLostExecutionAck(t *testing.T) {
 		mustWork(t, err)
 		svc, err := execution.NewService(executionStore, execution.Config{Runner: selectedFixtureRunner{}, DecodeSignal: decodeSignal,
 			InboxFor: func(a identity.Actor) execution.Inbox {
-				if a != owner {
+				if a != owner || committedAck.Load() {
 					return nil
 				}
 				return remoteInbox{client: client, token: workerBearer, expected: consumer}
@@ -150,6 +156,7 @@ func TestSelectedSplitInboxRedeliveryAfterLostExecutionAck(t *testing.T) {
 	restarted, client, settlements, _ := start(false)
 	mustWork(t, restarted.Start(ctx))
 	fresh := await(settlements)
+	mustWork(t, restarted.Stop(ctx))
 	if fresh.GetDeliveryId() != old.GetDeliveryId() || fresh.GetToken() == old.GetToken() {
 		t.Fatalf("redelivery did not replace the lease for the original delivery: %v", fresh)
 	}
@@ -159,6 +166,13 @@ func TestSelectedSplitInboxRedeliveryAfterLostExecutionAck(t *testing.T) {
 	_, err = client.Ack(outgoingCredential(ctx, workerBearer), &inboxv1.AckRequest{Namespace: ns, Lease: old})
 	assertInboxCode(t, err, codes.FailedPrecondition)
 	awaitSignalAck(t, ctx, inboxPath, ns, sub, message)
+	_, err = client.Ack(outgoingCredential(ctx, workerBearer), &inboxv1.AckRequest{Namespace: ns, Lease: fresh})
+	assertInboxCode(t, err, codes.FailedPrecondition)
+	next, err := client.Claim(outgoingCredential(ctx, workerBearer), &inboxv1.ClaimRequest{Namespace: ns, SubscriptionId: sub})
+	mustWork(t, err)
+	if next.GetDelivery() != nil {
+		t.Fatalf("lost ACK response reopened an already settled delivery: %v", next)
+	}
 }
 
 type selectedFixtureRunner struct{}
