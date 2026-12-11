@@ -161,8 +161,10 @@ type NamespaceDetail struct {
 	Assignments Page[Assignment, identity.Principal]
 }
 
+const maxSubjectIDBytes = 256
+
 func validPrincipal(p identity.Principal) bool {
-	return p.Valid() && validText(p.SubjectID, 256)
+	return p.Valid() && validText(p.SubjectID, maxSubjectIDBytes)
 }
 
 func validText(s string, maxBytes int) bool {

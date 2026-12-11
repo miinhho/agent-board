@@ -9,6 +9,9 @@ from ._inbox import Inbox
 from ._transport import RoleOptions, _Channels, _Connection, _Role
 from ._workspaces import Workspaces
 from .execution.v1.execution_pb2_grpc import ExecutionServiceStub
+from .execution.v1.workload_assignment_pb2_grpc import (
+    ExecutionWorkloadAssignmentServiceStub,
+)
 from .gateway.v1.gateway_pb2_grpc import GatewayServiceStub
 from .inbox.v1.inbox_pb2_grpc import InboxServiceStub
 from .workspace.v1.create_policy_pb2_grpc import WorkspaceCreatePolicyServiceStub
@@ -70,7 +73,13 @@ class AgentBoard:
                 base.override(execution),
                 deadline(execution),
                 ExecutionServiceStub,
-            )
+            ),
+            _Role(
+                channels,
+                base.override(execution),
+                deadline(execution),
+                ExecutionWorkloadAssignmentServiceStub,
+            ),
         )
 
     def __enter__(self) -> Self:

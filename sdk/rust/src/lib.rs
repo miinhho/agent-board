@@ -7,10 +7,12 @@ mod gateway_api;
 mod inbox_api;
 mod transport;
 mod types;
+mod workload_assignment;
 mod workspaces;
 
 pub use client::AgentBoard;
 pub use error::{Error, Result};
+pub use execution::v1::{WorkloadAssignment, WorkloadAssignmentAction, WorkloadAssignmentReceipt};
 pub use execution_api::{
     Attempt, AttemptReason, Execution, Run, RunIdPage, RunPart, RunSummary, RunSummaryPage, Runs,
     Schedule, ScheduleKind, SignalPublisher, Task, TaskListItem, TaskPage, TaskSpec, Tasks,
@@ -26,7 +28,7 @@ pub use inbox_api::{
     Delivery, DeliveryDetail, DeliveryPage, DeliveryState, DeliverySummary, Inbox,
     PublicationDeliveryPage, PublicationDeliverySummary, PublicationReceipt, Publisher,
     SearchDeliveriesOptions, SearchSubscriptionsOptions, SubscriptionPage, SubscriptionReceipt,
-    SubscriptionSummary,
+    SubscriptionSummary, SubscriptionWorkloadPage,
 };
 pub use transport::{
     AgentBoardOptions, ConnectionOptions, Credential, RoleOptions, TlsIdentity, TlsOptions, Trust,

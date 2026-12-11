@@ -62,6 +62,7 @@ from ._inbox import (
     SubscriptionPage,
     SubscriptionReceipt,
     SubscriptionSummary,
+    SubscriptionWorkloadPage,
 )
 from ._transport import Instant, RoleOptions
 from ._workspaces import (
@@ -78,6 +79,10 @@ from ._workspaces import (
     WorkspaceProviderObservationStatus,
     Workspaces,
     WorkspaceSummary,
+)
+from .execution.v1.workload_assignment_pb2 import (
+    WorkloadAssignment,
+    WorkloadAssignmentReceipt,
 )
 
 __all__ = [
@@ -127,7 +132,10 @@ __all__ = [
     "SubscriptionPage",
     "SubscriptionReceipt",
     "SubscriptionSummary",
+    "SubscriptionWorkloadPage",
     "ScheduleKind",
+    "WorkloadAssignment",
+    "WorkloadAssignmentReceipt",
     "Task",
     "TaskListItem",
     "TaskPage",

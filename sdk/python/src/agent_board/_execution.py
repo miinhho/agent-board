@@ -14,7 +14,11 @@ from google.protobuf.timestamp_pb2 import Timestamp
 
 from ._transport import Instant, _duration, _instant, _Role
 from .execution.v1 import execution_pb2 as wire
+from .execution.v1 import workload_assignment_pb2 as assignment_wire
 from .execution.v1.execution_pb2_grpc import ExecutionServiceStub
+from .execution.v1.workload_assignment_pb2_grpc import (
+    ExecutionWorkloadAssignmentServiceStub,
+)
 
 
 class ScheduleKind(IntEnum):
@@ -645,11 +649,77 @@ class Worker:
 
 
 class Execution:
-    def __init__(self, role: _Role[ExecutionServiceStub]) -> None:
+    def __init__(
+        self,
+        role: _Role[ExecutionServiceStub],
+        assignments: _Role[ExecutionWorkloadAssignmentServiceStub],
+    ) -> None:
         self._role = role
+        self._assignments = assignments
         self.tasks = Tasks(role)
         self.runs = Runs(role)
+
+    def get_workload_assignment(
+        self, owner_id: str
+    ) -> assignment_wire.WorkloadAssignment:
+        role = self._assignments
+        reply = role.rpc.GetWorkloadAssignment(
+            assignment_wire.GetWorkloadAssignmentRequest(
+                namespace=role.namespace, owner_id=owner_id
+            ),
+            metadata=role.metadata,
+            timeout=role.timeout,
+        )
+        if not reply.HasField("assignment"):
+            raise ValueError("missing workload assignment")
+        return reply.assignment
+
+    def set_workload_assignment(
+        self,
+        owner_id: str,
+        workload_id: str,
+        *,
+        request_id: str,
+        expected_revision: int,
+    ) -> assignment_wire.WorkloadAssignmentReceipt:
+        role = self._assignments
+        reply = role.rpc.SetWorkloadAssignment(
+            assignment_wire.SetWorkloadAssignmentRequest(
+                namespace=role.namespace,
+                owner_id=owner_id,
+                workload_id=workload_id,
+                request_id=request_id,
+                expected_revision=expected_revision,
+            ),
+            metadata=role.metadata,
+            timeout=role.timeout,
+        )
+        return _assignment_receipt(reply.receipt)
+
+    def clear_workload_assignment(
+        self, owner_id: str, *, request_id: str, expected_revision: int
+    ) -> assignment_wire.WorkloadAssignmentReceipt:
+        role = self._assignments
+        reply = role.rpc.ClearWorkloadAssignment(
+            assignment_wire.ClearWorkloadAssignmentRequest(
+                namespace=role.namespace,
+                owner_id=owner_id,
+                request_id=request_id,
+                expected_revision=expected_revision,
+            ),
+            metadata=role.metadata,
+            timeout=role.timeout,
+        )
+        return _assignment_receipt(reply.receipt)
 
     def worker(self, run_id: str, attempt_id: str, *, token: str) -> Worker:
         """Bind program calls to the active attempt and its supplied owner credential."""
         return Worker(self._role.with_token(token), run_id, attempt_id)
+
+
+def _assignment_receipt(
+    receipt: assignment_wire.WorkloadAssignmentReceipt,
+) -> assignment_wire.WorkloadAssignmentReceipt:
+    if not receipt.HasField("assignment"):
+        raise ValueError("missing workload assignment receipt")
+    return receipt

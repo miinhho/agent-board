@@ -1,6 +1,7 @@
 import { Execution } from "./execution";
 import { Gateway } from "./gateway";
 import { ExecutionServiceClient } from "./gen/execution/v1/execution";
+import { ExecutionWorkloadAssignmentServiceClient } from "./gen/execution/v1/workload_assignment";
 import { GatewayServiceClient } from "./gen/gateway/v1/gateway";
 import { InboxServiceClient } from "./gen/inbox/v1/inbox";
 import { WorkspaceCreatePolicyServiceClient } from "./gen/workspace/v1/create_policy";
@@ -35,6 +36,11 @@ export class AgentBoard {
 		);
 		this.execution = new Execution(
 			this.#transports.role(options, "execution", ExecutionServiceClient),
+			this.#transports.role(
+				options,
+				"execution",
+				ExecutionWorkloadAssignmentServiceClient,
+			),
 		);
 	}
 
