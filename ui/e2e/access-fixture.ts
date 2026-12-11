@@ -1,6 +1,6 @@
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { connect, createServer, type AddressInfo, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -84,8 +84,9 @@ async function withWebApp(
   provide: (url: string) => Promise<void>,
   access?: { address: string; authorityId?: string },
   authenticationAddress?: string,
+  receivers?: { gateway: string; inbox: string },
 ) {
-  const domain = fixtureValue("AGENT_BOARD_SDK_ENDPOINT");
+  const domain = receivers?.gateway ?? fixtureValue("AGENT_BOARD_SDK_ENDPOINT");
   const app = spawn(process.execPath, [".output/server/index.mjs"], {
     cwd: join(root, "ui"),
     env: {
@@ -96,8 +97,9 @@ async function withWebApp(
       ),
       AGENT_BOARD_ADDRESS: authenticationAddress ?? domain,
       AGENT_BOARD_GATEWAY_ADDRESS: domain,
-      AGENT_BOARD_EXECUTION_ADDRESS: process.env.AGENT_BOARD_SDK_EXECUTION_ENDPOINT ?? domain,
-      AGENT_BOARD_INBOX_ADDRESS: fixtureValue("AGENT_BOARD_SDK_INBOX_ENDPOINT"),
+      AGENT_BOARD_EXECUTION_ADDRESS:
+        (receivers ? undefined : process.env.AGENT_BOARD_SDK_EXECUTION_ENDPOINT) ?? domain,
+      AGENT_BOARD_INBOX_ADDRESS: receivers?.inbox ?? fixtureValue("AGENT_BOARD_SDK_INBOX_ENDPOINT"),
       ...(access && {
         AGENT_BOARD_ACCESS_ADDRESS: `grpcs://${access.address}`,
         AGENT_BOARD_ACCESS_AUTHORITY_ID: access.authorityId,
@@ -212,3 +214,185 @@ export const accessBrowser = (receiverPath?: string) =>
   });
 
 export const test = accessBrowser();
+
+type AccessReady = Pick<
+  AccessFixture,
+  "address" | "authorityId" | "adminToken" | "affectedToken" | "ca"
+> & {
+  affectedId: string;
+  witnessToken: string;
+  gatewayDecisionAddress: string;
+  inboxDecisionAddress: string;
+};
+
+type ReceiverReady = { pid: number; address: string };
+const receiverRoles = ["access", "gateway", "inbox", "provider"] as const;
+type ReceiverRole = (typeof receiverRoles)[number];
+
+type SplitReceiverInfo = Omit<AccessReady, "gatewayDecisionAddress" | "inboxDecisionAddress"> & {
+  gatewayAddress: string;
+  inboxAddress: string;
+};
+
+type ProviderCounts = { contacts: number; calls: number };
+type SplitAccessFixture = SplitReceiverInfo & {
+  url: string;
+  provider: () => Promise<ProviderCounts>;
+  stopAccess: () => Promise<void>;
+};
+
+function splitReceiver<T extends ReceiverReady>(
+  executable: string,
+  dir: string,
+  role: ReceiverRole,
+  setup?: Record<string, string>,
+) {
+  const child = spawn(executable, ["-test.run=^TestAccessBrowserReceivers$"], {
+    env: {
+      ...process.env,
+      AGENT_BOARD_ACCESS_BROWSER_FIXTURE_ROLE: role,
+      AGENT_BOARD_ACCESS_BROWSER_FIXTURE_DIR: dir,
+    },
+    stdio: ["pipe", "pipe", "inherit"],
+  });
+  const closed = once(child, "close");
+  const inputError = () => new Error(`Split Access ${role} could not receive fixture input`);
+  const pipeFailure = new Promise<never>((_, reject) => {
+    child.stdin.on("error", () => reject(inputError()));
+  });
+  const unavailable = Promise.race([closed, pipeFailure]);
+  const lines = createInterface({ input: child.stdout });
+  const messages = lines[Symbol.asyncIterator]();
+  async function send(payload: string) {
+    const written = new Promise<void>((resolve, reject) => {
+      child.stdin.write(`${payload}\n`, (error) => (error ? reject(inputError()) : resolve()));
+    });
+    await readyWithin(`Split Access ${role} input`, written, unavailable);
+  }
+  async function next() {
+    const result = await readyWithin(`Split Access ${role}`, messages.next(), unavailable);
+    if (result.done) throw new Error(`Split Access ${role} stopped reporting`);
+    return result.value;
+  }
+  async function ready() {
+    if (setup) await send(JSON.stringify(setup));
+    if ((await next()) !== "ready") throw new Error(`Split Access ${role} did not start`);
+    const handshake = join(dir, "ready.json");
+    let info: T;
+    try {
+      info = JSON.parse(await readFile(handshake, "utf8"));
+    } catch {
+      throw new Error(`Invalid Split Access ${role} readiness data`);
+    } finally {
+      await rm(handshake, { force: true });
+    }
+    if (info.pid !== child.pid) throw new Error(`Split Access ${role} reported the wrong process`);
+    return info;
+  }
+  let stopping: Promise<void> | undefined;
+  async function finish() {
+    child.stdin.end();
+    lines.close();
+    const timer = new AbortController();
+    try {
+      await Promise.race([
+        closed,
+        delay(4_000, undefined, { signal: timer.signal }).then(() => child.kill()),
+      ]);
+      const [code] = await closed;
+      if (code !== 0) throw new Error(`Split Access ${role} did not exit cleanly`);
+    } finally {
+      timer.abort();
+    }
+  }
+  return {
+    ready,
+    async command(command: "provider" | "health") {
+      await send(command);
+      return next();
+    },
+    stop: () => (stopping ??= finish()),
+  };
+}
+
+export const splitAccessTest = base.extend<object, { splitAccess: SplitAccessFixture }>({
+  splitAccess: [
+    // oxlint-disable-next-line eslint/no-empty-pattern -- Playwright parses the destructured fixture dependencies.
+    async ({}, provide) => {
+      const executable = fixtureValue("AGENT_BOARD_VERIFY_APP_TEST_BINARY");
+      const dir = await mkdtemp(join(tmpdir(), "agent-board-split-access-"));
+      const stops: Array<() => Promise<void>> = [];
+      const pids = new Set<number>();
+      let cleanup: PromiseSettledResult<void>[];
+      try {
+        await Promise.all(receiverRoles.map((role) => mkdir(join(dir, role))));
+        async function start<T extends ReceiverReady>(
+          role: ReceiverRole,
+          setup?: Record<string, string>,
+        ) {
+          const child = splitReceiver<T>(executable, join(dir, role), role, setup);
+          stops.push(child.stop);
+          const info = await child.ready();
+          if (pids.has(info.pid)) throw new Error("Split Access fixture reused a process");
+          pids.add(info.pid);
+          return { ...child, info };
+        }
+        const access = await start<ReceiverReady & AccessReady>("access");
+        const provider = await start<ReceiverReady>("provider");
+        const { ca, authorityId, witnessToken, gatewayDecisionAddress, inboxDecisionAddress } =
+          access.info;
+        const authority = { ca, authorityId, witness: witnessToken };
+        const gateway = await start<ReceiverReady>("gateway", {
+          ...authority,
+          decisionAddress: gatewayDecisionAddress,
+          providerURL: provider.info.address,
+        });
+        const inbox = await start<ReceiverReady>("inbox", {
+          ...authority,
+          decisionAddress: inboxDecisionAddress,
+        });
+        const gatewayAddress = gateway.info.address;
+        const inboxAddress = inbox.info.address;
+        await withWebApp(
+          ca,
+          (url) =>
+            provide({
+              address: access.info.address,
+              adminToken: access.info.adminToken,
+              affectedToken: access.info.affectedToken,
+              affectedId: access.info.affectedId,
+              ca,
+              authorityId,
+              witnessToken,
+              gatewayAddress,
+              inboxAddress,
+              url,
+              async provider() {
+                return JSON.parse(await provider.command("provider")) as ProviderCounts;
+              },
+              async stopAccess() {
+                await access.stop();
+                const health = await Promise.all([
+                  gateway.command("health"),
+                  inbox.command("health"),
+                ]);
+                if (health.some((status) => status !== "healthy")) {
+                  throw new Error("A receiving role stopped serving during the Access outage");
+                }
+              },
+            }),
+          access.info,
+          undefined,
+          { gateway: `grpcs://${gatewayAddress}`, inbox: `grpcs://${inboxAddress}` },
+        );
+      } finally {
+        cleanup = await Promise.allSettled(stops.map((stop) => stop()));
+        await rm(dir, { recursive: true, force: true });
+      }
+      for (const result of cleanup) {
+        if (result.status === "rejected") throw result.reason;
+      }
+    },
+    { scope: "worker", timeout: 75_000 },
+  ],
+});

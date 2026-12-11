@@ -191,7 +191,7 @@ export async function withSelectedInbox<T>(
     accessOutage: () => Promise<void>;
   }) => Promise<T>,
 ) {
-  const binary = fixtureValue("AGENT_BOARD_VERIFY_SELECTED_INBOX_BINARY");
+  const binary = fixtureValue("AGENT_BOARD_VERIFY_APP_TEST_BINARY");
   const dir = await mkdtemp(join(tmpdir(), `agent-board-${topology}-inbox-`));
   try {
     const path = join(dir, "ready.json");
