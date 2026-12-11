@@ -1,0 +1,169 @@
+# Proposal only; place as .github/workflows/windows-role-custody.yml in the reviewed gate overlay.
+name: Windows Role Custody Qualification
+on:
+  pull_request:
+    types: [labeled]
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  windows-role-custody:
+    if: >-
+      github.event.label.name == 'qualify:windows-role-custody' &&
+      github.event.sender.login == github.repository_owner &&
+      github.event.pull_request.head.repo.id == github.event.repository.id &&
+      github.event.pull_request.head.ref == 'qualification/windows-offline-role-custody-v2' &&
+      vars.WINDOWS_ROLE_CUSTODY_APPROVED_SOURCE != '' &&
+      vars.WINDOWS_ROLE_CUSTODY_APPROVED_GATE == github.event.pull_request.head.sha
+    # This applies to the admission job, not unrelated PR-label events.
+    concurrency:
+      group: windows-role-custody-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
+      cancel-in-progress: false
+    runs-on: windows-2025
+    timeout-minutes: 20
+    env:
+      APPROVED_SOURCE: ${{ vars.WINDOWS_ROLE_CUSTODY_APPROVED_SOURCE }}
+      APPROVED_GATE: ${{ vars.WINDOWS_ROLE_CUSTODY_APPROVED_GATE }}
+      GOTOOLCHAIN: local
+      GOENV: 'off'
+      GOWORK: 'off'
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify approved source and workflow-only gate overlay
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:APPROVED_SOURCE -cnotmatch '^[0-9a-f]{40}$' -or $env:APPROVED_GATE -cnotmatch '^[0-9a-f]{40}$') { throw 'Exact approved SHAs required.' }
+          $line = git rev-list --parents -n 1 HEAD
+          if ($LASTEXITCODE -ne 0 -or $line -cne "$env:APPROVED_GATE $env:APPROVED_SOURCE") { throw 'Gate is not the exact single-parent overlay on approved production source.' }
+          $overlay = @(git diff --name-status --no-renames $env:APPROVED_SOURCE $env:APPROVED_GATE -- | Sort-Object)
+          if ($LASTEXITCODE -ne 0) { throw 'Could not enumerate the reviewed source overlay.' }
+          if ($overlay.Count -ne 1 -or $overlay[0] -cne "A`t.github/workflows/windows-role-custody.yml") {
+              throw 'Gate changes files outside the added workflow; fixture and production files must come from approved source.'
+          }
+          $state = Join-Path $env:RUNNER_TEMP ('windows-role-custody-' + [Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $state | Out-Null
+          foreach ($name in 'build-cache', 'module-cache', 'gopath') { New-Item -ItemType Directory -Path (Join-Path $state $name) | Out-Null }
+          @(
+              "CUSTODY_STATE=$state"
+              "GOCACHE=$(Join-Path $state 'build-cache')"
+              "GOMODCACHE=$(Join-Path $state 'module-cache')"
+              "GOPATH=$(Join-Path $state 'gopath')"
+          ) | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: '1.26.10'
+          cache: false
+      - name: Scoped Go checks and pinned executable inputs
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $goVersion = go version
+          if ($LASTEXITCODE -ne 0 -or $goVersion -cnotmatch '^go version go1\.26\.10 windows/amd64$') { throw 'Unexpected Go toolchain.' }
+          $files = @(Get-ChildItem cmd/agent-board/*.go, internal/app/bootstrap*.go, internal/app/configuration.go, internal/platform/vault/age.go, internal/platform/vault/custody_windows*.go, internal/testharness/bootstrapcheck/*.go -File | ForEach-Object FullName)
+          $format = @(gofmt -l $files)
+          if ($LASTEXITCODE -ne 0 -or $format.Count -ne 0) { throw 'Scoped Go formatting failed.' }
+          go mod tidy -diff
+          if ($LASTEXITCODE -ne 0) { throw 'Module metadata is not tidy.' }
+          go vet -mod=readonly ./internal/app ./internal/platform/vault ./cmd/agent-board
+          if ($LASTEXITCODE -ne 0) { throw 'Scoped Windows vet failed.' }
+          go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run --max-same-issues=0 ./internal/app ./internal/platform/vault ./cmd/agent-board
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned scoped Windows lint failed.' }
+          go test -mod=readonly -count=1 -run '^Test(BootstrapPublicLocators|BootstrapWindows|BootstrapSplitAccess|WindowsLocal|ReadersReject|ConfigCheck)' ./internal/app ./internal/platform/vault ./cmd/agent-board
+          if ($LASTEXITCODE -ne 0) { throw 'Scoped Windows tests failed.' }
+          $app = Join-Path $env:CUSTODY_STATE 'agent-board.exe'
+          $actor = Join-Path $env:CUSTODY_STATE 'actor.exe'
+          go build -mod=readonly -trimpath -buildvcs=false -o $app ./cmd/agent-board
+          if ($LASTEXITCODE -ne 0) { throw 'Reviewed production executable build failed.' }
+          go build -mod=readonly -trimpath -buildvcs=false -tags windows_bootstrap_fixture -o $actor ./internal/testharness/bootstrapcheck
+          if ($LASTEXITCODE -ne 0) { throw 'Reviewed fixture executable build failed.' }
+          go mod verify
+          if ($LASTEXITCODE -ne 0) { throw 'Fresh module cache verification failed.' }
+          @(
+              "CUSTODY_APP_HASH=$((Get-FileHash -LiteralPath $app -Algorithm SHA256).Hash)"
+              "CUSTODY_ACTOR_HASH=$((Get-FileHash -LiteralPath $actor -Algorithm SHA256).Hash)"
+          ) | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Run the real named actors and require clean owned state
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Assert-GuestClean {
+              $machine = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64)
+              try {
+                  $key = $machine.OpenSubKey('SOFTWARE\AgentBoard')
+                  if ($null -ne $key) { $key.Dispose(); throw 'An Agent Board authority exists in the guest.' }
+              } finally { $machine.Dispose() }
+              $drive = [IO.DriveInfo]::new($env:SystemDrive)
+              if (@(Get-ChildItem -LiteralPath $drive.RootDirectory.FullName -Directory -Force -Filter 'ABW-*').Count -ne 0) { throw 'A fixture-owned NTFS root remains or the guest is not empty.' }
+              if (@(Get-LocalUser | Where-Object { $_.Name -cmatch '^abw[0-9a-f]{8}[pkdo]$' }).Count -ne 0) { throw 'Fixture actors remain or the guest is not empty.' }
+              $processRoot = Join-Path $drive.RootDirectory.FullName 'ABW-*'
+              if (@(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like "$processRoot\agent-board.exe" -or $_.ExecutablePath -like "$processRoot\actor.exe" }).Count -ne 0) { throw 'Fixture processes remain or the guest is not empty.' }
+          }
+          Assert-GuestClean
+          $app = Join-Path $env:CUSTODY_STATE 'agent-board.exe'
+          $actor = Join-Path $env:CUSTODY_STATE 'actor.exe'
+          if ((Get-FileHash -LiteralPath $actor -Algorithm SHA256).Hash -cne $env:CUSTODY_ACTOR_HASH) { throw 'Reviewed fixture executable was replaced.' }
+          try {
+              # Retain only the case names declared by the fixture contract, never raw child output.
+              $lines = @(& ./internal/testharness/bootstrapcheck/verify-role-custody.ps1 -ApprovedDisposableVM `
+                  -ApprovedSHA $env:APPROVED_GATE -AgentBoard $app -AgentBoardSHA256 $env:CUSTODY_APP_HASH -Fixture $actor 6>&1)
+          } finally { Assert-GuestClean }
+          $actual = @($lines | ForEach-Object { [string]$_ } | ForEach-Object {
+              if ($_ -cmatch '^(SETUP|APP) ([a-zA-Z0-9-]+) PASS(?: pid=[0-9]+)?$') { "$($Matches[1]) $($Matches[2])" }
+          })
+          $expected = @(
+              'SETUP custodian-stage-A'
+              'SETUP provisioner-stage-A'
+              'SETUP control-stage-A'
+              'SETUP custodian-stage-B'
+              'SETUP provisioner-stage-B'
+              'SETUP control-stage-B'
+              'SETUP active-read-daemon'
+              'SETUP active-read-other-daemon'
+              'SETUP daemon-cannot-read-other-pin'
+              'SETUP daemon-cannot-publish'
+              'SETUP no-pin-read-by-provisioner'
+              'SETUP no-pin-read-by-custodian'
+              'SETUP provisioner-cannot-read-identity'
+              'SETUP custodian-cannot-write-bundle'
+              'SETUP daemon-cannot-write-bundle'
+              'APP selected-A'
+              'APP another-daemon-cannot-select-A'
+              'APP selected-B'
+              'APP stale-intact-A'
+              'SETUP identity-bytes-replaced-in-place'
+              'SETUP control-stage-B'
+              'APP same-key-identity-pin-refusal'
+              'SETUP identity-bytes-restored-in-place'
+              'APP exact-identity-restored'
+              'SETUP ciphertext-replaced-in-place'
+              'SETUP control-replacement-B'
+              'APP valid-ciphertext-pin-refusal'
+              'SETUP different-private-identity-in-place'
+              'SETUP alternate-pair-ciphertext-in-place'
+              'SETUP control-replacement-B'
+              'APP valid-alternate-pair-refusal'
+              'SETUP restore-original-recipient-only'
+              'APP digest-matched-wrong-unlock'
+          )
+          if (($actual -join "`n") -cne ($expected -join "`n")) { throw 'Required ordered setup/app results were missing, repeated, or unexpected.' }
+          @(
+              "source=$env:APPROVED_SOURCE gate=$env:APPROVED_GATE"
+              "app=$env:CUSTODY_APP_HASH actor=$env:CUSTODY_ACTOR_HASH"
+              "Windows=$([Environment]::OSVersion.Version) PowerShell=$($PSVersionTable.PSVersion)"
+              (go version)
+              $actual
+              'Guest fixture processes, accounts, registry and filesystem cleanup PASS'
+          ) | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+      - name: Remove job-owned executables and fresh caches
+        if: always() && env.CUSTODY_STATE != ''
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Remove-Item -LiteralPath $env:CUSTODY_STATE -Recurse -Force
+          if (Test-Path -LiteralPath $env:CUSTODY_STATE) { throw 'Build workspace cleanup failed.' }
