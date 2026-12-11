@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -21,6 +20,7 @@ import (
 	"github.com/miinhho/agent-board/internal/access"
 	accessstorage "github.com/miinhho/agent-board/internal/access/storage"
 	"github.com/miinhho/agent-board/internal/app/config"
+	"github.com/miinhho/agent-board/internal/app/config/manifest"
 	"github.com/miinhho/agent-board/internal/platform/auth"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/miinhho/agent-board/internal/platform/rpcauth"
@@ -165,25 +165,15 @@ func testInstalledExecutionReassignment(t *testing.T, split bool) {
 	}
 	adminAddr, workAddr, execAddr := address(), address(), address()
 	adminCert, workCert, execCert := leaf(2, x509.ExtKeyUsageServerAuth), leaf(3, x509.ExtKeyUsageServerAuth), leaf(4, x509.ExtKeyUsageServerAuth)
-	accessReady := config.BootstrapReady{Deployment: config.Deployment{Roles: []Role{config.Access}, Listen: adminAddr, RPCTLS: server(adminCert),
+	accessReady := manifest.Ready{Deployment: config.Deployment{Roles: []Role{config.Access}, Listen: adminAddr, RPCTLS: server(adminCert),
 		Databases: map[Role]config.Database{config.Access: {SQLite: accessDB}}},
 		ManagedServices: config.ManagedServices{Access: config.AccessReady{AuthorityID: authority}}, Telemetry: otlp}
-	workReady := config.BootstrapReady{Deployment: config.Deployment{Roles: []Role{Workspace}, Listen: workAddr, RPCTLS: server(workCert),
+	workReady := manifest.Ready{Deployment: config.Deployment{Roles: []Role{Workspace}, Listen: workAddr, RPCTLS: server(workCert),
 		Databases: map[Role]config.Database{Workspace: {SQLite: workDB}}, WorkspaceProvider: providerSettings, WorkspaceLimits: &limits},
 		ManagedServices: config.ManagedServices{TrackedGrants: grants}, Telemetry: otlp}
-	execReady := config.BootstrapReady{Deployment: config.Deployment{Roles: []Role{Execution}, Listen: execAddr, RPCTLS: server(execCert),
+	execReady := manifest.Ready{Deployment: config.Deployment{Roles: []Role{Execution}, Listen: execAddr, RPCTLS: server(execCert),
 		Databases: map[Role]config.Database{Execution: {SQLite: bootstrapStatePath(t, dir, "execution")}}},
 		ManagedServices: config.ManagedServices{Execution: execSettings, TrackedGrants: grants}, Telemetry: otlp}
-	start := func(ready config.BootstrapReady) func() {
-		life, done := context.WithCancel(ctx)
-		result := make(chan error, 1)
-		go func() {
-			result <- serveManifest(life, ready)
-		}()
-		stop := sync.OnceFunc(func() { done(); mustWork(t, <-result) })
-		t.Cleanup(stop)
-		return stop
-	}
 	var stopAll, stopAccess, stopWork, stopExec func()
 	var privateWorkAddr string
 	if split {
@@ -204,9 +194,9 @@ func testInstalledExecutionReassignment(t *testing.T, split bool) {
 		execReady.Access = config.AccessReady{AuthorityID: authority, ExecutionTarget: execDecision.Address, Clients: map[Role]*tls.Config{Execution: execAccessTLS}}
 		execSettings.WorkspaceAddress, execSettings.WorkspaceTLS = privateWork.Address, execWorkTLS
 		execReady.ExecutionPeers.Workspace = config.PeerSplit
-		stopAccess = start(accessReady)
-		stopWork = start(workReady)
-		stopExec = start(execReady)
+		stopAccess = startInstalledManifest(t, ctx, accessReady)
+		stopWork = startInstalledManifest(t, ctx, workReady)
+		stopExec = startInstalledManifest(t, ctx, execReady)
 	} else {
 		accessReady.WorkspaceProvider, accessReady.WorkspaceLimits = providerSettings, &limits
 		accessReady.Execution, accessReady.TrackedGrants = execSettings, grants
@@ -216,7 +206,7 @@ func testInstalledExecutionReassignment(t *testing.T, split bool) {
 		accessReady.Databases[Execution] = execReady.Databases[Execution]
 		accessReady.WorkspaceListener = config.ListenerReady{Address: workAddr, TLS: server(workCert)}
 		accessReady.ExecutionListener = config.ListenerReady{Address: execAddr, TLS: server(execCert)}
-		stopAll = start(accessReady)
+		stopAll = startInstalledManifest(t, ctx, accessReady)
 	}
 	connection := func(addr string, cfg *tls.Config) *grpc.ClientConn {
 		conn, err := dialInstalledPeer(addr, cfg)
@@ -305,16 +295,16 @@ func testInstalledExecutionReassignment(t *testing.T, split bool) {
 	previous := deletes.Load()
 	confirm.Store(true)
 	if split {
-		stopExec = start(execReady)
+		stopExec = startInstalledManifest(t, ctx, execReady)
 	} else {
-		stopAll = start(accessReady)
+		stopAll = startInstalledManifest(t, ctx, accessReady)
 	}
 	exec, _ = makeExecution()
 	untilInstalledExecution(t, ctx, func() bool { return deletes.Load() > previous })
 	if split {
 		_, err = exec.StartRun(user, manual("outage"), grpc.WaitForReady(true))
 		assertInboxCode(t, err, codes.Unavailable)
-		stopAccess = start(accessReady)
+		stopAccess = startInstalledManifest(t, ctx, accessReady)
 	}
 	untilInstalledExecution(t, ctx, func() bool {
 		run, err := exec.GetRunSummary(user, &wire.GetRunSummaryRequest{Namespace: ns, RunId: oldID})

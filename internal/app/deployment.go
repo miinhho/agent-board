@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/miinhho/agent-board/internal/access"
-	"github.com/miinhho/agent-board/internal/app/config"
+	"github.com/miinhho/agent-board/internal/app/config/manifest"
 	"github.com/miinhho/agent-board/internal/platform/sqlitestate"
 	"go.uber.org/fx"
 )
@@ -17,23 +17,23 @@ var errManifestRuntime = errors.New("invalid manifest registered runtime")
 // CheckManifest verifies only the files selected by the manifest. It neither
 // opens state nor activates any listener, provider, peer, or exporter.
 func CheckManifest(path string) string {
-	ready, err := config.PrepareDeployment(path)
+	ready, err := manifest.Prepare(path)
 	if err != nil {
-		return config.FailureCategory(err)
+		return manifest.FailureCategory(err)
 	}
 	ctx := context.Background()
 	programs, err := compileRuntimePrograms(ctx, ready.Runtimes)
 	if err != nil {
-		return config.FailureCategory(err)
+		return manifest.FailureCategory(err)
 	}
-	return config.FailureCategory(programs.close(ctx))
+	return manifest.FailureCategory(programs.close(ctx))
 }
 
 // StartManifest opens only the services selected by the admitted manifest.
 func StartManifest(ctx context.Context, path string) string {
-	ready, err := config.PrepareDeployment(path)
+	ready, err := manifest.Prepare(path)
 	if err != nil {
-		return config.FailureCategory(err)
+		return manifest.FailureCategory(err)
 	}
 	switch err := serveManifest(ctx, ready); {
 	case err == nil:
@@ -51,7 +51,7 @@ func StartManifest(ctx context.Context, path string) string {
 	}
 }
 
-func serveManifest(ctx context.Context, ready config.BootstrapReady) error {
+func serveManifest(ctx context.Context, ready manifest.Ready) error {
 	openCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	programs, err := compileRuntimePrograms(openCtx, ready.Runtimes)

@@ -14,7 +14,6 @@ import (
 	"net/http/httptest"
 	"net/http/httptrace"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -24,6 +23,7 @@ import (
 	"github.com/miinhho/agent-board/internal/access"
 	accessstorage "github.com/miinhho/agent-board/internal/access/storage"
 	"github.com/miinhho/agent-board/internal/app/config"
+	"github.com/miinhho/agent-board/internal/app/config/manifest"
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/gateway/a2ahttp"
 	gatewaystorage "github.com/miinhho/agent-board/internal/gateway/storage"
@@ -165,23 +165,13 @@ func testInstalledPush(t *testing.T, split bool) {
 		RelayURL: relayURL, Destinations: []a2ahttp.PushDestination{{PushScope: scope, Bearer: destBearer}},
 	}}
 	gatewayInputs := &config.GatewayReady{HTTP: config.ListenerReady{Address: webAddr, TLS: serverTLS(4)}, Roots: roots, Push: push}
-	accessReady := config.BootstrapReady{Deployment: config.Deployment{Roles: []Role{config.Access}, Listen: accessAddr, RPCTLS: serverTLS(5),
+	accessReady := manifest.Ready{Deployment: config.Deployment{Roles: []Role{config.Access}, Listen: accessAddr, RPCTLS: serverTLS(5),
 		Databases: map[Role]config.Database{config.Access: {SQLite: accessPath}}},
 		ManagedServices: config.ManagedServices{Access: config.AccessReady{AuthorityID: authority}}}
-	gatewayReady := config.BootstrapReady{Deployment: config.Deployment{Roles: []Role{Gateway}, Listen: gatewayAddr, RPCTLS: serverTLS(6),
+	gatewayReady := manifest.Ready{Deployment: config.Deployment{Roles: []Role{Gateway}, Listen: gatewayAddr, RPCTLS: serverTLS(6),
 		GatewayRoutes: &config.GatewayRoutes{A2A: routes},
 		Databases:     map[Role]config.Database{Gateway: {SQLite: gatewayPath}}},
 		ManagedServices: config.ManagedServices{Gateway: gatewayInputs}}
-	start := func(ready config.BootstrapReady) func() {
-		life, end := context.WithCancel(ctx)
-		result := make(chan error, 1)
-		go func() {
-			result <- serveManifest(life, ready)
-		}()
-		stop := sync.OnceFunc(func() { end(); mustWork(t, <-result) })
-		t.Cleanup(stop)
-		return stop
-	}
 	var stopAccess func()
 	if split {
 		privateAddr, private, peer := addr(), serverTLS(7), leaf(8, x509.ExtKeyUsageClientAuth)
@@ -191,7 +181,7 @@ func testInstalledPush(t *testing.T, split bool) {
 		client.Certificates = []tls.Certificate{peer}
 		client.VerifyConnection = bootstrapVerifyPeerLeaf(private.Certificates[0].Leaf)
 		gatewayReady.Access = config.AccessReady{AuthorityID: authority, GatewayTarget: privateAddr, Clients: map[Role]*tls.Config{Gateway: client}}
-		stopAccess = start(accessReady)
+		stopAccess = startInstalledManifest(t, ctx, accessReady)
 	} else {
 		gatewayReady.GatewayListener = config.ListenerReady{Address: gatewayAddr, TLS: gatewayReady.RPCTLS}
 		gatewayReady.Listen, gatewayReady.RPCTLS, gatewayReady.Access = accessAddr, accessReady.RPCTLS, accessReady.Access
@@ -202,7 +192,7 @@ func testInstalledPush(t *testing.T, split bool) {
 	mustWork(t, err)
 	t.Cleanup(func() { mustWork(t, gconn.Close()) })
 	launch := func(token string) func() {
-		stop := start(gatewayReady)
+		stop := startInstalledManifest(t, ctx, gatewayReady)
 		// Wait for the newly opened role to answer an authorized request.
 		_, err := gatewayv1.NewGatewayServiceClient(gconn).ListCapabilities(rpcauth.Outgoing(ctx, token), &gatewayv1.ListCapabilitiesRequest{Namespace: ns}, grpc.WaitForReady(true))
 		mustWork(t, err)

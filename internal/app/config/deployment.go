@@ -71,7 +71,8 @@ const (
 	PeerSplit
 )
 
-func peerMode(joined bool, address string) PeerMode {
+// ResolvePeerMode classifies a local, remote, or unconfigured peer.
+func ResolvePeerMode(joined bool, address string) PeerMode {
 	switch {
 	case joined:
 		return PeerJoined

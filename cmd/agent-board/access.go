@@ -14,6 +14,7 @@ import (
 	"github.com/miinhho/agent-board/internal/access"
 	accessstorage "github.com/miinhho/agent-board/internal/access/storage"
 	"github.com/miinhho/agent-board/internal/app/config"
+	"github.com/miinhho/agent-board/internal/app/config/manifest"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/miinhho/agent-board/internal/platform/sqlitestate"
 )
@@ -115,10 +116,10 @@ Transfer requires a stopped SQLite authority and a fresh MySQL or PostgreSQL dat
 	return 0
 }
 
-func transferAccess(ctx context.Context, source, manifest string) string {
-	ready, err := config.PrepareDeployment(manifest)
+func transferAccess(ctx context.Context, source, path string) string {
+	ready, err := manifest.Prepare(path)
 	if err != nil {
-		return config.FailureCategory(err)
+		return manifest.FailureCategory(err)
 	}
 	target := ready.Databases[config.Access].Server
 	if target == nil {

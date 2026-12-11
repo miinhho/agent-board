@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"time"
 
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/gateway/a2ahttp"
@@ -141,17 +140,6 @@ func (s ServiceSettings) DatabasePath(name string) string {
 	return filepath.Join(s.DataDir, name+".sqlite")
 }
 
-func parseConfiguredDuration(value string, defaultValue time.Duration) (time.Duration, error) {
-	if value == "" {
-		return defaultValue, nil
-	}
-	parsed, err := time.ParseDuration(value)
-	if err != nil || parsed <= 0 {
-		return 0, errors.New("expected a positive duration")
-	}
-	return parsed, nil
-}
-
 type DatabaseSettings struct {
 	Driver string `json:"driver"`
 	DSN    string `json:"dsn,omitempty"`
@@ -184,7 +172,8 @@ func (cfg *WorkspaceSettings) providerConfig() (opensandbox.Config, error) {
 	return provider, provider.Validate()
 }
 
-func (cfg GatewayRoutes) validateA2AOperator(occupied map[string]struct{}) error {
+// ValidateA2AOperator checks the operator index and its enrolled routes.
+func (cfg GatewayRoutes) ValidateA2AOperator(occupied map[string]struct{}) error {
 	policy := cfg.A2AOperator
 	if policy == nil {
 		return nil

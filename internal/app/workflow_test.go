@@ -339,22 +339,3 @@ func awaitCommand(t *testing.T, ctx context.Context, commands <-chan workflowCom
 		return workflowCommand{}
 	}
 }
-
-func testConnection(t *testing.T, server *transport) *grpc.ClientConn {
-	t.Helper()
-	conn, err := dialService(server.listener.Addr().String())
-	mustWork(t, err)
-	t.Cleanup(func() {
-		if err := conn.Close(); err != nil {
-			t.Error(err)
-		}
-	})
-	return conn
-}
-
-func mustWork(t *testing.T, err error) {
-	t.Helper()
-	if err != nil {
-		t.Fatal(err)
-	}
-}

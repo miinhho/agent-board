@@ -8,9 +8,9 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
+	"github.com/miinhho/agent-board/internal/app/config/internal/input"
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/platform/auth"
 	"github.com/miinhho/agent-board/internal/platform/identity"
@@ -57,7 +57,7 @@ func Resolve(cfg Config) (Settings, error) {
 	}
 	defer clear(data)
 	r := settingsResolver{Settings: Settings{Deployment: Deployment{Roles: roles, Listen: cfg.Listen, Databases: make(map[Role]Database, len(roles))}}}
-	if err := DecodeConfiguredJSON(data, &r.input); err != nil {
+	if err := decodeConfiguredJSON(data, &r.input); err != nil {
 		return Settings{}, err
 	}
 	if err := r.resolve(cfg.Listen, filepath.Dir(path)); err != nil {
@@ -102,7 +102,7 @@ func (r *settingsResolver) resolve(listen, dir string) error {
 		if r.input.TLS.Cert == "" || r.input.TLS.Key == "" {
 			return errors.New("TLS requires both tls.cert and tls.key")
 		}
-		cert, err := tls.LoadX509KeyPair(resolvePath(dir, r.input.TLS.Cert), resolvePath(dir, r.input.TLS.Key))
+		cert, err := tls.LoadX509KeyPair(input.ResolvePath(dir, r.input.TLS.Cert), input.ResolvePath(dir, r.input.TLS.Key))
 		if err != nil {
 			return errors.New("cannot load configured TLS certificate and key")
 		}
@@ -128,7 +128,7 @@ func (r *settingsResolver) resolve(listen, dir string) error {
 	}
 	r.input.WorkspaceDelegation, r.input.CommandDelegation = "", ""
 	if r.DataDir != "" {
-		r.DataDir = resolvePath(dir, r.DataDir)
+		r.DataDir = input.ResolvePath(dir, r.DataDir)
 		r.input.DataDir = r.DataDir
 	}
 	for _, role := range r.Roles {
@@ -168,7 +168,7 @@ func (r *settingsResolver) resolve(listen, dir string) error {
 		}
 	}
 	if r.Serves(Inbox) {
-		r.InboxLease, err = parseConfiguredDuration(r.input.Inbox.LeaseDuration, 30*time.Second)
+		r.InboxLease, err = input.PositiveDuration(r.input.Inbox.LeaseDuration, 30*time.Second)
 		if err != nil {
 			return errors.New("inbox.lease_duration must be a positive duration")
 		}
@@ -208,11 +208,11 @@ func (r *settingsResolver) resolveWorkspace() error {
 	if err != nil {
 		return err
 	}
-	ttl, err := parseConfiguredDuration(cfg.DefaultTTL, 15*time.Minute)
+	ttl, err := input.PositiveDuration(cfg.DefaultTTL, 15*time.Minute)
 	if err != nil {
 		return errors.New("workspace.default_ttl must be a positive duration")
 	}
-	maxTTL, err := parseConfiguredDuration(cfg.MaxTTL, time.Hour)
+	maxTTL, err := input.PositiveDuration(cfg.MaxTTL, time.Hour)
 	if err != nil {
 		return errors.New("workspace.max_ttl must be a positive duration")
 	}
@@ -220,7 +220,7 @@ func (r *settingsResolver) resolveWorkspace() error {
 	if err := r.WorkspaceConfig.Validate(); err != nil {
 		return err
 	}
-	r.WorkspaceCommands, err = compileWorkspaceCommands(cfg.Commands, r.input.Namespaces)
+	r.WorkspaceCommands, err = CompileWorkspaceCommands(cfg.Commands, r.input.Namespaces)
 	return err
 }
 
@@ -257,8 +257,8 @@ func (r *settingsResolver) resolveExecution() error {
 		InboxAddress: cfg.InboxAddress, WorkspaceAddress: cfg.WorkspaceAddress, workloads: cfg.Workloads,
 	}
 	r.ExecutionPeers = ExecutionPeers{
-		Workspace: peerMode(!remoteWorkspace, cfg.WorkspaceAddress),
-		Inbox:     peerMode(!remoteInbox, cfg.InboxAddress),
+		Workspace: ResolvePeerMode(!remoteWorkspace, cfg.WorkspaceAddress),
+		Inbox:     ResolvePeerMode(!remoteInbox, cfg.InboxAddress),
 	}
 	return nil
 }
@@ -279,7 +279,7 @@ func (r *settingsResolver) resolveGateway(grpcListen, dir string) error {
 	checkRoute := func(path, ns, id string) error {
 		_, known := r.input.Namespaces[ns]
 		_, duplicate := routes[path]
-		if !validRoute(path) || duplicate || !known || gateway.ValidateID(id) != nil {
+		if !input.ValidRoute(path) || duplicate || !known || gateway.ValidateID(id) != nil {
 			return errors.New("invalid or duplicate Gateway route or unknown route namespace")
 		}
 		routes[path] = struct{}{}
@@ -300,7 +300,7 @@ func (r *settingsResolver) resolveGateway(grpcListen, dir string) error {
 			return errors.New("invalid A2A push relay policy")
 		}
 		relay, _ := url.Parse(cfg.A2APush.RelayURL)
-		if _, duplicate := routes[relay.Path]; duplicate || !validRoute(relay.Path) {
+		if _, duplicate := routes[relay.Path]; duplicate || !input.ValidRoute(relay.Path) {
 			return errors.New("invalid or duplicate A2A relay path")
 		}
 		routes[relay.Path] = struct{}{}
@@ -311,7 +311,7 @@ func (r *settingsResolver) resolveGateway(grpcListen, dir string) error {
 		}
 	}
 	gatewayRoutes := cfg.routes()
-	if err := gatewayRoutes.validateA2AOperator(routes); err != nil {
+	if err := gatewayRoutes.ValidateA2AOperator(routes); err != nil {
 		return err
 	}
 	for namespace, targets := range cfg.A2ACardTargets {
@@ -329,10 +329,10 @@ func (r *settingsResolver) resolveGateway(grpcListen, dir string) error {
 	}
 	for i := range cfg.RegisteredRuntimes {
 		artifact := &cfg.RegisteredRuntimes[i].Artifact
-		artifact.Path = resolvePath(dir, artifact.Path)
+		artifact.Path = input.ResolvePath(dir, artifact.Path)
 	}
 	for key, grant := range cfg.RuntimeCredentials {
-		grant.TokenFile = resolvePath(dir, grant.TokenFile)
+		grant.TokenFile = input.ResolvePath(dir, grant.TokenFile)
 		cfg.RuntimeCredentials[key] = grant
 	}
 	if err := r.resolveCommandRoutes(); err != nil {
@@ -340,17 +340,6 @@ func (r *settingsResolver) resolveGateway(grpcListen, dir string) error {
 	}
 	r.GatewayRoutes = gatewayRoutes
 	return nil
-}
-
-func validRoute(path string) bool {
-	return strings.HasPrefix(path, "/") && !strings.ContainsAny(path, "?#%\\\x00\r\n\t ")
-}
-
-func resolvePath(dir, name string) string {
-	if name == "" || filepath.IsAbs(name) {
-		return name
-	}
-	return filepath.Join(dir, name)
 }
 
 // Resolve existing ancestors too, so a nonexistent database and its later open

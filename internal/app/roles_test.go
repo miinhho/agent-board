@@ -1,11 +1,7 @@
 package app
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -15,7 +11,6 @@ import (
 	"github.com/miinhho/agent-board/internal/platform/rpcauth"
 	"github.com/miinhho/agent-board/internal/platform/tracecontext"
 	grpctransport "github.com/miinhho/agent-board/internal/transport/grpc"
-	"go.uber.org/fx"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -115,95 +110,4 @@ func TestInboxRoleAuthenticatesPublisherAndConsumer(t *testing.T) {
 		_, err = client.Ack(consumer, &inboxv1.AckRequest{Namespace: user.Namespace, Lease: response.GetDelivery().GetLease()})
 		mustWork(t, err)
 	}
-}
-
-func TestInboxTracedPublicationAtClaimLimit(t *testing.T) {
-	user := identity.Actor{Namespace: "tenant", Principal: identity.Principal{SubjectID: "publisher", Kind: identity.User}}
-	worker := identity.Actor{Namespace: user.Namespace, Principal: identity.Principal{SubjectID: "consumer", Kind: identity.Workload}}
-	publisherToken, consumerToken := strings.Repeat("p", 32), strings.Repeat("c", 32)
-	cfg := fixtureAdmission(serviceSettings{
-		DataDir: t.TempDir(),
-		Inbox:   &inboxSettings{LeaseDuration: "1m"},
-	}, []fixtureCredential{{Token: publisherToken, Principal: user}, {Token: consumerToken, Principal: worker}})
-	server := startRole(t, Inbox, cfg)
-	client := inboxv1.NewInboxServiceClient(testConnection(t, server))
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	const parent = "00-0123456789abcdef0123456789abcdef-1122334455667788-01"
-	publisher := metadata.AppendToOutgoingContext(rpcauth.Outgoing(ctx, publisherToken), tracecontext.Header, parent)
-	consumer := metadata.AppendToOutgoingContext(rpcauth.Outgoing(ctx, consumerToken), grpctransport.InboxWantTraceparent, "1")
-	longID := strings.Repeat("s", 1024)
-	if _, err := client.Subscribe(consumer, &inboxv1.SubscribeRequest{Namespace: user.Namespace, Topic: "events", SubscriptionId: longID + "s"}); status.Code(err) != codes.InvalidArgument {
-		t.Fatalf("oversized subscription ID: %v", err)
-	}
-	if _, err := client.Subscribe(consumer, &inboxv1.SubscribeRequest{Namespace: user.Namespace, Topic: "events", SubscriptionId: longID}); err != nil {
-		t.Fatal(err)
-	}
-	// The default 4 MiB claim budget reserves 1024 bytes for the subscription
-	// and 128 for the lease and framing, in addition to the attested identity.
-	const messageID = "large"
-	maxPayload := (4 << 20) - len(longID) - 128 - len(messageID) - len(user.Namespace) - len(user.SubjectID) - len(user.Kind)
-	large := &inboxv1.PublishRequest{Namespace: user.Namespace, Topic: "events", MessageId: messageID, Payload: bytes.Repeat([]byte{0xa5}, maxPayload+1)}
-	if _, err := client.Publish(publisher, large); status.Code(err) != codes.ResourceExhausted {
-		t.Fatalf("publication that cannot be claimed: %v", err)
-	}
-	large.Payload = large.Payload[:maxPayload]
-	if _, err := client.Publish(publisher, large); err != nil {
-		t.Fatal(err)
-	}
-	var trailer metadata.MD
-	response, err := client.Claim(consumer, &inboxv1.ClaimRequest{Namespace: user.Namespace, SubscriptionId: longID}, grpc.Trailer(&trailer))
-	mustWork(t, err)
-	d := response.GetDelivery()
-	if d.GetMessageId() != messageID || !bytes.Equal(d.GetPayload(), large.Payload) ||
-		d.GetLease().GetNamespace() != user.Namespace || d.GetPublisherSubjectId() != user.SubjectID || d.GetPublisherKind() != string(user.Kind) {
-		t.Fatalf("claim returned message %q (%d bytes) from %q/%q/%q", d.GetMessageId(), len(d.GetPayload()), d.GetLease().GetNamespace(), d.GetPublisherSubjectId(), d.GetPublisherKind())
-	}
-	if parents := trailer.Get(grpctransport.InboxPublisherTraceparent); len(parents) != 1 || parents[0] != parent {
-		t.Fatalf("publisher trace trailer = %q, want %q", parents, parent)
-	}
-	lease := d.GetLease()
-	if lease.GetSubscriptionId() != longID || lease.GetExpiresAt() == nil || !lease.GetExpiresAt().IsValid() {
-		t.Fatal("claim omitted the full subscription ID or lease expiry")
-	}
-	_, err = client.Ack(consumer, &inboxv1.AckRequest{Namespace: user.Namespace, Lease: lease})
-	mustWork(t, err)
-}
-
-func writeTestSettings(t *testing.T, settings serviceSettings) string {
-	t.Helper()
-	data, err := json.Marshal(settings)
-	if err != nil {
-		t.Fatal(err)
-	}
-	file := filepath.Join(t.TempDir(), "service.json")
-	if err := os.WriteFile(file, data, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return file
-}
-
-func startRole(t *testing.T, role Role, settings serviceSettings, extra ...fx.Option) *transport {
-	t.Helper()
-	file := writeTestSettings(t, settings)
-	config := Config{Role: role, Listen: "127.0.0.1:0", ConfigFile: file}
-	options, err := configuredOptions(config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var transport *transport
-	application := fx.New(options, fx.Populate(&transport), fx.NopLogger, fx.Options(extra...))
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	if err := application.Start(ctx); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if err := application.Stop(ctx); err != nil {
-			t.Error(err)
-		}
-	})
-	return transport
 }

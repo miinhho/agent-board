@@ -13,18 +13,9 @@ import (
 	"github.com/miinhho/agent-board/internal/platform/sqlitestate"
 )
 
-const (
-	listenerKeyFile        = configtest.ListenerKeyFile
-	accessKeyFile          = configtest.AccessKeyFile
-	workspaceAccessKeyFile = configtest.WorkspaceAccessKeyFile
-	testAuthorityID        = configtest.TestAuthorityID
-)
-
 var (
-	writeBootstrapFiles         = configtest.WriteBootstrapFiles
 	bootstrapTestCertificate    = configtest.BootstrapTestCertificate
 	bootstrapTestCertificatePEM = configtest.BootstrapTestCertificatePEM
-	bootstrapTestKey            = configtest.BootstrapTestKey
 )
 
 func bootstrapStatePath(t *testing.T, root, name string) string {
@@ -56,11 +47,6 @@ type (
 	a2aOperatorSettings       = a2ahttp.OperatorSettings
 	a2aFixtureSettings        = a2ahttp.FixtureSettings
 	registeredRuntimeSettings = config.RegisteredRuntimeSettings
-)
-
-const (
-	providerKeyFile    = "provider-key.json"
-	providerFixtureKey = "synthetic-provider-key-never-log"
 )
 
 func bootstrapVerifyPeerLeaf(leaf *x509.Certificate) func(tls.ConnectionState) error {

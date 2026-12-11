@@ -11,10 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -24,7 +21,9 @@ import (
 	gatewayv1 "github.com/miinhho/agent-board/gen/go/gateway/v1"
 	"github.com/miinhho/agent-board/internal/access"
 	accessstorage "github.com/miinhho/agent-board/internal/access/storage"
+	"github.com/miinhho/agent-board/internal/app/apptest"
 	"github.com/miinhho/agent-board/internal/app/config"
+	"github.com/miinhho/agent-board/internal/app/config/manifest"
 	gatewaydomain "github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/miinhho/agent-board/internal/platform/rpcauth"
@@ -212,7 +211,7 @@ func testInstalledGateway(t *testing.T, split bool) {
 	}
 	accessAddress, gatewayAddress, httpAddress := addr(), addr(), addr()
 	accessTLS, gatewayTLS, httpTLS := server(leaf(2, x509.ExtKeyUsageServerAuth)), server(leaf(3, x509.ExtKeyUsageServerAuth)), server(leaf(4, x509.ExtKeyUsageServerAuth))
-	accessReady := config.BootstrapReady{Deployment: config.Deployment{Roles: []Role{config.Access}, Listen: accessAddress, RPCTLS: accessTLS,
+	accessReady := manifest.Ready{Deployment: config.Deployment{Roles: []Role{config.Access}, Listen: accessAddress, RPCTLS: accessTLS,
 		Databases: map[Role]config.Database{config.Access: {SQLite: accessDB}}},
 		ManagedServices: config.ManagedServices{Access: config.AccessReady{AuthorityID: authority}}}
 	gatewayInputs := &config.GatewayReady{HTTP: config.ListenerReady{Address: httpAddress, TLS: httpTLS}, Roots: upstreamRoots}
@@ -223,19 +222,9 @@ func testInstalledGateway(t *testing.T, split bool) {
 			CardURL: upstream.URL + "/card", ApprovedEndpoints: []string{upstream.URL + "/a2a"}, RequireStreaming: true,
 		}}},
 	}
-	gatewayReady := config.BootstrapReady{Deployment: config.Deployment{Roles: []Role{Gateway}, Listen: gatewayAddress, RPCTLS: gatewayTLS, GatewayRoutes: routes,
+	gatewayReady := manifest.Ready{Deployment: config.Deployment{Roles: []Role{Gateway}, Listen: gatewayAddress, RPCTLS: gatewayTLS, GatewayRoutes: routes,
 		Databases: map[Role]config.Database{Gateway: {SQLite: bootstrapStatePath(t, dir, "gateway")}}},
 		ManagedServices: config.ManagedServices{Gateway: gatewayInputs}, Telemetry: tel}
-	start := func(ready config.BootstrapReady) func() {
-		life, end := context.WithCancel(ctx)
-		result := make(chan error, 1)
-		go func() {
-			result <- serveManifest(life, ready)
-		}()
-		stop := sync.OnceFunc(func() { end(); mustWork(t, <-result) })
-		t.Cleanup(stop)
-		return stop
-	}
 	var stopAccess, stopGateway func()
 	if split {
 		client, private := leaf(5, x509.ExtKeyUsageClientAuth), leaf(6, x509.ExtKeyUsageServerAuth)
@@ -247,8 +236,8 @@ func testInstalledGateway(t *testing.T, split bool) {
 		service.Certificates = []tls.Certificate{client}
 		service.VerifyConnection = bootstrapVerifyPeerLeaf(private.Leaf)
 		gatewayReady.Access = config.AccessReady{AuthorityID: authority, GatewayTarget: privateAddr, Clients: map[Role]*tls.Config{Gateway: service}}
-		stopAccess = start(accessReady)
-		stopGateway = start(gatewayReady)
+		stopAccess = startInstalledManifest(t, ctx, accessReady)
+		stopGateway = startInstalledManifest(t, ctx, gatewayReady)
 		decisionConn, err := dialInstalledPeer(privateAddr, service)
 		mustWork(t, err)
 		t.Cleanup(func() { mustWork(t, decisionConn.Close()) })
@@ -259,7 +248,7 @@ func testInstalledGateway(t *testing.T, split bool) {
 		accessReady.Roles = append(accessReady.Roles, Gateway)
 		accessReady.Databases[Gateway] = gatewayReady.Databases[Gateway]
 		accessReady.GatewayListener = config.ListenerReady{Address: gatewayAddress, TLS: gatewayTLS}
-		stopGateway = start(accessReady)
+		stopGateway = startInstalledManifest(t, ctx, accessReady)
 	}
 	conn, err := dialInstalledPeer(gatewayAddress, clientTLS)
 	mustWork(t, err)
@@ -312,9 +301,9 @@ func testInstalledGateway(t *testing.T, split bool) {
 			t.Fatalf("A2A status=%d dispatches=%d body=%s", resp.StatusCode, dispatches.Load(), data)
 		}
 	}
-	openMCP := func(bearer string) (*mcp.ClientSession, *installedMCPClientTransport) {
+	openMCP := func(bearer string) (*mcp.ClientSession, *apptest.BearerTransport) {
 		t.Helper()
-		authenticated := &installedMCPClientTransport{base: transport, bearer: bearer}
+		authenticated := &apptest.BearerTransport{Base: transport, Bearer: bearer}
 		session, err := mcp.NewClient(&mcp.Implementation{Name: "installed-caller"}, nil).Connect(ctx, &mcp.StreamableClientTransport{
 			Endpoint: "https://" + httpAddress + "/mcp", HTTPClient: &http.Client{Transport: authenticated}, DisableStandaloneSSE: true,
 		}, nil)
@@ -334,13 +323,13 @@ func testInstalledGateway(t *testing.T, split bool) {
 			t.Fatalf("MCP returned unexpected content: %+v", result.Content)
 		}
 	}
-	rejectMCP := func(session *mcp.ClientSession, transport *installedMCPClientTransport, want int) {
+	rejectMCP := func(session *mcp.ClientSession, transport *apptest.BearerTransport, want int) {
 		t.Helper()
 		before := mcpRequests.Load()
-		transport.status.Store(0)
+		transport.Status.Store(0)
 		_, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "echo"})
-		if err == nil || int(transport.status.Load()) != want || mcpRequests.Load() != before {
-			t.Fatalf("MCP error=%v HTTP status=%d, want %d, provider requests=%d (was %d)", err, transport.status.Load(), want, mcpRequests.Load(), before)
+		if err == nil || int(transport.Status.Load()) != want || mcpRequests.Load() != before {
+			t.Fatalf("MCP error=%v HTTP status=%d, want %d, provider requests=%d (was %d)", err, transport.Status.Load(), want, mcpRequests.Load(), before)
 		}
 	}
 	mcpSession, mcpClient := openMCP(issued.Bearer)
@@ -395,128 +384,5 @@ func testInstalledGateway(t *testing.T, split bool) {
 	stopGateway()
 	if !tracesHTTP.Load() || !tracesGRPC.Load() || !metricsHTTP.Load() {
 		t.Fatalf("installed activity not flushed: HTTP spans=%t gRPC spans=%t HTTP metrics=%t", tracesHTTP.Load(), tracesGRPC.Load(), metricsHTTP.Load())
-	}
-}
-
-type installedMCPClientTransport struct {
-	base   http.RoundTripper
-	bearer string
-	status atomic.Int32
-}
-
-func (c *installedMCPClientTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	req = req.Clone(req.Context())
-	req.Header.Set("Authorization", "Bearer "+c.bearer)
-	resp, err := c.base.RoundTrip(req)
-	if err == nil {
-		c.status.Store(int32(resp.StatusCode))
-	}
-	return resp, err
-}
-
-func TestBootstrapLastListenerConflictDoesNotActivateTelemetryOrStores(t *testing.T) {
-	var accepts atomic.Int32
-	collector := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("collector should not receive a request") }))
-	collector.Listener = manifestAcceptWitness{Listener: collector.Listener, accepts: &accepts}
-	collector.StartTLS()
-	t.Cleanup(collector.Close)
-	roots := x509.NewCertPool()
-	roots.AddCert(collector.Certificate())
-	httpSocket, err := net.Listen("tcp4", "127.0.0.1:0")
-	mustWork(t, err)
-	t.Cleanup(func() { _ = httpSocket.Close() })
-	root, err := net.Listen("tcp4", "127.0.0.1:0")
-	mustWork(t, err)
-	address := root.Addr().String()
-	mustWork(t, root.Close())
-	ready := config.BootstrapReady{Deployment: config.Deployment{Roles: []Role{config.Access, Gateway}, Listen: address,
-		GatewayRoutes: &config.GatewayRoutes{},
-		Databases: map[Role]config.Database{config.Access: {SQLite: filepath.Join(t.TempDir(), "state", "access.sqlite")},
-			Gateway: {SQLite: filepath.Join(t.TempDir(), "state", "gateway.sqlite")}}},
-		GatewayListener: config.ListenerReady{Address: "127.0.0.1:0"},
-		ManagedServices: config.ManagedServices{Gateway: &config.GatewayReady{
-			HTTP: config.ListenerReady{Address: httpSocket.Addr().String()}}},
-		Telemetry: &config.OTLPReady{Signals: config.ParseOTLPSignals([]string{"traces"}),
-			Endpoints: [3]string{collector.URL + "/v1/traces"}, TLS: &tls.Config{RootCAs: roots, ServerName: "127.0.0.1", MinVersion: tls.VersionTLS12}}}
-	err = serveManifest(t.Context(), ready)
-	for _, path := range []string{ready.Databases[config.Access].SQLite, ready.Databases[Gateway].SQLite} {
-		if _, err := os.Stat(filepath.Dir(path)); !os.IsNotExist(err) {
-			t.Fatalf("reserved storage before all binds succeeded: %v", err)
-		}
-	}
-	if err == nil || accepts.Load() != 0 {
-		t.Fatalf("failed reservation: %v, collector TCP accepts: %d", err, accepts.Load())
-	}
-	bound, err := net.Listen("tcp4", address)
-	mustWork(t, err)
-	mustWork(t, bound.Close())
-}
-
-type manifestAcceptWitness struct {
-	net.Listener
-	accepts *atomic.Int32
-}
-
-func (l manifestAcceptWitness) Accept() (net.Conn, error) {
-	c, err := l.Listener.Accept()
-	if err == nil {
-		l.accepts.Add(1)
-	}
-	return c, err
-}
-
-func TestInstalledGatewayHTTPForcesPartialBodyAndJoinsHandler(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	ca, key := bootstrapTestCertificate(t, 1, nil, nil, 0)
-	leaf, _ := bootstrapTestCertificate(t, 2, ca.Leaf, key, x509.ExtKeyUsageServerAuth)
-	roots := x509.NewCertPool()
-	roots.AddCert(ca.Leaf)
-	reading, closed, release := make(chan struct{}), make(chan error, 1), make(chan struct{})
-	unblock := sync.OnceFunc(func() { close(release) })
-	defer unblock()
-	server := newManifestHTTP(&tls.Config{Certificates: []tls.Certificate{leaf}, MinVersion: tls.VersionTLS12}, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		close(reading)
-		_, err := io.Copy(io.Discard, r.Body)
-		closed <- err
-		<-release
-	}))
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
-	mustWork(t, err)
-	done := make(chan error, 1)
-	go func() { done <- server.Serve(listener) }()
-	client, err := (&tls.Dialer{Config: &tls.Config{RootCAs: roots, ServerName: "127.0.0.1", MinVersion: tls.VersionTLS12}}).DialContext(ctx, "tcp", listener.Addr().String())
-	mustWork(t, err)
-	defer func() { _ = client.Close() }()
-	_, err = fmt.Fprint(client, "POST /tool HTTP/1.1\r\nHost: localhost\r\nContent-Length: 100\r\n\r\npartial")
-	mustWork(t, err)
-	select {
-	case <-reading:
-	case <-ctx.Done():
-		t.Fatal("handler never began reading the incomplete body")
-	}
-	stopped := make(chan struct{})
-	go func() { server.Stop(); close(stopped) }()
-	select {
-	case err := <-closed:
-		if err == nil {
-			t.Error("partial body looked complete")
-		}
-	case <-ctx.Done():
-		t.Fatal("forced close did not unblock client read")
-	}
-	select {
-	case <-stopped:
-		t.Fatal("shutdown returned before handler joined")
-	case <-time.After(40 * time.Millisecond):
-	}
-	unblock()
-	select {
-	case <-stopped:
-	case <-ctx.Done():
-		t.Fatal("handler exited but shutdown did not finish")
-	}
-	if err := <-done; err != grpc.ErrServerStopped {
-		t.Fatalf("Serve returned %v", err)
 	}
 }

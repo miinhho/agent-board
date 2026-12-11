@@ -68,9 +68,9 @@ Use a dedicated fresh database for a first install.
 ### Publish an approved command from a manifest
 
 For a Workspace command, run Gateway and Workspace in the same deployment.
-Declare the approved command in [Workspace's manifest section](../internal/app/config/manifest_workspace.go)
+Declare the approved command in [Workspace's manifest section](../internal/app/config/manifest/workspace.go)
 and bind it to the exact namespace and capability revision in
-[Gateway's manifest section](../internal/app/config/manifest_gateway.go). For a
+[Gateway's manifest section](../internal/app/config/manifest/gateway.go). For a
 WebAssembly command, register the pinned artifact and exact capability revision
 in Gateway. If the guest needs an upstream credential, grant it a broker
 operation and reference the credential file; do not pass a bearer to the guest.

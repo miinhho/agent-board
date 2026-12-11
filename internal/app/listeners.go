@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/miinhho/agent-board/internal/app/config"
+	"github.com/miinhho/agent-board/internal/app/config/manifest"
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/platform/auth"
 	"github.com/miinhho/agent-board/internal/platform/identity"
@@ -84,7 +85,7 @@ type manifestSocket struct {
 
 type manifestSockets [manifestSocketCount]manifestSocket
 
-func manifestSocketPlan(r config.BootstrapReady) manifestSockets {
+func manifestSocketPlan(r manifest.Ready) manifestSockets {
 	var sockets manifestSockets
 	public := [...]struct {
 		id       int

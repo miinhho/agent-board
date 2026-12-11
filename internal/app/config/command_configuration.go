@@ -4,6 +4,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/miinhho/agent-board/internal/app/config/internal/input"
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/platform/auth"
 	"github.com/miinhho/agent-board/internal/platform/identity"
@@ -51,14 +52,14 @@ func (r *settingsResolver) resolveCommandRoutes() error {
 		if _, _, err := PeerTarget(item.Address); err != nil {
 			return err
 		}
-		timeout, err := parseConfiguredDuration(item.Timeout, 35*time.Second)
+		timeout, err := input.PositiveDuration(item.Timeout, 35*time.Second)
 		if err != nil || timeout > 5*time.Minute+5*time.Second {
 			return errors.New("remote command timeout must be positive and at most 5m5s")
 		}
 		r.RemoteCommands = append(r.RemoteCommands, RemoteCommand{CommandPolicy: policy, Address: item.Address, Timeout: timeout})
 	}
 	for _, item := range cfg.RegisteredRuntimes {
-		runtime, err := item.resolve(r.input.Namespaces, cfg.RuntimeCredentials)
+		runtime, err := item.Prepare(r.input.Namespaces, cfg.RuntimeCredentials)
 		if err != nil {
 			return err
 		}

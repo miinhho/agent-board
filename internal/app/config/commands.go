@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/miinhho/agent-board/internal/app/config/internal/input"
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/miinhho/agent-board/internal/toolruntime"
@@ -61,7 +62,8 @@ type WorkspaceCommand struct {
 	Process workspace.ApprovedCommandDefinition
 }
 
-func compileWorkspaceCommands(cfg []WorkspaceCommandSettings, namespaces map[string]NamespaceSettings) (map[gateway.CommandTarget]WorkspaceCommand, error) {
+// CompileWorkspaceCommands validates configured policies and their process limits.
+func CompileWorkspaceCommands(cfg []WorkspaceCommandSettings, namespaces map[string]NamespaceSettings) (map[gateway.CommandTarget]WorkspaceCommand, error) {
 	commands := make(map[gateway.CommandTarget]WorkspaceCommand, len(cfg))
 	for _, item := range cfg {
 		policy, err := compileCommandPolicy(item.Policy, namespaces)
@@ -71,7 +73,7 @@ func compileWorkspaceCommands(cfg []WorkspaceCommandSettings, namespaces map[str
 		if _, duplicate := commands[policy.Target]; duplicate {
 			return nil, fmt.Errorf("duplicate isolated command %q", policy.Target.ID)
 		}
-		timeout, err := parseConfiguredDuration(item.Timeout, 30*time.Second)
+		timeout, err := input.PositiveDuration(item.Timeout, 30*time.Second)
 		if err != nil {
 			return nil, fmt.Errorf("command %s timeout: %w", policy.Target.ID, err)
 		}
@@ -113,7 +115,8 @@ type RuntimeSpec struct {
 	Prepared *toolruntime.Registration
 }
 
-func (item RegisteredRuntimeSettings) resolve(namespaces map[string]NamespaceSettings, grants map[string]toolruntime.Grant) (RuntimeSpec, error) {
+// Prepare validates a runtime binding and prepares its artifact without activating it.
+func (item RegisteredRuntimeSettings) Prepare(namespaces map[string]NamespaceSettings, grants map[string]toolruntime.Grant) (RuntimeSpec, error) {
 	policy, err := compileCommandPolicy(item.Policy, namespaces)
 	if err != nil {
 		return RuntimeSpec{}, err
@@ -122,7 +125,7 @@ func (item RegisteredRuntimeSettings) resolve(namespaces map[string]NamespaceSet
 		gateway.ValidateID(item.CapabilityID) != nil || gateway.ValidateID(item.CapabilityRevision) != nil {
 		return RuntimeSpec{}, errors.New("registered runtime requires one allowed namespace and a valid capability revision")
 	}
-	timeout, err := parseConfiguredDuration(item.Timeout, 30*time.Second)
+	timeout, err := input.PositiveDuration(item.Timeout, 30*time.Second)
 	if err != nil || timeout > 5*time.Minute {
 		return RuntimeSpec{}, errors.New("registered runtime timeout must be positive and at most 5m")
 	}

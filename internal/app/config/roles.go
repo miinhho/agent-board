@@ -10,6 +10,7 @@ type Role string
 
 const (
 	All       Role = "all"
+	Access    Role = "access"
 	Gateway   Role = "gateway"
 	Workspace Role = "workspace"
 	Inbox     Role = "inbox"
