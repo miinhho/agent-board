@@ -9,7 +9,6 @@ import (
 
 	accessv1 "github.com/miinhho/agent-board/gen/go/access/v1"
 	"github.com/miinhho/agent-board/internal/access"
-	"github.com/miinhho/agent-board/internal/access/accessrpc/decisionv1"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -41,7 +40,7 @@ func NewServer(store *access.Store, config *tls.Config) (*Receiver, error) {
 	return newServer(store, config, nil)
 }
 
-func newServer(store *access.Store, config *tls.Config, gateway *gatewayAdmissionServer) (*Receiver, error) {
+func newServer(store *access.Store, config *tls.Config, registerDecision func(grpc.ServiceRegistrar)) (*Receiver, error) {
 	if store == nil || config == nil || (len(config.Certificates) == 0 && config.GetCertificate == nil && config.GetConfigForClient == nil) {
 		return nil, errors.New("access RPC requires a store and server TLS certificate")
 	}
@@ -49,8 +48,8 @@ func newServer(store *access.Store, config *tls.Config, gateway *gatewayAdmissio
 	s := &server{store: store}
 	accessv1.RegisterAccessServiceServer(rpc, s)
 	accessv1.RegisterAccessManagementServiceServer(rpc, s)
-	if gateway != nil {
-		decisionv1.RegisterGatewayAdmissionServer(rpc, gateway)
+	if registerDecision != nil {
+		registerDecision(rpc)
 	}
 	return &Receiver{rpc: rpc}, nil
 }

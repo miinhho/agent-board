@@ -3,9 +3,22 @@ import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import { AccessAuthority, RpcStatus } from "@agent-board/sdk";
 import { ManagementOperation, NamespaceRole, PrincipalKind } from "@agent-board/sdk/access/v1";
-import { expect, type Page } from "@playwright/test";
+import { expect, type BrowserContext, type Page, type Request, type Route } from "@playwright/test";
 import { accessBrowser, test } from "./access-fixture";
 import { consolePath, expectAccount, owner, signIn as signInWorkbench } from "./console";
+
+async function forwardWithCurrentCookies(route: Route, context: BrowserContext) {
+  const request = route.request();
+  const currentCookies = await context.cookies(request.url());
+  const response = await context.request.post(request.url(), {
+    headers: {
+      ...request.headers(),
+      cookie: currentCookies.map(({ name, value }) => `${name}=${value}`).join("; "),
+    },
+    data: request.postData() ?? undefined,
+  });
+  await route.fulfill({ response });
+}
 
 const alice = { kind: PrincipalKind.PRINCIPAL_KIND_USER, subjectId: "alice" };
 const reviewer = { kind: PrincipalKind.PRINCIPAL_KIND_USER, subjectId: "access-reviewer" };
@@ -100,8 +113,23 @@ test("namespace-free admin settles exact membership and credential changes", asy
     await page.keyboard.press("Escape");
     await expect(downgrade).toBeFocused();
 
+    const hold = new AbortController();
+    const isDowngrade = (request: Request) =>
+      request.method() === "POST" && !!request.postData()?.includes('"set-member"');
+    async function forwardStaleMutation(route: Route) {
+      if (!isDowngrade(route.request())) return route.fallback();
+      if (!hold.signal.aborted) await once(hold.signal, "abort");
+      await forwardWithCurrentCookies(route, page.context());
+    }
+    await page.route("**/_serverFn/**", forwardStaleMutation);
     const sibling = await page.context().newPage();
     try {
+      const auditQuery = { afterSequence: 0n, pageSize: 50 };
+      const beforeStale = await admin.listAudit(auditQuery);
+      const posted = page.waitForRequest(isDowngrade);
+      await downgrade.press("Enter");
+      await dialog.getByRole("button", { name: "Downgrade to member", exact: true }).press("Enter");
+      const request = await posted;
       await sibling.goto(fixture.url + person);
       const leaveAccess = sibling.getByRole("button", { name: "Sign out of Access", exact: true });
       await expect(leaveAccess).toBeEnabled();
@@ -117,16 +145,9 @@ test("namespace-free admin settles exact membership and credential changes", asy
       await signInAccess(sibling, fixture.url + person, fixture.adminToken);
       await expect(sibling.getByRole("heading", { name: "Person: alice" })).toBeVisible();
 
-      const auditQuery = { afterSequence: 0n, pageSize: 50 };
-      const beforeStale = await admin.listAudit(auditQuery);
-      await downgrade.press("Enter");
-      await Promise.all([
-        page.waitForResponse((reply) => {
-          const request = reply.request();
-          return request.method() === "POST" && !!request.postData()?.includes('"set-member"');
-        }),
-        dialog.getByRole("button", { name: "Downgrade to member", exact: true }).press("Enter"),
-      ]);
+      const completed = request.response();
+      hold.abort();
+      expect((await completed)?.ok()).toBe(true);
       await expect(downgrade).toBeEnabled();
       expect((await affected.getCaller()).admissions).toContainEqual({
         namespace: "red",
@@ -134,6 +155,8 @@ test("namespace-free admin settles exact membership and credential changes", asy
       });
       expect(await admin.listAudit(auditQuery)).toEqual(beforeStale);
     } finally {
+      hold.abort();
+      await page.unroute("**/_serverFn/**", forwardStaleMutation);
       await sibling.close();
     }
 
@@ -409,16 +432,7 @@ test("a held Access sign-out request cannot revoke a replacement session", async
     const request = route.request();
     if (request.method() !== "POST") return route.fallback();
     if (!hold.signal.aborted) await once(hold.signal, "abort");
-    const currentCookies = await context.cookies(request.url());
-    const headers = {
-      ...request.headers(),
-      cookie: currentCookies.map(({ name, value }) => `${name}=${value}`).join("; "),
-    };
-    const response = await context.request.post(request.url(), {
-      headers,
-      data: request.postData() ?? undefined,
-    });
-    await route.fulfill({ response });
+    await forwardWithCurrentCookies(route, context);
   });
   const replacement = await context.newPage();
   try {

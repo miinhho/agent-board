@@ -5,6 +5,7 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { useHydrated } from "@tanstack/react-router";
 import { useState, type FormEvent } from "react";
 import { signInToAccess, signOutOfAccess } from "../auth/session.functions";
+import { notifyAccessSessionChanged } from "./access-session-events";
 
 export function AccessSignIn({ refresh }: { refresh: () => Promise<void> }) {
   const hydrated = useHydrated();
@@ -25,6 +26,7 @@ export function AccessSignIn({ refresh }: { refresh: () => Promise<void> }) {
       } else if (!result.ok && result.reason !== "not-configured") {
         setError("Access sign-in is unavailable. Try again.");
       } else {
+        if (result.ok) notifyAccessSessionChanged();
         await refresh();
       }
     } catch {
@@ -86,6 +88,7 @@ export function AccessSignOut({
     } catch {
       setUnconfirmed(true);
     } finally {
+      notifyAccessSessionChanged();
       await refresh();
       setPending(false);
     }

@@ -8,13 +8,16 @@ import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { borderVars, colorVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
+import { useRouter } from "@tanstack/react-router";
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
+import { AccessEntryLink, useAccessNavigation } from "../features/access/AccessNavigation";
+import { accessEntryState } from "../features/access/access-return";
 import { useBoardSignOut, type BoardSignOut } from "../features/auth/use-board-sign-out";
 import type { GatewayWorkspace } from "../features/gateway/gateway-workspaces";
 import { AppearanceControl } from "./AppearanceControl";
 import { BoardNavigation } from "./BoardNavigation";
-import type { BoardArea } from "./BoardNavigation";
+import type { BoardArea, WorkbenchArea } from "./BoardNavigation";
 import { useBoardDrawer } from "./use-board-drawer";
 
 const styles = stylex.create({
@@ -86,9 +89,11 @@ function WorkArea({
     <VStack
       gap={4}
       xstyle={[
-        styles.content,
-        isMobile && styles.narrowContent,
-        area !== "/" && styles.boundedContent,
+        area !== "/admin/access" && [
+          styles.content,
+          isMobile && styles.narrowContent,
+          area !== "/" && styles.boundedContent,
+        ],
       ]}
       data-board-gateway-work={area === "/gateway" || undefined}
     >
@@ -98,6 +103,28 @@ function WorkArea({
 }
 
 type User = { subject: string; namespaces: string[] };
+type ShellContent = {
+  children: ReactNode;
+} & (
+  | {
+      area: WorkbenchArea;
+      gateway?: { workspace: GatewayWorkspace; showOperator: boolean };
+      user: User;
+      generation: string;
+      namespace: string | null;
+      onNamespaceChange: (namespace: string | null) => void;
+      accessAuthorized?: never;
+    }
+  | {
+      area: "/admin/access";
+      accessAuthorized: boolean;
+      user?: User;
+      generation?: string;
+      namespace: string | null;
+      gateway?: never;
+      onNamespaceChange?: never;
+    }
+);
 
 export function AgentBoardShell({
   area,
@@ -106,19 +133,14 @@ export function AgentBoardShell({
   generation,
   namespace,
   onNamespaceChange,
+  accessAuthorized,
   confirmSignOut,
   onSignOutFailure,
   onSignOutUnconfirmed,
   children,
-}: {
-  area: BoardArea;
-  gateway?: { workspace: GatewayWorkspace; showOperator: boolean };
-  user: User;
-  generation: string;
-  namespace: string | null;
-  onNamespaceChange: (namespace: string | null) => void;
-  children: ReactNode;
-} & BoardSignOut) {
+}: ShellContent & BoardSignOut) {
+  const router = useRouter();
+  const access = useAccessNavigation();
   const collapsed = useSyncExternalStore(
     observeCollapsePreference,
     readCollapsePreference,
@@ -144,6 +166,13 @@ export function AgentBoardShell({
       ? choice.open
       : phase === "checking" || phase === "unconfirmed" || (phase === "revoking" && !!choice?.open);
   const showOperator = area === "/gateway" && !locked && gateway?.showOperator === true;
+  const adminArea = area === "/admin/access";
+  const showWorkbench = !!user && !locked;
+  const showAccess = showWorkbench && (adminArea ? accessAuthorized : access === "admin");
+
+  function origin(focus: "account" | "access") {
+    return !adminArea && generation ? accessEntryState(router, area, generation, focus) : {};
+  }
 
   const {
     drawerOpen,
@@ -154,7 +183,7 @@ export function AgentBoardShell({
     trackNavigationFocus,
     handleBreakpointChange,
     activateDrawerLink,
-  } = useBoardDrawer(showOperator);
+  } = useBoardDrawer(showOperator, showAccess);
 
   useLayoutEffect(() => {
     if (phase === "failed" && document.activeElement === document.body) {
@@ -168,7 +197,15 @@ export function AgentBoardShell({
     }
   }, [accountOpen, phase]);
 
-  const navigation = { area, namespace, workspace: gateway?.workspace, showOperator };
+  const navigation = {
+    area,
+    namespace,
+    workspace: gateway?.workspace,
+    showOperator,
+    showWorkbench,
+    showAccess,
+    enterAccess: () => origin("access"),
+  };
 
   return (
     <AppShell
@@ -177,7 +214,7 @@ export function AgentBoardShell({
       contentPadding={0}
       onFocusCapture={trackNavigationFocus}
       sideNav={
-        !locked && (
+        showWorkbench && (
           <SideNav
             aria-label="Primary navigation"
             xstyle={styles.sidebar}
@@ -206,7 +243,9 @@ export function AgentBoardShell({
         },
         content: (
           <MobileNav ref={attachDrawer} header="Agent Board" side="start">
-            {!locked && <BoardNavigation {...navigation} onDestination={activateDrawerLink} />}
+            {showWorkbench && (
+              <BoardNavigation {...navigation} onDestination={activateDrawerLink} />
+            )}
           </MobileNav>
         ),
       }}
@@ -222,7 +261,7 @@ export function AgentBoardShell({
           data-board-toolbar=""
         >
           <HStack gap={2} align="center">
-            {!locked && (
+            {showWorkbench && (
               <MobileNavToggle
                 ref={drawerToggle}
                 label="Open navigation"
@@ -231,82 +270,90 @@ export function AgentBoardShell({
             )}
             <Text>Agent Board</Text>
           </HStack>
-          <HStack
-            align="center"
-            justify="center"
-            as="section"
-            aria-label="Work context"
-            xstyle={styles.scope}
-          >
-            {!locked &&
-              (user.namespaces.length ? (
-                <Selector
-                  label="Namespace"
-                  isLabelHidden
-                  hasClear
-                  options={user.namespaces}
-                  value={namespace}
-                  onChange={onNamespaceChange}
-                  placeholder="Choose a scope"
-                  width="min(12rem, 100%)"
-                />
-              ) : (
-                <Text color="secondary">No scopes are available to this account.</Text>
-              ))}
-          </HStack>
+          {!adminArea && (
+            <HStack
+              align="center"
+              justify="center"
+              as="section"
+              aria-label="Work context"
+              xstyle={styles.scope}
+            >
+              {showWorkbench &&
+                user &&
+                (user.namespaces.length ? (
+                  <Selector
+                    label="Namespace"
+                    isLabelHidden
+                    hasClear
+                    options={user.namespaces}
+                    value={namespace}
+                    onChange={onNamespaceChange}
+                    placeholder="Choose a scope"
+                    width="min(12rem, 100%)"
+                  />
+                ) : (
+                  <Text color="secondary">No scopes are available to this account.</Text>
+                ))}
+            </HStack>
+          )}
           <HStack gap={2} align="center" xstyle={styles.account}>
             <AppearanceControl />
             {/* Changing native popover mode would dismiss the open Account panel. */}
-            <Popover
-              label="Account"
-              alignment="end"
-              isOpen={accountOpen}
-              onOpenChange={(open) => {
-                if (canDismissAccount) setAccountChoice({ open, generation, phase });
-              }}
-              hasEscapeDismiss={canDismissAccount}
-              hasLightDismiss={false}
-              hasCloseButton={false}
-              isEnabled={!busy}
-              content={
-                <VStack gap={2}>
-                  {!locked && (
-                    <Text as="p" wordBreak="break-word">
-                      {user.subject}
-                    </Text>
-                  )}
-                  {phase === "unconfirmed" || phase === "checking" ? (
-                    <>
-                      {phase === "checking" && <output>Checking session…</output>}
-                      {phase === "unconfirmed" && (
-                        <p role="alert">Sign-out status is unconfirmed.</p>
-                      )}
+            {user && generation && (
+              <Popover
+                label="Account"
+                alignment="end"
+                isOpen={accountOpen}
+                onOpenChange={(open) => {
+                  if (canDismissAccount) setAccountChoice({ open, generation, phase });
+                }}
+                hasEscapeDismiss={canDismissAccount}
+                hasLightDismiss={false}
+                hasCloseButton={false}
+                isEnabled={!busy}
+                content={
+                  <VStack gap={2}>
+                    {!locked && (
+                      <Text as="p" wordBreak="break-word">
+                        {user.subject}
+                      </Text>
+                    )}
+                    {phase === "unconfirmed" || phase === "checking" ? (
+                      <>
+                        {phase === "checking" && <output>Checking session…</output>}
+                        {phase === "unconfirmed" && (
+                          <p role="alert">Sign-out status is unconfirmed.</p>
+                        )}
+                        <Button
+                          ref={checkSession}
+                          label="Check session"
+                          isLoading={busy}
+                          onClick={() => void handleSignOut(true)}
+                        />
+                      </>
+                    ) : (
                       <Button
-                        ref={checkSession}
-                        label="Check session"
+                        label="Sign out"
                         isLoading={busy}
-                        onClick={() => void handleSignOut(true)}
+                        onClick={() => void handleSignOut(false)}
                       />
-                    </>
-                  ) : (
-                    <Button
-                      label="Sign out"
-                      isLoading={busy}
-                      onClick={() => void handleSignOut(false)}
-                    />
-                  )}
-                  {canDismissAccount && (
-                    <Button
-                      label="Close account"
-                      variant="ghost"
-                      onClick={() => setAccountChoice({ open: false, generation, phase })}
-                    />
-                  )}
-                </VStack>
-              }
-            >
-              <Button ref={account} label="Account" variant="ghost" />
-            </Popover>
+                    )}
+                    {!adminArea && showWorkbench && (
+                      <AccessEntryLink state={() => origin("account")} />
+                    )}
+                    {canDismissAccount && (
+                      <Button
+                        label="Close account"
+                        variant="ghost"
+                        onClick={() => setAccountChoice({ open: false, generation, phase })}
+                      />
+                    )}
+                  </VStack>
+                }
+              >
+                <Button ref={account} label="Account" variant="ghost" data-board-nav="account" />
+              </Popover>
+            )}
           </HStack>
         </HStack>
       }
@@ -316,7 +363,7 @@ export function AgentBoardShell({
         {phase === "unconfirmed" && !accountOpen && (
           <p role="alert">Sign-out status is unconfirmed. Open Account to check your session.</p>
         )}
-        <section hidden={locked}>
+        <section hidden={locked && !adminArea}>
           <VStack gap={4}>{children}</VStack>
         </section>
       </WorkArea>
