@@ -1,4 +1,5 @@
 import * as wire from "./gen/execution/v1/execution";
+import type * as assignmentWire from "./gen/execution/v1/workload_assignment";
 import type { Duration, Timestamp } from "./time";
 import {
 	type CallOptions,
@@ -198,11 +199,101 @@ export class Execution {
 	/** Uses this facet's configured owner/user credential. */
 	readonly worker: Worker;
 	/** @internal */
-	constructor(rpc: Rpc<wire.ExecutionServiceClient>) {
+	constructor(
+		rpc: Rpc<wire.ExecutionServiceClient>,
+		assignments: Rpc<assignmentWire.ExecutionWorkloadAssignmentServiceClient>,
+	) {
 		this.tasks = new Tasks(rpc);
 		this.runs = new Runs(rpc);
 		this.worker = new Worker(rpc);
+		this.#assignments = assignments;
 	}
+
+	readonly #assignments: Rpc<assignmentWire.ExecutionWorkloadAssignmentServiceClient>;
+
+	async getWorkloadAssignment(
+		ownerId: string,
+		options?: CallOptions,
+	): Promise<WorkloadAssignment> {
+		const rpc = this.#assignments;
+		const { assignment } =
+			await rpc.unary<assignmentWire.GetWorkloadAssignmentResponse>(
+				(c, m, o, cb) =>
+					c.getWorkloadAssignment(
+						{ namespace: rpc.namespace, ownerId },
+						m,
+						o,
+						cb,
+					),
+				options,
+			);
+		return required(assignment, "workload assignment");
+	}
+
+	async setWorkloadAssignment(
+		ownerId: string,
+		workloadId: string,
+		requestId: string,
+		expectedRevision: bigint,
+		options?: CallOptions,
+	): Promise<WorkloadAssignmentReceipt> {
+		const rpc = this.#assignments;
+		const { receipt } =
+			await rpc.unary<assignmentWire.SetWorkloadAssignmentResponse>(
+				(c, m, o, cb) =>
+					c.setWorkloadAssignment(
+						{
+							namespace: rpc.namespace,
+							ownerId,
+							workloadId,
+							requestId,
+							expectedRevision,
+						},
+						m,
+						o,
+						cb,
+					),
+				options,
+			);
+		return workloadAssignmentReceipt(receipt);
+	}
+
+	async clearWorkloadAssignment(
+		ownerId: string,
+		requestId: string,
+		expectedRevision: bigint,
+		options?: CallOptions,
+	): Promise<WorkloadAssignmentReceipt> {
+		const rpc = this.#assignments;
+		const { receipt } =
+			await rpc.unary<assignmentWire.ClearWorkloadAssignmentResponse>(
+				(c, m, o, cb) =>
+					c.clearWorkloadAssignment(
+						{ namespace: rpc.namespace, ownerId, requestId, expectedRevision },
+						m,
+						o,
+						cb,
+					),
+				options,
+			);
+		return workloadAssignmentReceipt(receipt);
+	}
+}
+
+export type WorkloadAssignment = assignmentWire.WorkloadAssignment;
+export type WorkloadAssignmentReceipt = Omit<
+	assignmentWire.WorkloadAssignmentReceipt,
+	"assignment"
+> & { assignment: WorkloadAssignment };
+
+function workloadAssignmentReceipt(
+	value: assignmentWire.WorkloadAssignmentReceipt | undefined,
+): WorkloadAssignmentReceipt {
+	const receipt = required(value, "workload assignment receipt");
+	return {
+		...receipt,
+		assignment: required(receipt.assignment, "workload assignment"),
+	};
 }
 
 export class Tasks {

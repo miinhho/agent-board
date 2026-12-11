@@ -7,6 +7,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let protos = [
         "access/v1/access.proto",
         "execution/v1/execution.proto",
+        "execution/v1/workload_assignment.proto",
         "gateway/v1/gateway.proto",
         "inbox/v1/inbox.proto",
         "workspace/v1/workspace.proto",

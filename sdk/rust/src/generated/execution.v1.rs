@@ -1048,3 +1048,297 @@ pub mod execution_service_client {
         }
     }
 }
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct WorkloadAssignment {
+    #[prost(string, tag = "1")]
+    pub owner_id: ::prost::alloc::string::String,
+    /// Empty when never set or cleared. A clear retains its nonzero revision.
+    #[prost(string, tag = "2")]
+    pub workload_id: ::prost::alloc::string::String,
+    /// Zero means an assignment has never been committed for this owner.
+    #[prost(int64, tag = "3")]
+    pub revision: i64,
+    #[prost(string, tag = "100")]
+    pub namespace: ::prost::alloc::string::String,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct WorkloadAssignmentReceipt {
+    #[prost(string, tag = "1")]
+    pub request_id: ::prost::alloc::string::String,
+    #[prost(int64, tag = "2")]
+    pub expected_revision: i64,
+    #[prost(enumeration = "WorkloadAssignmentAction", tag = "3")]
+    pub action: i32,
+    #[prost(message, optional, tag = "4")]
+    pub assignment: ::core::option::Option<WorkloadAssignment>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct GetWorkloadAssignmentRequest {
+    #[prost(string, tag = "1")]
+    pub owner_id: ::prost::alloc::string::String,
+    #[prost(string, tag = "100")]
+    pub namespace: ::prost::alloc::string::String,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct GetWorkloadAssignmentResponse {
+    #[prost(message, optional, tag = "1")]
+    pub assignment: ::core::option::Option<WorkloadAssignment>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SetWorkloadAssignmentRequest {
+    #[prost(string, tag = "1")]
+    pub owner_id: ::prost::alloc::string::String,
+    #[prost(string, tag = "2")]
+    pub workload_id: ::prost::alloc::string::String,
+    #[prost(string, tag = "3")]
+    pub request_id: ::prost::alloc::string::String,
+    /// Required. Reuse the same request ID and intent to recover a prior receipt.
+    #[prost(int64, optional, tag = "4")]
+    pub expected_revision: ::core::option::Option<i64>,
+    #[prost(string, tag = "100")]
+    pub namespace: ::prost::alloc::string::String,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SetWorkloadAssignmentResponse {
+    #[prost(message, optional, tag = "1")]
+    pub receipt: ::core::option::Option<WorkloadAssignmentReceipt>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ClearWorkloadAssignmentRequest {
+    #[prost(string, tag = "1")]
+    pub owner_id: ::prost::alloc::string::String,
+    #[prost(string, tag = "2")]
+    pub request_id: ::prost::alloc::string::String,
+    /// Required. Clearing advances the revision without consulting the old target.
+    #[prost(int64, optional, tag = "3")]
+    pub expected_revision: ::core::option::Option<i64>,
+    #[prost(string, tag = "100")]
+    pub namespace: ::prost::alloc::string::String,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ClearWorkloadAssignmentResponse {
+    #[prost(message, optional, tag = "1")]
+    pub receipt: ::core::option::Option<WorkloadAssignmentReceipt>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum WorkloadAssignmentAction {
+    Unspecified = 0,
+    Set = 1,
+    Clear = 2,
+}
+impl WorkloadAssignmentAction {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "WORKLOAD_ASSIGNMENT_ACTION_UNSPECIFIED",
+            Self::Set => "WORKLOAD_ASSIGNMENT_ACTION_SET",
+            Self::Clear => "WORKLOAD_ASSIGNMENT_ACTION_CLEAR",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "WORKLOAD_ASSIGNMENT_ACTION_UNSPECIFIED" => Some(Self::Unspecified),
+            "WORKLOAD_ASSIGNMENT_ACTION_SET" => Some(Self::Set),
+            "WORKLOAD_ASSIGNMENT_ACTION_CLEAR" => Some(Self::Clear),
+            _ => None,
+        }
+    }
+}
+/// Generated client implementations.
+pub mod execution_workload_assignment_service_client {
+    #![allow(
+        unused_variables,
+        dead_code,
+        missing_docs,
+        clippy::wildcard_imports,
+        clippy::let_unit_value,
+    )]
+    use tonic::codegen::*;
+    use tonic::codegen::http::Uri;
+    /// Manages Execution's workload assignment for an owner in one namespace.
+    /// Every method requires a current user namespace operator.
+    #[derive(Debug, Clone)]
+    pub struct ExecutionWorkloadAssignmentServiceClient<T> {
+        inner: tonic::client::Grpc<T>,
+    }
+    impl ExecutionWorkloadAssignmentServiceClient<tonic::transport::Channel> {
+        /// Attempt to create a new client by connecting to a given endpoint.
+        pub async fn connect<D>(dst: D) -> Result<Self, tonic::transport::Error>
+        where
+            D: TryInto<tonic::transport::Endpoint>,
+            D::Error: Into<StdError>,
+        {
+            let conn = tonic::transport::Endpoint::new(dst)?.connect().await?;
+            Ok(Self::new(conn))
+        }
+    }
+    impl<T> ExecutionWorkloadAssignmentServiceClient<T>
+    where
+        T: tonic::client::GrpcService<tonic::body::Body>,
+        T::Error: Into<StdError>,
+        T::ResponseBody: Body<Data = Bytes> + std::marker::Send + 'static,
+        <T::ResponseBody as Body>::Error: Into<StdError> + std::marker::Send,
+    {
+        pub fn new(inner: T) -> Self {
+            let inner = tonic::client::Grpc::new(inner);
+            Self { inner }
+        }
+        pub fn with_origin(inner: T, origin: Uri) -> Self {
+            let inner = tonic::client::Grpc::with_origin(inner, origin);
+            Self { inner }
+        }
+        pub fn with_interceptor<F>(
+            inner: T,
+            interceptor: F,
+        ) -> ExecutionWorkloadAssignmentServiceClient<InterceptedService<T, F>>
+        where
+            F: tonic::service::Interceptor,
+            T::ResponseBody: Default,
+            T: tonic::codegen::Service<
+                http::Request<tonic::body::Body>,
+                Response = http::Response<
+                    <T as tonic::client::GrpcService<tonic::body::Body>>::ResponseBody,
+                >,
+            >,
+            <T as tonic::codegen::Service<
+                http::Request<tonic::body::Body>,
+            >>::Error: Into<StdError> + std::marker::Send + std::marker::Sync,
+        {
+            ExecutionWorkloadAssignmentServiceClient::new(
+                InterceptedService::new(inner, interceptor),
+            )
+        }
+        /// Compress requests with the given encoding.
+        ///
+        /// This requires the server to support it otherwise it might respond with an
+        /// error.
+        #[must_use]
+        pub fn send_compressed(mut self, encoding: CompressionEncoding) -> Self {
+            self.inner = self.inner.send_compressed(encoding);
+            self
+        }
+        /// Enable decompressing responses.
+        #[must_use]
+        pub fn accept_compressed(mut self, encoding: CompressionEncoding) -> Self {
+            self.inner = self.inner.accept_compressed(encoding);
+            self
+        }
+        /// Limits the maximum size of a decoded message.
+        ///
+        /// Default: `4MB`
+        #[must_use]
+        pub fn max_decoding_message_size(mut self, limit: usize) -> Self {
+            self.inner = self.inner.max_decoding_message_size(limit);
+            self
+        }
+        /// Limits the maximum size of an encoded message.
+        ///
+        /// Default: `usize::MAX`
+        #[must_use]
+        pub fn max_encoding_message_size(mut self, limit: usize) -> Self {
+            self.inner = self.inner.max_encoding_message_size(limit);
+            self
+        }
+        pub async fn get_workload_assignment(
+            &mut self,
+            request: impl tonic::IntoRequest<super::GetWorkloadAssignmentRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::GetWorkloadAssignmentResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/execution.v1.ExecutionWorkloadAssignmentService/GetWorkloadAssignment",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new(
+                        "execution.v1.ExecutionWorkloadAssignmentService",
+                        "GetWorkloadAssignment",
+                    ),
+                );
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn set_workload_assignment(
+            &mut self,
+            request: impl tonic::IntoRequest<super::SetWorkloadAssignmentRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::SetWorkloadAssignmentResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/execution.v1.ExecutionWorkloadAssignmentService/SetWorkloadAssignment",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new(
+                        "execution.v1.ExecutionWorkloadAssignmentService",
+                        "SetWorkloadAssignment",
+                    ),
+                );
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn clear_workload_assignment(
+            &mut self,
+            request: impl tonic::IntoRequest<super::ClearWorkloadAssignmentRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::ClearWorkloadAssignmentResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/execution.v1.ExecutionWorkloadAssignmentService/ClearWorkloadAssignment",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new(
+                        "execution.v1.ExecutionWorkloadAssignmentService",
+                        "ClearWorkloadAssignment",
+                    ),
+                );
+            self.inner.unary(req, path, codec).await
+        }
+    }
+}
