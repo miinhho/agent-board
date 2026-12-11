@@ -108,26 +108,6 @@ class Capability:
     input_schema: JSONObject | None = None
     output_schema: JSONObject | None = None
 
-    def _wire(self) -> wire.Capability:
-        return wire.Capability(
-            id=self.id,
-            revision=self.revision,
-            permission=self.permission,
-            description=self.description,
-            protocol=wire.Protocol.ValueType(self.protocol),
-            upstream_id=self.upstream_id,
-            upstream_tool=self.upstream_tool,
-            command=None
-            if self.command is None
-            else wire.CommandTarget(id=self.command.id, revision=self.command.revision),
-            input_schema_json=b""
-            if self.input_schema is None
-            else _encode(self.input_schema),
-            output_schema_json=b""
-            if self.output_schema is None
-            else _encode(self.output_schema),
-        )
-
     @staticmethod
     def _from_wire(value: wire.Capability) -> Capability:
         return Capability(

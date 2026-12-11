@@ -9,6 +9,7 @@ from ._gateway_caller import (
     Protocol,
     ToolBinding,
     Tools,
+    _encode,
     _list_capabilities,
     _list_virtual_servers,
 )
@@ -211,10 +212,27 @@ class AdminCapabilities:
 
     def put(self, capability: Capability) -> None:
         role = self._role
+        command = capability.command
+        value = wire.Capability(
+            id=capability.id,
+            revision=capability.revision,
+            permission=capability.permission,
+            description=capability.description,
+            protocol=wire.Protocol.ValueType(capability.protocol),
+            upstream_id=capability.upstream_id,
+            upstream_tool=capability.upstream_tool,
+            command=None
+            if command is None
+            else wire.CommandTarget(id=command.id, revision=command.revision),
+            input_schema_json=b""
+            if capability.input_schema is None
+            else _encode(capability.input_schema),
+            output_schema_json=b""
+            if capability.output_schema is None
+            else _encode(capability.output_schema),
+        )
         role.rpc.PutCapability(
-            wire.PutCapabilityRequest(
-                namespace=self._role.namespace, capability=capability._wire()
-            ),
+            wire.PutCapabilityRequest(namespace=role.namespace, capability=value),
             metadata=role.metadata,
             timeout=role.timeout,
         )

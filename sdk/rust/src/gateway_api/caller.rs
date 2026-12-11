@@ -3,7 +3,7 @@ use serde_json::{Map, Value};
 
 use crate::transport::Transport;
 
-use super::{CapabilityRegistry, Protocol, VirtualServers};
+use super::{Capability, CapabilityRegistry, CommandTarget, ToolBinding, VirtualServers};
 use crate::{Result, gateway::v1 as wire};
 use wire::gateway_service_client::GatewayServiceClient;
 
@@ -29,31 +29,6 @@ pub struct ToolResult {
 pub struct Invocation {
     pub output: Value,
     pub failed: bool,
-}
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CommandTarget {
-    pub id: String,
-    pub revision: String,
-}
-#[derive(Debug, Clone, PartialEq)]
-pub struct Capability {
-    pub id: String,
-    pub revision: String,
-    pub upstream_id: String,
-    pub upstream_tool: String,
-    pub permission: String,
-    pub description: String,
-    pub protocol: Protocol,
-    pub command: Option<CommandTarget>,
-    pub input_schema: Option<Value>,
-    pub output_schema: Option<Value>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ToolBinding {
-    pub alias: String,
-    pub capability_id: String,
-    pub revision: String,
 }
 impl Tools {
     pub async fn list(&self, virtual_server_id: &str) -> Result<Vec<ToolBinding>> {
@@ -187,15 +162,6 @@ impl VirtualServers {
     }
 }
 
-impl From<wire::ToolBinding> for ToolBinding {
-    fn from(binding: wire::ToolBinding) -> Self {
-        Self {
-            alias: binding.alias,
-            capability_id: binding.capability_id,
-            revision: binding.revision,
-        }
-    }
-}
 fn decode_schema(schema: &[u8]) -> Result<Option<Value>> {
     if schema.is_empty() {
         Ok(None)

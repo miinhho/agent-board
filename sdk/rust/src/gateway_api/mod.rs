@@ -1,11 +1,11 @@
 mod caller;
 mod managed;
 
+use serde_json::Value;
+
 use crate::{gateway::v1 as wire, transport::Transport};
 
-pub use caller::{
-    Capabilities, Capability, CommandTarget, Invocation, JsonObject, ToolBinding, ToolResult, Tools,
-};
+pub use caller::{Capabilities, Invocation, JsonObject, ToolResult, Tools};
 pub use managed::{
     A2aCardReceipt, ConfiguredGrantPage, ConfiguredGrantPrincipal, Grant, Grants, ManagedMcpTarget,
     ManagedMcpTargetKind, ManagedMcpUpstreamUse, ManagedMcpUpstreamUsesPage, ManagedVirtualServer,
@@ -22,6 +22,7 @@ pub struct CapabilityRegistry(Transport);
 
 #[derive(Clone)]
 pub struct VirtualServers(Transport);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Protocol {
     Unspecified,
@@ -51,6 +52,43 @@ impl From<Protocol> for i32 {
         }
     }
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandTarget {
+    pub id: String,
+    pub revision: String,
+}
+#[derive(Debug, Clone, PartialEq)]
+pub struct Capability {
+    pub id: String,
+    pub revision: String,
+    pub upstream_id: String,
+    pub upstream_tool: String,
+    pub permission: String,
+    pub description: String,
+    pub protocol: Protocol,
+    pub command: Option<CommandTarget>,
+    pub input_schema: Option<Value>,
+    pub output_schema: Option<Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolBinding {
+    pub alias: String,
+    pub capability_id: String,
+    pub revision: String,
+}
+
+impl From<wire::ToolBinding> for ToolBinding {
+    fn from(binding: wire::ToolBinding) -> Self {
+        Self {
+            alias: binding.alias,
+            capability_id: binding.capability_id,
+            revision: binding.revision,
+        }
+    }
+}
+
 impl Gateway {
     pub fn tools(&self) -> Tools {
         Tools(self.0.clone())

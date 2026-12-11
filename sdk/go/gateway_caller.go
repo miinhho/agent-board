@@ -14,17 +14,6 @@ type GatewayTools struct{ role *role }
 // GatewayCapabilities invokes capabilities directly by ID and revision.
 type GatewayCapabilities struct{ role *role }
 
-type CommandTarget struct{ ID, Revision string }
-
-type Capability struct {
-	ID, Revision, UpstreamID, UpstreamTool, Permission, Description string
-	Protocol                                                        Protocol
-	Command                                                         *CommandTarget
-	InputSchema, OutputSchema                                       JSON
-}
-
-type ToolBinding struct{ Alias, CapabilityID, Revision string }
-
 type ToolResult struct {
 	Content           []JSON `json:"content"`
 	StructuredContent any    `json:"structuredContent"`
@@ -114,12 +103,4 @@ func (g *CapabilityRegistry) List(ctx context.Context) ([]Capability, error) {
 func (g *VirtualServers) List(ctx context.Context) ([]string, error) {
 	res, err := unary(ctx, *g.role, wire.NewGatewayServiceClient, wire.GatewayServiceClient.ListVirtualServers, &wire.ListVirtualServersRequest{Namespace: g.role.namespace})
 	return res.GetIds(), err
-}
-
-func toolBindings(items []*wire.ToolBinding) []ToolBinding {
-	tools := make([]ToolBinding, len(items))
-	for i, tool := range items {
-		tools[i] = ToolBinding{Alias: tool.GetAlias(), CapabilityID: tool.GetCapabilityId(), Revision: tool.GetRevision()}
-	}
-	return tools
 }

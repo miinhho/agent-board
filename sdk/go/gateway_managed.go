@@ -8,20 +8,6 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// GatewayAdmin groups configured registry operations but does not confer authority.
-// Capability and virtual-server List calls still perform caller-scoped discovery.
-type GatewayAdmin struct {
-	Upstreams      Upstreams
-	Capabilities   CapabilityRegistry
-	VirtualServers VirtualServers
-	Grants         Grants
-}
-
-type Upstreams struct{ role *role }
-type CapabilityRegistry struct{ role *role }
-type VirtualServers struct{ role *role }
-type Grants struct{ role *role }
-
 type Upstream struct {
 	ID, Endpoint string
 	Protocol     Protocol
