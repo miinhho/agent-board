@@ -485,10 +485,12 @@ export function AccessScreen({
         )}
         {detail && (
           <>
-            <Text as="p" color="secondary">
-              {detail.principal.enabled ? "Enabled" : "Disabled"}
-              {detail.principal.accessAdmin ? " · Access administrator" : ""}
-            </Text>
+            {!refreshing && (
+              <Text as="p" color="secondary">
+                {detail.principal.enabled ? "Enabled" : "Disabled"}
+                {detail.principal.accessAdmin ? " · Access administrator" : ""}
+              </Text>
+            )}
             <section aria-labelledby="access-memberships" hidden={refreshing}>
               <VStack gap={3}>
                 <Heading id="access-memberships" level={2}>
