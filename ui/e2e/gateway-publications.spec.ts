@@ -86,7 +86,8 @@ test("Gateway: quarantine the exact draft when cancelling Back triggers an unava
     return (
       request.method() === "GET" &&
       url.pathname.startsWith("/_serverFn/") &&
-      payload?.includes('"area"') &&
+      payload !== null &&
+      payload.includes('"area"') &&
       payload.includes('"publications"') &&
       payload.includes(JSON.stringify(publication)) &&
       payload.includes(JSON.stringify(namespace))
