@@ -4,6 +4,8 @@ import { getRequest } from "@tanstack/react-start/server";
 import { z } from "zod";
 import { withScopedUser, type ApiResult } from "../../server/session.server";
 import type { A2ARejected, A2ARoute, A2AVerification } from "./a2a-types";
+import type { ConfiguredGrantSource } from "./gateway-input";
+import type { ConfiguredGrantResult, ConfiguredGrantFailure } from "./gateway-types";
 
 const contentType = "application/vnd.agent-board.a2a-verification+json";
 const indexLimit = 1024 * 1024;
@@ -174,6 +176,79 @@ async function inspect(cfg: Config | undefined, scope: Scope): Promise<ApiResult
 
 export const loadA2ARoutes = createServerOnlyFn((namespace: string | undefined) =>
   withScopedUser(namespace, (scope) => inspect(config(), scope)),
+);
+
+const grantPage = z.object({
+  path: z.string(),
+  capabilityId: z.string(),
+  permission: z.string().min(1),
+  principals: z
+    .array(
+      z.object({
+        principalKind: z.enum(["user", "workload"]),
+        subjectId: z.string().min(1).max(256),
+      }),
+    )
+    .max(50),
+  nextPageToken: z.string().max(640),
+});
+const grantError = z.object({
+  reason: z.enum(["sourceChanged", "pageChanged", "unmapped", "unresolved"]),
+});
+
+export const loadA2AConfiguredGrants = createServerOnlyFn(
+  (
+    namespace: string | undefined,
+    source: Extract<ConfiguredGrantSource, { kind: "a2a" }>,
+    pageToken?: string,
+  ) =>
+    withScopedUser(namespace, async (scope): Promise<ConfiguredGrantResult> => {
+      const cfg = config();
+      if (!cfg) return { ok: false, reason: "unavailable" };
+      const url = new URL(cfg.indexPath, cfg.origin);
+      url.searchParams.set("namespace", scope.namespace);
+      url.searchParams.set("mode", "configured-grants");
+      url.searchParams.set("path", source.path);
+      url.searchParams.set("capability", source.capability);
+      if (pageToken) url.searchParams.set("pageToken", pageToken);
+      try {
+        const response = await gatewayFetch(url, scope.token);
+        switch (response.status) {
+          case 200: {
+            const { path, capabilityId, ...page } = grantPage.parse(
+              await readJSON(response, indexLimit),
+            );
+            return path === source.path && capabilityId === source.capability
+              ? { ok: true, value: page }
+              : { ok: false, reason: "unavailable" };
+          }
+          case 404:
+          case 409: {
+            const parsed = grantError.parse(await readJSON(response, indexLimit));
+            const reasons = {
+              sourceChanged: "source-changed",
+              pageChanged: "page-changed",
+              unmapped: "unmapped",
+              unresolved: "unresolved",
+            } satisfies Record<typeof parsed.reason, ConfiguredGrantFailure>;
+            return { ok: false, reason: reasons[parsed.reason] };
+          }
+          default:
+            await response.body?.cancel();
+            return {
+              ok: false,
+              reason:
+                response.status === 401 || response.status === 403
+                  ? "denied"
+                  : response.status === 400
+                    ? "invalid"
+                    : "unavailable",
+            };
+        }
+      } catch {
+        return { ok: false, reason: "unavailable" };
+      }
+    }),
 );
 
 async function probe<T>(
