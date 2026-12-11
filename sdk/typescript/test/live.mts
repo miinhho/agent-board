@@ -394,12 +394,13 @@ try {
 	);
 
 	const splitAddress = requiredEnv("AGENT_BOARD_SDK_INBOX_ENDPOINT");
-	const split = new AgentBoard({
+	const splitOptions = {
 		...options,
 		roles: {
 			inbox: { address: splitAddress, token: workloadToken },
 		},
-	});
+	};
+	const split = new AgentBoard(splitOptions);
 	const original = new AgentBoard({
 		...options,
 		roles: { inbox: { address: splitAddress } },
@@ -475,6 +476,11 @@ try {
 		await assert.rejects(workload.inbox.claim(id), {
 			code: RpcStatus.NOT_FOUND,
 		});
+		assert.equal(
+			await split.inbox.claim(id),
+			undefined,
+			"new subscription was not empty",
+		);
 		const receipt = await original.inbox.publishWithReceipt(id, id, payload);
 		assert.deepEqual(receipt, { messageId: id });
 		const page = await original.inbox.listDeliveries(id, { pageSize: 1 });
@@ -575,6 +581,31 @@ try {
 			new Set(["acked", "rejected"]),
 		);
 		assert.equal(await split.inbox.claim(id), undefined);
+
+		const closeMessageId = `${id}-close`;
+		await original.inbox.publish(id, closeMessageId, payload);
+		const leaseHolder = new AgentBoard(splitOptions);
+		const held = await leaseHolder.inbox
+			.claim(id)
+			.finally(() => leaseHolder.close());
+		assert.ok(held?.deliveryId);
+		assert.equal(held.subscriptionId, id);
+		assert.equal(held.messageId, closeMessageId);
+
+		// Inspection reports active leases as pending. Claim detects release.
+		assert.equal(
+			await split.inbox.claim(id),
+			undefined,
+			"closing the workload client made its leased delivery eligible",
+		);
+		const { delivery: afterClose } = await original.inbox.getDelivery(
+			id,
+			held.deliveryId,
+		);
+		assert.equal(afterClose.deliveryId, held.deliveryId);
+		assert.equal(afterClose.messageId, closeMessageId);
+		assert.equal(afterClose.state, "pending");
+
 		assert.deepEqual(
 			await split.gateway.capabilities.invoke("echo", "r1", { text: "split" }),
 			{ failed: false, output: { text: "split" } },

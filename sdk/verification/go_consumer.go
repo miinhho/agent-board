@@ -288,6 +288,8 @@ func inbox(ctx context.Context, endpoint agentboard.Endpoint, inboxTarget, workl
 	require(detail.Delivery == pending && bytes.Equal(detail.PayloadPreview, payload[:previewLimit]) &&
 		detail.PayloadTruncated && detail.RejectionReason == "" && !detail.RejectionReasonOmitted,
 		"Inbox returned the wrong pending detail: %+v (preview: %d bytes, truncated: %t)", detail.Delivery, len(detail.PayloadPreview), detail.PayloadTruncated)
+	_, claimErr := publisher.Inbox.Claim(ctx, sub)
+	require(status.Code(claimErr) == codes.PermissionDenied, "Inbox publisher claim on pending delivery: want PermissionDenied, got %v", claimErr)
 	delivery := must(reader.Inbox.Claim(ctx, sub))
 	require(delivery != nil && delivery.MessageID == message && bytes.Equal(delivery.Payload, payload) &&
 		delivery.Namespace() == "sdk-smoke" && delivery.PublisherSubjectID == "sdk-consumer" &&
@@ -345,7 +347,7 @@ func inbox(ctx context.Context, endpoint agentboard.Endpoint, inboxTarget, workl
 	otherDelivery := must(otherReader.Inbox.Claim(ctx, sub))
 	require(otherDelivery != nil && otherDelivery.Namespace() == "sdk-other" && bytes.Equal(otherDelivery.Payload, otherPayload), "other namespace returned wrong delivery: %+v", otherDelivery)
 	check(otherDelivery.Ack(ctx))
-	log.Println("Inbox: operator registration, paged inspection, binary preview, and exact lease settlement")
+	log.Println("Inbox: operator registration, publisher claim denial, paged inspection, binary preview, and exact lease settlement")
 }
 
 func workspace(ctx context.Context, workspaces *agentboard.Workspaces) *agentboard.Workspace {

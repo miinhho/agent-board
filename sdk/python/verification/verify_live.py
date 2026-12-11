@@ -8,6 +8,7 @@ if not __debug__:
 import json
 import os
 from datetime import timedelta
+from functools import partial
 from pathlib import Path
 from time import monotonic, sleep
 from urllib.parse import urlencode
@@ -268,7 +269,9 @@ def verify_gateway(agent: AgentBoard, consumer: AgentBoard, prefix: str) -> None
     assert not published.is_error and published.structured_content == arguments
 
 
-def verify_inbox(agent: AgentBoard, consumer: AgentBoard, prefix: str) -> None:
+def verify_inbox(
+    agent: AgentBoard, consumer: AgentBoard, prefix: str
+) -> tuple[str, str]:
     expect_status(
         grpc.StatusCode.UNIMPLEMENTED, agent.inbox.list_subscription_workloads
     )
@@ -305,6 +308,7 @@ def verify_inbox(agent: AgentBoard, consumer: AgentBoard, prefix: str) -> None:
     assert not agent.inbox.search_subscriptions(
         subscription_id=f"{subscription}-legacy", topic=topic
     ).subscriptions
+    assert consumer.inbox.claim(subscription) is None, "new subscription was not empty"
     receipt = agent.inbox.publish_with_receipt(topic, message_id, payload)
     assert receipt.message_id == message_id
     page = agent.inbox.list_deliveries(subscription, page_size=1)
@@ -372,6 +376,7 @@ def verify_inbox(agent: AgentBoard, consumer: AgentBoard, prefix: str) -> None:
     assert consumer.inbox.claim(subscription) is None, (
         "reject did not empty subscription"
     )
+    return topic, subscription
 
 
 def active_attempt(agent: AgentBoard, run_id: str) -> str:
@@ -548,6 +553,14 @@ def main() -> None:
         verify_inbox(agent, consumer, prefix)
         split_inbox = os.environ.get("AGENT_BOARD_SDK_INBOX_ENDPOINT")
         if split_inbox:
+            split_workload = partial(
+                AgentBoard,
+                split_inbox,
+                workload_token,
+                namespace="sdk-smoke",
+                root_certificates=roots,
+                timeout=5,
+            )
             with (
                 AgentBoard(
                     endpoint,
@@ -557,15 +570,31 @@ def main() -> None:
                     timeout=5,
                     inbox=RoleOptions(target=split_inbox),
                 ) as split_agent,
-                AgentBoard(
-                    split_inbox,
-                    workload_token,
-                    namespace="sdk-smoke",
-                    root_certificates=roots,
-                    timeout=5,
-                ) as split_consumer,
+                split_workload() as split_consumer,
             ):
-                verify_inbox(split_agent, split_consumer, f"{prefix}-split")
+                topic, subscription = verify_inbox(
+                    split_agent, split_consumer, f"{prefix}-split"
+                )
+                message_id = f"{prefix}-split-close"
+                split_agent.inbox.publish(topic, message_id, b"held across close")
+                with split_workload() as lease_holder:
+                    held = lease_holder.inbox.claim(subscription)
+                    assert held is not None and held.message_id == message_id
+                    assert held.lease.subscription_id == subscription
+                    assert held.lease.delivery_id
+
+                # Inspection reports active leases as pending. Claim detects release.
+                assert split_consumer.inbox.claim(subscription) is None, (
+                    "closing the workload client made its leased delivery eligible"
+                )
+                pending = split_agent.inbox.get_delivery(
+                    subscription, held.lease.delivery_id
+                ).delivery
+                assert (pending.delivery_id, pending.message_id, pending.state) == (
+                    held.lease.delivery_id,
+                    message_id,
+                    "pending",
+                )
                 assert split_agent.gateway.capabilities.invoke(
                     "echo", "r1", {"text": "split"}
                 ).output == {

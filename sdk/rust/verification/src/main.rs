@@ -366,7 +366,7 @@ async fn verify_gateway(gateway: Gateway, config: &ConnectionOptions) -> Check {
     Ok(())
 }
 
-async fn verify_inbox(sender: Inbox, consumer: Inbox) -> Check {
+async fn verify_inbox(sender: Inbox, consumer: Inbox, disposable_owner: AgentBoard) -> Check {
     assert_eq!(
         sender
             .list_subscription_workloads(None, 1)
@@ -465,6 +465,14 @@ async fn verify_inbox(sender: Inbox, consumer: Inbox) -> Check {
     assert_eq!(detail.payload_preview, payload[..PREVIEW_LIMIT]);
     assert!(detail.payload_truncated);
     assert!(detail.rejection_reason.is_empty() && !detail.rejection_reason_omitted);
+    assert_eq!(
+        sender
+            .claim(subscription)
+            .await
+            .expect_err("publisher claim on pending delivery must be denied")
+            .code(),
+        Some(Code::PermissionDenied)
+    );
     let delivery = consumer
         .claim(subscription)
         .await?
@@ -533,8 +541,30 @@ async fn verify_inbox(sender: Inbox, consumer: Inbox) -> Check {
         Some(Code::FailedPrecondition)
     );
     assert!(consumer.claim(subscription).await?.is_none());
+
+    let message = "rust-close-with-live-lease";
+    sender.publish(topic, message, PAYLOAD.to_vec()).await?;
+    let delivery = disposable_owner
+        .inbox()
+        .claim(subscription)
+        .await?
+        .expect("missing delivery for disposable owner");
+    assert_eq!(delivery.message_id, message);
+    disposable_owner.close();
+
+    let detail = sender
+        .get_delivery(subscription, delivery.delivery_id())
+        .await?;
+    assert_eq!(detail.delivery.delivery_id, delivery.delivery_id());
+    assert_eq!(detail.delivery.message_id, message);
+    assert_eq!(detail.delivery.state, "pending");
+    // Inspection reports both queued and leased deliveries as pending.
+    assert!(
+        consumer.claim(subscription).await?.is_none(),
+        "closing the disposable owner released its live lease"
+    );
     println!(
-        "Inbox: operator registration, paged inspection, binary preview, and exact lease settlement"
+        "Inbox: operator registration, publisher claim denial, paged inspection, binary preview, exact lease settlement, and close preserving a live lease"
     );
     Ok(())
 }
@@ -1143,10 +1173,13 @@ async fn main() -> Check {
     assert_ne!(endpoint, config.endpoint);
     options.inbox.endpoint = Some(endpoint.clone());
     worker_options.inbox.endpoint = Some(endpoint.clone());
+    let mut disposable_options = AgentBoardOptions::from(worker_options.default.clone());
+    disposable_options.inbox = worker_options.inbox.clone();
+    let disposable_owner = AgentBoard::new("sdk-smoke", disposable_options)?;
     let split = AgentBoard::new("sdk-smoke", options)?;
     let split_workload = AgentBoard::new("sdk-smoke", worker_options)?;
     verify_gateway(split.gateway(), &config).await?;
-    verify_inbox(split.inbox(), split_workload.inbox()).await?;
+    verify_inbox(split.inbox(), split_workload.inbox(), disposable_owner).await?;
     assert_eq!(
         workload
             .inbox()
