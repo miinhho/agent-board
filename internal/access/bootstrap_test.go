@@ -199,3 +199,91 @@ func TestConcurrentBootstrapHasOneWinner(t *testing.T) {
 		t.Fatalf("race produced the wrong audit history: %+v", page.Items)
 	}
 }
+
+func TestBootstrapRefusesInconsistentHistoryAcrossReopen(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name        string
+		initialized bool
+		corrupt     string
+	}{
+		{"missing marker", true, `DELETE FROM access_bootstrap`},
+		{"wrong audit operation", true, `UPDATE access_audit SET operation = 'create_principal'`},
+		{"missing original credential", true, `DELETE FROM access_credentials`},
+		{"mismatched original issuance time", true, `UPDATE access_credentials SET issued_at = issued_at + 1`},
+		{"second bootstrap audit", true, `INSERT INTO access_audit
+(request_id, operation, principal_kind, principal_id, namespace, credential_id, actor_kind, actor_id, at, result)
+SELECT 'other-bootstrap', operation, principal_kind, principal_id, namespace, credential_id, actor_kind, actor_id, at, result
+FROM access_audit WHERE request_id = 'initial-bootstrap'`},
+		{"orphan namespace", false, `INSERT INTO access_namespaces (name) VALUES ('red')`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := t.Context()
+			path := filepath.Join(t.TempDir(), "access.sqlite")
+			s := openStore(t, path)
+			prior, priorBearer := staged(s, user("first-admin"), "initial-bootstrap", "initial-credential")
+			if tt.initialized {
+				out, err := s.Bootstrap(ctx, prior.Intent, prior, priorBearer)
+				mustOK(t, err)
+				if out.State != BootstrapCommitted {
+					t.Fatalf("initial enrollment reported %v", out.State)
+				}
+			}
+			_, err := s.db.ExecContext(ctx, tt.corrupt)
+			mustOK(t, err)
+			mustOK(t, s.Close())
+
+			s = openStore(t, path)
+			if tt.initialized {
+				out, err := s.ReconcileBootstrap(ctx, prior.Intent, prior, priorBearer)
+				wantError(t, err, ErrBootstrapHistory)
+				if out.State != BootstrapUnknown {
+					t.Fatalf("original stage reconciled as %v on inconsistent history", out.State)
+				}
+			}
+			stage, bearer := staged(s, user("other-admin"), "new-bootstrap", "new-credential")
+			out, err := s.ReconcileBootstrap(ctx, stage.Intent, stage, bearer)
+			wantError(t, err, ErrBootstrapHistory)
+			if out.State != BootstrapUnknown {
+				t.Fatalf("reconciliation reported %v on inconsistent history", out.State)
+			}
+			out, err = s.Bootstrap(ctx, stage.Intent, stage, bearer)
+			wantError(t, err, ErrBootstrapHistory)
+			if out.State != BootstrapUnknown {
+				t.Fatalf("bootstrap reported %v on inconsistent history", out.State)
+			}
+			_, err = s.GetCaller(ctx, bearer)
+			wantError(t, err, ErrUnauthenticated)
+		})
+	}
+}
+
+func TestBootstrapReconcilesHistoricalReceiptAfterAdminRevocation(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "access.sqlite")
+	s := openStore(t, path)
+	first, next := user("first-admin"), user("next-admin")
+	stage, bearer := staged(s, first, "bootstrap", "first-credential")
+	initial, err := s.Bootstrap(ctx, stage.Intent, stage, bearer)
+	mustOK(t, err)
+	_, err = s.CreatePrincipal(ctx, bearer, "create-next", next)
+	mustOK(t, err)
+	_, err = s.SetAdmin(ctx, bearer, "promote-next", next, new(true))
+	mustOK(t, err)
+	nextBearer := issue(t, s, bearer, "issue-next", next, CredentialSpec{Label: "next"}).Bearer
+	_, err = s.SetAdmin(ctx, nextBearer, "demote-first", first, new(false))
+	mustOK(t, err)
+	_, err = s.RevokeCredential(ctx, nextBearer, "revoke-first", first, stage.Intent.CredentialID)
+	mustOK(t, err)
+	mustOK(t, s.Close())
+
+	s = openStore(t, path)
+	replayed, err := s.ReconcileBootstrap(ctx, stage.Intent, stage, bearer)
+	mustOK(t, err)
+	if !reflect.DeepEqual(replayed, initial) {
+		t.Fatal("demotion and revocation changed the historical bootstrap receipt")
+	}
+	_, err = s.GetCaller(ctx, bearer)
+	wantError(t, err, ErrUnauthenticated)
+}
