@@ -86,7 +86,7 @@ type ToolRoute struct {
 
 // OperatorPolicy identifies trusted registry administrators. Operators can
 // only administer their own namespace, and still need grants to invoke tools.
-type OperatorPolicy func(identity.Actor) bool
+type OperatorPolicy func(context.Context, identity.Actor) bool
 
 // PrincipalResolver returns a verified actor admitted to the namespace bound
 // to the route. It must never establish identity or scope from request input.
@@ -104,6 +104,7 @@ type Store interface {
 	// Otherwise the complete publication must match the tag before replacement.
 	WriteVirtualServer(ctx context.Context, namespace string, server VirtualServer, expectedTag *string) error
 	ListGrants(ctx context.Context, namespace string) ([]Grant, error)
+	ReadConfiguredGrantContext(ctx context.Context, namespace string, source ConfiguredGrantSource, pageSize int, pageToken string) (ConfiguredGrantPage, error)
 	ListManagedVirtualServers(ctx context.Context, namespace string) ([]string, error)
 	GetManagedVirtualServer(ctx context.Context, namespace, id string) (Publication, error)
 	ListManagedMcpTargets(ctx context.Context, namespace string) ([]ManagedMcpTarget, error)
@@ -163,18 +164,18 @@ func validIdentityID(id string) bool {
 	return id != "" && len(id) <= 256 && strings.TrimSpace(id) == id && strings.IndexFunc(id, unicode.IsControl) < 0
 }
 
-func (s *Service) authorizeOperator(p identity.Actor) error {
+func (s *Service) authorizeOperator(ctx context.Context, p identity.Actor) error {
 	if err := ValidatePrincipal(p); err != nil {
 		return err
 	}
-	if s.isOperator == nil || !s.isOperator(p) {
+	if s.isOperator == nil || !s.isOperator(ctx, p) {
 		return ErrForbidden
 	}
 	return nil
 }
 
 func (s *Service) PutUpstream(ctx context.Context, p identity.Actor, upstream Upstream) error {
-	if err := s.authorizeOperator(p); err != nil {
+	if err := s.authorizeOperator(ctx, p); err != nil {
 		return err
 	}
 	if err := ValidateID(upstream.ID); err != nil {
@@ -190,7 +191,7 @@ func (s *Service) PutUpstream(ctx context.Context, p identity.Actor, upstream Up
 }
 
 func (s *Service) PutCapability(ctx context.Context, p identity.Actor, capability Capability) error {
-	if err := s.authorizeOperator(p); err != nil {
+	if err := s.authorizeOperator(ctx, p); err != nil {
 		return err
 	}
 	if !registryID.MatchString(capability.ID) || !registryID.MatchString(capability.Permission) {
@@ -238,7 +239,7 @@ func (s *Service) PutCapability(ctx context.Context, p identity.Actor, capabilit
 }
 
 func (s *Service) SetGrant(ctx context.Context, p identity.Actor, grant Grant, allowed bool) error {
-	if err := s.authorizeOperator(p); err != nil {
+	if err := s.authorizeOperator(ctx, p); err != nil {
 		return err
 	}
 	if !validKind(grant.Kind) || !validIdentityID(grant.SubjectID) || !registryID.MatchString(grant.Permission) {
@@ -258,7 +259,7 @@ func (s *Service) CreateVirtualServer(ctx context.Context, p identity.Actor, ser
 
 func (s *Service) ReplaceVirtualServer(ctx context.Context, p identity.Actor, server VirtualServer, expectedTag string) error {
 	if !validContentTag(expectedTag) {
-		if err := s.authorizeOperator(p); err != nil {
+		if err := s.authorizeOperator(ctx, p); err != nil {
 			return err
 		}
 		return ErrInvalid
@@ -267,7 +268,7 @@ func (s *Service) ReplaceVirtualServer(ctx context.Context, p identity.Actor, se
 }
 
 func (s *Service) writeVirtualServer(ctx context.Context, p identity.Actor, server VirtualServer, expectedTag *string) error {
-	if err := s.authorizeOperator(p); err != nil {
+	if err := s.authorizeOperator(ctx, p); err != nil {
 		return err
 	}
 	if err := ValidateID(server.ID); err != nil {
@@ -287,7 +288,7 @@ func (s *Service) writeVirtualServer(ctx context.Context, p identity.Actor, serv
 }
 
 func (s *Service) ListUpstreams(ctx context.Context, p identity.Actor) ([]Upstream, error) {
-	if err := s.authorizeOperator(p); err != nil {
+	if err := s.authorizeOperator(ctx, p); err != nil {
 		return nil, err
 	}
 	return s.store.ListUpstreams(ctx, p.Namespace)

@@ -11,6 +11,7 @@ from ._workspaces import Workspaces
 from .execution.v1.execution_pb2_grpc import ExecutionServiceStub
 from .gateway.v1.gateway_pb2_grpc import GatewayServiceStub
 from .inbox.v1.inbox_pb2_grpc import InboxServiceStub
+from .workspace.v1.create_policy_pb2_grpc import WorkspaceCreatePolicyServiceStub
 from .workspace.v1.workspace_pb2_grpc import WorkspaceServiceStub
 
 _INHERIT = RoleOptions()
@@ -50,13 +51,18 @@ class AgentBoard:
         self.inbox = Inbox(
             _Role(channels, base.override(inbox), deadline(inbox), InboxServiceStub)
         )
+        workspace_connection = base.override(workspaces)
+        workspace_deadline = deadline(workspaces)
         self.workspaces = Workspaces(
             _Role(
+                channels, workspace_connection, workspace_deadline, WorkspaceServiceStub
+            ),
+            _Role(
                 channels,
-                base.override(workspaces),
-                deadline(workspaces),
-                WorkspaceServiceStub,
-            )
+                workspace_connection,
+                workspace_deadline,
+                WorkspaceCreatePolicyServiceStub,
+            ),
         )
         self.execution = Execution(
             _Role(

@@ -43,9 +43,21 @@ COMMON = {
         "TestServerWorkloadAssignments/{}/populated_cutover/failed_backfill",
         "TestServerWorkloadAssignments/{}/populated_cutover/validated_restart",
     ],
-    "gateway": ["TestServerRegistry/{}", "TestServerTaskAndPushRecovery/{}", "TestManagedMcpUpstreamUses/{}"],
+    "gateway": [
+        "TestServerRegistry/{}",
+        "TestServerTaskAndPushRecovery/{}",
+        "TestManagedMcpUpstreamUses/{}",
+        "TestConfiguredGrantContext/{}",
+        "TestConfiguredGrantIndexUpgrade/{}",
+    ],
     "gateway/a2ahttp": ["TestOpaqueLookupKeys/{}"],
-    "inbox": ["TestInboxServer/{}/routing", "TestInboxServer/{}/competing", "TestInboxServer/{}/reopen", "TestInboxServer/{}/rollback"],
+    "inbox": [
+        "TestInboxServer/{}/routing",
+        "TestInboxServer/{}/competing",
+        "TestInboxServer/{}/reopen",
+        "TestInboxServer/{}/rollback",
+        "TestInboxExactPublicationDeliveries/{}",
+    ],
     "platform/dbtest": ["TestIsolatedDatabase/{}"],
     "platform/schemainit": ["TestServerRefusalPreservesLegacySchema/{}"],
     "workspace": [
@@ -80,6 +92,7 @@ MODELS = {
 def required(engine):
     cases = {(package, test.format(engine)) for package, tests in COMMON.items() for test in tests}
     if engine == "mysql":
+        cases.add(("gateway", "TestConfiguredGrantIndexCatalog/mysql"))
         cases.add(("inbox", "TestInboxServerMySQLRepeatedHour"))
         cases.add(("execution", "TestServerWorkloadAssignments/mysql/malformed_index/marker_absent"))
         cases.add(("execution", "TestServerWorkloadAssignments/mysql/malformed_index/marker_published"))
@@ -91,6 +104,7 @@ def required(engine):
         cases.update({
             ("app", "TestLockedPostgresDatabaseFailsRoleStartupAndAllowsRetry/gateway"),
             ("app", "TestLockedPostgresDatabaseFailsRoleStartupAndAllowsRetry/workspace"),
+            ("inbox", "TestInboxPublicationIndexUpgradesExistingPostgres"),
             ("platform/dbtest", "TestPostgresRejectsUnsupportedDatabaseEncodingBeforeMigration"),
             ("platform/dbtest", "TestPostgresUsesUTF8OnEveryConnection"),
             ("platform/schemainit", "TestPostgresInitialDDLIsAtomic"),

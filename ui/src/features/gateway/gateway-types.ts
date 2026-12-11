@@ -3,6 +3,7 @@ import type {
   CommandInspection,
   Grant,
   ManagedMcpTarget,
+  ManagedMcpUpstreamUsesPage,
   ManagedVirtualServer,
   Upstream,
 } from "@agent-board/sdk";
@@ -33,6 +34,7 @@ export type GatewayView = Access &
     | { area: "a2a"; routes: ApiResult<A2ARoute[]> }
     | { area: "blocked"; access: { ok: false; reason: ApiFailure } }
     | { area: "upstreams" | "revisions"; upstreams: Upstream[] }
+    | { area: "upstream-uses"; upstream: string; page: ApiResult<ManagedMcpUpstreamUsesPage> }
     | { area: "commands"; targets: ApiResult<ManagedMcpTarget[]> }
     | {
         area: "command";

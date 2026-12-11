@@ -94,6 +94,30 @@ class DeliveryPage:
 
 
 @dataclass(frozen=True)
+class PublicationReceipt:
+    message_id: str
+
+
+@dataclass(frozen=True)
+class SubscriptionReceipt:
+    subscription_id: str
+
+
+@dataclass(frozen=True)
+class PublicationDeliverySummary:
+    delivery_id: str
+    subscription_id: str
+    state: str
+    subscription_id_omitted: bool
+
+
+@dataclass(frozen=True)
+class PublicationDeliveryPage:
+    deliveries: tuple[PublicationDeliverySummary, ...]
+    next_after_delivery_id: str
+
+
+@dataclass(frozen=True)
 class DeliveryDetail:
     delivery: DeliverySummary
     payload_preview: bytes
@@ -107,8 +131,22 @@ class Inbox:
         self._role = role
 
     def publish(self, topic: str, message_id: str, payload: bytes) -> None:
+        self._publish(topic, message_id, payload)
+
+    def publish_with_receipt(
+        self, topic: str, message_id: str, payload: bytes
+    ) -> PublicationReceipt:
+        """Return durable acceptance, not a delivery or processing result."""
+        reply = self._publish(topic, message_id, payload)
+        if not reply.HasField("receipt"):
+            raise RuntimeError("Inbox response omitted the publication receipt")
+        return PublicationReceipt(reply.receipt.message_id)
+
+    def _publish(
+        self, topic: str, message_id: str, payload: bytes
+    ) -> wire.PublishResponse:
         role = self._role
-        role.rpc.Publish(
+        return role.rpc.Publish(
             wire.PublishRequest(
                 namespace=self._role.namespace,
                 topic=topic,
@@ -134,8 +172,21 @@ class Inbox:
     def register_subscription(
         self, topic: str, subscription_id: str, workload_id: str
     ) -> None:
+        self._register_subscription(topic, subscription_id, workload_id)
+
+    def register_subscription_with_receipt(
+        self, topic: str, subscription_id: str, workload_id: str
+    ) -> SubscriptionReceipt:
+        reply = self._register_subscription(topic, subscription_id, workload_id)
+        if not reply.HasField("receipt"):
+            raise RuntimeError("Inbox response omitted the subscription receipt")
+        return SubscriptionReceipt(reply.receipt.subscription_id)
+
+    def _register_subscription(
+        self, topic: str, subscription_id: str, workload_id: str
+    ) -> wire.RegisterSubscriptionResponse:
         role = self._role
-        role.rpc.RegisterSubscription(
+        return role.rpc.RegisterSubscription(
             wire.RegisterSubscriptionRequest(
                 namespace=role.namespace,
                 topic=topic,
@@ -242,6 +293,34 @@ class Inbox:
             timeout=role.timeout,
         )
         return self._delivery_page(reply)
+
+    def list_publication_deliveries(
+        self, message_id: str, *, after_delivery_id: str = "", page_size: int = 0
+    ) -> PublicationDeliveryPage:
+        """List actual recipient deliveries with namespace operator access."""
+        role = self._role
+        reply = role.rpc.ListPublicationDeliveries(
+            wire.ListPublicationDeliveriesRequest(
+                namespace=role.namespace,
+                message_id=message_id,
+                after_delivery_id=after_delivery_id,
+                page_size=page_size,
+            ),
+            metadata=role.metadata,
+            timeout=role.timeout,
+        )
+        return PublicationDeliveryPage(
+            tuple(
+                PublicationDeliverySummary(
+                    row.delivery_id,
+                    row.subscription_id,
+                    row.state,
+                    row.subscription_id_omitted,
+                )
+                for row in reply.deliveries
+            ),
+            reply.next_after_delivery_id,
+        )
 
     @staticmethod
     def _delivery_page(

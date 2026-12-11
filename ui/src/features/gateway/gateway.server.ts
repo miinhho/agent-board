@@ -21,7 +21,14 @@ import { payloadPreview } from "./payload-preview";
 
 type GatewaySelection = Pick<
   GatewaySearch,
-  "namespace" | "area" | "publication" | "create" | "capability" | "revision"
+  | "namespace"
+  | "area"
+  | "publication"
+  | "create"
+  | "capability"
+  | "revision"
+  | "upstream"
+  | "usesPageToken"
 >;
 
 const operatorAccess = { ok: true, value: null } as const;
@@ -54,7 +61,16 @@ async function loadPublication(
 }
 
 export const loadGateway = createServerOnlyFn(async (selection: GatewaySelection) => {
-  const { namespace, area = "tools", publication, create, capability, revision } = selection;
+  const {
+    namespace,
+    area = "tools",
+    publication,
+    create,
+    capability,
+    revision,
+    upstream,
+    usesPageToken,
+  } = selection;
   if (area === "a2a") {
     const [{ session, result: routes }, admission] = await Promise.all([
       loadA2ARoutes(namespace),
@@ -83,6 +99,12 @@ export const loadGateway = createServerOnlyFn(async (selection: GatewaySelection
   return scoped(namespace, async (gateway, signal): Promise<GatewayView> => {
     const { admin } = gateway;
     const options = { signal };
+    if (area === "upstreams" && upstream !== undefined) {
+      const page = await rpcResult(() =>
+        admin.upstreams.listUses(upstream, { signal, pageToken: usesPageToken }),
+      );
+      return { area: "upstream-uses", access: page.ok ? operatorAccess : page, upstream, page };
+    }
     if (area === "commands") {
       if (capability && revision) {
         const detail = await rpcResult(() =>

@@ -116,7 +116,7 @@ func (v *Verification) NewHandler(svc *gateway.Service, path string, resolve gat
 				return
 			}
 			actor := ingress.Principal(r.Context())
-			if svc.CheckA2AOperator(actor) != nil || actor.Namespace != mount.Namespace {
+			if svc.CheckA2AOperator(r.Context(), actor) != nil || actor.Namespace != mount.Namespace {
 				http.NotFound(w, r)
 				return
 			}

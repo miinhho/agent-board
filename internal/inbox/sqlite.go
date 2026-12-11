@@ -49,6 +49,13 @@ CREATE TABLE IF NOT EXISTS inbox_publisher_traces (
 ) STRICT;
 `
 
+const sqlitePublicationIndex = `CREATE INDEX inbox_publication_deliveries ON inbox_deliveries (message, id);`
+
+const sqlitePublicationIndexExists = `SELECT EXISTS (
+	SELECT 1 FROM main.sqlite_schema WHERE type = 'index'
+	AND tbl_name = 'inbox_deliveries' AND name = 'inbox_publication_deliveries'
+)`
+
 type SQLiteStore struct {
 	db  *sql.DB
 	now func() time.Time
@@ -63,9 +70,12 @@ func OpenSQLite(ctx context.Context, path string) (*SQLiteStore, error) {
 	if path == "" || path == ":memory:" {
 		return nil, ErrInvalidArgument
 	}
-	db, err := schemainit.OpenSQLite(ctx, path, "inbox", schema)
+	db, err := schemainit.OpenSQLite(ctx, path, "inbox", schema+sqlitePublicationIndex)
 	if err != nil {
 		return nil, fmt.Errorf("initialize inbox database: %w", err)
+	}
+	if err := ensurePublicationIndex(ctx, db, sqlitePublicationIndexExists, sqlitePublicationIndex, ""); err != nil {
+		return nil, errors.Join(fmt.Errorf("initialize inbox publication index: %w", err), db.Close())
 	}
 	return &SQLiteStore{db: db, now: time.Now}, nil
 }

@@ -54,6 +54,12 @@ func namespaceUnary(policy identity.Namespaces) grpc.UnaryServerInterceptor {
 }
 
 func namespaceStream(policy identity.Namespaces) grpc.StreamServerInterceptor {
+	return scopedStream(func(ctx context.Context, req any) (context.Context, error) {
+		return admitRequest(ctx, policy, req)
+	})
+}
+
+func scopedStream(admit func(context.Context, any) (context.Context, error)) grpc.StreamServerInterceptor {
 	return func(srv any, stream grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
 		if strings.HasPrefix(info.FullMethod, "/grpc.health.v1.Health/") {
 			return handler(srv, stream)
@@ -61,14 +67,14 @@ func namespaceStream(policy identity.Namespaces) grpc.StreamServerInterceptor {
 		if info.IsClientStream {
 			return status.Error(codes.Unimplemented, "client-streaming resource RPCs are unsupported")
 		}
-		return handler(srv, &namespaceServerStream{ServerStream: stream, policy: policy})
+		return handler(srv, &namespaceServerStream{ServerStream: stream, admit: admit})
 	}
 }
 
 type namespaceServerStream struct {
 	grpc.ServerStream
-	policy identity.Namespaces
-	ctx    context.Context
+	admit func(context.Context, any) (context.Context, error)
+	ctx   context.Context
 }
 
 func (s *namespaceServerStream) Context() context.Context {
@@ -83,7 +89,7 @@ func (s *namespaceServerStream) RecvMsg(req any) error {
 		return err
 	}
 	var err error
-	s.ctx, err = admitRequest(s.ServerStream.Context(), s.policy, req)
+	s.ctx, err = s.admit(s.ServerStream.Context(), req)
 	return err
 }
 

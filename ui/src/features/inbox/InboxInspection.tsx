@@ -30,7 +30,7 @@ export function InboxInspection({
   assignment?: ReactNode;
 }) {
   const expired = !result.ok && result.reason === "query-expired";
-  const search = (!expired && restoreInboxSearch(location, generation)) || location;
+  const search: InboxSearch = (!expired && restoreInboxSearch(location, generation)) || location;
   const { namespace, subscriptionId, deliveryId, afterSubscriptionId, afterDeliveryId } = search;
   const { filterSubscriptionId, topic, messageId, state } = search;
   const subscriptionsPage = {
@@ -53,7 +53,7 @@ export function InboxInspection({
   const invalidCursor = !result.ok && result.reason === "invalid-cursor";
   const view = result.ok ? result.value : undefined;
   const pane = useRef<HTMLElement>(null);
-  const previous = useRef(search);
+  const previous = useRef<InboxSearch>(undefined);
 
   useRevealFocusOnResize(pane, "a[data-inbox-item], #inbox-results");
 
@@ -62,6 +62,10 @@ export function InboxInspection({
     previous.current = search;
     const { namespace, subscriptionId, deliveryId, afterSubscriptionId, afterDeliveryId } = search;
     const { filterSubscriptionId, topic, messageId, state } = search;
+    if (!prior) {
+      if (search.publicationId && deliveryId) pane.current?.focus();
+      return;
+    }
     if (prior.namespace !== namespace) return;
     const sameSubscriptions =
       prior.filterSubscriptionId === filterSubscriptionId &&
@@ -77,6 +81,9 @@ export function InboxInspection({
     }
     const section = pane.current;
     if (!section) return;
+    // A pending inspection can settle after the operator has moved on to another panel.
+    const focused = document.activeElement;
+    if (focused !== document.body && !section.contains(focused)) return;
     if (sameSubscriptions) {
       const returnId = subscriptionId
         ? !deliveryId && sameDeliveries && prior.deliveryId
@@ -120,6 +127,18 @@ export function InboxInspection({
           <InboxLink search={subscriptionsPage} resetScroll={false}>
             Back to subscriptions
           </InboxLink>
+          {location.publicationQuery !== undefined && deliveryId && (
+            <InboxLink
+              search={{
+                namespace,
+                publicationQuery: location.publicationQuery,
+                afterPublicationDeliveryId: location.afterPublicationDeliveryId,
+              }}
+              resetScroll={false}
+            >
+              Back to publication deliveries
+            </InboxLink>
+          )}
           {deliveryId && (
             <InboxLink search={deliveriesPage} resetScroll={false}>
               Back to deliveries

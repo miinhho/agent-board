@@ -1,6 +1,7 @@
 package gateway_test
 
 import (
+	"context"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -29,8 +30,8 @@ func TestManagedPublicationCompareAndReplace(t *testing.T) {
 			}
 			op := principal("work", "operator", identity.User)
 			s := [2]*gateway.Service{
-				gateway.NewService(stores[0], func(a identity.Actor) bool { return a == op }),
-				gateway.NewService(stores[1], func(a identity.Actor) bool { return a == op }),
+				gateway.NewService(stores[0], func(_ context.Context, a identity.Actor) bool { return a == op }),
+				gateway.NewService(stores[1], func(_ context.Context, a identity.Actor) bool { return a == op }),
 			}
 			must(t, s[0].PutUpstream(ctx, op, gateway.Upstream{ID: "peer", Protocol: gateway.MCP, Endpoint: "https://example.test/mcp"}))
 			for _, id := range []string{"visible", "hidden"} {

@@ -61,6 +61,10 @@ export async function withConsole(
   provide: Use<string>,
   workspaceAddress?: string,
   authenticationAddress?: string,
+  gateway?: {
+    address?: string;
+    mcp?: { origin: string; paths: Record<string, Record<string, string>> };
+  },
 ) {
   const roles = addresses();
   const server = spawn(process.execPath, [".output/server/index.mjs"], {
@@ -72,15 +76,18 @@ export async function withConsole(
         ),
       ),
       AGENT_BOARD_ADDRESS: authenticationAddress ?? roles.primary,
-      ...(authenticationAddress ? { AGENT_BOARD_GATEWAY_ADDRESS: roles.primary } : {}),
+      AGENT_BOARD_GATEWAY_ADDRESS:
+        gateway?.address ?? (authenticationAddress ? roles.primary : undefined),
       AGENT_BOARD_EXECUTION_ADDRESS: route === "inbox" ? roles.inbox : roles.execution,
       AGENT_BOARD_INBOX_ADDRESS:
         route === "inbox-unavailable"
           ? new URL(fixtureValue("AGENT_BOARD_SDK_COMMAND_STARTED_URL")).host
           : roles.inbox,
       AGENT_BOARD_WORKSPACE_ADDRESS: workspaceAddress,
-      AGENT_BOARD_MCP_ORIGIN: fixtureValue("AGENT_BOARD_VERIFY_MCP_ORIGIN"),
-      AGENT_BOARD_MCP_PATHS: fixtureValue("AGENT_BOARD_VERIFY_MCP_PATHS"),
+      AGENT_BOARD_MCP_ORIGIN: gateway?.mcp?.origin ?? fixtureValue("AGENT_BOARD_VERIFY_MCP_ORIGIN"),
+      AGENT_BOARD_MCP_PATHS: gateway?.mcp
+        ? JSON.stringify(gateway.mcp.paths)
+        : fixtureValue("AGENT_BOARD_VERIFY_MCP_PATHS"),
       AGENT_BOARD_A2A_ORIGIN: fixtureValue("AGENT_BOARD_VERIFY_A2A_ORIGIN"),
       AGENT_BOARD_A2A_INDEX_PATH: fixtureValue("AGENT_BOARD_VERIFY_A2A_INDEX_PATH"),
       NODE_EXTRA_CA_CERTS: fixtureValue("AGENT_BOARD_SDK_CA"),

@@ -77,7 +77,7 @@ func TestStreamStartupBoundsFirstProtocolEvent(t *testing.T) {
 	operator := identity.Actor{Namespace: "namespace", Principal: identity.Principal{Kind: identity.Workload, SubjectID: "operator"}}
 	caller := identity.Actor{Namespace: operator.Namespace, Principal: identity.Principal{Kind: identity.User, SubjectID: "caller"}}
 	bind := taskBindBarrier{Store: store, entered: make(chan struct{}), release: make(chan struct{})}
-	svc := gateway.NewService(bind, func(p identity.Actor) bool { return p == operator })
+	svc := gateway.NewService(bind, func(_ context.Context, p identity.Actor) bool { return p == operator })
 	client := *provider.Client()
 	client.Timeout = startup
 	endpoint := &messageEndpoint{capabilityID: "agent", service: svc, upstream: &client}

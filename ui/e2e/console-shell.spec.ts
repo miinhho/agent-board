@@ -170,7 +170,11 @@ test("Shell: toolbar focus and open panels survive breakpoint resize", async ({
   await expect(button(page, "Open navigation")).toBeVisible();
   await expect(appearance).toBeFocused();
   await page.keyboard.press("Enter");
-  const themeOption = page.getByRole("menuitemradio", { name: "Light", exact: true });
+  const appearanceOptions = page.getByRole("group", { name: "Appearance", exact: true });
+  const themeOption = appearanceOptions.getByRole("menuitemradio", { name: "Light", exact: true });
+  await expect(
+    appearanceOptions.getByRole("menuitemradio", { name: "System", exact: true }),
+  ).toBeFocused();
   await page.keyboard.press("ArrowDown");
   await expect(themeOption).toBeFocused();
   await page.setViewportSize({ width: 768, height: 844 });

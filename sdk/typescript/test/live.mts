@@ -7,12 +7,91 @@ import {
 	RpcError,
 	RpcStatus,
 	type TaskSpec,
+	type WorkspaceCreatePolicySpec,
 } from "@agent-board/sdk";
 
 function requiredEnv(name: string): string {
 	const value = process.env[name];
 	assert.ok(value, `Missing ${name}`);
 	return value;
+}
+
+async function verifyWorkspaceCreatePolicy() {
+	const namespace = requiredEnv("AGENT_BOARD_POLICY_NAMESPACE");
+	const client = (ns: string, tokenKey: string) =>
+		new AgentBoard({
+			address: requiredEnv("AGENT_BOARD_POLICY_ADDRESS"),
+			namespace: ns,
+			token: requiredEnv(tokenKey),
+			tls: Buffer.from(requiredEnv("AGENT_BOARD_POLICY_CA")),
+			timeoutMs: 5000,
+		});
+	const operator = client(namespace, "AGENT_BOARD_POLICY_OPERATOR");
+	const guest = client(namespace, "AGENT_BOARD_POLICY_GUEST");
+	const other = client("east", "AGENT_BOARD_POLICY_OPERATOR");
+	const initial = {
+		defaultImage: "policy:old",
+		allowedImages: ["policy:old"],
+		defaultTtl: { seconds: 60n, nanos: 0 },
+		maxTtl: { seconds: 60n, nanos: 0 },
+	} satisfies WorkspaceCreatePolicySpec;
+	const updated = {
+		defaultImage: "policy:new",
+		allowedImages: ["policy:new"],
+		defaultTtl: { seconds: 120n, nanos: 0 },
+		maxTtl: { seconds: 120n, nanos: 0 },
+	} satisfies WorkspaceCreatePolicySpec;
+	try {
+		const { workspaces } = operator;
+		assert.equal(await workspaces.getCreatePolicy(), undefined);
+		await assert.rejects(
+			guest.workspaces.setCreatePolicy("denied", 0n, updated),
+			{
+				code: RpcStatus.PERMISSION_DENIED,
+			},
+		);
+		await assert.rejects(
+			other.workspaces.setCreatePolicy("wrong-namespace", 0n, updated),
+			{
+				code: RpcStatus.PERMISSION_DENIED,
+			},
+		);
+		assert.equal(
+			await workspaces.getCreatePolicy(),
+			undefined,
+			"denied mutation changed policy",
+		);
+		const first = await workspaces.setCreatePolicy("initialize", 0n, initial);
+		assert.deepEqual(first, {
+			namespace,
+			requestId: "initialize",
+			expectedRevision: 0n,
+			policy: { revision: 1n, spec: initial },
+		});
+		const second = await workspaces.setCreatePolicy(
+			"update",
+			first.policy.revision,
+			updated,
+		);
+		assert.deepEqual(second.policy, { revision: 2n, spec: updated });
+		assert.deepEqual(
+			await workspaces.setCreatePolicy("initialize", 0n, initial),
+			first,
+		);
+		assert.deepEqual(await workspaces.getCreatePolicy(), second.policy);
+		console.log(
+			"Installed TypeScript SDK: Workspace policy authorization, no-write, and exact replay verified",
+		);
+	} finally {
+		operator.close();
+		guest.close();
+		other.close();
+	}
+}
+
+if (process.env.AGENT_BOARD_POLICY_VERIFY === "1") {
+	await verifyWorkspaceCreatePolicy();
+	process.exit(0);
 }
 
 const address = requiredEnv("AGENT_BOARD_SDK_ENDPOINT");
@@ -239,7 +318,14 @@ try {
 		const limit = 16 * 1024;
 		const payload = Buffer.alloc(limit + 4, Buffer.from([0, 255, 128, 65]));
 		payload[limit] = 66;
-		await original.inbox.registerSubscription(id, id, "sdk-worker");
+		assert.deepEqual(
+			await original.inbox.registerSubscriptionWithReceipt(
+				id,
+				id,
+				"sdk-worker",
+			),
+			{ subscriptionId: id },
+		);
 		await split.inbox.subscribe(`${id}-legacy`, `${id}-legacy`);
 		const subs = await original.inbox.listSubscriptions({ pageSize: 1 });
 		assert.deepEqual(subs, {
@@ -293,7 +379,8 @@ try {
 		await assert.rejects(workload.inbox.claim(id), {
 			code: RpcStatus.NOT_FOUND,
 		});
-		await original.inbox.publish(id, id, payload);
+		const receipt = await original.inbox.publishWithReceipt(id, id, payload);
+		assert.deepEqual(receipt, { messageId: id });
 		const page = await original.inbox.listDeliveries(id, { pageSize: 1 });
 		const [pending] = page.deliveries;
 		assert.equal(page.deliveries.length, 1);
@@ -308,6 +395,22 @@ try {
 			messageIdOmitted: false,
 			publisherSubjectIdOmitted: false,
 		});
+		assert.deepEqual(
+			await original.inbox.listPublicationDeliveries(receipt.messageId, {
+				pageSize: 1,
+			}),
+			{
+				deliveries: [
+					{
+						deliveryId: pending.deliveryId,
+						subscriptionId: id,
+						state: "pending",
+						subscriptionIdOmitted: false,
+					},
+				],
+				nextAfterDeliveryId: "",
+			},
+		);
 		assert.deepEqual(
 			await original.inbox.searchDeliveries(id, {
 				messageId: id,

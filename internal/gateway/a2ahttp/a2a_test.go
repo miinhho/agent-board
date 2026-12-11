@@ -90,7 +90,7 @@ func TestSendMessageScopesForwardingAndRevocation(t *testing.T) {
 	t.Cleanup(func() { must(t, store.Close()) })
 	otherOperator := operator
 	otherOperator.Namespace = otherNamespace.Namespace
-	svc := gateway.NewService(store, func(p identity.Actor) bool { return p == operator || p == otherOperator })
+	svc := gateway.NewService(store, func(_ context.Context, p identity.Actor) bool { return p == operator || p == otherOperator })
 	must(t, svc.PutUpstream(ctx, operator, gateway.Upstream{ID: "provider", Protocol: gateway.A2A, Endpoint: provider.URL + "/provider"}))
 	must(t, svc.PutCapability(ctx, operator, gateway.Capability{ID: "agent", UpstreamID: "provider", Protocol: gateway.A2A, Permission: "agent.send"}))
 	grant := gateway.Grant{Kind: alice.Kind, SubjectID: alice.SubjectID, Permission: "agent.send"}
@@ -341,7 +341,7 @@ func TestSendMessageBoundsUpstreamReply(t *testing.T) {
 	t.Cleanup(func() { must(t, store.Close()) })
 	operator := identity.Actor{Namespace: "namespace", Principal: identity.Principal{Kind: identity.Workload, SubjectID: "operator"}}
 	alice := identity.Actor{Namespace: "namespace", Principal: identity.Principal{Kind: identity.User, SubjectID: "alice"}}
-	svc := gateway.NewService(store, func(p identity.Actor) bool { return p == operator })
+	svc := gateway.NewService(store, func(_ context.Context, p identity.Actor) bool { return p == operator })
 	must(t, svc.PutUpstream(ctx, operator, gateway.Upstream{ID: "provider", Protocol: gateway.A2A, Endpoint: provider.URL}))
 	must(t, svc.PutCapability(ctx, operator, gateway.Capability{ID: "agent", UpstreamID: "provider", Protocol: gateway.A2A, Permission: "agent.send"}))
 	must(t, svc.SetGrant(ctx, operator, gateway.Grant{Kind: alice.Kind, SubjectID: alice.SubjectID, Permission: "agent.send"}, true))

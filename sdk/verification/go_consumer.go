@@ -24,6 +24,10 @@ import (
 func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
+	if os.Getenv("AGENT_BOARD_POLICY_VERIFY") == "1" {
+		verifyWorkspaceCreatePolicy(ctx)
+		return
+	}
 	endpoint := agentboard.Endpoint{
 		Target: os.Getenv("AGENT_BOARD_SDK_ENDPOINT"), Token: os.Getenv("AGENT_BOARD_SDK_TOKEN"),
 		TLS: agentboard.TLS{RootCAPEM: must(os.ReadFile(os.Getenv("AGENT_BOARD_SDK_CA")))},
@@ -56,6 +60,44 @@ func main() {
 	remaining := must(app.Workspaces.List(ctx, agentboard.WorkspaceListOptions{}))
 	require(len(remaining.Workspaces) == 1 && remaining.Workspaces[0].ID == os.Getenv("AGENT_BOARD_SDK_WORKSPACE") &&
 		remaining.NextAfterWorkspaceID == "", "Workspace list after deletion: %+v", remaining)
+}
+
+func verifyWorkspaceCreatePolicy(ctx context.Context) {
+	namespace := os.Getenv("AGENT_BOARD_POLICY_NAMESPACE")
+	client := func(ns, tokenKey string) *agentboard.AgentBoard {
+		return must(agentboard.New(agentboard.Config{Namespace: ns, Endpoint: agentboard.Endpoint{
+			Target: os.Getenv("AGENT_BOARD_POLICY_ADDRESS"), Token: os.Getenv(tokenKey),
+			TLS: agentboard.TLS{RootCAPEM: []byte(os.Getenv("AGENT_BOARD_POLICY_CA"))},
+		}}))
+	}
+	operator := client(namespace, "AGENT_BOARD_POLICY_OPERATOR")
+	defer operator.Close()
+	guest := client(namespace, "AGENT_BOARD_POLICY_GUEST")
+	defer guest.Close()
+	other := client("east", "AGENT_BOARD_POLICY_OPERATOR")
+	defer other.Close()
+	initial := agentboard.WorkspaceCreatePolicySpec{
+		DefaultImage: "policy:old", AllowedImages: []string{"policy:old"}, DefaultTTL: time.Minute, MaxTTL: time.Minute,
+	}
+	updated := agentboard.WorkspaceCreatePolicySpec{
+		DefaultImage: "policy:new", AllowedImages: []string{"policy:new"}, DefaultTTL: 2 * time.Minute, MaxTTL: 2 * time.Minute,
+	}
+	w := operator.Workspaces
+	require(must(w.GetCreatePolicy(ctx)) == nil, "expected no initial Workspace creation policy")
+	_, err := guest.Workspaces.SetCreatePolicy(ctx, "denied", 0, updated)
+	require(status.Code(err) == codes.PermissionDenied, "guest policy mutation status: %v", err)
+	_, err = other.Workspaces.SetCreatePolicy(ctx, "wrong-namespace", 0, updated)
+	require(status.Code(err) == codes.PermissionDenied, "cross-namespace policy mutation status: %v", err)
+	require(must(w.GetCreatePolicy(ctx)) == nil, "guest mutation changed the policy")
+
+	first := must(w.SetCreatePolicy(ctx, "initialize", 0, initial))
+	require(first.Namespace == namespace && first.RequestID == "initialize" && first.ExpectedRevision == 0 &&
+		first.Policy.Revision == 1 && reflect.DeepEqual(first.Policy.Spec, initial), "wrong initial policy receipt: %+v", first)
+	second := must(w.SetCreatePolicy(ctx, "update", first.Policy.Revision, updated))
+	require(second.Policy.Revision == 2 && reflect.DeepEqual(second.Policy.Spec, updated), "wrong updated policy: %+v", second)
+	require(reflect.DeepEqual(must(w.SetCreatePolicy(ctx, "initialize", 0, initial)), first), "policy replay returned the latest state instead of the original receipt")
+	require(reflect.DeepEqual(must(w.GetCreatePolicy(ctx)), &second.Policy), "policy replay changed the current revision")
+	log.Print("Installed Go SDK: Workspace policy authorization, no-write, and exact replay verified")
 }
 
 func gateway(ctx context.Context, gateway *agentboard.Gateway, endpoint agentboard.Endpoint) {
@@ -159,7 +201,9 @@ func inbox(ctx context.Context, endpoint agentboard.Endpoint, inboxTarget, workl
 	const previewLimit = 16 << 10
 	payload := bytes.Repeat([]byte{0x00, 0xfe, 0x80, 0x41}, previewLimit/4+1)
 	payload[previewLimit] = 0x42
-	check(publisher.Inbox.RegisterSubscription(ctx, topic, sub, "sdk-worker"))
+	registered := must(publisher.Inbox.RegisterSubscriptionWithReceipt(ctx, topic, sub, "sdk-worker"))
+	require(registered == (agentboard.SubscriptionReceipt{SubscriptionID: sub}),
+		"Inbox returned the wrong registration receipt: %+v", registered)
 	check(reader.Inbox.Subscribe(ctx, topic+"-legacy", sub+"-legacy"))
 	subscriptions := must(publisher.Inbox.ListSubscriptions(ctx, "", 1))
 	require(len(subscriptions.Subscriptions) == 1 && subscriptions.Subscriptions[0] == (agentboard.SubscriptionSummary{
@@ -177,13 +221,18 @@ func inbox(ctx context.Context, endpoint agentboard.Endpoint, inboxTarget, workl
 		SubscriptionID: sub + "-legacy", Topic: topic, PageSize: 1,
 	}))
 	require(len(search.Subscriptions) == 0 && search.NextAfterSubscriptionID == "", "Inbox ignored a subscription filter: %+v", search)
-	check(publisher.Inbox.Publish(ctx, topic, message, payload))
+	receipt := must(publisher.Inbox.PublishWithReceipt(ctx, topic, message, payload))
+	require(receipt == (agentboard.PublicationReceipt{MessageID: message}), "Inbox returned the wrong publication receipt: %+v", receipt)
 	page := must(publisher.Inbox.ListDeliveries(ctx, sub, "", 1))
 	require(len(page.Deliveries) == 1 && page.NextAfterDeliveryID == "", "Inbox returned the wrong pending page: %+v", page)
 	pending := page.Deliveries[0]
 	require(pending.DeliveryID != "" && pending.MessageID == message && pending.PublisherSubjectID == "sdk-consumer" &&
 		pending.PublisherKind == "user" && pending.State == "pending" && !pending.MessageIDOmitted &&
 		!pending.PublisherSubjectIDOmitted, "Inbox returned the wrong delivery summary: %+v", pending)
+	fanout := must(publisher.Inbox.ListPublicationDeliveries(ctx, receipt.MessageID, "", 1))
+	require(len(fanout.Deliveries) == 1 && fanout.Deliveries[0] == (agentboard.PublicationDeliverySummary{
+		DeliveryID: pending.DeliveryID, SubscriptionID: sub, State: "pending",
+	}) && fanout.NextAfterDeliveryID == "", "Inbox returned the wrong publication fanout: %+v", fanout)
 	found := must(publisher.Inbox.SearchDeliveries(ctx, sub, agentboard.SearchDeliveriesOptions{
 		MessageID: message, State: agentboard.DeliveryPending, PageSize: 1,
 	}))

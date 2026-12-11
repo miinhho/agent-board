@@ -13,14 +13,14 @@ type A2ATarget struct {
 	Endpoint   string
 }
 
-func (s *Service) CheckA2AOperator(actor identity.Actor) error {
-	return s.authorizeOperator(actor)
+func (s *Service) CheckA2AOperator(ctx context.Context, actor identity.Actor) error {
+	return s.authorizeOperator(ctx, actor)
 }
 
 // InspectA2ATargets resolves only the capabilities requested by the trusted
 // listener. Missing or non-A2A bindings have no target; invocation still needs a grant.
 func (s *Service) InspectA2ATargets(ctx context.Context, actor identity.Actor, ids []string) (map[string]A2ATarget, error) {
-	if err := s.CheckA2AOperator(actor); err != nil {
+	if err := s.CheckA2AOperator(ctx, actor); err != nil {
 		return nil, err
 	}
 	targets := make(map[string]A2ATarget, len(ids))

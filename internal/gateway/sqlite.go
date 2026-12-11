@@ -98,6 +98,9 @@ func OpenSQLite(ctx context.Context, path string) (*SQLiteStore, error) {
 	if err := ensureSQLitePublishedRevisionIndex(ctx, db); err != nil {
 		return nil, errors.Join(fmt.Errorf("prepare gateway publication index: %w", err), db.Close())
 	}
+	if err := ensureSQLiteGrantPageIndex(ctx, db); err != nil {
+		return nil, errors.Join(fmt.Errorf("prepare gateway grant index: %w", err), db.Close())
+	}
 	return &SQLiteStore{registryReader{db: db}}, nil
 }
 

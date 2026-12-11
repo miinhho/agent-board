@@ -1,3 +1,9 @@
+import type {
+	GetCreatePolicyResponse,
+	SetCreatePolicyResponse,
+	CreatePolicy as WireCreatePolicy,
+	WorkspaceCreatePolicyServiceClient,
+} from "./gen/workspace/v1/create_policy";
 import {
 	type CreateWorkspaceResponse,
 	type GetWorkspaceResponse,
@@ -5,8 +11,8 @@ import {
 	type ListWorkspacesResponse,
 	type RunCommandResponse,
 	WorkspaceProviderObservationStatus as WireObservationStatus,
-	type WorkspaceServiceClient,
 	type WorkspaceSummary as WireWorkspaceSummary,
+	type WorkspaceServiceClient,
 } from "./gen/workspace/v1/workspace";
 import type { Duration, Timestamp } from "./time";
 import { type CallOptions, positive, type Rpc, required } from "./transport";
@@ -99,11 +105,95 @@ export interface TemporaryOptions extends CallOptions {
 	cleanupTimeoutMs?: number;
 }
 
+export interface WorkspaceCreatePolicySpec {
+	defaultImage: string;
+	allowedImages: string[];
+	defaultTtl: Duration;
+	maxTtl: Duration;
+}
+
+export interface WorkspaceCreatePolicy {
+	revision: bigint;
+	spec: WorkspaceCreatePolicySpec;
+}
+
+export interface WorkspaceCreatePolicyReceipt {
+	namespace: string;
+	requestId: string;
+	expectedRevision: bigint;
+	policy: WorkspaceCreatePolicy;
+}
+
+function createPolicy(value: WireCreatePolicy): WorkspaceCreatePolicy {
+	const spec = required(value.spec, "Workspace creation policy spec");
+	return {
+		revision: required(
+			value.revision > 0n ? value.revision : undefined,
+			"Workspace creation policy revision",
+		),
+		spec: {
+			defaultImage: spec.defaultImage,
+			allowedImages: spec.allowedImages,
+			defaultTtl: required(spec.defaultTtl, "default Workspace TTL"),
+			maxTtl: required(spec.maxTtl, "maximum Workspace TTL"),
+		},
+	};
+}
+
 export class Workspaces {
 	readonly #rpc: Rpc<WorkspaceServiceClient>;
+	readonly #policyRpc: Rpc<WorkspaceCreatePolicyServiceClient>;
 	/** @internal */
-	constructor(rpc: Rpc<WorkspaceServiceClient>) {
+	constructor(
+		rpc: Rpc<WorkspaceServiceClient>,
+		policyRpc: Rpc<WorkspaceCreatePolicyServiceClient>,
+	) {
 		this.#rpc = rpc;
+		this.#policyRpc = policyRpc;
+	}
+
+	/** Returns undefined when the configured namespace has not set a policy. */
+	async getCreatePolicy(
+		options?: CallOptions,
+	): Promise<WorkspaceCreatePolicy | undefined> {
+		const { policy } = await this.#policyRpc.unary<GetCreatePolicyResponse>(
+			(c, m, o, cb) =>
+				c.getCreatePolicy({ namespace: this.#policyRpc.namespace }, m, o, cb),
+			options,
+		);
+		return policy === undefined ? undefined : createPolicy(policy);
+	}
+
+	/** Use revision 0n for initial setup. Retry an uncertain edit with the same arguments. */
+	async setCreatePolicy(
+		requestId: string,
+		expectedRevision: bigint,
+		spec: WorkspaceCreatePolicySpec,
+		options?: CallOptions,
+	): Promise<WorkspaceCreatePolicyReceipt> {
+		const reply = await this.#policyRpc.unary<SetCreatePolicyResponse>(
+			(c, m, o, cb) =>
+				c.setCreatePolicy(
+					{
+						namespace: this.#policyRpc.namespace,
+						requestId,
+						expectedRevision,
+						spec,
+					},
+					m,
+					o,
+					cb,
+				),
+			options,
+		);
+		return {
+			namespace: reply.namespace,
+			requestId: reply.requestId,
+			expectedRevision: reply.expectedRevision,
+			policy: createPolicy(
+				required(reply.policy, "Workspace creation policy receipt"),
+			),
+		};
 	}
 
 	async create(

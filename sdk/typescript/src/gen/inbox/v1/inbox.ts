@@ -32,6 +32,12 @@ export interface PublishRequest {
 }
 
 export interface PublishResponse {
+  /** Durable acceptance, including an exact replay. This is not a delivery or processing result. */
+  receipt: PublicationReceipt | undefined;
+}
+
+export interface PublicationReceipt {
+  messageId: string;
 }
 
 export interface SubscribeRequest {
@@ -52,6 +58,12 @@ export interface RegisterSubscriptionRequest {
 }
 
 export interface RegisterSubscriptionResponse {
+  /** The durable subscription identity, including an exact replay. */
+  receipt: SubscriptionReceipt | undefined;
+}
+
+export interface SubscriptionReceipt {
+  subscriptionId: string;
 }
 
 export interface SubscriptionSummary {
@@ -135,6 +147,34 @@ export interface SearchDeliveriesRequest {
 export interface SearchDeliveriesResponse {
   deliveries: DeliverySummary[];
   nextAfterDeliveryId: string;
+}
+
+/** Exact publication inspection for Inbox namespace operators. */
+export interface ListPublicationDeliveriesRequest {
+  messageId: string;
+  /** Exclusive delivery ID from this exact publication in this namespace. */
+  afterDeliveryId: string;
+  /** Zero selects the default (50); maximum 100. */
+  pageSize: number;
+  namespace: string;
+}
+
+export interface ListPublicationDeliveriesResponse {
+  /**
+   * A known publication with no recipients returns an empty page.
+   * An unknown message in this namespace returns NOT_FOUND.
+   */
+  deliveries: PublicationDeliverySummary[];
+  nextAfterDeliveryId: string;
+}
+
+export interface PublicationDeliverySummary {
+  deliveryId: string;
+  subscriptionId: string;
+  /** Current stored outcome: pending, acked or rejected. Not lease history. */
+  state: string;
+  /** True when a legacy subscription ID cannot be returned safely. */
+  subscriptionIdOmitted: boolean;
 }
 
 export interface GetDeliveryRequest {
@@ -285,11 +325,14 @@ export const PublishRequest: MessageFns<PublishRequest> = {
 };
 
 function createBasePublishResponse(): PublishResponse {
-  return {};
+  return { receipt: undefined };
 }
 
 export const PublishResponse: MessageFns<PublishResponse> = {
-  encode(_: PublishResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+  encode(message: PublishResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.receipt !== undefined) {
+      PublicationReceipt.encode(message.receipt, writer.uint32(10).fork()).join();
+    }
     return writer;
   },
 
@@ -306,6 +349,14 @@ export const PublishResponse: MessageFns<PublishResponse> = {
       while (reader.pos < end) {
         const tag = reader.uint32();
         switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.receipt = PublicationReceipt.decode(reader, reader.uint32());
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -321,8 +372,66 @@ export const PublishResponse: MessageFns<PublishResponse> = {
   create<I extends Exact<DeepPartial<PublishResponse>, I>>(base?: I): PublishResponse {
     return PublishResponse.fromPartial(base ?? ({} as any));
   },
-  fromPartial<I extends Exact<DeepPartial<PublishResponse>, I>>(_: I): PublishResponse {
+  fromPartial<I extends Exact<DeepPartial<PublishResponse>, I>>(object: I): PublishResponse {
     const message = createBasePublishResponse();
+    message.receipt = (object.receipt !== undefined && object.receipt !== null)
+      ? PublicationReceipt.fromPartial(object.receipt)
+      : undefined;
+    return message;
+  },
+};
+
+function createBasePublicationReceipt(): PublicationReceipt {
+  return { messageId: "" };
+}
+
+export const PublicationReceipt: MessageFns<PublicationReceipt> = {
+  encode(message: PublicationReceipt, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.messageId !== "") {
+      writer.uint32(10).string(message.messageId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): PublicationReceipt {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBasePublicationReceipt();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.messageId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<PublicationReceipt>, I>>(base?: I): PublicationReceipt {
+    return PublicationReceipt.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<PublicationReceipt>, I>>(object: I): PublicationReceipt {
+    const message = createBasePublicationReceipt();
+    message.messageId = object.messageId ?? "";
     return message;
   },
 };
@@ -541,11 +650,14 @@ export const RegisterSubscriptionRequest: MessageFns<RegisterSubscriptionRequest
 };
 
 function createBaseRegisterSubscriptionResponse(): RegisterSubscriptionResponse {
-  return {};
+  return { receipt: undefined };
 }
 
 export const RegisterSubscriptionResponse: MessageFns<RegisterSubscriptionResponse> = {
-  encode(_: RegisterSubscriptionResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+  encode(message: RegisterSubscriptionResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.receipt !== undefined) {
+      SubscriptionReceipt.encode(message.receipt, writer.uint32(10).fork()).join();
+    }
     return writer;
   },
 
@@ -562,6 +674,14 @@ export const RegisterSubscriptionResponse: MessageFns<RegisterSubscriptionRespon
       while (reader.pos < end) {
         const tag = reader.uint32();
         switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.receipt = SubscriptionReceipt.decode(reader, reader.uint32());
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -577,8 +697,66 @@ export const RegisterSubscriptionResponse: MessageFns<RegisterSubscriptionRespon
   create<I extends Exact<DeepPartial<RegisterSubscriptionResponse>, I>>(base?: I): RegisterSubscriptionResponse {
     return RegisterSubscriptionResponse.fromPartial(base ?? ({} as any));
   },
-  fromPartial<I extends Exact<DeepPartial<RegisterSubscriptionResponse>, I>>(_: I): RegisterSubscriptionResponse {
+  fromPartial<I extends Exact<DeepPartial<RegisterSubscriptionResponse>, I>>(object: I): RegisterSubscriptionResponse {
     const message = createBaseRegisterSubscriptionResponse();
+    message.receipt = (object.receipt !== undefined && object.receipt !== null)
+      ? SubscriptionReceipt.fromPartial(object.receipt)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseSubscriptionReceipt(): SubscriptionReceipt {
+  return { subscriptionId: "" };
+}
+
+export const SubscriptionReceipt: MessageFns<SubscriptionReceipt> = {
+  encode(message: SubscriptionReceipt, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.subscriptionId !== "") {
+      writer.uint32(10).string(message.subscriptionId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SubscriptionReceipt {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseSubscriptionReceipt();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.subscriptionId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<SubscriptionReceipt>, I>>(base?: I): SubscriptionReceipt {
+    return SubscriptionReceipt.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SubscriptionReceipt>, I>>(object: I): SubscriptionReceipt {
+    const message = createBaseSubscriptionReceipt();
+    message.subscriptionId = object.subscriptionId ?? "";
     return message;
   },
 };
@@ -1477,6 +1655,263 @@ export const SearchDeliveriesResponse: MessageFns<SearchDeliveriesResponse> = {
   },
 };
 
+function createBaseListPublicationDeliveriesRequest(): ListPublicationDeliveriesRequest {
+  return { messageId: "", afterDeliveryId: "", pageSize: 0, namespace: "" };
+}
+
+export const ListPublicationDeliveriesRequest: MessageFns<ListPublicationDeliveriesRequest> = {
+  encode(message: ListPublicationDeliveriesRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.messageId !== "") {
+      writer.uint32(10).string(message.messageId);
+    }
+    if (message.afterDeliveryId !== "") {
+      writer.uint32(18).string(message.afterDeliveryId);
+    }
+    if (message.pageSize !== 0) {
+      writer.uint32(24).int32(message.pageSize);
+    }
+    if (message.namespace !== "") {
+      writer.uint32(802).string(message.namespace);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ListPublicationDeliveriesRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseListPublicationDeliveriesRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.messageId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.afterDeliveryId = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.pageSize = reader.int32();
+            continue;
+          }
+          case 100: {
+            if (tag !== 802) {
+              break;
+            }
+
+            message.namespace = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ListPublicationDeliveriesRequest>, I>>(
+    base?: I,
+  ): ListPublicationDeliveriesRequest {
+    return ListPublicationDeliveriesRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ListPublicationDeliveriesRequest>, I>>(
+    object: I,
+  ): ListPublicationDeliveriesRequest {
+    const message = createBaseListPublicationDeliveriesRequest();
+    message.messageId = object.messageId ?? "";
+    message.afterDeliveryId = object.afterDeliveryId ?? "";
+    message.pageSize = object.pageSize ?? 0;
+    message.namespace = object.namespace ?? "";
+    return message;
+  },
+};
+
+function createBaseListPublicationDeliveriesResponse(): ListPublicationDeliveriesResponse {
+  return { deliveries: [], nextAfterDeliveryId: "" };
+}
+
+export const ListPublicationDeliveriesResponse: MessageFns<ListPublicationDeliveriesResponse> = {
+  encode(message: ListPublicationDeliveriesResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.deliveries) {
+      PublicationDeliverySummary.encode(v!, writer.uint32(10).fork()).join();
+    }
+    if (message.nextAfterDeliveryId !== "") {
+      writer.uint32(18).string(message.nextAfterDeliveryId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ListPublicationDeliveriesResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseListPublicationDeliveriesResponse();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.deliveries.push(PublicationDeliverySummary.decode(reader, reader.uint32()));
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.nextAfterDeliveryId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ListPublicationDeliveriesResponse>, I>>(
+    base?: I,
+  ): ListPublicationDeliveriesResponse {
+    return ListPublicationDeliveriesResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ListPublicationDeliveriesResponse>, I>>(
+    object: I,
+  ): ListPublicationDeliveriesResponse {
+    const message = createBaseListPublicationDeliveriesResponse();
+    message.deliveries = object.deliveries?.map((e) => PublicationDeliverySummary.fromPartial(e)) || [];
+    message.nextAfterDeliveryId = object.nextAfterDeliveryId ?? "";
+    return message;
+  },
+};
+
+function createBasePublicationDeliverySummary(): PublicationDeliverySummary {
+  return { deliveryId: "", subscriptionId: "", state: "", subscriptionIdOmitted: false };
+}
+
+export const PublicationDeliverySummary: MessageFns<PublicationDeliverySummary> = {
+  encode(message: PublicationDeliverySummary, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.deliveryId !== "") {
+      writer.uint32(10).string(message.deliveryId);
+    }
+    if (message.subscriptionId !== "") {
+      writer.uint32(18).string(message.subscriptionId);
+    }
+    if (message.state !== "") {
+      writer.uint32(26).string(message.state);
+    }
+    if (message.subscriptionIdOmitted !== false) {
+      writer.uint32(32).bool(message.subscriptionIdOmitted);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): PublicationDeliverySummary {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBasePublicationDeliverySummary();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.deliveryId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.subscriptionId = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.state = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 32) {
+              break;
+            }
+
+            message.subscriptionIdOmitted = reader.bool();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<PublicationDeliverySummary>, I>>(base?: I): PublicationDeliverySummary {
+    return PublicationDeliverySummary.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<PublicationDeliverySummary>, I>>(object: I): PublicationDeliverySummary {
+    const message = createBasePublicationDeliverySummary();
+    message.deliveryId = object.deliveryId ?? "";
+    message.subscriptionId = object.subscriptionId ?? "";
+    message.state = object.state ?? "";
+    message.subscriptionIdOmitted = object.subscriptionIdOmitted ?? false;
+    return message;
+  },
+};
+
 function createBaseGetDeliveryRequest(): GetDeliveryRequest {
   return { subscriptionId: "", deliveryId: "", namespace: "" };
 }
@@ -2306,6 +2741,19 @@ export const InboxServiceService = {
       Buffer.from(SearchDeliveriesResponse.encode(value).finish()),
     responseDeserialize: (value: Buffer): SearchDeliveriesResponse => SearchDeliveriesResponse.decode(value),
   },
+  listPublicationDeliveries: {
+    path: "/inbox.v1.InboxService/ListPublicationDeliveries" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: ListPublicationDeliveriesRequest): Buffer =>
+      Buffer.from(ListPublicationDeliveriesRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): ListPublicationDeliveriesRequest =>
+      ListPublicationDeliveriesRequest.decode(value),
+    responseSerialize: (value: ListPublicationDeliveriesResponse): Buffer =>
+      Buffer.from(ListPublicationDeliveriesResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): ListPublicationDeliveriesResponse =>
+      ListPublicationDeliveriesResponse.decode(value),
+  },
   getDelivery: {
     path: "/inbox.v1.InboxService/GetDelivery" as const,
     requestStream: false as const,
@@ -2352,6 +2800,7 @@ export interface InboxServiceServer extends UntypedServiceImplementation {
   searchSubscriptions: handleUnaryCall<SearchSubscriptionsRequest, SearchSubscriptionsResponse>;
   listDeliveries: handleUnaryCall<ListDeliveriesRequest, ListDeliveriesResponse>;
   searchDeliveries: handleUnaryCall<SearchDeliveriesRequest, SearchDeliveriesResponse>;
+  listPublicationDeliveries: handleUnaryCall<ListPublicationDeliveriesRequest, ListPublicationDeliveriesResponse>;
   getDelivery: handleUnaryCall<GetDeliveryRequest, GetDeliveryResponse>;
   claim: handleUnaryCall<ClaimRequest, ClaimResponse>;
   ack: handleUnaryCall<AckRequest, AckResponse>;
@@ -2463,6 +2912,21 @@ export interface InboxServiceClient extends Client {
     metadata: Metadata,
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: SearchDeliveriesResponse) => void,
+  ): ClientUnaryCall;
+  listPublicationDeliveries(
+    request: ListPublicationDeliveriesRequest,
+    callback: (error: ServiceError | null, response: ListPublicationDeliveriesResponse) => void,
+  ): ClientUnaryCall;
+  listPublicationDeliveries(
+    request: ListPublicationDeliveriesRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: ListPublicationDeliveriesResponse) => void,
+  ): ClientUnaryCall;
+  listPublicationDeliveries(
+    request: ListPublicationDeliveriesRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: ListPublicationDeliveriesResponse) => void,
   ): ClientUnaryCall;
   getDelivery(
     request: GetDeliveryRequest,

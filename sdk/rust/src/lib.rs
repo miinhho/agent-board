@@ -23,15 +23,18 @@ pub use gateway_api::{
     ToolResult, Tools, Upstream, Upstreams, VirtualServer, VirtualServers,
 };
 pub use inbox_api::{
-    Delivery, DeliveryDetail, DeliveryPage, DeliveryState, DeliverySummary, Inbox, Publisher,
-    SearchDeliveriesOptions, SearchSubscriptionsOptions, SubscriptionPage, SubscriptionSummary,
+    Delivery, DeliveryDetail, DeliveryPage, DeliveryState, DeliverySummary, Inbox,
+    PublicationDeliveryPage, PublicationDeliverySummary, PublicationReceipt, Publisher,
+    SearchDeliveriesOptions, SearchSubscriptionsOptions, SubscriptionPage, SubscriptionReceipt,
+    SubscriptionSummary,
 };
 pub use transport::{
     AgentBoardOptions, ConnectionOptions, Credential, RoleOptions, TlsIdentity, TlsOptions, Trust,
 };
 pub use types::Timestamp;
 pub use workspaces::{
-    TemporaryError, Workspace, WorkspaceBinding, WorkspaceInspectOptions, WorkspaceInspection,
-    WorkspaceListOptions, WorkspacePage, WorkspaceProviderObservation,
+    TemporaryError, Workspace, WorkspaceBinding, WorkspaceCreatePolicy,
+    WorkspaceCreatePolicyReceipt, WorkspaceCreatePolicySpec, WorkspaceInspectOptions,
+    WorkspaceInspection, WorkspaceListOptions, WorkspacePage, WorkspaceProviderObservation,
     WorkspaceProviderObservationStatus, WorkspaceSummary, Workspaces,
 };

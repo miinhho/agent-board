@@ -62,7 +62,7 @@ type CommandInspector interface {
 }
 
 func (s *Service) InspectCommandRevision(ctx context.Context, actor identity.Actor, id, revision string, commands CommandInspector) (CommandInspection, error) {
-	if err := s.authorizeOperator(actor); err != nil {
+	if err := s.authorizeOperator(ctx, actor); err != nil {
 		return CommandInspection{}, err
 	}
 	if ValidateID(id) != nil || ValidateID(revision) != nil {

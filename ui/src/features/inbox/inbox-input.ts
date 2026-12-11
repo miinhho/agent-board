@@ -7,28 +7,34 @@ const searchId = identity.optional().catch(undefined);
 const exactText = z.string().min(1).optional().catch(undefined);
 export const deliveryOutcomes = ["pending", "acked", "rejected"] as const;
 
+const deliveryCursor = z
+  .string()
+  .regex(/^[0-9a-f]{32}$/)
+  .optional()
+  .catch("");
+const sessionGeneration = z.string().length(22);
+
 export const inboxSearch = z.object({
   namespace: namespace.optional().catch(undefined),
   subscriptionId: subscriptionId.optional().catch(undefined),
   deliveryId: searchId,
   afterSubscriptionId: subscriptionId.optional().catch(""),
-  afterDeliveryId: z
-    .string()
-    .regex(/^[0-9a-f]{32}$/)
-    .optional()
-    .catch(""),
+  afterDeliveryId: deliveryCursor,
   filterSubscriptionId: subscriptionId.optional().catch(undefined),
   topic: exactText,
   messageId: exactText,
   state: z.enum(deliveryOutcomes).optional().catch(undefined),
+  publicationId: searchId,
+  afterPublicationDeliveryId: deliveryCursor,
 });
 
 export type InboxSearch = z.infer<typeof inboxSearch>;
 
 const queryHandle = z.string().min(1).max(36).optional().catch("");
-export const inboxLocation = inboxSearch.extend({
+export const inboxLocation = inboxSearch.omit({ publicationId: true }).extend({
   subscriptionQuery: queryHandle,
   deliveryQuery: queryHandle,
+  publicationQuery: queryHandle,
 });
 export type InboxLocation = z.infer<typeof inboxLocation>;
 
@@ -36,12 +42,13 @@ const inboxQueryIssue = z.enum(["invalid-cursor", "query-expired"]);
 export type InboxQueryIssue = z.infer<typeof inboxQueryIssue>;
 export const inboxRead = inboxSearch.extend({
   issue: inboxQueryIssue.optional(),
-  generation: z.string().length(22).optional(),
+  generation: sessionGeneration.optional(),
 });
 export type InboxRead = z.infer<typeof inboxRead>;
 
 export function hasInvalidInboxCursor(search: InboxSearch) {
   // An empty string is the rejected-input marker. Absence means no cursor.
+  if (search.publicationId) return search.afterPublicationDeliveryId === "";
   return search.subscriptionId
     ? !search.deliveryId && search.afterDeliveryId === ""
     : search.afterSubscriptionId === "";
@@ -67,3 +74,6 @@ export const inboxChange = z.discriminatedUnion("action", [
 ]);
 
 export type InboxChange = z.infer<typeof inboxChange>;
+
+export const inboxWrite = z.object({ change: inboxChange, generation: sessionGeneration });
+export type InboxWrite = z.infer<typeof inboxWrite>;
