@@ -213,12 +213,16 @@ export function AccessScreen({
   result,
   search,
   location,
+  refreshing,
+  returnLink,
   refresh,
   isCurrent,
 }: {
   result: AccessLoadResult;
   search: AccessSearch;
   location: string;
+  refreshing: boolean;
+  returnLink: ReactNode;
   refresh: () => Promise<void>;
   isCurrent: () => boolean;
 }) {
@@ -231,6 +235,7 @@ export function AccessScreen({
   const [task, setTask] = useState<AccessTask>();
   const [masked, setMasked] = useState(false);
   const { kind, subject, afterKind, afterSubject } = search;
+  const sessionState = result.ok ? "admin" : result.reason;
 
   useEffect(() => {
     if (kind && subject) {
@@ -240,8 +245,10 @@ export function AccessScreen({
       const row = document.getElementById(rowId(lastPrincipal.current));
       (row ?? heading.current)?.focus();
       lastPrincipal.current = undefined;
+    } else {
+      heading.current?.focus();
     }
-  }, [kind, subject]);
+  }, [kind, sessionState, subject]);
 
   async function run(intent: ReceiptIntent, send: () => Promise<AccessOutcome>, checking: boolean) {
     if (pendingRequest.current) return;
@@ -336,8 +343,9 @@ export function AccessScreen({
   }
 
   const page = result.ok && !masked ? result.value : undefined;
-  const signOutGeneration =
-    page?.actor.generation ?? ("generation" in result ? result.generation : undefined);
+  const signOutGeneration = refreshing
+    ? undefined
+    : (page?.actor.generation ?? ("generation" in result ? result.generation : undefined));
   const detail = page?.view === "principal" ? page : undefined;
   const currentTask =
     detail &&
@@ -361,15 +369,13 @@ export function AccessScreen({
   );
 
   return (
-    <main role="main" tabIndex={-1} {...stylex.props(styles.page)}>
+    <section {...stylex.props(styles.page)}>
       <VStack gap={5}>
         <nav aria-label="Access location">
           <HStack gap={3} wrap="wrap">
-            <Link to="/" preload={false} {...stylex.props(styles.link)}>
-              Agent Board
-            </Link>
+            {returnLink}
             <Text>Admin / Access</Text>
-            {detail && (
+            {detail && !refreshing && (
               <Link
                 to="/admin/access"
                 search={{ afterKind, afterSubject }}
@@ -385,7 +391,7 @@ export function AccessScreen({
           </HStack>
         </nav>
         <Heading level={1} ref={heading} tabIndex={-1} xstyle={styles.wrap}>
-          {detail ? label(detail.principal) : "Access"}
+          {detail && !refreshing ? label(detail.principal) : "Access"}
         </Heading>
         {!result.ok ? (
           <VStack gap={3}>
@@ -407,11 +413,11 @@ export function AccessScreen({
               </Link>
             )}
           </VStack>
-        ) : masked ? (
+        ) : masked || refreshing ? (
           <output>Refreshing Access…</output>
         ) : null}
         {page?.view === "principals" && (
-          <section aria-labelledby="access-principals">
+          <section aria-labelledby="access-principals" hidden={refreshing}>
             <Heading id="access-principals" level={2}>
               People and workloads
             </Heading>
@@ -466,7 +472,7 @@ export function AccessScreen({
               {detail.principal.enabled ? "Enabled" : "Disabled"}
               {detail.principal.accessAdmin ? " · Access administrator" : ""}
             </Text>
-            <section aria-labelledby="access-memberships">
+            <section aria-labelledby="access-memberships" hidden={refreshing}>
               <VStack gap={3}>
                 <Heading id="access-memberships" level={2}>
                   Namespace memberships
@@ -550,7 +556,7 @@ export function AccessScreen({
                 </HStack>
               </VStack>
             </section>
-            <section aria-labelledby="access-credentials">
+            <section aria-labelledby="access-credentials" hidden={refreshing}>
               <Heading id="access-credentials" level={2}>
                 Credentials
               </Heading>
@@ -669,6 +675,6 @@ export function AccessScreen({
         )}
         {confirmation.element}
       </VStack>
-    </main>
+    </section>
   );
 }
