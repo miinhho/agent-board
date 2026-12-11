@@ -391,7 +391,7 @@ func grantTestActors() (op, other, caller identity.Actor) {
 
 func grantTestService(store Store) *Service {
 	op, other, _ := grantTestActors()
-	return NewService(store, func(actor identity.Actor) bool { return actor == op || actor == other })
+	return NewService(store, func(_ context.Context, actor identity.Actor) bool { return actor == op || actor == other })
 }
 
 func grantTestMCP(revision string) Capability {

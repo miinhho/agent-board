@@ -60,7 +60,7 @@ type ConfiguredGrantPage struct {
 }
 
 func (s *Service) ReadConfiguredGrantContext(ctx context.Context, actor identity.Actor, source ConfiguredGrantSource, pageSize int, pageToken string) (ConfiguredGrantPage, error) {
-	if err := s.authorizeOperator(actor); err != nil {
+	if err := s.authorizeOperator(ctx, actor); err != nil {
 		return ConfiguredGrantPage{}, err
 	}
 	return s.store.ReadConfiguredGrantContext(ctx, actor.Namespace, source, pageSize, pageToken)
