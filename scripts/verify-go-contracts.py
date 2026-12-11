@@ -44,7 +44,13 @@ COMMON = {
         "TestServerWorkloadAssignments/{}/populated_cutover/failed_backfill",
         "TestServerWorkloadAssignments/{}/populated_cutover/validated_restart",
     ],
-    "gateway": ["TestServerRegistry/{}", "TestServerTaskAndPushRecovery/{}", "TestManagedMcpUpstreamUses/{}"],
+    "gateway": [
+        "TestServerRegistry/{}",
+        "TestServerTaskAndPushRecovery/{}",
+        "TestManagedMcpUpstreamUses/{}",
+        "TestConfiguredGrantContext/{}",
+        "TestConfiguredGrantIndexUpgrade/{}",
+    ],
     "gateway/a2ahttp": ["TestOpaqueLookupKeys/{}"],
     "inbox": [
         "TestInboxServer/{}/routing",
@@ -87,6 +93,7 @@ MODELS = {
 def required(engine):
     cases = {(package, test.format(engine)) for package, tests in COMMON.items() for test in tests}
     if engine == "mysql":
+        cases.add(("gateway", "TestConfiguredGrantIndexCatalog/mysql"))
         cases.add(("inbox", "TestInboxServerMySQLRepeatedHour"))
         cases.add(("execution", "TestServerWorkloadAssignments/mysql/malformed_index/marker_absent"))
         cases.add(("execution", "TestServerWorkloadAssignments/mysql/malformed_index/marker_published"))

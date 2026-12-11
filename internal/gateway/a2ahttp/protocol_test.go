@@ -34,7 +34,7 @@ func registry(t *testing.T) *gateway.Service {
 	db, err := gateway.OpenSQLite(t.Context(), filepath.Join(t.TempDir(), "gateway.db"))
 	must(t, err)
 	t.Cleanup(func() { must(t, db.Close()) })
-	return gateway.NewService(db, func(p identity.Actor) bool { return p == admin(p.Namespace) })
+	return gateway.NewService(db, func(_ context.Context, p identity.Actor) bool { return p == admin(p.Namespace) })
 }
 func allowAgent(t *testing.T, s *gateway.Service, p identity.Actor) {
 	t.Helper()

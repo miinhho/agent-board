@@ -47,6 +47,16 @@ func configuredOptions(cfg Config) (fx.Option, error) {
 }
 
 func resolvedOptions(cfg Config, settings resolvedSettings, programs runtimePrograms) (fx.Option, error) {
+	if settings.gatewayAdmission != nil {
+		if len(settings.roles) != 1 || settings.roles[0] != Gateway || settings.Gateway == nil ||
+			settings.gatewayAdmission.authority == "" || settings.gatewayAdmission.source == nil || settings.gatewayAdmission.caller == nil {
+			return nil, errors.Join(errors.New("direct admission requires Gateway-only settings and an Access authority"), programs.close(context.Background()))
+		}
+		if settings.Gateway.A2APush != nil || len(settings.Gateway.Commands) != 0 || len(settings.Gateway.RegisteredRuntimes) != 0 ||
+			len(settings.remoteCommands) != 0 || len(programs) != 0 {
+			return nil, errors.Join(errors.New("direct Gateway admission does not support push or command delegation"), programs.close(context.Background()))
+		}
+	}
 	modules := make(map[Role]fx.Option, len(settings.roles))
 	if settings.serves(Gateway) {
 		modules[Gateway] = gatewayModule(settings, programs)
@@ -75,10 +85,14 @@ func resolvedOptions(cfg Config, settings resolvedSettings, programs runtimeProg
 		fx.ErrorHook(resources),
 		fx.Provide(newAppTelemetry),
 		fx.Decorate(func(tel *telemetry) *grpc.Server {
+			if admission := settings.gatewayAdmission; admission != nil {
+				return roleGRPC(settings.tlsConfig, append(tel.serverOptions(),
+					grpc.ChainUnaryInterceptor(admission.unary()), grpc.ChainStreamInterceptor(scopedStream(admission.admitRPC)))...)
+			}
 			return configuredGRPC(settings.tlsConfig, settings.credentials, settings.identity, tel.serverOptions()...)
 		}),
 		fx.Invoke(resources.useLifecycle, registerReadiness, func(server *grpc.Server) {
-			accessv1.RegisterAccessServiceServer(server, accessRPC{policy: settings.identity})
+			accessv1.RegisterAccessServiceServer(server, accessRPC{policy: settings.identity, admission: settings.gatewayAdmission})
 		}),
 	), nil
 }
@@ -112,7 +126,12 @@ func gatewayModule(settings resolvedSettings, programs runtimePrograms) fx.Optio
 				return nil, fmt.Errorf("open Gateway database: %w", err)
 			}
 			resources.own(lifecycle, func(context.Context) error { return store.Close() })
-			return gateway.NewService(store, settings.identity.IsOperator), nil
+			if settings.gatewayAdmission != nil {
+				return gateway.NewService(store, decisionOperator), nil
+			}
+			return gateway.NewService(store, func(_ context.Context, actor identity.Actor) bool {
+				return settings.identity.IsOperator(actor)
+			}), nil
 		}),
 		fx.Provide(func(in commandRouterInputs, programs runtimePrograms) (*commandRouter, error) {
 			return newCommandRouter(in, settings, programs)
@@ -174,16 +193,11 @@ func newGatewayHTTP(shutdown fx.Shutdowner, settings resolvedSettings, service *
 	if cfg.HTTPListen == "" {
 		return nil, nil
 	}
-	scopeRoute := func(name string, next http.Handler) http.Handler {
-		return settings.credentials.HTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			principal, _ := auth.Principal(r.Context())
-			actor, err := settings.identity.Admit(name, principal)
-			if err != nil {
-				w.Header().Set("Cache-Control", "no-store")
-				http.Error(w, identity.ErrNamespaceDenied.Error(), http.StatusForbidden)
-				return
+	scopeRoute := func(name string, protectStream bool, next http.Handler) http.Handler {
+		return settings.gatewayHTTPAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if ctx, ok := settings.admitGatewayHTTP(w, r, name, protectStream); ok {
+				next.ServeHTTP(w, r.WithContext(ctx))
 			}
-			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), actorKey{}, actor)))
 		}))
 	}
 	scopedActor := func(ctx context.Context) (identity.Actor, bool) {
@@ -196,7 +210,7 @@ func newGatewayHTTP(shutdown fx.Shutdowner, settings resolvedSettings, service *
 		if err != nil {
 			return nil, err
 		}
-		routes[path] = protocols.tel.handler("mcp", scopeRoute(route.Namespace, handler))
+		routes[path] = protocols.tel.handler("mcp", scopeRoute(route.Namespace, false, handler))
 	}
 	var relay *a2ahttp.PushRelay
 	if cfg.A2APush != nil {
@@ -224,7 +238,7 @@ func newGatewayHTTP(shutdown fx.Shutdowner, settings resolvedSettings, service *
 		if err != nil {
 			return nil, err
 		}
-		routes[path] = protocols.tel.handler("a2a", scopeRoute(route.Namespace, handler))
+		routes[path] = protocols.tel.handler("a2a", scopeRoute(route.Namespace, true, handler))
 	}
 	server := &http.Server{TLSConfig: settings.tlsConfig, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: time.Minute, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if handler := routes[r.URL.Path]; handler != nil {

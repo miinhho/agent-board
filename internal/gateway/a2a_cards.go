@@ -109,7 +109,7 @@ func ValidateA2AHTTPS(raw string) error {
 }
 
 func (r *CardRegistrar) RegisterA2ACard(ctx context.Context, actor identity.Actor, id string) (A2ACardReceipt, error) {
-	if err := r.service.authorizeOperator(actor); err != nil {
+	if err := r.service.authorizeOperator(ctx, actor); err != nil {
 		return A2ACardReceipt{}, err
 	}
 	if err := ValidateID(id); err != nil {

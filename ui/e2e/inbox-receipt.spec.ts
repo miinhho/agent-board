@@ -85,16 +85,30 @@ test("Inbox receipt: replays a dropped publication exactly and retries only veri
   const topicFilter = page
     .getByRole("form", { name: "Filter subscriptions" })
     .getByRole("textbox", { name: "Topic", exact: true });
-  await topicFilter.fill(topic);
-  await topicFilter.press("Enter");
-  await expect(page).toHaveURL((url) => url.searchParams.has("subscriptionQuery"));
-  const source = page.url();
-  const form = await compose(page, topic, messageId, payload);
   const writes: string[] = [];
   let committedResponse: string | undefined;
   let verificationReads = 0;
   let substituteDelivery: { from: string; to: string } | undefined;
+  let releaseFilter!: () => void;
+  const filterGate = new Promise<void>((resolve) => {
+    releaseFilter = resolve;
+  });
+  let holdFilter = true;
+  let filterReceived!: () => void;
+  const filterRequested = new Promise<void>((resolve) => {
+    filterReceived = resolve;
+  });
   await page.route(serverFunctions, async (route) => {
+    const request = route.request();
+    if (
+      holdFilter &&
+      request.postData()?.includes(JSON.stringify(topic)) &&
+      !requestBody(request, messageId)
+    ) {
+      holdFilter = false;
+      filterReceived();
+      await filterGate;
+    }
     const body = requestBody(route.request(), messageId);
     if (!body) return route.continue();
     if (body.includes('"action"') && body.includes('"publish"')) {
@@ -115,6 +129,21 @@ test("Inbox receipt: replays a dropped publication exactly and retries only veri
     }
     return route.continue();
   });
+  await topicFilter.fill(topic);
+  await topicFilter.press("Enter");
+  await expect(page).toHaveURL((url) => url.searchParams.has("subscriptionQuery"));
+  const source = page.url();
+  const form = await compose(page, topic, messageId, payload)
+    .then(async (form) => {
+      await filterRequested;
+      await expect(form.getByRole("textbox", { name: /^Payload/ })).toBeFocused();
+      return form;
+    })
+    .finally(releaseFilter);
+  await expect(
+    link(page.getByRole("table", { name: "Inbox subscriptions" }), subscriptions[0]),
+  ).toHaveAttribute("href", /[?&]subscriptionQuery=/);
+  await expect(form.getByRole("textbox", { name: /^Payload/ })).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(button(form, "Publish message")).toBeFocused();
   await page.keyboard.press("Enter");

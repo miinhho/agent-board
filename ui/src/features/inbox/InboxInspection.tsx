@@ -81,6 +81,9 @@ export function InboxInspection({
     }
     const section = pane.current;
     if (!section) return;
+    // A pending inspection can settle after the operator has moved on to another panel.
+    const focused = document.activeElement;
+    if (focused !== document.body && !section.contains(focused)) return;
     if (sameSubscriptions) {
       const returnId = subscriptionId
         ? !deliveryId && sameDeliveries && prior.deliveryId

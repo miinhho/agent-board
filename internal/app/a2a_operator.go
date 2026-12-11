@@ -9,7 +9,6 @@ import (
 
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/gateway/a2ahttp"
-	"github.com/miinhho/agent-board/internal/platform/auth"
 )
 
 type a2aOperatorSettings struct {
@@ -55,7 +54,7 @@ func mountA2AOperator(settings resolvedSettings, service *gateway.Service, route
 		}
 	}
 	verification := a2ahttp.NewVerification(mounts)
-	routes[policy.IndexPath] = settings.credentials.HTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	routes[policy.IndexPath] = settings.gatewayHTTPAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		if r.URL.EscapedPath() != policy.IndexPath {
 			http.NotFound(w, r)
@@ -72,13 +71,12 @@ func mountA2AOperator(settings resolvedSettings, service *gateway.Service, route
 			http.Error(w, "expected one namespace", http.StatusBadRequest)
 			return
 		}
-		principal, _ := auth.Principal(r.Context())
-		actor, err := settings.identity.Admit(namespaces[0], principal)
-		if err != nil {
-			http.Error(w, "namespace access denied", http.StatusForbidden)
+		ctx, ok := settings.admitGatewayHTTP(w, r, namespaces[0], false)
+		if !ok {
 			return
 		}
-		rows, err := verification.Index(r.Context(), service, actor)
+		actor, _ := actorFrom(ctx)
+		rows, err := verification.Index(ctx, service, actor)
 		if errors.Is(err, gateway.ErrForbidden) {
 			http.Error(w, "operator access denied", http.StatusForbidden)
 			return

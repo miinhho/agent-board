@@ -64,6 +64,11 @@ class ReportTests(unittest.TestCase):
         self.assertNotEqual(self.run_report(backend_report).returncode, 0)
         for missing in (
             event("pass", "app", "TestServerDatabaseWaitpointAcrossRestart/mysql/redelivery"),
+            event("pass", "gateway", "TestConfiguredGrantContext/mysql"),
+            event("pass", "gateway", "TestConfiguredGrantContext/postgres"),
+            event("pass", "gateway", "TestConfiguredGrantIndexUpgrade/mysql"),
+            event("pass", "gateway", "TestConfiguredGrantIndexUpgrade/postgres"),
+            event("pass", "gateway", "TestConfiguredGrantIndexCatalog/mysql"),
             event("pass", "inbox", "TestInboxExactPublicationDeliveries/mysql"),
             event("pass", "inbox", "TestInboxExactPublicationDeliveries/postgres"),
             event("pass", "inbox", "TestInboxPublicationIndexUpgradesExistingPostgres"),
@@ -72,6 +77,12 @@ class ReportTests(unittest.TestCase):
                 result = self.run_report([row for row in backend_report if row != missing], "--database-only")
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(missing["Test"], result.stderr)
+        catalog = event("pass", "gateway", "TestConfiguredGrantIndexCatalog/mysql")
+        skipped_catalog = [row for row in backend_report if row != catalog]
+        skipped_catalog.append(event("skip", "gateway", catalog["Test"]))
+        result = self.run_report(skipped_catalog, "--database-only")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(catalog["Test"], result.stderr)
         result = self.run_report(complete + [event("skip", "inbox", "TestInboxServer/mysql/extra")])
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("TestInboxServer/mysql/extra", result.stderr)
