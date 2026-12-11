@@ -1,4 +1,4 @@
-import { createServerFn } from "@tanstack/react-start";
+import { createIsomorphicFn, createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import {
   accessConfigured,
@@ -37,9 +37,10 @@ export const readSession = createServerFn({ method: "GET" })
   .middleware([privateResponse])
   .handler(() => verifySession());
 
-export const readAccessConfiguration = createServerFn({ method: "GET" })
-  .middleware([privateResponse])
-  .handler(() => accessConfigured());
+export const readAccessConfiguration = createIsomorphicFn()
+  .server(() => accessConfigured())
+  // This is a deployment setting stamped by SSR, not a session or permission.
+  .client(() => document.documentElement.hasAttribute("data-board-access-configured"));
 
 export const readAccessNavigation = createServerFn({ method: "GET" })
   .middleware([privateResponse])

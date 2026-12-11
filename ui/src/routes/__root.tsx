@@ -14,13 +14,7 @@ import { readAppearance } from "../server/appearance.functions";
 import { privateHeaders } from "../server/private-response";
 
 export const Route = createRootRoute({
-  loader: async () => {
-    const [appearance, accessConfigured] = await Promise.all([
-      readAppearance(),
-      readAccessConfiguration(),
-    ]);
-    return { appearance, accessConfigured };
-  },
+  loader: () => ({ appearance: readAppearance(), accessConfigured: readAccessConfiguration() }),
   head: () => ({
     meta: [
       {
@@ -81,6 +75,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
       lang="en"
       data-astryx-theme={defaultThemeSlug}
       data-theme={mode === "system" ? undefined : mode}
+      data-board-access-configured={accessConfigured ? "" : undefined}
     >
       <head>
         <HeadContent />

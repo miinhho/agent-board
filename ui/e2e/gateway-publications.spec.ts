@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Page, Request } from "@playwright/test";
 import {
   button,
   consolePath,
@@ -45,6 +45,7 @@ async function holdRequest(
   page: Page,
   method: "GET" | "POST",
   outcome: "pass" | "fail" | "lost-reply" = "pass",
+  matches?: (request: Request) => boolean,
 ) {
   let arrived!: () => void;
   const waiting = new Promise<void>((resolve) => {
@@ -56,7 +57,10 @@ async function holdRequest(
   });
   let started = false;
   await page.route("**/_serverFn/**", async (route) => {
-    if (started || route.request().method() !== method) return route.fallback();
+    const request = route.request();
+    if (started || request.method() !== method || (matches && !matches(request))) {
+      return route.fallback();
+    }
     started = true;
     arrived();
     await gate;
@@ -76,13 +80,31 @@ test("Gateway: quarantine the exact draft when cancelling Back triggers an unava
   const detail = consolePath(consoleURL, "/gateway", { area: "publications", publication });
   await signIn(page, consoleURL);
   await page.goto(list);
+  const detailRead = page.waitForRequest((request) => {
+    const url = new URL(request.url());
+    const payload = url.searchParams.get("payload");
+    return (
+      request.method() === "GET" &&
+      url.pathname.startsWith("/_serverFn/") &&
+      payload?.includes('"area"') &&
+      payload.includes('"publications"') &&
+      payload.includes(JSON.stringify(publication)) &&
+      payload.includes(JSON.stringify(namespace))
+    );
+  });
   await link(page, publication).click();
+  const detailReadURL = (await detailRead).url();
   await expect(heading(page, publication)).toBeVisible();
   const alias = page.getByRole("textbox", { name: /^Alias\b/ });
   await alias.fill("kept-through-unavailable");
   await button(page, "Remove hidden-probe").click();
 
-  const check = await holdRequest(page, "GET", "fail");
+  const check = await holdRequest(
+    page,
+    "GET",
+    "fail",
+    (request) => request.url() === detailReadURL,
+  );
   try {
     await answerDiscard(page, false, () => page.evaluate(() => history.back()));
     await check.waiting;
