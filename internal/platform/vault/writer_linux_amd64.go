@@ -89,9 +89,10 @@ type vaultEnrollmentUse struct {
 }
 
 type vaultStage struct {
-	Intent   VaultIntent   `json:"intent"`
-	Identity vaultObjectID `json:"identity"`
-	Canceled bool          `json:"canceled"`
+	Intent   VaultIntent              `json:"intent"`
+	Identity LinuxVaultIdentityObject `json:"identity"`
+	Canceled bool                     `json:"canceled"`
+	Launch   *vaultStageLaunchPin     `json:"launch,omitempty"`
 }
 
 type vaultCurrent struct {
@@ -227,7 +228,7 @@ type VaultBackup struct {
 func (w *LinuxVaultWriter) PrepareRestore(location VaultEnrollment, original VaultRevision, backup VaultBackup, target LinuxVaultUnlock) (VaultIntent, error) {
 	return w.prepare(location, original, target, func(dir vaultDir, _ VaultIntent, phase string) (*Snapshot, error) {
 		if (phase != established && phase != recovering) || !validEnrollment(backup.Enrollment) || !validRevision(backup.Revision) ||
-			len(backup.Ciphertext) > maxCiphertextBytes || digestVaultCiphertext(backup.Ciphertext) != backup.Revision.CiphertextSHA256 {
+			len(backup.Ciphertext) > maxCiphertextBytes || digestVaultBytes(backup.Ciphertext) != backup.Revision.CiphertextSHA256 {
 			return nil, ErrWriterState
 		}
 		if phase == established {
@@ -258,7 +259,7 @@ func (w *LinuxVaultWriter) PrepareRestore(location VaultEnrollment, original Vau
 
 func (w *LinuxVaultWriter) prepare(location VaultEnrollment, original VaultRevision, target LinuxVaultUnlock, next func(vaultDir, VaultIntent, string) (*Snapshot, error), denyOld *LinuxVaultUnlock) (VaultIntent, error) {
 	var intent VaultIntent
-	var identity vaultObjectID
+	var stage vaultStage
 	err := w.withLocation(location, func(a vaultAdmission, dir vaultDir) error {
 		current, err := w.current(dir, location)
 		if err != nil {
@@ -297,19 +298,16 @@ func (w *LinuxVaultWriter) prepare(location VaultEnrollment, original VaultRevis
 			if err != nil {
 				return err
 			}
-			intent.Proposed.CiphertextSHA256 = digestVaultCiphertext(ciphertext)
+			intent.Proposed.CiphertextSHA256 = digestVaultBytes(ciphertext)
+			stage.Intent = intent
 			key, err := w.openUnlock(intent.Proposed, target, intentIdentityRequest(w.binding.ScopeID, intent, VaultCustodyStage))
 			if err != nil {
 				return err
 			}
 			if key != nil {
 				defer closeWriterHandle(key)
-				identity, err = writerIdentityID(key)
-				if err != nil {
-					return err
-				}
 			}
-			verified, err := readWriterSnapshot(ciphertext, intent.Proposed, target, key, w.binding)
+			verified, err := w.readStageSnapshot(ciphertext, target, key, &stage, true)
 			if err != nil {
 				return err
 			}
@@ -332,7 +330,7 @@ func (w *LinuxVaultWriter) prepare(location VaultEnrollment, original VaultRevis
 		}); err != nil {
 			return err
 		}
-		return dir.saveRecord(intentName(id), vaultStage{Intent: intent, Identity: identity}, false)
+		return dir.saveRecord(intentName(id), stage, false)
 	})
 	if err != nil {
 		// Preparing an orphan leaf cannot change active selection.
@@ -398,7 +396,7 @@ func (w *LinuxVaultWriter) publishIntent(intent VaultIntent, target LinuxVaultUn
 }
 
 func (w *LinuxVaultWriter) withVerifiedStage(dir vaultDir, intent VaultIntent, target LinuxVaultUnlock, syncFile bool, publish func() error) error {
-	stage, err := readWriterIntent(dir, intent)
+	stage, err := w.readWriterIntent(dir, intent)
 	if err != nil || stage.Canceled {
 		return ErrWriterConflict
 	}
@@ -412,12 +410,8 @@ func (w *LinuxVaultWriter) withVerifiedStage(dir vaultDir, intent VaultIntent, t
 	}
 	if key != nil {
 		defer closeWriterHandle(key)
-		actual, err := writerIdentityID(key)
-		if err != nil || actual != stage.Identity {
-			return ErrWriterCustody
-		}
 	}
-	snapshot, err := readWriterSnapshot(ciphertext, intent.Proposed, target, key, w.binding)
+	snapshot, err := w.readStageSnapshot(ciphertext, target, key, &stage, false)
 	if err != nil {
 		return err
 	}
@@ -481,15 +475,15 @@ func (w *LinuxVaultWriter) CancelPublication(intent VaultIntent, originalUnlock 
 		if a.Phase != established || a.Reservation != intent.Proposed || current != intent.Original {
 			return ErrWriterConflict
 		}
-		stage, err := readWriterIntent(dir, intent)
+		stage, err := w.readWriterIntent(dir, intent)
 		if err != nil {
 			return err
 		}
 		original, err := w.loadRecent(dir, a)
-		if err != nil || original.Proposed != current {
+		if err != nil || original.Intent.Proposed != current {
 			return ErrWriterState
 		}
-		return w.withVerifiedStage(dir, original, originalUnlock, true, func() error {
+		return w.withVerifiedStage(dir, original.Intent, originalUnlock, true, func() error {
 			record := vaultCurrent{Version: 1, Scope: w.binding.ScopeID, Enrollment: intent.Enrollment, Revision: current}
 			if err := dir.saveRecord(currentName, record, true); err != nil {
 				return err
@@ -623,7 +617,7 @@ func (w *LinuxVaultWriter) readCiphertext(dir vaultDir, revision VaultRevision, 
 		return nil, ErrWriterStorage
 	}
 	data, err := readWriterFile(file, maxCiphertextBytes)
-	if err != nil || digestVaultCiphertext(data) != revision.CiphertextSHA256 {
+	if err != nil || digestVaultBytes(data) != revision.CiphertextSHA256 {
 		return nil, ErrWriterState
 	}
 	return data, nil
@@ -645,13 +639,13 @@ func (w *LinuxVaultWriter) saveAdmission(a vaultAdmission) error {
 	return w.control.saveRecord(admissionName, a, true)
 }
 
-func (w *LinuxVaultWriter) loadRecent(dir vaultDir, a vaultAdmission) (VaultIntent, error) {
+func (w *LinuxVaultWriter) loadRecent(dir vaultDir, a vaultAdmission) (vaultStage, error) {
 	var stage vaultStage
 	if !validRevision(a.Recent) || dir.loadRecord(intentName(a.Recent.ID), &stage) != nil ||
-		!validIntent(stage.Intent) || stage.Intent.Enrollment != a.Location || stage.Intent.Proposed != a.Recent || stage.Canceled {
-		return VaultIntent{}, ErrWriterState
+		stage.Intent.Enrollment != a.Location || stage.Intent.Proposed != a.Recent || stage.Canceled || !stage.valid(w.binding) {
+		return vaultStage{}, ErrWriterState
 	}
-	return stage.Intent, nil
+	return stage, nil
 }
 
 func (w *LinuxVaultWriter) withLocation(location VaultEnrollment, action func(vaultAdmission, vaultDir) error) error {
@@ -745,17 +739,21 @@ func readWriterSnapshot(ciphertext []byte, revision VaultRevision, unlock LinuxV
 	} else {
 		snapshot, err = ReadPassphrase(bytes.NewReader(ciphertext), unlock.Passphrase, binding)
 	}
+	return checkWriterGeneration(snapshot, err, revision.Generation)
+}
+
+func checkWriterGeneration(snapshot *Snapshot, err error, generation uint64) (*Snapshot, error) {
 	if err != nil {
 		return nil, err
 	}
-	if snapshot.generation != revision.Generation {
+	if snapshot.generation != generation {
 		eraseSnapshot(snapshot)
 		return nil, ErrInvalidSnapshot
 	}
 	return snapshot, nil
 }
 
-func digestVaultCiphertext(data []byte) string {
+func digestVaultBytes(data []byte) string {
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
 }
@@ -764,10 +762,9 @@ func bundleName(id EntryID) string { return "bundle-" + string(id) + ".age" }
 
 func intentName(id EntryID) string { return "intent-" + string(id) }
 
-func readWriterIntent(dir vaultDir, expected VaultIntent) (vaultStage, error) {
+func (w *LinuxVaultWriter) readWriterIntent(dir vaultDir, expected VaultIntent) (vaultStage, error) {
 	var saved vaultStage
-	if err := dir.loadRecord(intentName(expected.Proposed.ID), &saved); err != nil || saved.Intent != expected ||
-		(expected.Proposed.Mode == identityMode) != (saved.Identity != (vaultObjectID{})) {
+	if err := dir.loadRecord(intentName(expected.Proposed.ID), &saved); err != nil || saved.Intent != expected || !saved.valid(w.binding) {
 		return vaultStage{}, ErrWriterConflict
 	}
 	return saved, nil
