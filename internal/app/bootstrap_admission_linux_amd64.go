@@ -12,8 +12,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unsafe"
 
+	"github.com/miinhho/agent-board/internal/platform/launchfd"
 	"github.com/miinhho/agent-board/internal/platform/vault"
 	"golang.org/x/sys/unix"
 )
@@ -73,13 +73,7 @@ type linuxLaunchPID struct {
 	Inode  uint64 `json:"inode"`
 }
 
-type linuxLaunchAnchor struct {
-	MountID  uint64 `json:"mount_id"`
-	LegacyID uint32 `json:"legacy_mount_id"`
-	Major    uint32 `json:"major"`
-	Minor    uint32 `json:"minor"`
-	Inode    uint64 `json:"inode"`
-}
+type linuxLaunchAnchor = launchfd.MountIdentity
 
 func (linuxLaunchRecord) Format(out fmt.State, _ rune) {
 	_, _ = io.WriteString(out, "[redacted Linux launch record]")
@@ -105,7 +99,7 @@ func (a *linuxLaunchAdmission) close() {
 }
 
 func (a *linuxLaunchAdmission) live() bool {
-	return unix.Getppid() == int(a.record.Parent.PID) && linuxLaunchPIDAlive(a.parent) && linuxLaunchPIDAlive(a.owner)
+	return unix.Getppid() == int(a.record.Parent.PID) && launchfd.PIDAlive(a.parent) && launchfd.PIDAlive(a.owner)
 }
 
 // readLinuxLaunchAdmission is only for a freshly exec'd process with the
@@ -140,10 +134,10 @@ func readLinuxLaunchAdmission(control int, label string) (_ *linuxLaunchAdmissio
 			return nil, errBootstrapCustody
 		}
 	}
-	procMount, ok := linuxLaunchStatMount(proc, unix.PROC_SUPER_MAGIC, "proc")
+	procMount, ok := launchfd.InspectMount(proc, unix.PROC_SUPER_MAGIC, "proc")
 	const procFlags = unix.MOUNT_ATTR_NODEV | unix.MOUNT_ATTR_NOSUID | unix.MOUNT_ATTR_NOEXEC
-	if !ok || procMount.parent != procMount.anchor.MountID || procMount.attributes&procFlags != procFlags ||
-		!procMount.directory(proc, 1) || !linuxLaunchInitialNamespace(proc) {
+	if !ok || procMount.Parent != procMount.Identity.MountID || procMount.Attributes&procFlags != procFlags ||
+		!procMount.Directory(proc, 1) || !linuxLaunchInitialNamespace(proc) {
 		return nil, errBootstrapCustody
 	}
 	body := make([]byte, size-linuxLaunchHeaderSize)
@@ -156,7 +150,7 @@ func readLinuxLaunchAdmission(control int, label string) (_ *linuxLaunchAdmissio
 		return nil, err
 	}
 	r := &a.record
-	if procMount.anchor != r.Proc || !r.Custody.matchesDaemon() ||
+	if procMount.Identity != r.Proc || !r.Custody.matchesDaemon() ||
 		int(r.Self.PID) != unix.Getpid() || int(r.Parent.PID) != unix.Getppid() {
 		return nil, errBootstrapCustody
 	}
@@ -171,8 +165,8 @@ func readLinuxLaunchAdmission(control int, label string) (_ *linuxLaunchAdmissio
 	if a.owner, ok = r.Owner.open(); !ok {
 		return nil, errBootstrapCustody
 	}
-	ext4Mount, ok := linuxLaunchStatMount(ext4, unix.EXT4_SUPER_MAGIC, "ext4")
-	if !ok || !ext4Mount.directory(ext4, 2) || ext4Mount.anchor != r.Ext4 || !a.live() {
+	ext4Mount, ok := launchfd.InspectMount(ext4, unix.EXT4_SUPER_MAGIC, "ext4")
+	if !ok || !ext4Mount.Directory(ext4, 2) || ext4Mount.Identity != r.Ext4 || !a.live() {
 		return nil, errBootstrapCustody
 	}
 	a.anchors.Mount = vault.LinuxVaultMount{ID: uint64(r.Ext4.LegacyID), Major: r.Ext4.Major, Minor: r.Ext4.Minor}
@@ -245,7 +239,7 @@ func decodeLinuxLaunchRecord(data []byte, label string) (linuxLaunchRecord, erro
 		!decodeLinuxLaunchPin(r.CiphertextPin, nil) || !decodeLinuxLaunchPin(r.IdentityPin, nil) ||
 		!r.Self.valid() || !r.Parent.valid() || !r.Owner.valid() || r.Self.PID == r.Parent.PID ||
 		r.Self.PID == r.Owner.PID || r.Parent.PID == r.Owner.PID ||
-		!r.Proc.valid(1) || !r.Ext4.valid(2) || r.Proc.MountID == r.Ext4.MountID {
+		!validLinuxLaunchAnchor(r.Proc, 1) || !validLinuxLaunchAnchor(r.Ext4, 2) || r.Proc.MountID == r.Ext4.MountID {
 		return linuxLaunchRecord{}, errBootstrapCustody
 	}
 	for slot, input := range r.Public {
@@ -336,73 +330,15 @@ func (p linuxLaunchPID) open() (int, bool) {
 		return -1, false
 	}
 	var st unix.Stat_t
-	if unix.Fstat(fd, &st) != nil || st.Dev != p.Device || st.Ino != p.Inode || !linuxLaunchPIDAlive(fd) {
+	if unix.Fstat(fd, &st) != nil || st.Dev != p.Device || st.Ino != p.Inode || !launchfd.PIDAlive(fd) {
 		_ = unix.Close(fd)
 		return -1, false
 	}
 	return fd, true
 }
 
-func linuxLaunchPIDAlive(fd int) bool {
-	if fd < 0 {
-		return false
-	}
-	poll := [...]unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
-	n, err := unix.Poll(poll[:], 0)
-	return err == nil && n == 0
-}
-
-func (a linuxLaunchAnchor) valid(root uint64) bool {
+func validLinuxLaunchAnchor(a linuxLaunchAnchor, root uint64) bool {
 	return a.MountID != 0 && a.LegacyID != 0 && a.Inode == root
-}
-
-type linuxLaunchMount struct {
-	anchor             linuxLaunchAnchor
-	parent, attributes uint64
-}
-
-func linuxLaunchStatMount(fd int, magic uint64, name string) (linuxLaunchMount, bool) {
-	// Linux v7.0 UAPI on amd64: mnt_id_req v0 and the fixed statmount
-	// header followed by strings. Only basic fields and the kernel FS type
-	// are requested; mount options/source/path can invoke filesystem hooks.
-	const byFD = 1
-	const mask = 1 | 2 | 0x20 // STATMOUNT_SB_BASIC | STATMOUNT_MNT_BASIC | STATMOUNT_FS_TYPE
-	const fixedSize = 512
-	var req [24]byte
-	var out [fixedSize + 64]byte
-	le := binary.LittleEndian
-	le.PutUint32(req[:4], uint32(len(req)))
-	le.PutUint32(req[4:8], uint32(fd))
-	le.PutUint64(req[16:24], mask)
-	_, _, errno := unix.Syscall6(unix.SYS_STATMOUNT, uintptr(unsafe.Pointer(&req[0])), uintptr(unsafe.Pointer(&out[0])), uintptr(len(out)), byFD, 0, 0)
-	if errno != 0 {
-		return linuxLaunchMount{}, false
-	}
-	size, str := int(le.Uint32(out[:4])), fixedSize+int(le.Uint32(out[36:40]))
-	if size > len(out) || str >= size || str+len(name) >= size || out[str+len(name)] != 0 ||
-		string(out[str:str+len(name)]) != name || le.Uint64(out[8:16])&mask != mask ||
-		le.Uint64(out[24:32]) != magic || le.Uint64(out[64:72])&unix.MOUNT_ATTR_IDMAP != 0 {
-		return linuxLaunchMount{}, false
-	}
-	return linuxLaunchMount{
-		anchor: linuxLaunchAnchor{MountID: le.Uint64(out[40:48]), LegacyID: le.Uint32(out[56:60]),
-			Major: le.Uint32(out[16:20]), Minor: le.Uint32(out[20:24])},
-		parent: le.Uint64(out[48:56]), attributes: le.Uint64(out[64:72]),
-	}, true
-}
-
-// directory is called only after the restricted mount type check succeeded.
-func (m *linuxLaunchMount) directory(fd int, root uint64) bool {
-	flags, err := unix.FcntlInt(uintptr(fd), unix.F_GETFL, 0)
-	const mask = unix.STATX_TYPE | unix.STATX_INO | unix.STATX_MNT_ID_UNIQUE
-	var st unix.Statx_t
-	if err != nil || flags&unix.O_PATH == 0 ||
-		unix.Statx(fd, "", unix.AT_EMPTY_PATH|unix.AT_STATX_DONT_SYNC, mask, &st) != nil || st.Mask&mask != mask ||
-		st.Mode&unix.S_IFMT != unix.S_IFDIR || st.Ino != root || st.Mnt_id != m.anchor.MountID {
-		return false
-	}
-	m.anchor.Inode = st.Ino
-	return true
 }
 
 func linuxLaunchInitialNamespace(proc int) bool {
