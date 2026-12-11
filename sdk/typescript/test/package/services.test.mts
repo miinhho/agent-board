@@ -75,6 +75,41 @@ test("Inbox", async () => {
 		});
 		await expect(worker.inbox.claim(subscriptionId)).resolves.toBeUndefined();
 
+		const rejectedMessageId = "typescript-rejected-message";
+		await operator.inbox.publish(topic, rejectedMessageId, payload);
+		const rejected = requireDelivery(await worker.inbox.claim(subscriptionId));
+		expect(rejected.messageId).toBe(rejectedMessageId);
+		await rejected.reject("not accepted");
+		await expect(
+			operator.inbox.getDelivery(subscriptionId, rejected.deliveryId),
+		).resolves.toMatchObject({
+			delivery: { deliveryId: rejected.deliveryId, state: "rejected" },
+			rejectionReason: "not accepted",
+		});
+		const first = await operator.inbox.listDeliveries(subscriptionId, {
+			pageSize: 1,
+		});
+		expect(first.deliveries).toHaveLength(1);
+		expect(first.nextAfterDeliveryId).toBe(first.deliveries[0].deliveryId);
+		const last = await operator.inbox.listDeliveries(subscriptionId, {
+			pageSize: 1,
+			afterDeliveryId: first.nextAfterDeliveryId,
+		});
+		expect(last.deliveries).toHaveLength(1);
+		expect(last.nextAfterDeliveryId).toBe("");
+		expect(
+			new Map(
+				[...first.deliveries, ...last.deliveries].map(
+					({ deliveryId, state }) => [deliveryId, state],
+				),
+			),
+		).toEqual(
+			new Map([
+				[delivery.deliveryId, "acked"],
+				[rejected.deliveryId, "rejected"],
+			]),
+		);
+
 		const closeMessageId = "typescript-close-message";
 		await operator.inbox.publish(topic, closeMessageId, payload);
 		const holder = new AgentBoard(options(workloadToken));

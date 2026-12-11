@@ -53,6 +53,7 @@
     "test": "vitest run test/unit/",
     "test:pack": "node test/package/installed.mjs artifact",
     "test:access": "node test/package/installed.mjs access",
+    "test:assignment": "node test/package/installed.mjs assignment",
     "test:live": "node test/package/installed.mjs live"
   },
   "dependencies": {

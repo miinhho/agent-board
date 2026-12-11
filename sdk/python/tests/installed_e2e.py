@@ -83,6 +83,30 @@ def test_inbox_ack_and_live_lease_on_close() -> None:
         )
         assert worker.inbox.claim(subscription) is None
 
+        rejected_message = f"{prefix}-rejected"
+        publisher.publish(topic, rejected_message, payload)
+        rejected = worker.inbox.claim(subscription)
+        assert rejected is not None and rejected.message_id == rejected_message
+        rejected.reject("not accepted")
+        rejected_id = rejected.lease.delivery_id
+        detail = publisher.get_delivery(subscription, rejected_id)
+        assert (detail.delivery.delivery_id, detail.delivery.state) == (
+            rejected_id,
+            "rejected",
+        )
+        assert detail.rejection_reason == "not accepted"
+        first = publisher.list_deliveries(subscription, page_size=1)
+        assert len(first.deliveries) == 1
+        assert first.next_after_delivery_id == first.deliveries[0].delivery_id
+        last = publisher.list_deliveries(
+            subscription, after_delivery_id=first.next_after_delivery_id, page_size=1
+        )
+        assert len(last.deliveries) == 1 and not last.next_after_delivery_id
+        assert {
+            (row.delivery_id, row.state)
+            for row in (*first.deliveries, *last.deliveries)
+        } == {(delivery_id, "acked"), (rejected_id, "rejected")}
+
         held_message = f"{prefix}-held"
         publisher.publish(topic, held_message, payload)
         with worker_client() as holder:

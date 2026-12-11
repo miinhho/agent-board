@@ -13,13 +13,14 @@ function selectedScenarios(args) {
 		switch (args[0]) {
 			case "artifact":
 			case "access":
+			case "assignment":
 				return args;
 			case "live":
 				return ["artifact", "access", "services"];
 		}
 	}
 	throw new Error(
-		"Usage: node test/package/installed.mjs artifact|access|live",
+		"Usage: node test/package/installed.mjs artifact|access|assignment|live",
 	);
 }
 
@@ -28,7 +29,10 @@ function node(args, cwd) {
 }
 
 function stageScenarios(consumer, scenarios) {
-	const sources = scenarios.map((scenario) => `${scenario}.test.mts`);
+	const sources = scenarios.map(
+		(scenario) =>
+			`${scenario === "assignment" ? "services" : scenario}.test.mts`,
+	);
 	for (const file of ["run.mjs", ...sources]) {
 		copyFileSync(join(fixtures, file), join(consumer, file));
 	}
@@ -98,6 +102,7 @@ function main() {
 					if (previous) verifyAccess(resolve(previous), launcher, true);
 					break;
 				}
+				case "assignment":
 				case "services":
 					runGoFixture("TestInstalledSDKServices", repo, {
 						AGENT_BOARD_SDK_CONSUMER_COMMAND: JSON.stringify([
