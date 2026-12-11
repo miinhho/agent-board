@@ -42,7 +42,10 @@ func (r *inboxRPC) Publish(ctx context.Context, request *inboxv1.PublishRequest)
 		Topic: request.GetTopic(), MessageID: request.GetMessageId(), Payload: request.GetPayload(),
 		PublisherTraceparent: singleTraceparent(metadata.ValueFromIncomingContext(ctx, tracecontext.Header)),
 	})
-	return &inboxv1.PublishResponse{}, inboxError(err)
+	if err != nil {
+		return nil, inboxError(err)
+	}
+	return &inboxv1.PublishResponse{Receipt: &inboxv1.PublicationReceipt{MessageId: request.GetMessageId()}}, nil
 }
 
 func (r *inboxRPC) Subscribe(ctx context.Context, request *inboxv1.SubscribeRequest) (*inboxv1.SubscribeResponse, error) {
@@ -65,7 +68,10 @@ func (r *inboxRPC) RegisterSubscription(ctx context.Context, request *inboxv1.Re
 	err = r.svc.RegisterSubscription(ctx, actor, inbox.SubscribeRequest{
 		Topic: request.GetTopic(), SubscriptionID: request.GetSubscriptionId(),
 	}, request.GetWorkloadId())
-	return &inboxv1.RegisterSubscriptionResponse{}, inboxError(err)
+	if err != nil {
+		return nil, inboxError(err)
+	}
+	return &inboxv1.RegisterSubscriptionResponse{Receipt: &inboxv1.SubscriptionReceipt{SubscriptionId: request.GetSubscriptionId()}}, nil
 }
 
 func (r *inboxRPC) ListSubscriptions(ctx context.Context, request *inboxv1.ListSubscriptionsRequest) (*inboxv1.ListSubscriptionsResponse, error) {
@@ -129,6 +135,24 @@ func (r *inboxRPC) SearchDeliveries(ctx context.Context, request *inboxv1.Search
 		return nil, inboxSearchError(err)
 	}
 	return &inboxv1.SearchDeliveriesResponse{Deliveries: protoDeliverySummaries(items), NextAfterDeliveryId: next}, nil
+}
+
+func (r *inboxRPC) ListPublicationDeliveries(ctx context.Context, request *inboxv1.ListPublicationDeliveriesRequest) (*inboxv1.ListPublicationDeliveriesResponse, error) {
+	actor, err := actorFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	items, next, err := r.svc.ListPublicationDeliveries(ctx, actor, request.GetMessageId(), request.GetAfterDeliveryId(), int(request.GetPageSize()))
+	if err != nil {
+		return nil, inboxSearchError(err)
+	}
+	deliveries := make([]*inboxv1.PublicationDeliverySummary, len(items))
+	for i, item := range items {
+		deliveries[i] = &inboxv1.PublicationDeliverySummary{
+			DeliveryId: item.ID, SubscriptionId: item.SubscriptionID, State: item.State, SubscriptionIdOmitted: item.SubscriptionIDOmitted,
+		}
+	}
+	return &inboxv1.ListPublicationDeliveriesResponse{Deliveries: deliveries, NextAfterDeliveryId: next}, nil
 }
 
 func protoDeliverySummaries(items []inbox.DeliverySummary) []*inboxv1.DeliverySummary {
@@ -226,7 +250,7 @@ func inboxError(err error) error {
 	return publicError(err,
 		errorCode{inbox.ErrInvalidArgument, codes.InvalidArgument}, errorCode{inbox.ErrPermissionDenied, codes.PermissionDenied},
 		errorCode{inbox.ErrNotFound, codes.NotFound}, errorCode{inbox.ErrConflict, codes.AlreadyExists},
-		errorCode{inbox.ErrStaleLease, codes.FailedPrecondition})
+		errorCode{inbox.ErrStaleLease, codes.FailedPrecondition}, errorCode{inbox.ErrPublicationNotFound, codes.NotFound})
 }
 
 func inboxSearchError(err error) error {

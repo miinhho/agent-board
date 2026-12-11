@@ -14,6 +14,7 @@ service InboxService {
   rpc SearchSubscriptions(SearchSubscriptionsRequest) returns (SearchSubscriptionsResponse);
   rpc ListDeliveries(ListDeliveriesRequest) returns (ListDeliveriesResponse);
   rpc SearchDeliveries(SearchDeliveriesRequest) returns (SearchDeliveriesResponse);
+  rpc ListPublicationDeliveries(ListPublicationDeliveriesRequest) returns (ListPublicationDeliveriesResponse);
   rpc GetDelivery(GetDeliveryRequest) returns (GetDeliveryResponse);
   rpc Claim(ClaimRequest) returns (ClaimResponse);
   rpc Ack(AckRequest) returns (AckResponse);
@@ -26,7 +27,13 @@ message PublishRequest {
   bytes payload = 3;
   string namespace = 100;
 }
-message PublishResponse {}
+message PublishResponse {
+  // Durable acceptance, including an exact replay. This is not a delivery or processing result.
+  PublicationReceipt receipt = 1;
+}
+message PublicationReceipt {
+  string message_id = 1;
+}
 
 message SubscribeRequest {
   string topic = 1;
@@ -41,7 +48,13 @@ message RegisterSubscriptionRequest {
   string workload_id = 3;
   string namespace = 100;
 }
-message RegisterSubscriptionResponse {}
+message RegisterSubscriptionResponse {
+  // The durable subscription identity, including an exact replay.
+  SubscriptionReceipt receipt = 1;
+}
+message SubscriptionReceipt {
+  string subscription_id = 1;
+}
 message SubscriptionSummary {
   string subscription_id = 1;
   string topic = 2;
@@ -112,6 +125,29 @@ message SearchDeliveriesRequest {
 message SearchDeliveriesResponse {
   repeated DeliverySummary deliveries = 1;
   string next_after_delivery_id = 2;
+}
+// Exact publication inspection for Inbox namespace operators.
+message ListPublicationDeliveriesRequest {
+  string message_id = 1;
+  // Exclusive delivery ID from this exact publication in this namespace.
+  string after_delivery_id = 2;
+  // Zero selects the default (50); maximum 100.
+  int32 page_size = 3;
+  string namespace = 100;
+}
+message ListPublicationDeliveriesResponse {
+  // A known publication with no recipients returns an empty page.
+  // An unknown message in this namespace returns NOT_FOUND.
+  repeated PublicationDeliverySummary deliveries = 1;
+  string next_after_delivery_id = 2;
+}
+message PublicationDeliverySummary {
+  string delivery_id = 1;
+  string subscription_id = 2;
+  // Current stored outcome: pending, acked or rejected. Not lease history.
+  string state = 3;
+  // True when a legacy subscription ID cannot be returned safely.
+  bool subscription_id_omitted = 4;
 }
 message GetDeliveryRequest {
   string subscription_id = 1;

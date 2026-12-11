@@ -11,11 +11,12 @@ import (
 )
 
 var (
-	ErrInvalidArgument  = errors.New("invalid inbox argument")
-	ErrPermissionDenied = errors.New("inbox access denied")
-	ErrNotFound         = errors.New("inbox subscription not found")
-	ErrConflict         = errors.New("inbox identity already used for a different request")
-	ErrStaleLease       = errors.New("inbox delivery lease is no longer current")
+	ErrInvalidArgument     = errors.New("invalid inbox argument")
+	ErrPermissionDenied    = errors.New("inbox access denied")
+	ErrNotFound            = errors.New("inbox subscription not found")
+	ErrPublicationNotFound = errors.New("inbox publication not found")
+	ErrConflict            = errors.New("inbox identity already used for a different request")
+	ErrStaleLease          = errors.New("inbox delivery lease is no longer current")
 )
 
 type PublishRequest struct {
@@ -62,6 +63,7 @@ type Store interface {
 	Reject(ctx context.Context, actor identity.Actor, lease Lease, reason string) error
 	SearchSubscriptions(ctx context.Context, namespace, after string, size int, filter SubscriptionFilter) ([]SubscriptionSummary, string, error)
 	SearchDeliveries(ctx context.Context, namespace, subscriptionID, after string, size int, filter DeliveryFilter) ([]DeliverySummary, string, error)
+	ListPublicationDeliveries(ctx context.Context, namespace, messageID, after string, size int) ([]PublicationDeliverySummary, string, error)
 	GetDelivery(ctx context.Context, namespace, subscriptionID, deliveryID string) (DeliveryView, error)
 }
 

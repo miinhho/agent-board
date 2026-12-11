@@ -321,9 +321,10 @@ async fn verify_inbox(sender: Inbox, consumer: Inbox) -> Check {
     const PREVIEW_LIMIT: usize = 16 * 1024;
     let mut payload = PAYLOAD.repeat(PREVIEW_LIMIT / PAYLOAD.len() + 1);
     payload[PREVIEW_LIMIT] = b'B';
-    sender
-        .register_subscription(topic, subscription, "sdk-worker")
+    let registered = sender
+        .register_subscription_with_receipt(topic, subscription, "sdk-worker")
         .await?;
+    assert_eq!(registered.subscription_id, subscription);
     consumer
         .subscribe("rust-topic-legacy", "rust-subscription-legacy")
         .await?;
@@ -360,7 +361,10 @@ async fn verify_inbox(sender: Inbox, consumer: Inbox) -> Check {
         tail
     );
     assert!(consumer.claim(subscription).await?.is_none());
-    sender.publish(topic, "rust-ack", payload.clone()).await?;
+    let receipt = sender
+        .publish_with_receipt(topic, "rust-ack", payload.clone())
+        .await?;
+    assert_eq!(receipt.message_id, "rust-ack");
     let page = sender.list_deliveries(subscription, None, 1).await?;
     let [pending] = page.deliveries.as_slice() else {
         panic!("expected one pending delivery, got {page:?}");
@@ -372,6 +376,16 @@ async fn verify_inbox(sender: Inbox, consumer: Inbox) -> Check {
     assert_eq!(pending.publisher_kind, "user");
     assert_eq!(pending.state, "pending");
     assert!(!pending.message_id_omitted && !pending.publisher_subject_id_omitted);
+    let fanout = sender
+        .list_publication_deliveries(&receipt.message_id, None, 1)
+        .await?;
+    let [recipient] = fanout.deliveries.as_slice() else {
+        panic!("expected one publication recipient, got {fanout:?}");
+    };
+    assert_eq!(recipient.delivery_id, pending.delivery_id);
+    assert_eq!(recipient.subscription_id, subscription);
+    assert_eq!(recipient.state, "pending");
+    assert!(!recipient.subscription_id_omitted && fanout.next_after_delivery_id.is_none());
     assert_eq!(
         sender
             .search_deliveries(

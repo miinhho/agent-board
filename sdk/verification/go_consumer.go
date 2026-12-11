@@ -201,7 +201,9 @@ func inbox(ctx context.Context, endpoint agentboard.Endpoint, inboxTarget, workl
 	const previewLimit = 16 << 10
 	payload := bytes.Repeat([]byte{0x00, 0xfe, 0x80, 0x41}, previewLimit/4+1)
 	payload[previewLimit] = 0x42
-	check(publisher.Inbox.RegisterSubscription(ctx, topic, sub, "sdk-worker"))
+	registered := must(publisher.Inbox.RegisterSubscriptionWithReceipt(ctx, topic, sub, "sdk-worker"))
+	require(registered == (agentboard.SubscriptionReceipt{SubscriptionID: sub}),
+		"Inbox returned the wrong registration receipt: %+v", registered)
 	check(reader.Inbox.Subscribe(ctx, topic+"-legacy", sub+"-legacy"))
 	subscriptions := must(publisher.Inbox.ListSubscriptions(ctx, "", 1))
 	require(len(subscriptions.Subscriptions) == 1 && subscriptions.Subscriptions[0] == (agentboard.SubscriptionSummary{
@@ -219,13 +221,18 @@ func inbox(ctx context.Context, endpoint agentboard.Endpoint, inboxTarget, workl
 		SubscriptionID: sub + "-legacy", Topic: topic, PageSize: 1,
 	}))
 	require(len(search.Subscriptions) == 0 && search.NextAfterSubscriptionID == "", "Inbox ignored a subscription filter: %+v", search)
-	check(publisher.Inbox.Publish(ctx, topic, message, payload))
+	receipt := must(publisher.Inbox.PublishWithReceipt(ctx, topic, message, payload))
+	require(receipt == (agentboard.PublicationReceipt{MessageID: message}), "Inbox returned the wrong publication receipt: %+v", receipt)
 	page := must(publisher.Inbox.ListDeliveries(ctx, sub, "", 1))
 	require(len(page.Deliveries) == 1 && page.NextAfterDeliveryID == "", "Inbox returned the wrong pending page: %+v", page)
 	pending := page.Deliveries[0]
 	require(pending.DeliveryID != "" && pending.MessageID == message && pending.PublisherSubjectID == "sdk-consumer" &&
 		pending.PublisherKind == "user" && pending.State == "pending" && !pending.MessageIDOmitted &&
 		!pending.PublisherSubjectIDOmitted, "Inbox returned the wrong delivery summary: %+v", pending)
+	fanout := must(publisher.Inbox.ListPublicationDeliveries(ctx, receipt.MessageID, "", 1))
+	require(len(fanout.Deliveries) == 1 && fanout.Deliveries[0] == (agentboard.PublicationDeliverySummary{
+		DeliveryID: pending.DeliveryID, SubscriptionID: sub, State: "pending",
+	}) && fanout.NextAfterDeliveryID == "", "Inbox returned the wrong publication fanout: %+v", fanout)
 	found := must(publisher.Inbox.SearchDeliveries(ctx, sub, agentboard.SearchDeliveriesOptions{
 		MessageID: message, State: agentboard.DeliveryPending, PageSize: 1,
 	}))

@@ -149,11 +149,11 @@ test("Inbox: a publish refreshes the subscription opened while it was pending", 
     await hold.received;
     await link(page, subscription).click();
     await expect(heading(page, "Deliveries")).toBeVisible();
-    await expect(text(page, messageId)).toHaveCount(0);
+    await expect(link(page, messageId)).toHaveCount(0);
   } finally {
     hold.release();
   }
-  await expect(text(page, messageId)).toBeVisible();
+  await expect(link(page, messageId)).toBeVisible();
   expect((await operator.inbox.listDeliveries(subscription)).deliveries).toMatchObject([
     { messageId },
   ]);

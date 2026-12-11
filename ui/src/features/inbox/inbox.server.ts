@@ -1,11 +1,12 @@
 import { RpcError, RpcStatus } from "@agent-board/sdk";
-import type { AgentBoard, inbox } from "@agent-board/sdk";
+import type { AgentBoard, PublicationDeliveryPage, inbox } from "@agent-board/sdk";
 import { createServerOnlyFn } from "@tanstack/react-start";
 import { getRequest } from "@tanstack/react-start/server";
 import { withScopedApi, withScopedUser } from "../../server/session.server";
 import type { ApiResult } from "../../server/session.server";
 import { hasInvalidInboxCursor } from "./inbox-input";
-import type { InboxChange, InboxQueryIssue, InboxRead, InboxSearch } from "./inbox-input";
+import type { InboxQueryIssue, InboxRead, InboxSearch, InboxWrite } from "./inbox-input";
+import type { InboxWriteReceipt } from "./inbox-receipt";
 
 export type DeliveryDetail = {
   delivery: inbox.DeliverySummary;
@@ -18,6 +19,7 @@ export type DeliveryDetail = {
 export type InboxPage =
   | ({ view: "subscriptions" } & inbox.ListSubscriptionsResponse)
   | ({ view: "deliveries" } & inbox.ListDeliveriesResponse)
+  | ({ view: "publication"; messageId: string } & PublicationDeliveryPage)
   | ({ view: "detail" } & DeliveryDetail);
 
 export type InboxResult = ApiResult<InboxPage> | { ok: false; reason: InboxQueryIssue };
@@ -99,7 +101,23 @@ async function inspectInbox(
     topic,
     messageId,
     state,
+    publicationId,
+    afterPublicationDeliveryId,
   } = search;
+  if (publicationId) {
+    const page = await client.listPublicationDeliveries(publicationId, {
+      afterDeliveryId: afterPublicationDeliveryId,
+      signal,
+    });
+    if (!deliveryId) return { view: "publication", messageId: publicationId, ...page };
+    if (
+      !page.deliveries.some(
+        (row) => row.deliveryId === deliveryId && row.subscriptionId === subscriptionId,
+      )
+    ) {
+      throw new RpcError(RpcStatus.NOT_FOUND, "Delivery not found in this publication page");
+    }
+  }
   if (!subscriptionId) {
     const options = { afterSubscriptionId, signal };
     const page =
@@ -133,18 +151,29 @@ async function inspectInbox(
   };
 }
 
-export const applyInboxChange = createServerOnlyFn(async (change: InboxChange) => {
-  const { result } = await scoped(change.namespace, async (client, signal) => {
-    if (change.action === "register") {
-      await client.registerSubscription(change.topic, change.subscriptionId, change.workloadId, {
-        signal,
-      });
-    } else {
-      await client.publish(change.topic, change.messageId, Buffer.from(change.payload, "utf8"), {
-        signal,
-      });
-    }
-    return null;
-  });
+export const applyInboxChange = createServerOnlyFn(async ({ change, generation }: InboxWrite) => {
+  const { result } = await scoped<InboxWriteReceipt>(
+    change.namespace,
+    async (client, signal, current) => {
+      if (generation !== current)
+        throw new RpcError(RpcStatus.PERMISSION_DENIED, "Inbox session changed");
+      if (change.action === "register") {
+        const receipt = await client.registerSubscriptionWithReceipt(
+          change.topic,
+          change.subscriptionId,
+          change.workloadId,
+          { signal },
+        );
+        return { action: "register", subscriptionId: receipt.subscriptionId };
+      }
+      const receipt = await client.publishWithReceipt(
+        change.topic,
+        change.messageId,
+        Buffer.from(change.payload, "utf8"),
+        { signal },
+      );
+      return { action: "publish", messageId: receipt.messageId };
+    },
+  );
   return result;
 });

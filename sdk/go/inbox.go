@@ -43,6 +43,24 @@ type DeliveryPage struct {
 	NextAfterDeliveryID string
 }
 
+type PublicationReceipt struct {
+	MessageID string
+}
+
+type SubscriptionReceipt struct {
+	SubscriptionID string
+}
+
+type PublicationDeliverySummary struct {
+	DeliveryID, SubscriptionID, State string
+	SubscriptionIDOmitted             bool
+}
+
+type PublicationDeliveryPage struct {
+	Deliveries          []PublicationDeliverySummary
+	NextAfterDeliveryID string
+}
+
 type DeliveryDetail struct {
 	Delivery               DeliverySummary
 	PayloadPreview         []byte
@@ -55,8 +73,25 @@ type DeliveryDetail struct {
 func (d *Delivery) Namespace() string { return d.lease.GetNamespace() }
 
 func (i *Inbox) Publish(ctx context.Context, topic, messageID string, payload []byte) error {
-	_, err := unary(ctx, i.role, wire.NewInboxServiceClient, wire.InboxServiceClient.Publish, &wire.PublishRequest{Namespace: i.role.namespace, Topic: topic, MessageId: messageID, Payload: payload})
+	_, err := i.publish(ctx, topic, messageID, payload)
 	return err
+}
+
+// PublishWithReceipt returns durable acceptance, not a delivery or processing result.
+func (i *Inbox) PublishWithReceipt(ctx context.Context, topic, messageID string, payload []byte) (PublicationReceipt, error) {
+	reply, err := i.publish(ctx, topic, messageID, payload)
+	if err != nil {
+		return PublicationReceipt{}, err
+	}
+	receipt := reply.GetReceipt()
+	if receipt == nil {
+		return PublicationReceipt{}, status.Error(codes.Internal, "Inbox response omitted the publication receipt")
+	}
+	return PublicationReceipt{MessageID: receipt.GetMessageId()}, nil
+}
+
+func (i *Inbox) publish(ctx context.Context, topic, messageID string, payload []byte) (*wire.PublishResponse, error) {
+	return unary(ctx, i.role, wire.NewInboxServiceClient, wire.InboxServiceClient.Publish, &wire.PublishRequest{Namespace: i.role.namespace, Topic: topic, MessageId: messageID, Payload: payload})
 }
 
 func (i *Inbox) Subscribe(ctx context.Context, topic, subscriptionID string) error {
@@ -65,10 +100,26 @@ func (i *Inbox) Subscribe(ctx context.Context, topic, subscriptionID string) err
 }
 
 func (i *Inbox) RegisterSubscription(ctx context.Context, topic, subscriptionID, workloadID string) error {
-	_, err := unary(ctx, i.role, wire.NewInboxServiceClient, wire.InboxServiceClient.RegisterSubscription, &wire.RegisterSubscriptionRequest{
+	_, err := i.registerSubscription(ctx, topic, subscriptionID, workloadID)
+	return err
+}
+
+func (i *Inbox) RegisterSubscriptionWithReceipt(ctx context.Context, topic, subscriptionID, workloadID string) (SubscriptionReceipt, error) {
+	reply, err := i.registerSubscription(ctx, topic, subscriptionID, workloadID)
+	if err != nil {
+		return SubscriptionReceipt{}, err
+	}
+	receipt := reply.GetReceipt()
+	if receipt == nil {
+		return SubscriptionReceipt{}, status.Error(codes.Internal, "Inbox response omitted the subscription receipt")
+	}
+	return SubscriptionReceipt{SubscriptionID: receipt.GetSubscriptionId()}, nil
+}
+
+func (i *Inbox) registerSubscription(ctx context.Context, topic, subscriptionID, workloadID string) (*wire.RegisterSubscriptionResponse, error) {
+	return unary(ctx, i.role, wire.NewInboxServiceClient, wire.InboxServiceClient.RegisterSubscription, &wire.RegisterSubscriptionRequest{
 		Namespace: i.role.namespace, Topic: topic, SubscriptionId: subscriptionID, WorkloadId: workloadID,
 	})
-	return err
 }
 
 func (i *Inbox) ListSubscriptions(ctx context.Context, afterSubscriptionID string, pageSize int32) (SubscriptionPage, error) {
@@ -144,6 +195,25 @@ func (i *Inbox) SearchDeliveries(ctx context.Context, subscriptionID string, opt
 		return DeliveryPage{}, err
 	}
 	return deliveryPage(reply.GetDeliveries(), reply.GetNextAfterDeliveryId()), nil
+}
+
+// ListPublicationDeliveries requires namespace operator access.
+func (i *Inbox) ListPublicationDeliveries(ctx context.Context, messageID, afterDeliveryID string, pageSize int32) (PublicationDeliveryPage, error) {
+	reply, err := unary(ctx, i.role, wire.NewInboxServiceClient, wire.InboxServiceClient.ListPublicationDeliveries, &wire.ListPublicationDeliveriesRequest{
+		Namespace: i.role.namespace, MessageId: messageID, AfterDeliveryId: afterDeliveryID, PageSize: pageSize,
+	})
+	if err != nil {
+		return PublicationDeliveryPage{}, err
+	}
+	items := reply.GetDeliveries()
+	page := PublicationDeliveryPage{Deliveries: make([]PublicationDeliverySummary, len(items)), NextAfterDeliveryID: reply.GetNextAfterDeliveryId()}
+	for n, item := range items {
+		page.Deliveries[n] = PublicationDeliverySummary{
+			DeliveryID: item.GetDeliveryId(), SubscriptionID: item.GetSubscriptionId(),
+			State: item.GetState(), SubscriptionIDOmitted: item.GetSubscriptionIdOmitted(),
+		}
+	}
+	return page, nil
 }
 
 func deliveryPage(items []*wire.DeliverySummary, next string) DeliveryPage {

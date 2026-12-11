@@ -12,8 +12,18 @@ pub struct PublishRequest {
     pub namespace: ::prost::alloc::string::String,
 }
 #[allow(clippy::all)]
-#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct PublishResponse {}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PublishResponse {
+    /// Durable acceptance, including an exact replay. This is not a delivery or processing result.
+    #[prost(message, optional, tag = "1")]
+    pub receipt: ::core::option::Option<PublicationReceipt>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PublicationReceipt {
+    #[prost(string, tag = "1")]
+    pub message_id: ::prost::alloc::string::String,
+}
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct SubscribeRequest {
@@ -41,8 +51,18 @@ pub struct RegisterSubscriptionRequest {
     pub namespace: ::prost::alloc::string::String,
 }
 #[allow(clippy::all)]
-#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct RegisterSubscriptionResponse {}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RegisterSubscriptionResponse {
+    /// The durable subscription identity, including an exact replay.
+    #[prost(message, optional, tag = "1")]
+    pub receipt: ::core::option::Option<SubscriptionReceipt>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SubscriptionReceipt {
+    #[prost(string, tag = "1")]
+    pub subscription_id: ::prost::alloc::string::String,
+}
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct SubscriptionSummary {
@@ -171,6 +191,45 @@ pub struct SearchDeliveriesResponse {
     pub deliveries: ::prost::alloc::vec::Vec<DeliverySummary>,
     #[prost(string, tag = "2")]
     pub next_after_delivery_id: ::prost::alloc::string::String,
+}
+/// Exact publication inspection for Inbox namespace operators.
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ListPublicationDeliveriesRequest {
+    #[prost(string, tag = "1")]
+    pub message_id: ::prost::alloc::string::String,
+    /// Exclusive delivery ID from this exact publication in this namespace.
+    #[prost(string, tag = "2")]
+    pub after_delivery_id: ::prost::alloc::string::String,
+    /// Zero selects the default (50); maximum 100.
+    #[prost(int32, tag = "3")]
+    pub page_size: i32,
+    #[prost(string, tag = "100")]
+    pub namespace: ::prost::alloc::string::String,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct ListPublicationDeliveriesResponse {
+    /// A known publication with no recipients returns an empty page.
+    /// An unknown message in this namespace returns NOT_FOUND.
+    #[prost(message, repeated, tag = "1")]
+    pub deliveries: ::prost::alloc::vec::Vec<PublicationDeliverySummary>,
+    #[prost(string, tag = "2")]
+    pub next_after_delivery_id: ::prost::alloc::string::String,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PublicationDeliverySummary {
+    #[prost(string, tag = "1")]
+    pub delivery_id: ::prost::alloc::string::String,
+    #[prost(string, tag = "2")]
+    pub subscription_id: ::prost::alloc::string::String,
+    /// Current stored outcome: pending, acked or rejected. Not lease history.
+    #[prost(string, tag = "3")]
+    pub state: ::prost::alloc::string::String,
+    /// True when a legacy subscription ID cannot be returned safely.
+    #[prost(bool, tag = "4")]
+    pub subscription_id_omitted: bool,
 }
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -521,6 +580,32 @@ pub mod inbox_service_client {
             let mut req = request.into_request();
             req.extensions_mut()
                 .insert(GrpcMethod::new("inbox.v1.InboxService", "SearchDeliveries"));
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn list_publication_deliveries(
+            &mut self,
+            request: impl tonic::IntoRequest<super::ListPublicationDeliveriesRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::ListPublicationDeliveriesResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/inbox.v1.InboxService/ListPublicationDeliveries",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new("inbox.v1.InboxService", "ListPublicationDeliveries"),
+                );
             self.inner.unary(req, path, codec).await
         }
         pub async fn get_delivery(

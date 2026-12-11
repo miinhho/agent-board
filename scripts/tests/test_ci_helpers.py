@@ -62,10 +62,16 @@ class ReportTests(unittest.TestCase):
         backend_report = [row for row in complete if (row["Package"].removeprefix(PREFIX), row.get("Test")) not in CONTRACTS["MODELS"]]
         self.assertEqual(self.run_report(backend_report, "--database-only").returncode, 0)
         self.assertNotEqual(self.run_report(backend_report).returncode, 0)
-        lost_wake = event("pass", "app", "TestServerDatabaseWaitpointAcrossRestart/mysql/redelivery")
-        result = self.run_report([row for row in backend_report if row != lost_wake], "--database-only")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn(lost_wake["Test"], result.stderr)
+        for missing in (
+            event("pass", "app", "TestServerDatabaseWaitpointAcrossRestart/mysql/redelivery"),
+            event("pass", "inbox", "TestInboxExactPublicationDeliveries/mysql"),
+            event("pass", "inbox", "TestInboxExactPublicationDeliveries/postgres"),
+            event("pass", "inbox", "TestInboxPublicationIndexUpgradesExistingPostgres"),
+        ):
+            with self.subTest(missing=missing):
+                result = self.run_report([row for row in backend_report if row != missing], "--database-only")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(missing["Test"], result.stderr)
         result = self.run_report(complete + [event("skip", "inbox", "TestInboxServer/mysql/extra")])
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("TestInboxServer/mysql/extra", result.stderr)

@@ -30,6 +30,11 @@ type DeliverySummary struct {
 	MessageIDOmitted, PublisherIDOmitted bool
 }
 
+type PublicationDeliverySummary struct {
+	ID, SubscriptionID, State string
+	SubscriptionIDOmitted     bool
+}
+
 type DeliveryView struct {
 	DeliverySummary
 	PayloadPreview         []byte
@@ -94,6 +99,20 @@ func (s *Service) SearchDeliveries(ctx context.Context, actor identity.Actor, su
 		return nil, "", ErrInvalidArgument
 	}
 	return s.store.SearchDeliveries(ctx, actor.Namespace, subscriptionID, after, size, filter)
+}
+
+func (s *Service) ListPublicationDeliveries(ctx context.Context, actor identity.Actor, messageID, after string, size int) ([]PublicationDeliverySummary, string, error) {
+	if !s.isOperator(actor) {
+		return nil, "", ErrPermissionDenied
+	}
+	size, ok := inspectionPageSize(size)
+	if !ok || messageID == "" {
+		return nil, "", ErrInvalidArgument
+	}
+	if len(after) > 32 {
+		return nil, "", ErrInvalidCursor
+	}
+	return s.store.ListPublicationDeliveries(ctx, actor.Namespace, messageID, after, size)
 }
 
 func (s *Service) GetDelivery(ctx context.Context, actor identity.Actor, subscriptionID, deliveryID string) (DeliveryView, error) {

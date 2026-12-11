@@ -203,7 +203,10 @@ def verify_inbox(agent: AgentBoard, consumer: AgentBoard, prefix: str) -> None:
     )
     limit = 16 * 1024
     payload = b"\x00\xff\x80\x41" * (limit // 4) + b"tail"
-    agent.inbox.register_subscription(topic, subscription, "sdk-worker")
+    registered = agent.inbox.register_subscription_with_receipt(
+        topic, subscription, "sdk-worker"
+    )
+    assert registered.subscription_id == subscription
     consumer.inbox.subscribe(f"{topic}-legacy", f"{subscription}-legacy")
     subs = agent.inbox.list_subscriptions(page_size=1)
     assert subs.subscriptions == (
@@ -228,7 +231,8 @@ def verify_inbox(agent: AgentBoard, consumer: AgentBoard, prefix: str) -> None:
     assert not agent.inbox.search_subscriptions(
         subscription_id=f"{subscription}-legacy", topic=topic
     ).subscriptions
-    agent.inbox.publish(topic, message_id, payload)
+    receipt = agent.inbox.publish_with_receipt(topic, message_id, payload)
+    assert receipt.message_id == message_id
     page = agent.inbox.list_deliveries(subscription, page_size=1)
     (pending,) = page.deliveries
     assert page.next_after_delivery_id == ""
@@ -236,6 +240,14 @@ def verify_inbox(agent: AgentBoard, consumer: AgentBoard, prefix: str) -> None:
     assert pending == DeliverySummary(
         pending.delivery_id, message_id, "sdk-consumer", "user", "pending", False, False
     )
+    fanout = agent.inbox.list_publication_deliveries(receipt.message_id, page_size=1)
+    (recipient,) = fanout.deliveries
+    assert (recipient.delivery_id, recipient.subscription_id, recipient.state) == (
+        pending.delivery_id,
+        subscription,
+        "pending",
+    )
+    assert not recipient.subscription_id_omitted and not fanout.next_after_delivery_id
     assert agent.inbox.get_delivery(
         subscription, pending.delivery_id
     ) == DeliveryDetail(pending, payload[:limit], True, "", False)

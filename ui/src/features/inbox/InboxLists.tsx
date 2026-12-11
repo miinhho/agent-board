@@ -1,4 +1,4 @@
-import type { inbox } from "@agent-board/sdk";
+import type { PublicationDeliverySummary, inbox } from "@agent-board/sdk";
 import { Text } from "@astryxdesign/core/Text";
 import { borderVars, colorVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import * as stylex from "@stylexjs/stylex";
@@ -56,26 +56,42 @@ export function InboxPagination({ source, next }: { source: InboxLocation; next:
   );
 }
 
-function InboxTable({ deliveries, children }: { deliveries?: boolean; children: ReactNode }) {
+const tables = {
+  subscriptions: {
+    name: "Inbox subscriptions",
+    columns: ["Subscription ID", "Topic", "Assigned workload"],
+  },
+  deliveries: { name: "Inbox deliveries", columns: ["Message", "Publisher", "State"] },
+  publication: {
+    name: "Publication deliveries",
+    columns: ["Delivery ID", "Subscription", "Outcome"],
+  },
+};
+
+function InboxTable({ kind, children }: { kind: keyof typeof tables; children: ReactNode }) {
+  const {
+    name,
+    columns: [identity, detail, state],
+  } = tables[kind];
   return (
     <section {...stylex.props(styles.availableWidth)}>
-      <table
-        aria-label={deliveries ? "Inbox deliveries" : "Inbox subscriptions"}
-        {...stylex.props(styles.table)}
-      >
+      <table aria-label={name} {...stylex.props(styles.table)}>
         <thead>
           <tr>
             <th scope="col" {...stylex.props(styles.cell, styles.identityColumn)}>
-              {deliveries ? "Message" : "Subscription ID"}
+              {identity}
             </th>
             <th scope="col" {...stylex.props(styles.cell, styles.wideField)}>
-              {deliveries ? "Publisher" : "Topic"}
+              {detail}
             </th>
             <th
               scope="col"
-              {...stylex.props(styles.cell, deliveries ? styles.stateColumn : styles.wideField)}
+              {...stylex.props(
+                styles.cell,
+                kind === "subscriptions" ? styles.wideField : styles.stateColumn,
+              )}
             >
-              {deliveries ? "State" : "Assigned workload"}
+              {state}
             </th>
           </tr>
         </thead>
@@ -118,7 +134,7 @@ export function InboxSubscriptions({
 }) {
   if (items.length === 0) return <p>{empty}</p>;
   return (
-    <InboxTable>
+    <InboxTable kind="subscriptions">
       {items.map((item) => {
         const topic = item.topicOmitted ? "Omitted (too long)" : item.topic;
         const workload = item.workloadIdOmitted ? "Omitted (too long)" : item.workloadId;
@@ -154,7 +170,7 @@ export function InboxDeliveries({
 }) {
   if (items.length === 0) return <p>{empty}</p>;
   return (
-    <InboxTable deliveries>
+    <InboxTable kind="deliveries">
       {items.map((item) => {
         const subject = publisher(item);
         return (
@@ -172,6 +188,43 @@ export function InboxDeliveries({
             <td {...stylex.props(styles.cell, styles.wideField)}>{subject}</td>
             <td {...stylex.props(styles.cell, styles.state)}>
               <Text weight="semibold">{item.state}</Text>
+            </td>
+          </tr>
+        );
+      })}
+    </InboxTable>
+  );
+}
+
+export function InboxPublicationDeliveries({
+  items,
+  source,
+  empty,
+}: {
+  items: PublicationDeliverySummary[];
+  source: InboxLocation;
+  empty: string;
+}) {
+  if (items.length === 0) return <p>{empty}</p>;
+  return (
+    <InboxTable kind="publication">
+      {items.map(({ deliveryId, subscriptionId, subscriptionIdOmitted, state }) => {
+        const subscription = subscriptionIdOmitted ? "ID omitted" : subscriptionId;
+        return (
+          <tr key={deliveryId}>
+            <th scope="row" {...stylex.props(styles.cell)}>
+              {subscriptionIdOmitted ? (
+                deliveryId
+              ) : (
+                <InboxLink search={{ ...source, subscriptionId, deliveryId }} itemId={deliveryId}>
+                  {deliveryId}
+                </InboxLink>
+              )}
+              <Metadata label="Subscription" value={subscription} narrowOnly />
+            </th>
+            <td {...stylex.props(styles.cell, styles.wideField)}>{subscription}</td>
+            <td {...stylex.props(styles.cell, styles.state)}>
+              <Text weight="semibold">{state}</Text>
             </td>
           </tr>
         );

@@ -5,6 +5,8 @@ import {
   compactInboxLocation,
   inboxReadRequest,
   parseConsoleSearch,
+  publicationInboxLocation,
+  publicationOrigin,
   readInboxFilter,
   showInboxFilter,
   stringifyConsoleSearch,
@@ -95,6 +97,43 @@ describe("Document-only Inbox queries", () => {
     expect(inboxReadRequest(location, "replacement-session")).toEqual(expired);
     clearInboxQueries();
     expect(inboxReadRequest(location, generation)).toEqual(expired);
+  });
+
+  it("only restores publication identity and return location in the original namespace and session", () => {
+    const topic = "a".repeat(900);
+    const source = compactInboxLocation(
+      { ...scope, topic, afterSubscriptionId: "anchor" },
+      generation,
+    );
+    const publicationId = "배송".repeat(500);
+    const location = publicationInboxLocation(source, generation, publicationId);
+    const cursor = "a".repeat(32);
+    const page = { ...location, afterPublicationDeliveryId: cursor };
+    expect(stringifyConsoleSearch(page)).not.toContain(encodeURIComponent(publicationId));
+    expect(inboxReadRequest(page, generation)).toEqual({
+      ...scope,
+      publicationId,
+      afterPublicationDeliveryId: cursor,
+      generation,
+    });
+    expect(publicationOrigin(page, generation)).toEqual(source);
+    expect(inboxReadRequest(source, generation)).toMatchObject({
+      topic,
+      afterSubscriptionId: "anchor",
+    });
+    expect(inboxReadRequest({ ...page, afterPublicationDeliveryId: "" }, generation)).toEqual({
+      ...scope,
+      issue: "invalid-cursor",
+    });
+    expect(inboxReadRequest(page)).toEqual(expired);
+    expect(publicationOrigin(page, "replacement-session")).toBeUndefined();
+    expect(inboxReadRequest(page, "replacement-session")).toEqual(expired);
+    expect(inboxReadRequest({ ...page, namespace: "other" }, generation)).toEqual({
+      namespace: "other",
+      issue: "query-expired",
+    });
+    clearInboxQueries();
+    expect(inboxReadRequest(page, generation)).toEqual(expired);
   });
 
   it("shares the retained entry limit between subscriptions and deliveries", () => {
