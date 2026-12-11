@@ -48,16 +48,20 @@ func admissionBearer(headers []string) (string, error) {
 const admissionTimeout = 3 * time.Second
 
 func (a *gatewayAdmission) decide(ctx context.Context, bearer, namespace string) (access.Admission, error) {
+	return decideScope(ctx, a.source, a.authority, bearer, namespace)
+}
+
+func decideScope(ctx context.Context, source scopedAdmission, authority, bearer, namespace string) (access.Admission, error) {
 	if !identity.ValidNamespace(namespace) {
 		return access.Admission{}, status.Error(codes.InvalidArgument, identity.ErrInvalidNamespace.Error())
 	}
 	decisionCtx, cancel := context.WithTimeout(ctx, admissionTimeout)
 	defer cancel()
-	admission, err := a.source.Admit(decisionCtx, bearer, namespace)
+	admission, err := source.Admit(decisionCtx, bearer, namespace)
 	if err != nil {
 		return access.Admission{}, admissionError(ctx, err)
 	}
-	if admission.AuthorityID != a.authority || admission.Namespace != namespace ||
+	if admission.AuthorityID != authority || admission.Namespace != namespace ||
 		!admission.Principal.Valid() || admission.CredentialID == "" || (admission.Role != access.Member && admission.Role != access.Operator) {
 		return access.Admission{}, status.Error(codes.Unavailable, "Access admission unavailable")
 	}
