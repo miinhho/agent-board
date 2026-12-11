@@ -1,0 +1,154 @@
+name: Windows NTFS Publication Mechanism
+on:
+  pull_request:
+    types: [labeled]
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  held-ntfs-mechanism:
+    if: >-
+      github.event.action == 'labeled' && github.event.label.name == 'diagnose:windows-ntfs-publication' &&
+      github.event.pull_request.draft && github.event.pull_request.head.repo.id == github.event.repository.id &&
+      github.event.pull_request.head.ref == 'diagnostic/windows-ntfs-publication-hosted' &&
+      format('{0}', github.event.pull_request.user.id) == github.repository_owner_id &&
+      format('{0}', github.event.sender.id) == github.repository_owner_id &&
+      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
+      vars.WINDOWS_NTFS_MECHANISM_SOURCE != '' &&
+      vars.WINDOWS_NTFS_MECHANISM_GATE == github.event.pull_request.head.sha &&
+      vars.WINDOWS_NTFS_MECHANISM_MERGE == github.sha
+    concurrency:
+      group: windows-ntfs-mechanism-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
+      cancel-in-progress: false
+    runs-on: windows-2025
+    timeout-minutes: 14
+    env:
+      APPROVED_SOURCE: ${{ vars.WINDOWS_NTFS_MECHANISM_SOURCE }}
+      APPROVED_GATE: ${{ vars.WINDOWS_NTFS_MECHANISM_GATE }}
+      APPROVED_MERGE: ${{ vars.WINDOWS_NTFS_MECHANISM_MERGE }}
+      GOTOOLCHAIN: local
+      GOENV: 'off'
+      GOWORK: 'off'
+      CGO_ENABLED: '0'
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 4
+          persist-credentials: false
+      - name: Verify the exact test-only source and workflow overlay
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = '40803b24de16df35807cca42efc2b06b704d3590'
+          foreach ($pin in $env:APPROVED_SOURCE, $env:APPROVED_GATE, $env:APPROVED_MERGE) {
+              if ($pin -cnotmatch '^[0-9a-f]{40}$') { throw 'Exact mechanism approval pins required.' }
+          }
+          if ((git rev-parse HEAD) -cne $env:APPROVED_MERGE -or $LASTEXITCODE -ne 0 -or
+              $env:GITHUB_SHA -cne $env:APPROVED_MERGE -or $env:GITHUB_REF -cnotmatch '^refs/pull/[0-9]+/merge$') { throw 'Unexpected executed merge.' }
+          $mergeParents = git show -s --format=%P HEAD
+          if ($LASTEXITCODE -ne 0 -or $mergeParents -cnotmatch "^[0-9a-f]{40} $env:APPROVED_GATE$") { throw 'Unexpected executed merge ancestry.' }
+          $workflow = '.github/workflows/windows-ntfs-publication-mechanism.yml'
+          $gateBlob = git rev-parse "${env:APPROVED_GATE}:$workflow"
+          if ($LASTEXITCODE -ne 0 -or (git rev-parse "HEAD:$workflow") -cne $gateBlob -or $LASTEXITCODE -ne 0 -or
+              ($env:GITHUB_WORKFLOW_REF -creplace '@[^@]+$', '') -cne "$env:GITHUB_REPOSITORY/$workflow" -or
+              $env:GITHUB_WORKFLOW_SHA -cnotin $env:APPROVED_GATE, $env:APPROVED_MERGE) { throw 'Executed workflow differs from the approved gate.' }
+          Write-Output "Mechanism identity: source=$env:APPROVED_SOURCE gate=$env:APPROVED_GATE merge=$env:APPROVED_MERGE workflow=$gateBlob"
+          git checkout --detach $env:APPROVED_GATE
+          if ($LASTEXITCODE -ne 0) { throw 'Approved gate checkout failed.' }
+          $parents = @(git rev-list --parents -n 2 HEAD)
+          if ($LASTEXITCODE -ne 0 -or $parents.Count -ne 2 -or
+              $parents[0] -cne "$env:APPROVED_GATE $env:APPROVED_SOURCE" -or
+              $parents[1] -cne "$env:APPROVED_SOURCE $base") { throw 'Unexpected mechanism ancestry.' }
+          $source = @(git diff --name-status --no-renames $base $env:APPROVED_SOURCE --)
+          if ($LASTEXITCODE -ne 0 -or $source.Count -ne 2 -or
+              $source[0] -cne "A`tinternal/platform/vault/publication_probe_windows_amd64_test.go" -or
+              $source[1] -cne "A`tinternal/testharness/ntfspublication/verify-mechanism.ps1") { throw 'Approved probe cannot change release files or existing tests.' }
+          $overlay = @(git diff --name-status --no-renames $env:APPROVED_SOURCE $env:APPROVED_GATE --)
+          if ($LASTEXITCODE -ne 0 -or $overlay.Count -ne 1 -or $overlay[0] -cne "A`t.github/workflows/windows-ntfs-publication-mechanism.yml") { throw 'Unexpected workflow overlay.' }
+          if ($env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or $env:RUNNER_ARCH -cne 'X64') { throw 'Disposable hosted Windows amd64 required.' }
+          $state = Join-Path $env:RUNNER_TEMP ('windows-ntfs-mechanism-' + [Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $state | Out-Null
+          "MECHANISM_STATE=$state" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          foreach ($name in 'build-cache', 'module-cache', 'gopath') { New-Item -ItemType Directory -Path (Join-Path $state $name) | Out-Null }
+          @(
+              "GOCACHE=$(Join-Path $state 'build-cache')"
+              "GOMODCACHE=$(Join-Path $state 'module-cache')"
+              "GOPATH=$(Join-Path $state 'gopath')"
+          ) | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: 69efd4b43e408726c9dcca250b96868ab5644e66 # #237's unchanged exact actor-launch helper
+          path: .ntfs-launcher
+          sparse-checkout: internal/testharness/bootstrapcheck/actor-launch.ps1
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: '1.26.10'
+          cache: false
+      - name: Build and pin only the tagged mechanism test executable
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((go version) -cne 'go version go1.26.10 windows/amd64' -or $LASTEXITCODE -ne 0) { throw 'Unexpected Go toolchain.' }
+          $probePath = 'internal/platform/vault/publication_probe_windows_amd64_test.go'
+          if (@(gofmt -l $probePath).Count -ne 0 -or $LASTEXITCODE -ne 0) { throw 'Probe formatting failed.' }
+          go vet -mod=readonly -tags windows_ntfs_publication_probe ./internal/platform/vault
+          if ($LASTEXITCODE -ne 0) { throw 'Scoped native vet failed.' }
+          $probe = Join-Path $env:MECHANISM_STATE 'probe.exe'
+          go test -mod=readonly -c -trimpath -tags windows_ntfs_publication_probe -o $probe ./internal/platform/vault
+          if ($LASTEXITCODE -ne 0) { throw 'Probe compilation failed.' }
+          go mod verify
+          if ($LASTEXITCODE -ne 0) { throw 'Private module cache verification failed.' }
+          "MECHANISM_PROBE_HASH=$((Get-FileHash -Algorithm SHA256 -LiteralPath $probe).Hash)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Observe actual non-admin mechanism and fresh-process readback only
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $helper = 'internal/testharness/bootstrapcheck/actor-launch.ps1'
+          $launcherRoot = Join-Path $PWD '.ntfs-launcher'
+          $launcher = Join-Path $launcherRoot $helper
+          if ((git -C $launcherRoot rev-parse "HEAD:$helper") -cne 'cd57ec0e1a02e2017a75ccff4629974866b7c782' -or $LASTEXITCODE -ne 0) { throw 'Incorrect reviewed actor launcher blob.' }
+          git -C $launcherRoot diff --quiet HEAD -- $helper
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $launcher -PathType Leaf)) { throw 'Actor launcher checkout does not match the approved blob.' }
+          function Assert-FixtureClean {
+              try {
+                  $volume = [IO.Path]::GetPathRoot($env:SystemRoot)
+                  if (@(Get-ChildItem -LiteralPath $volume -Directory -Force -Filter 'ABNP-*').Count -ne 0) { throw 'Workspace remains.' }
+                  if (@(Get-LocalUser | Where-Object { $_.Name -cmatch '^abnp[0-9a-f]{8}$' }).Count -ne 0) { throw 'Actor remains.' }
+                  $pattern = Join-Path $volume 'ABNP-*\bin\probe.exe'
+                  if (@(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like $pattern }).Count -ne 0) { throw 'Process remains.' }
+              } catch { throw 'Fixture precondition or cleanup failed.' }
+          }
+          Assert-FixtureClean
+          $lines = [Collections.Generic.List[string]]::new()
+          try {
+              $probe = Join-Path $env:MECHANISM_STATE 'probe.exe'
+              & ./internal/testharness/ntfspublication/verify-mechanism.ps1 -ApprovedDisposableVM -ApprovedGate $env:APPROVED_GATE `
+                  -Probe $probe -ProbeSHA256 $env:MECHANISM_PROBE_HASH -Launcher $launcher -State $env:MECHANISM_STATE 6>&1 |
+                  ForEach-Object {
+                      $line = [string]$_
+                      if ($line -cmatch '^MECHANISM [a-z0-9:= -]{1,140}$') { $lines.Add($line) }
+                  }
+          } catch { throw 'Scoped mechanism observation failed; no promotion or durability result.' }
+          finally {
+              if ($lines.Count -gt 24) { throw 'Mechanism output exceeded the evidence contract.' }
+              $lines | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+              Assert-FixtureClean
+          }
+          if (@($lines | Where-Object { $_ -cmatch '^MECHANISM (file|directory) verdict=[a-z0-9:= -]+ fresh-process-readback=exact$' }).Count -ne 2 -or
+              @($lines | Where-Object { $_ -ceq 'MECHANISM evidence=qualified-api-status-and-fresh-process-only clean-vm-restart=not-run crash-durability=inconclusive' }).Count -ne 1) { throw 'Incomplete evidence; not qualification.' }
+          @(
+              "source=$env:APPROVED_SOURCE gate=$env:APPROVED_GATE test-binary=$env:MECHANISM_PROBE_HASH"
+              "Windows=$([Environment]::OSVersion.Version) image=$env:ImageVersion filesystem=fixed-NTFS"
+              'Fixture cleanup verified. No production writer, activation, reboot or storage crash was exercised.'
+          ) | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+      - name: Remove private build workspace and captures
+        if: always() && env.MECHANISM_STATE != ''
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Remove-Item -LiteralPath $env:MECHANISM_STATE -Recurse -Force
+          if (Test-Path -LiteralPath $env:MECHANISM_STATE) { throw 'Private capture workspace cleanup failed.' }
