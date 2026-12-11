@@ -45,7 +45,8 @@ type fixture struct {
 }
 
 func main() {
-	if len(os.Args) != 4 {
+	mounted := len(os.Args) > 1 && os.Args[1] == "--mounted-reader"
+	if len(os.Args) != 4 && !mounted {
 		fmt.Fprintln(os.Stderr, "usage: opensandbox-owner SCRATCH SCRIPT CHARTS")
 		os.Exit(2)
 	}
@@ -57,7 +58,12 @@ func main() {
 		cancel(interrupted{sig.(syscall.Signal)})
 	}()
 
-	status := run(ctx, os.Args[1], os.Args[2], os.Args[3])
+	var status int
+	if mounted {
+		status = runMountedReader(ctx, os.Args[2:])
+	} else {
+		status = run(ctx, os.Args[1], os.Args[2], os.Args[3])
+	}
 	var stop interrupted
 	if errors.As(context.Cause(ctx), &stop) {
 		status = 128 + int(stop.Signal)
@@ -98,59 +104,83 @@ func run(ctx context.Context, scratch, script, charts string) (status int) {
 }
 
 func (f *fixture) startAndDeploy(ctx context.Context, script, charts string) error {
-	// This executable reaps its own labelled resources; it must not start a
-	// Ryuk container (or publish an auxiliary unscoped port).
-	if err := os.Setenv("TESTCONTAINERS_RYUK_DISABLED", "true"); err != nil {
-		return err
-	}
 	startup, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	cli, err := testcontainers.NewDockerClientWithOpts(startup)
-	if err != nil {
-		return fmt.Errorf("connect to Docker: %w", err)
+	if err := f.openDocker(startup); err != nil {
+		return err
 	}
-	f.cli = cli
-	labels := map[string]string{ownerLabel: f.run}
 	guest := "agent-board-opensandbox-waitpoint:" + f.run
-	if _, err := cli.ImageInspect(startup, guest); !errdefs.IsNotFound(err) {
+	if _, err := f.cli.ImageInspect(startup, guest); !errdefs.IsNotFound(err) {
 		if err == nil {
 			return fmt.Errorf("refusing to replace existing guest tag %s", guest)
 		}
 		return fmt.Errorf("inspect guest tag: %w", err)
 	}
 	f.guest = guest
-
-	bridge, err := cli.NetworkCreate(startup, f.run, client.NetworkCreateOptions{Driver: "bridge", Labels: labels})
+	gateway, err := f.startNode(startup, "rancher/k3s:v1.34.3-k3s1")
 	if err != nil {
-		return fmt.Errorf("create run bridge: %w", err)
+		return err
+	}
+	fmt.Printf("OpenSandbox fixture: run=%s bridge=%s gateway=%s node=%s api=%s guest=%s\n", f.run, f.bridgeID, gateway, f.node.GetContainerID(), f.api, f.guest)
+	cmd := exec.CommandContext(ctx, "bash", script, "--deploy", charts)
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.Env = append(os.Environ(),
+		"OPEN_SANDBOX_SCRATCH="+f.scratch,
+		"OPEN_SANDBOX_RUN="+f.run,
+		"OPEN_SANDBOX_CONTROL="+gateway.String(),
+		"OPEN_SANDBOX_NODE_ID="+f.node.GetContainerID(),
+		"OPEN_SANDBOX_GUEST="+f.guest,
+	)
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	return cmd.Run()
+}
+
+func (f *fixture) openDocker(ctx context.Context) error {
+	// The owner reconciles its own resources; do not start Ryuk.
+	if err := os.Setenv("TESTCONTAINERS_RYUK_DISABLED", "true"); err != nil {
+		return err
+	}
+	cli, err := testcontainers.NewDockerClientWithOpts(ctx)
+	if err != nil {
+		return fmt.Errorf("connect to Docker: %w", err)
+	}
+	f.cli = cli
+	return nil
+}
+
+func (f *fixture) startNode(startup context.Context, nodeImage string, args ...string) (netip.Addr, error) {
+	labels := map[string]string{ownerLabel: f.run}
+	bridge, err := f.cli.NetworkCreate(startup, f.run, client.NetworkCreateOptions{Driver: "bridge", Labels: labels})
+	if err != nil {
+		return netip.Addr{}, err
 	}
 	f.bridgeID = bridge.ID
-	bridgeInfo, err := cli.NetworkInspect(startup, bridge.ID, client.NetworkInspectOptions{})
+	bridgeInfo, err := f.cli.NetworkInspect(startup, bridge.ID, client.NetworkInspectOptions{})
 	if err != nil {
-		return fmt.Errorf("inspect run bridge %s: %w", bridge.ID, err)
+		return netip.Addr{}, err
 	}
 	if bridgeInfo.Network.Driver != "bridge" || bridgeInfo.Network.Labels[ownerLabel] != f.run {
-		return fmt.Errorf("network %s is not the owned bridge", bridge.ID)
+		return netip.Addr{}, fmt.Errorf("network %s is not the owned bridge", bridge.ID)
 	}
 	var gateway netip.Addr
 	for _, cfg := range bridgeInfo.Network.IPAM.Config {
 		if addr := cfg.Gateway; addr.Is4() && addr.IsGlobalUnicast() {
 			if gateway.IsValid() {
-				return fmt.Errorf("bridge %s has multiple IPv4 gateways", bridge.ID)
+				return netip.Addr{}, fmt.Errorf("bridge %s has multiple IPv4 gateways", bridge.ID)
 			}
 			gateway = addr
 		}
 	}
 	if !gateway.IsValid() {
-		return fmt.Errorf("bridge %s has no usable IPv4 gateway", bridge.ID)
+		return netip.Addr{}, fmt.Errorf("bridge %s has no usable IPv4 gateway", bridge.ID)
 	}
 
-	f.node, err = k3s.Run(startup, "rancher/k3s:v1.34.3-k3s1",
+	f.node, err = k3s.Run(startup, nodeImage,
 		testcontainers.WithName(f.run),
 		testcontainers.WithLabels(labels),
 		testcontainers.WithImagePlatform("linux/amd64"),
 		testcontainers.WithEnv(map[string]string{"K3S_KUBECONFIG_MODE": "600"}),
-		testcontainers.WithCmd("server", "--disable=traefik,servicelb,metrics-server", "--tls-san=127.0.0.1"),
+		testcontainers.WithCmd(append([]string{"server", "--disable=traefik,servicelb,metrics-server", "--tls-san=127.0.0.1"}, args...)...),
 		testcontainers.CustomizeRequestOption(func(req *testcontainers.GenericContainerRequest) error {
 			req.Networks = []string{bridgeInfo.Network.Name}
 			// The module exposes both 6443 and 8443 by default. Adding a port
@@ -163,44 +193,32 @@ func (f *fixture) startAndDeploy(ctx context.Context, script, charts string) err
 		}),
 	)
 	if err != nil {
-		return err
+		return netip.Addr{}, err
 	}
 	nodeID := f.node.GetContainerID()
 	info, err := f.node.Inspect(startup)
 	if err != nil {
-		return fmt.Errorf("inspect K3s node %s: %w", nodeID, err)
+		return netip.Addr{}, fmt.Errorf("inspect K3s node %s: %w", nodeID, err)
 	}
 	f.recordVolumes(info.Mounts)
 	settings := info.NetworkSettings
 	attached := settings.Networks[bridgeInfo.Network.Name]
 	if len(settings.Networks) != 1 || attached == nil || attached.NetworkID != bridge.ID {
-		return fmt.Errorf("K3s node %s is not attached only to its run bridge %s", nodeID, bridge.ID)
+		return netip.Addr{}, fmt.Errorf("K3s node %s is not attached only to its run bridge %s", nodeID, bridge.ID)
 	}
 	ports := settings.Ports[apiPort]
 	if len(settings.Ports) != 1 || len(ports) != 1 || ports[0].HostIP != loopback {
-		return fmt.Errorf("K3s node %s must publish only 6443/tcp on IPv4 loopback: %v", nodeID, settings.Ports)
+		return netip.Addr{}, fmt.Errorf("K3s node %s must publish only 6443/tcp on IPv4 loopback: %v", nodeID, ports)
 	}
 	port, err := strconv.ParseUint(ports[0].HostPort, 10, 16)
 	if err != nil || port == 0 {
-		return fmt.Errorf("K3s node %s has invalid API port %q", nodeID, ports[0].HostPort)
+		return netip.Addr{}, fmt.Errorf("K3s node %s has invalid API port %q", nodeID, ports[0].HostPort)
 	}
 	f.api = netip.AddrPortFrom(loopback, uint16(port)).String()
 	if err := f.writeKubeConfig(startup); err != nil {
-		return err
+		return netip.Addr{}, err
 	}
-	fmt.Printf("OpenSandbox fixture: run=%s bridge=%s gateway=%s node=%s api=%s guest=%s\n", f.run, bridge.ID, gateway, nodeID, f.api, f.guest)
-
-	cmd := exec.CommandContext(ctx, "bash", script, "--deploy", charts)
-	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
-	cmd.Env = append(os.Environ(),
-		"OPEN_SANDBOX_SCRATCH="+f.scratch,
-		"OPEN_SANDBOX_RUN="+f.run,
-		"OPEN_SANDBOX_CONTROL="+gateway.String(),
-		"OPEN_SANDBOX_NODE_ID="+nodeID,
-		"OPEN_SANDBOX_GUEST="+f.guest,
-	)
-	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-	return cmd.Run()
+	return gateway, nil
 }
 
 func (f *fixture) writeKubeConfig(ctx context.Context) error {
