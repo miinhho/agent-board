@@ -19,6 +19,9 @@ import grpc
 from agent_board import (
     A2ACardReceipt,
     AgentBoard,
+    Capability,
+    ConfiguredGrantPage,
+    ConfiguredGrantPrincipal,
     DeliveryDetail,
     DeliverySummary,
     Grant,
@@ -144,6 +147,25 @@ def verify_gateway(agent: AgentBoard, consumer: AgentBoard, prefix: str) -> None
     )
     assert next_use == ManagedMcpUpstreamUsesPage(
         (ManagedMcpUpstreamUse("fail", "r1", "fail", "sdk-tools", "fail"),), "", False
+    )
+    grant_fixture = f"{prefix}-grant-saved"
+    saved = ToolBinding(alias="saved", capability_id=grant_fixture, revision="")
+    gateway.admin.capabilities.put(
+        Capability(
+            id=grant_fixture,
+            revision="",
+            permission=grant_fixture,
+            protocol=Protocol.MCP,
+            upstream_id="sdk-upstream",
+            upstream_tool="echo",
+        )
+    )
+    gateway.admin.virtual_servers.create(VirtualServer(grant_fixture, (saved,)))
+    gateway.admin.grants.allow(Grant("workload", "py-grantee", grant_fixture))
+    assert gateway.admin.grants.for_saved_binding(
+        grant_fixture, saved, page_size=1
+    ) == ConfiguredGrantPage(
+        grant_fixture, (ConfiguredGrantPrincipal("workload", "py-grantee"),), ""
     )
     upstream = Upstream(
         f"{prefix}-upstream", "https://example.invalid/mcp", Protocol.MCP

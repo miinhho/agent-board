@@ -9,12 +9,12 @@ use std::{
 
 use agent_board_sdk::workspace::v1::WorkspaceSummary as WireWorkspaceSummary;
 use agent_board_sdk::{
-    AgentBoard, AgentBoardOptions, Capability, CommandTarget, ConnectionOptions, Credential,
-    DeliveryState, Error as SdkError, Gateway, Grant, Inbox, ManagedMcpTarget,
-    ManagedMcpTargetKind, ManagedMcpUpstreamUse, Protocol, RunPart, Runs, Schedule, ScheduleKind,
-    SearchDeliveriesOptions, SearchSubscriptionsOptions, SignalPublisher, TaskSpec, TemporaryError,
-    Timestamp, TlsOptions, ToolBinding, Upstream, VirtualServer, WaitOptions,
-    WorkspaceCreatePolicySpec, WorkspaceInspectOptions, WorkspaceListOptions,
+    AgentBoard, AgentBoardOptions, Capability, CommandTarget, ConfiguredGrantPrincipal,
+    ConnectionOptions, Credential, DeliveryState, Error as SdkError, Gateway, Grant, Inbox,
+    ManagedMcpTarget, ManagedMcpTargetKind, ManagedMcpUpstreamUse, Protocol, RunPart, Runs,
+    Schedule, ScheduleKind, SearchDeliveriesOptions, SearchSubscriptionsOptions, SignalPublisher,
+    TaskSpec, TemporaryError, Timestamp, TlsOptions, ToolBinding, Upstream, VirtualServer,
+    WaitOptions, WorkspaceCreatePolicySpec, WorkspaceInspectOptions, WorkspaceListOptions,
     WorkspaceProviderObservationStatus, WorkspaceSummary, Workspaces,
 };
 use futures_util::TryStreamExt;
@@ -130,6 +130,55 @@ async fn verify_gateway(gateway: Gateway, config: &ConnectionOptions) -> Check {
         }]
     );
     assert!(next_use.next_page_token.is_none() && !next_use.unused);
+    let grant_fixture = "rust-grant-saved";
+    let saved = ToolBinding {
+        alias: "saved".into(),
+        capability_id: grant_fixture.into(),
+        revision: String::new(),
+    };
+    admin
+        .capabilities()
+        .put(Capability {
+            id: grant_fixture.into(),
+            revision: String::new(),
+            permission: grant_fixture.into(),
+            description: String::new(),
+            protocol: Protocol::Mcp,
+            upstream_id: "sdk-upstream".into(),
+            upstream_tool: "echo".into(),
+            command: None,
+            input_schema: None,
+            output_schema: None,
+        })
+        .await?;
+    admin
+        .virtual_servers()
+        .create(VirtualServer {
+            id: grant_fixture.into(),
+            tools: vec![saved.clone()],
+        })
+        .await?;
+    admin
+        .grants()
+        .allow(Grant {
+            principal_kind: "workload".into(),
+            subject_id: "rust-grantee".into(),
+            permission: grant_fixture.into(),
+        })
+        .await?;
+    let configured = admin
+        .grants()
+        .for_saved_binding(grant_fixture, &saved, None, 1)
+        .await?;
+    assert_eq!(configured.permission, grant_fixture);
+    assert_eq!(
+        configured.principals,
+        vec![ConfiguredGrantPrincipal {
+            principal_kind: "workload".into(),
+            subject_id: "rust-grantee".into()
+        }]
+    );
+    assert!(configured.next_page_token.is_none());
     admin.upstreams().put(upstream.clone()).await?;
     assert!(admin.upstreams().list().await?.contains(&upstream));
     let approved_card = admin.upstreams().register_a2a_card("sdk-a2a-card").await?;

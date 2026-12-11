@@ -19,10 +19,11 @@ pub use execution_api::{
     WaitOptions, Worker,
 };
 pub use gateway_api::{
-    A2aCardReceipt, Capabilities, Capability, CapabilityRegistry, CommandTarget, Gateway,
-    GatewayAdmin, Grant, Grants, Invocation, JsonObject, ManagedMcpTarget, ManagedMcpTargetKind,
-    ManagedMcpUpstreamUse, ManagedMcpUpstreamUsesPage, ManagedVirtualServer, Protocol, ToolBinding,
-    ToolResult, Tools, Upstream, Upstreams, VirtualServer, VirtualServers,
+    A2aCardReceipt, Capabilities, Capability, CapabilityRegistry, CommandTarget,
+    ConfiguredGrantPage, ConfiguredGrantPrincipal, Gateway, GatewayAdmin, Grant, Grants,
+    Invocation, JsonObject, ManagedMcpTarget, ManagedMcpTargetKind, ManagedMcpUpstreamUse,
+    ManagedMcpUpstreamUsesPage, ManagedVirtualServer, Protocol, ToolBinding, ToolResult, Tools,
+    Upstream, Upstreams, VirtualServer, VirtualServers,
 };
 pub use inbox_api::{
     Delivery, DeliveryDetail, DeliveryPage, DeliveryState, DeliverySummary, Inbox,
