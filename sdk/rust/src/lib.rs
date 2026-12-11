@@ -28,7 +28,7 @@ pub use inbox_api::{
     Delivery, DeliveryDetail, DeliveryPage, DeliveryState, DeliverySummary, Inbox,
     PublicationDeliveryPage, PublicationDeliverySummary, PublicationReceipt, Publisher,
     SearchDeliveriesOptions, SearchSubscriptionsOptions, SubscriptionPage, SubscriptionReceipt,
-    SubscriptionSummary,
+    SubscriptionSummary, SubscriptionWorkloadPage,
 };
 pub use transport::{
     AgentBoardOptions, ConnectionOptions, Credential, RoleOptions, TlsIdentity, TlsOptions, Trust,

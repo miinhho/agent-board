@@ -65,6 +65,27 @@ pub struct SubscriptionReceipt {
 }
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ListSubscriptionWorkloadsRequest {
+    /// Opaque seek token from a preceding page in this namespace.
+    #[prost(string, tag = "1")]
+    pub page_token: ::prost::alloc::string::String,
+    /// Zero selects the default (50); maximum 100.
+    #[prost(int32, tag = "2")]
+    pub page_size: i32,
+    #[prost(string, tag = "100")]
+    pub namespace: ::prost::alloc::string::String,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ListSubscriptionWorkloadsResponse {
+    /// Enabled workloads currently assigned to this namespace, not evidence of liveness.
+    #[prost(string, repeated, tag = "1")]
+    pub workload_ids: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    #[prost(string, tag = "2")]
+    pub next_page_token: ::prost::alloc::string::String,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct SubscriptionSummary {
     #[prost(string, tag = "1")]
     pub subscription_id: ::prost::alloc::string::String,
@@ -483,6 +504,32 @@ pub mod inbox_service_client {
             req.extensions_mut()
                 .insert(
                     GrpcMethod::new("inbox.v1.InboxService", "RegisterSubscription"),
+                );
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn list_subscription_workloads(
+            &mut self,
+            request: impl tonic::IntoRequest<super::ListSubscriptionWorkloadsRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::ListSubscriptionWorkloadsResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic_prost::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/inbox.v1.InboxService/ListSubscriptionWorkloads",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(
+                    GrpcMethod::new("inbox.v1.InboxService", "ListSubscriptionWorkloads"),
                 );
             self.inner.unary(req, path, codec).await
         }

@@ -35,6 +35,16 @@ export interface SubscriptionSummary {
 	readonly workloadIdOmitted: boolean;
 }
 
+export interface SubscriptionWorkloadPage {
+	readonly workloadIds: string[];
+	readonly nextPageToken: string;
+}
+
+export interface ListSubscriptionWorkloadsOptions extends CallOptions {
+	readonly pageToken?: string;
+	readonly pageSize?: number;
+}
+
 export interface SubscriptionPage {
 	readonly subscriptions: SubscriptionSummary[];
 	readonly nextAfterSubscriptionId: string;
@@ -206,6 +216,26 @@ export class Inbox {
 			(c, m, o, cb) =>
 				c.registerSubscription(
 					{ namespace: this.#rpc.namespace, topic, subscriptionId, workloadId },
+					m,
+					o,
+					cb,
+				),
+			options,
+		);
+	}
+
+	/** Requires an Access-backed namespace operator. */
+	listSubscriptionWorkloads(
+		options?: ListSubscriptionWorkloadsOptions,
+	): Promise<SubscriptionWorkloadPage> {
+		return this.#rpc.unary(
+			(c, m, o, cb) =>
+				c.listSubscriptionWorkloads(
+					{
+						namespace: this.#rpc.namespace,
+						pageToken: options?.pageToken ?? "",
+						pageSize: options?.pageSize ?? 0,
+					},
 					m,
 					o,
 					cb,

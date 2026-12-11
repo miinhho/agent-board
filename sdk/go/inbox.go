@@ -122,6 +122,22 @@ func (i *Inbox) registerSubscription(ctx context.Context, topic, subscriptionID,
 	})
 }
 
+type SubscriptionWorkloadPage struct {
+	WorkloadIDs   []string
+	NextPageToken string
+}
+
+// ListSubscriptionWorkloads requires an Access-backed namespace operator.
+func (i *Inbox) ListSubscriptionWorkloads(ctx context.Context, pageToken string, pageSize int32) (SubscriptionWorkloadPage, error) {
+	reply, err := unary(ctx, i.role, wire.NewInboxServiceClient, wire.InboxServiceClient.ListSubscriptionWorkloads, &wire.ListSubscriptionWorkloadsRequest{
+		Namespace: i.role.namespace, PageToken: pageToken, PageSize: pageSize,
+	})
+	if err != nil {
+		return SubscriptionWorkloadPage{}, err
+	}
+	return SubscriptionWorkloadPage{WorkloadIDs: reply.GetWorkloadIds(), NextPageToken: reply.GetNextPageToken()}, nil
+}
+
 func (i *Inbox) ListSubscriptions(ctx context.Context, afterSubscriptionID string, pageSize int32) (SubscriptionPage, error) {
 	reply, err := unary(ctx, i.role, wire.NewInboxServiceClient, wire.InboxServiceClient.ListSubscriptions, &wire.ListSubscriptionsRequest{
 		Namespace: i.role.namespace, AfterSubscriptionId: afterSubscriptionID, PageSize: pageSize,

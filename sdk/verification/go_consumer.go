@@ -198,6 +198,8 @@ func inbox(ctx context.Context, endpoint agentboard.Endpoint, inboxTarget, workl
 	defer reader.Close()
 	publisher := must(agentboard.New(agentboard.Config{Namespace: "sdk-smoke", Inbox: agentboard.EndpointOverride{Target: inboxTarget, Token: endpoint.Token, TLS: &endpoint.TLS}}))
 	defer publisher.Close()
+	_, selectorErr := publisher.Inbox.ListSubscriptionWorkloads(ctx, "", 1)
+	require(status.Code(selectorErr) == codes.Unimplemented, "legacy Inbox exposed workload selection: %v", selectorErr)
 	const previewLimit = 16 << 10
 	payload := bytes.Repeat([]byte{0x00, 0xfe, 0x80, 0x41}, previewLimit/4+1)
 	payload[previewLimit] = 0x42

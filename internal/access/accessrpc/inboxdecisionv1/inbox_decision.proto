@@ -1,0 +1,31 @@
+syntax = "proto3";
+
+package agentboard.internal.access.inboxdecision.v1;
+
+option go_package = "github.com/miinhho/agent-board/internal/access/accessrpc/inboxdecisionv1";
+
+service InboxAdmission {
+  rpc ListWorkloads(ListWorkloadsRequest) returns (ListWorkloadsResponse);
+  rpc AdmitRegistration(AdmitRegistrationRequest) returns (AdmitRegistrationResponse);
+}
+
+message ListWorkloadsRequest {
+  string namespace = 1;
+  string page_token = 2;
+  int32 page_size = 3;
+}
+
+message ListWorkloadsResponse {
+  repeated string workload_ids = 1;
+  string next_page_token = 2;
+}
+
+message AdmitRegistrationRequest {
+  string namespace = 1;
+  string workload_id = 2;
+}
+
+message AdmitRegistrationResponse {
+  string namespace = 1;
+  string workload_id = 2;
+}
