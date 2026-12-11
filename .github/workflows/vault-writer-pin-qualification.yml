@@ -1,0 +1,200 @@
+name: Native Vault Writer Pin Qualification
+
+on:
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: read
+
+jobs:
+  linux_vault_writer_pin_qualification:
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.action == 'labeled' &&
+      github.event.label.name == 'vault-linux-writer-pin-root-approved' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'qualification/vault-linux-writer-pins' &&
+      github.event.pull_request.base.ref == 'main' &&
+      format('{0}', github.event.pull_request.user.id) == github.repository_owner_id &&
+      format('{0}', github.event.sender.id) == github.repository_owner_id &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      vars.VAULT_WRITER_PIN_SOURCE_SHA == 'b76af25b44850676f5a263223ac4c8a8857a57de' &&
+      vars.VAULT_WRITER_PIN_GATE_SHA != '' &&
+      vars.VAULT_WRITER_PIN_MERGE_SHA != '' &&
+      github.event.pull_request.head.sha == vars.VAULT_WRITER_PIN_GATE_SHA &&
+      github.sha == vars.VAULT_WRITER_PIN_MERGE_SHA
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GOTOOLCHAIN: local
+      CGO_ENABLED: '0'
+      GOENV: 'off'
+      GOFLAGS: ''
+      GOWORK: 'off'
+      GOPRIVATE: ''
+      GONOPROXY: ''
+      GONOSUMDB: ''
+      GOPROXY: https://proxy.golang.org
+      GOSUMDB: sum.golang.org
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Verify the source, gate, and executed workflow provenance
+        shell: bash
+        env:
+          SOURCE: ${{ vars.VAULT_WRITER_PIN_SOURCE_SHA }}
+          GATE: ${{ vars.VAULT_WRITER_PIN_GATE_SHA }}
+          MERGE: ${{ vars.VAULT_WRITER_PIN_MERGE_SHA }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          workflow='.github/workflows/vault-writer-pin-qualification.yml'
+          test "$SOURCE" = b76af25b44850676f5a263223ac4c8a8857a57de
+          [[ "$GATE" =~ ^[0-9a-f]{40}$ && "$MERGE" =~ ^[0-9a-f]{40}$ && "$BASE" =~ ^[0-9a-f]{40}$ ]]
+          test "$GITHUB_SHA" = "$MERGE"
+          test "$(git rev-parse HEAD)" = "$MERGE"
+          test "$(git show -s --format=%P "$MERGE")" = "$BASE $GATE"
+          test "$(git show -s --format=%P "$GATE")" = "$SOURCE"
+          test "$(git diff --name-only "$SOURCE" "$GATE")" = "$workflow"
+          test "${GITHUB_WORKFLOW_REF%@*}" = "$GITHUB_REPOSITORY/$workflow"
+          [[ "$GITHUB_WORKFLOW_SHA" == "$MERGE" || "$GITHUB_WORKFLOW_SHA" == "$GATE" ]]
+          test "$(git rev-parse "$GITHUB_WORKFLOW_SHA:$workflow")" = "$(git rev-parse "$GATE:$workflow")"
+          git switch --detach "$GATE"
+          test "$(uname -m)" = x86_64
+          kernel=$(uname -r)
+          IFS=. read -r major minor _ <<< "$kernel"
+          (( major > 6 || (major == 6 && minor >= 13) ))
+          printf 'source=%s gate=%s merge=%s workflow_sha=%s workflow_ref=%s runner=%s/%s kernel=%s\n' \
+            "$SOURCE" "$GATE" "$GITHUB_SHA" "$GITHUB_WORKFLOW_SHA" "$GITHUB_WORKFLOW_REF" \
+            "${ImageOS:-unknown}" "${ImageVersion:-unknown}" "$kernel"
+          for tool in curl sudo timeout unshare mount mkfs.ext4 setpriv losetup findmnt python3; do
+            command -v "$tool"
+          done
+          sudo -n true
+      - name: Build and witness the exact native writer pin fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          scratch=$(mktemp -d "$RUNNER_TEMP/vault-writer-pin.XXXXXXXX")
+          cleanup() {
+            local status=$? cleanup_status=0
+            if [[ -d "$scratch/mod" ]] &&
+              ! GOMODCACHE="$scratch/mod" "$scratch/go/bin/go" -C "$scratch" clean -modcache; then
+              cleanup_status=1
+            fi
+            if ! rm -rf -- "$scratch" || [[ -e "$scratch" ]]; then
+              cleanup_status=1
+            fi
+            if (( status != 0 )); then
+              exit "$status"
+            fi
+            exit "$cleanup_status"
+          }
+          trap cleanup EXIT
+
+          archive="$scratch/go1.26.10.linux-amd64.tar.gz"
+          curl --fail --silent --show-error --location --proto '=https' \
+            https://go.dev/dl/go1.26.10.linux-amd64.tar.gz --output "$archive"
+          printf '%s  %s\n' ccfe7ae822d2c2f41f4fe7c956199967a4dac22d0ee0d2b2bfdb440aab3b20c5 "$archive" | sha256sum --check
+          tar -xzf "$archive" -C "$scratch"
+          export GOROOT="$scratch/go" GOMODCACHE="$scratch/mod" GOCACHE="$scratch/build" \
+            GOPATH="$scratch/path" GOTMPDIR="$scratch/tmp"
+          mkdir -m 0700 "$GOMODCACHE" "$GOCACHE" "$GOPATH" "$GOTMPDIR"
+          "$GOROOT/bin/go" version
+          binary="$scratch/vault-writer-pin.fixture"
+          report="$scratch/vault-writer-pin.jsonl"
+          "$GOROOT/bin/go" test -mod=readonly -c \
+            -tags 'vault_linux_fixture vault_linux_writer_fixture vault_linux_writer_pin_fixture' \
+            -o "$binary" ./internal/platform/vault
+          git diff --exit-code -- go.mod go.sum
+
+          fixture_absent() {
+            local leftovers loops mounts
+            leftovers=$(sudo -n find /tmp -maxdepth 1 -name 'agent-board-vault-fixture-*' -print) || return 2
+            loops=$(sudo -n losetup -l -n -O BACK-FILE) || return 2
+            mounts=$(findmnt -r -n -o TARGET) || return 2
+            [[ -z "$leftovers" && "$loops" != *'/tmp/agent-board-vault-fixture-'* &&
+              "$mounts" != *'/tmp/agent-board-vault-fixture-'* ]]
+          }
+          fixture_absent || { printf '%s\n' 'Fixture inventory unavailable or nonempty before execution.' >&2; exit 1; }
+          set +e
+          "$GOROOT/bin/go" tool test2json -t -p ./internal/platform/vault \
+            sudo -n /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C \
+              timeout --signal=KILL 110s unshare --pid --fork --kill-child --mount --net --propagation private -- \
+              /bin/sh -eu -c '
+                test "$(id -u)" -eq 0
+                test "$$" -eq 1
+                # The inherited procfs must still show the runner init at /proc/1.
+                for ns in pid mnt net; do
+                  self=$(readlink "/proc/self/ns/$ns")
+                  host=$(readlink "/proc/1/ns/$ns")
+                  test "$self" != "$host"
+                  printf "fixture %s=%s runner init %s=%s\n" "$ns" "$self" "$ns" "$host"
+                done
+                exec "$@"
+              ' vault-writer-pin "$binary" -test.run '^TestLinuxVaultWriterPinRealFixture$' \
+                -test.v=test2json -test.count=1 -test.timeout=90s -vault-linux-writer-pin-fixture-approved \
+            | tee "$report"
+          statuses=("${PIPESTATUS[@]}")
+          set -e
+          fixture_absent || { printf '%s\n' 'Fixture inventory unavailable or nonempty after execution.' >&2; exit 1; }
+          printf '%s\n' 'Fixture mount, loop and scratch inventory clean.'
+          test "${statuses[0]}" -eq 0 && test "${statuses[1]}" -eq 0 || exit 1
+
+          python3 - "$report" <<'PY'
+          import json
+          import sys
+          from collections import Counter
+          from pathlib import Path
+
+          root = "TestLinuxVaultWriterPinRealFixture"
+          a, b, c, d = [root + "/" + leaf for leaf in (
+              "distinct_accounts_pin_only_and_readable_maintenance",
+              "same_inode_identity_bytes_and_exact_recovery",
+              "legacy_current_remains_maintenance_only",
+              "ambiguous_commit_fences_scope_until_exact_recovery",
+          )]
+          events = [json.loads(line) for line in Path(sys.argv[1]).read_text().splitlines()]
+
+          def require(condition, detail):
+              if not condition:
+                  raise SystemExit(detail)
+
+          require(not any(e["Action"] in {"fail", "skip"} for e in events), "native fail or skip")
+          require([e.get("Test") for e in events if e["Action"] == "run"] == [root, a, b, c, d],
+                  "wrong native test set")
+          require([e.get("Test") for e in events if e["Action"] == "pass"] == [a, b, c, d, root, None],
+                  "exact native root, four leaves, and package passes required")
+
+          def writer_actor(role, uid):
+              return f"vault writer actor {role}: uid={uid} gid={uid} supplementary=[] capabilities=0 no_new_privs=1"
+
+          def pin_actor(role, uid):
+              return f"vault pin fixture actor {role}: uid={uid} gid={uid} supplementary=0 capabilities=0 no_new_privs=1"
+
+          writer = pin_actor("writer", 27101)
+          expected = Counter({
+              (root, writer_actor("custodian", 27102)): 1,
+              (a, writer): 1,
+              (b, writer): 1,
+              (b, pin_actor("crlf", 27102)): 1,
+              (b, pin_actor("lf", 27102)): 1,
+              (c, writer): 1,
+              (d, writer): 2,
+              (d, writer_actor("contender", 27101)): 2,
+          })
+          observed = Counter(
+              (e.get("Test"), line.rstrip("\n"))
+              for e in events if e["Action"] == "output"
+              for line in e.get("Output", "").splitlines(keepends=True)
+              if line.startswith(("vault writer actor ", "vault pin fixture actor "))
+          )
+          require(observed == expected, "missing, repeated, or misattributed native actor credentials")
+          print("Exact writer pin fixture, actor credentials and teardown passed.")
+          PY
