@@ -1,11 +1,12 @@
 #!/bin/sh
 set -eu
 token=$(cat /tmp/agent-board-waitpoint-token)
+authority=$2
 
 rpc() {
     PROBE_TOKEN=$token \
         grpcurl -max-time 8 -expand-headers -cacert /opt/agent-board/control-ca.pem -protoset /opt/agent-board/execution.binpb \
-        -H 'authorization: bearer ${PROBE_TOKEN}' -d "$2" \
+        -H 'authorization: bearer ${PROBE_TOKEN}' -H "x-agent-board-authority-id: $authority" -d "$2" \
         "$AGENT_BOARD_EXECUTION_ADDRESS" "execution.v1.ExecutionService/$1"
 }
 

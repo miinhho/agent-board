@@ -1,0 +1,183 @@
+package app
+
+import (
+	"context"
+
+	"github.com/miinhho/agent-board/internal/access"
+	"github.com/miinhho/agent-board/internal/app/config"
+	"github.com/miinhho/agent-board/internal/execution"
+	"github.com/miinhho/agent-board/internal/execution/inboxclient"
+	"github.com/miinhho/agent-board/internal/gateway"
+	"github.com/miinhho/agent-board/internal/platform/identity"
+	grpctransport "github.com/miinhho/agent-board/internal/transport/grpc"
+	"github.com/miinhho/agent-board/internal/workspace"
+	"go.uber.org/fx"
+)
+
+func (a assembly) installedOptions(telemetrySettings *config.OTLPReady, failures chan<- error) fx.Option {
+	return fx.Options(roleGraph(a.plan.Roles, a.modules(), a.programs, fx.NopLogger,
+		fx.Provide(func(lc fx.Lifecycle, resources *buildResources) (*telemetry, error) {
+			return newExplicitTelemetry(a.open, lc, resources, a.plan.Roles, telemetrySettings)
+		}, a.mountAccess)),
+		fx.Invoke(func(in manifestLifecycle, _ *telemetry) {
+			var stopObservers func()
+			if in.Workspace != nil {
+				stopObservers = in.Workspace.StopObservers
+			}
+			a.sockets.register(in.Lifecycle, in.Execution, stopObservers, failures)
+		}))
+}
+
+func (a assembly) mountAccess(lc fx.Lifecycle, resources *buildResources) (installedPeers, error) {
+	ready := a.managed
+	peers := installedPeers{access: ready.Access, own: func(close func() error) {
+		resources.own(lc, func(context.Context) error { return close() })
+	}}
+	db := a.plan.Databases[config.Access]
+	if !db.Selected() {
+		return peers, nil
+	}
+	store, err := openInstalledAccess(a.open, db, peers.access.AuthorityID)
+	if err != nil {
+		return installedPeers{}, err
+	}
+	peers.own(store.Close)
+	if err := store.CheckEnrolled(a.open); err != nil {
+		return installedPeers{}, err
+	}
+	peers.localAccess = store
+	return peers, nil
+}
+
+func (a assembly) registerAccess(peers installedPeers) error {
+	return registerManifestAccess(a.sockets, peers.access, peers.localAccess)
+}
+
+func (a assembly) mountGateway(service *gateway.Service, commands *gateway.CommandRouter, tel *telemetry, peers installedPeers) error {
+	admission, err := peers.gatewayAdmission()
+	if err != nil {
+		return err
+	}
+	sockets := a.sockets
+	runtime, err := newInstalledGateway(a.managed.Gateway, a.plan.GatewayRoutes, sockets[manifestGatewayPublic].TLS, service, admission, commands, tel)
+	if err != nil {
+		return err
+	}
+	peers.own(func() error { runtime.closeTransports(); return nil })
+	sockets[manifestGatewayPublic].receiver = runtime.public
+	if runtime.http != nil {
+		sockets[manifestGatewayHTTP].receiver = runtime.http
+	}
+	return nil
+}
+
+func registerManifestAccess(sockets *manifestSockets, ready config.AccessReady, store *access.Store) error {
+	admin, err := grpctransport.NewAccessServer(store, sockets[manifestAccessPublic].TLS)
+	if err != nil {
+		return err
+	}
+	sockets[manifestAccessPublic].receiver = admin
+	for _, entry := range [...]struct {
+		id   int
+		plan *config.DecisionReady
+	}{
+		{manifestInboxDecision, ready.InboxDecision},
+		{manifestWorkspaceDecision, ready.WorkspaceDecision},
+		{manifestExecutionDecision, ready.ExecutionDecision},
+		{manifestGatewayDecision, ready.GatewayDecision},
+	} {
+		if entry.plan == nil {
+			continue
+		}
+		config, leaf := sockets[entry.id].TLS, entry.plan.Client
+		var receiver *grpctransport.AccessReceiver
+		var err error
+		switch entry.id {
+		case manifestInboxDecision:
+			receiver, err = grpctransport.NewInboxAdmissionServer(store, config, leaf)
+		case manifestWorkspaceDecision:
+			receiver, err = grpctransport.NewWorkspaceAdmissionServer(store, config, leaf)
+		case manifestExecutionDecision:
+			receiver, err = grpctransport.NewExecutionAdmissionServer(store, config, leaf)
+		case manifestGatewayDecision:
+			receiver, err = grpctransport.NewSelectedGatewayAdmissionServer(store, config, leaf)
+		}
+		if err != nil {
+			return err
+		}
+		sockets[entry.id].receiver = receiver
+	}
+	return nil
+}
+
+type managedWorkspace struct {
+	peer execution.TrackedWorkspace
+}
+
+func (a assembly) mountWorkspace(service *workspace.PolicyService, peers installedPeers, tel *telemetry) (managedWorkspace, error) {
+	decisions, err := peers.pairAuthority(Workspace)
+	if err != nil {
+		return managedWorkspace{}, err
+	}
+	ready, sockets := a.managed, a.sockets
+	var mounted managedWorkspace
+	server, err := grpctransport.NewManagedWorkspaceReceiver(sockets[manifestWorkspacePublic].TLS, service, ready.Access.AuthorityID, decisions, tel.serverOptions()...)
+	if err != nil {
+		return managedWorkspace{}, err
+	}
+	sockets[manifestWorkspacePublic].receiver = server
+	if ready.TrackedGrants == nil {
+		return mounted, nil
+	}
+	commands := workspace.NewTrackedCommands(service, ready.TrackedGrants, ready.Access.AuthorityID, decisions)
+	if peer := ready.WorkspaceExecution; peer != nil {
+		sockets[manifestWorkspaceExecution].receiver = trackedWorkspaceReceiver(peer, commands, tel.serverOptions()...)
+		return mounted, nil
+	}
+	if ready.Execution == nil {
+		return mounted, nil
+	}
+	socket, conn, err := joinedTrackedWorkspace(commands, tel.serverOptions(), tel.dialOptions()...)
+	if err != nil {
+		return managedWorkspace{}, err
+	}
+	sockets[manifestWorkspaceExecution] = socket
+	peers.own(conn.Close)
+	mounted.peer = grpctransport.NewTrackedWorkspaceClient(conn)
+	return mounted, nil
+}
+
+func (a assembly) managedExecution(targets executionTargets, cfg *execution.Config) (installedExecutionAuthority, execution.WorkloadAssignmentAdmission, error) {
+	ready, peers, tel := a.managed, targets.Peers, targets.Telemetry
+	decisions, err := peers.pairAuthority(Execution)
+	if err != nil {
+		return nil, nil, err
+	}
+	authority, settings := ready.Access.AuthorityID, ready.Execution
+	workspacePeer, err := peers.trackedWorkspace(a.plan.ExecutionPeers.Workspace, settings, targets.Tracked.peer, tel)
+	if err != nil {
+		return nil, nil, err
+	}
+	var inboxPeer func(identity.Actor, string) execution.Inbox
+	if a.plan.ExecutionPeers.Inbox == config.PeerJoined {
+		inboxPeer = inboxclient.Joined(targets.Inbox)
+	}
+	inboxPeer, err = peers.executionInbox(a.plan.ExecutionPeers.Inbox, settings, inboxPeer, tel)
+	if err != nil {
+		return nil, nil, err
+	}
+	bearer := func(actor identity.Actor) string { return settings.Bearer(actor, config.ExecutionLaunchPurpose) }
+	admit := func(ctx context.Context, token string, owner identity.Actor, workload string) error {
+		return execution.AdmitWorkloadPair(ctx, decisions, authority, token, owner, workload)
+	}
+	cfg.MaxConcurrent = a.plan.MaxConcurrent
+	cfg.Runner = execution.WorkspaceRunner{Workspace: workspacePeer, Grants: ready.TrackedGrants, Admit: admit,
+		Bearer: bearer, ControlAddress: a.plan.ControlAddress, Tracer: cfg.Tracer}
+	if inboxPeer != nil {
+		cfg.ManagedInboxFor = execution.BindManagedInbox(inboxPeer, func(_ context.Context, actor identity.Actor) (string, error) {
+			return settings.Bearer(actor, config.ExecutionInboxPurpose), nil
+		}, admit)
+		cfg.DecodeSignal = execution.DecodeInboxSignal
+	}
+	return decisions, execution.BindWorkloadAssignment(bearer, admit), nil
+}

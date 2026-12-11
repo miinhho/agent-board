@@ -61,6 +61,44 @@ func TestSQLiteFailedInstallCanRestart(t *testing.T) {
 
 const testInboxSchema = `CREATE TABLE inbox_messages (payload TEXT NOT NULL)`
 
+func TestCreateSQLitePublishesOnlyOneAuthority(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "inbox.db")
+	start := make(chan struct{})
+	type outcome struct {
+		payload string
+		err     error
+	}
+	results := make(chan outcome, 2)
+	for _, payload := range []string{"first candidate", "second candidate"} {
+		go func() {
+			<-start
+			err := CreateSQLite(t.Context(), path, "inbox", testInboxSchema+
+				fmt.Sprintf(`; INSERT INTO inbox_messages VALUES ('%s')`, payload))
+			results <- outcome{payload, err}
+		}()
+	}
+	close(start)
+	first, second := <-results, <-results
+	if second.err == nil {
+		first, second = second, first
+	}
+	if first.err != nil || !errors.Is(second.err, os.ErrExist) {
+		t.Fatalf("create-only outcomes: %v and %v", first.err, second.err)
+	}
+	if err := InspectColdSQLite(t.Context(), path, "inbox", func(ctx context.Context, conn Conn) error {
+		var payload string
+		if err := conn.QueryRowContext(ctx, `SELECT payload FROM inbox_messages`).Scan(&payload); err != nil {
+			return err
+		}
+		if payload != first.payload {
+			return fmt.Errorf("unexpected published payload %q", payload)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSQLiteConcurrentInitializer(t *testing.T) {
 	testSQLiteConcurrentInitializer(t, false)
 }

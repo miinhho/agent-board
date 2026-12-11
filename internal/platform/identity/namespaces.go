@@ -77,6 +77,21 @@ func (p Namespaces) Admit(name string, principal Principal) (Actor, error) {
 	return Actor{Namespace: name, Principal: principal}, nil
 }
 
+// AdmitWorkload requires both the user and the configured workload to be admitted
+// in the same namespace. It does not authorize any particular operation.
+func (p Namespaces) AdmitWorkload(owner Actor, subjectID string) (Actor, error) {
+	if owner.Kind != User {
+		return Actor{}, ErrNamespaceDenied
+	}
+	if _, err := p.Admit(owner.Namespace, owner.Principal); err != nil {
+		return Actor{}, err
+	}
+	if subjectID == "" {
+		return Actor{}, errors.New("no workload configured for operation")
+	}
+	return p.Admit(owner.Namespace, Principal{Kind: Workload, SubjectID: subjectID})
+}
+
 // AdmittedNames lists only the namespaces that admit the specified principal.
 func (p Namespaces) AdmittedNames(principal Principal) []string {
 	var names []string

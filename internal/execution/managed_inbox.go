@@ -1,12 +1,55 @@
 package execution
 
-import "context"
+import (
+	"context"
+	"encoding/json"
+
+	"github.com/miinhho/agent-board/internal/platform/identity"
+)
 
 // ManagedInboxConsumer pins a single claim/settlement peer and its live pair
 // admission check to the same enrolled workload credential for this poll.
 type ManagedInboxConsumer struct {
 	Inbox Inbox
 	Admit func(context.Context) error
+}
+
+// BindManagedInbox uses the same exact workload credential for pair admission
+// and every operation on the claim/settlement peer.
+func BindManagedInbox(
+	consumer func(identity.Actor, string) Inbox,
+	bearer func(context.Context, identity.Actor) (string, error),
+	admit func(context.Context, string, identity.Actor, string) error,
+) func(context.Context, InboxBinding, string) (ManagedInboxConsumer, error) {
+	return func(ctx context.Context, binding InboxBinding, workload string) (ManagedInboxConsumer, error) {
+		worker := identity.Actor{Namespace: binding.Owner.Namespace, Principal: identity.Principal{Kind: identity.Workload, SubjectID: workload}}
+		token, err := bearer(ctx, worker)
+		if err != nil {
+			if ctx.Err() != nil {
+				return ManagedInboxConsumer{}, ctx.Err()
+			}
+			return ManagedInboxConsumer{}, ErrAssignmentAuthorityUnavailable
+		}
+		if token == "" {
+			return ManagedInboxConsumer{}, ErrUnauthorized
+		}
+		return ManagedInboxConsumer{
+			Inbox: consumer(worker, token),
+			Admit: func(call context.Context) error { return admit(call, token, binding.Owner, workload) },
+		}, nil
+	}
+}
+
+func DecodeInboxSignal(delivery Delivery) (Signal, error) {
+	var value struct {
+		RunID   string          `json:"run_id"`
+		WaitKey string          `json:"wait_key"`
+		Payload json.RawMessage `json:"payload"`
+	}
+	if err := json.Unmarshal(delivery.Payload, &value); err != nil {
+		return Signal{}, err
+	}
+	return Signal{RunID: value.RunID, WaitKey: value.WaitKey, Payload: value.Payload}, nil
 }
 
 // ManagedInboxStore verifies the durable assignment and commits a signal only

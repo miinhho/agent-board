@@ -3,14 +3,12 @@ package execution
 import (
 	"context"
 	"errors"
-	"strings"
 	"time"
 
 	"github.com/miinhho/agent-board/internal/platform/auth"
 	"github.com/miinhho/agent-board/internal/platform/identity"
+	"github.com/miinhho/agent-board/internal/platform/tracecontext"
 	"github.com/miinhho/agent-board/internal/workspace"
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -28,8 +26,13 @@ type WorkspaceRunner struct {
 	Tracer         trace.Tracer
 }
 
-func (r WorkspaceRunner) Run(ctx context.Context, in AttemptInput) (Outcome, error) {
+func (r WorkspaceRunner) Run(ctx context.Context, in AttemptInput) (outcome Outcome, err error) {
 	owner, workspaceID, attempt := in.Run.Owner, in.Spec.WorkspaceID, in.Attempt.ID
+	ctx, span := startAttemptSpan(ctx, r.Tracer, "execution.program.run", in.Run.ID, attempt)
+	calledWorkspace := false
+	if span != nil {
+		defer func() { finishProgramSpan(span, calledWorkspace, outcome, err) }()
+	}
 	notSubmitted := func(reason AttemptReason) (Outcome, error) {
 		return Outcome{}, &AttemptNotSubmitted{Owner: owner, RunID: in.Run.ID, WorkspaceID: workspaceID, AttemptID: attempt, Reason: reason}
 	}
@@ -51,12 +54,8 @@ func (r WorkspaceRunner) Run(ctx context.Context, in AttemptInput) (Outcome, err
 	if err != nil {
 		return notSubmitted(AttemptAdmissionUnavailable)
 	}
-	env := commandEnvironment(in, r.ControlAddress)
-	if r.Tracer != nil {
-		var span trace.Span
-		ctx, span = startProgramSpan(ctx, r.Tracer, in, env)
-		defer span.End()
-	}
+	calledWorkspace = true
+	env := commandEnvironment(ctx, in, r.ControlAddress, span != nil)
 	result, err := r.Workspace.Launch(ctx, workspace.TrackedLaunch{
 		Target: auth.TrackedTarget{Namespace: owner.Namespace, Workspace: workspaceID, Attempt: attempt}, Grant: grant, Bearer: token, Argv: in.Spec.Argv, Env: env,
 	})
@@ -98,13 +97,12 @@ type ConfiguredWorkspaceRunner struct {
 	Tracer         trace.Tracer
 }
 
-func (r ConfiguredWorkspaceRunner) Run(ctx context.Context, in AttemptInput) (Outcome, error) {
-	env := commandEnvironment(in, r.ControlAddress)
-	if r.Tracer != nil {
-		var span trace.Span
-		ctx, span = startProgramSpan(ctx, r.Tracer, in, env)
-		defer span.End()
+func (r ConfiguredWorkspaceRunner) Run(ctx context.Context, in AttemptInput) (outcome Outcome, err error) {
+	ctx, span := startAttemptSpan(ctx, r.Tracer, "execution.program.run", in.Run.ID, in.Attempt.ID)
+	if span != nil {
+		defer func() { finishProgramSpan(span, true, outcome, err) }()
 	}
+	env := commandEnvironment(ctx, in, r.ControlAddress, span != nil)
 	result, err := r.Workspace.Run(ctx, in.Run.Owner, in.Spec.WorkspaceID, workspace.Command{AttemptID: in.Attempt.ID, Argv: in.Spec.Argv, Env: env})
 	return Outcome{ExitCode: result.ExitCode}, err
 }
@@ -113,24 +111,35 @@ func (r ConfiguredWorkspaceRunner) StopAttempt(ctx context.Context, owner identi
 	return r.Workspace.StopAttempt(ctx, owner, workspaceID, attemptID)
 }
 
-type commandTraceEnv map[string]string
-
-func (e commandTraceEnv) Get(key string) string { return e[strings.ToUpper(key)] }
-func (e commandTraceEnv) Set(key, value string) { e[strings.ToUpper(key)] = value }
-func (e commandTraceEnv) Keys() []string        { return propagation.MapCarrier(e).Keys() }
-
-func commandEnvironment(in AttemptInput, address string) map[string]string {
-	return map[string]string{
+func commandEnvironment(ctx context.Context, in AttemptInput, address string, traced bool) map[string]string {
+	env := map[string]string{
 		"AGENT_BOARD_RUN_ID": in.Run.ID, "AGENT_BOARD_ATTEMPT_ID": in.Attempt.ID,
 		"AGENT_BOARD_NAMESPACE": in.Run.Owner.Namespace, "AGENT_BOARD_EXECUTION_ADDRESS": address,
 	}
+	if traced {
+		if parent := tracecontext.Parent(ctx); parent != "" {
+			env["TRACEPARENT"] = parent
+		}
+	}
+	return env
 }
 
-func startProgramSpan(ctx context.Context, tracer trace.Tracer, in AttemptInput, env map[string]string) (context.Context, trace.Span) {
-	ctx, span := tracer.Start(ctx, "execution.program.run", trace.WithAttributes(
-		attribute.String("agent_board.run.id", in.Run.ID),
-		attribute.String("agent_board.attempt.id", in.Attempt.ID),
-	))
-	propagation.TraceContext{}.Inject(ctx, commandTraceEnv(env))
-	return ctx, span
+func finishProgramSpan(span trace.Span, calledWorkspace bool, result Outcome, err error) {
+	var outcome string
+	var refusal *AttemptNotSubmitted
+	switch {
+	case errors.As(err, &refusal) && refusal.Reason == AttemptAdmissionDenied:
+		outcome = "admission_denied"
+	case refusal != nil && refusal.Reason == AttemptAdmissionUnavailable:
+		outcome = "admission_unavailable"
+	case err != nil && calledWorkspace:
+		outcome = "ambiguous"
+	case err != nil:
+		outcome = "admission_failed"
+	case result.ExitCode != 0:
+		outcome = "nonzero_exit"
+	default:
+		outcome = "exited"
+	}
+	finishAttemptSpan(span, "agent_board.attempt.outcome", outcome, outcome != "exited")
 }

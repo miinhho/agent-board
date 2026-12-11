@@ -198,14 +198,14 @@ func (s *ServerStore) PutVirtualServer(ctx context.Context, namespace string, v 
 }
 
 func (s *ServerStore) WriteVirtualServer(ctx context.Context, namespace string, v gateway.VirtualServer, tag *string) error {
-	return s.writeVirtualServer(ctx, namespace, v, tag, true)
+	return s.writeVirtualServer(ctx, namespace, v, tag, true, nil)
 }
 
-func (s *ServerStore) WriteDirectPublication(ctx context.Context, namespace string, v gateway.VirtualServer, tag *string) error {
-	return s.writeVirtualServer(ctx, namespace, v, tag, false)
+func (s *ServerStore) WriteDirectPublication(ctx context.Context, namespace string, v gateway.VirtualServer, tag *string, approve gateway.CommandApproval) error {
+	return s.writeVirtualServer(ctx, namespace, v, tag, false, approve)
 }
 
-func (s *ServerStore) writeVirtualServer(ctx context.Context, namespace string, v gateway.VirtualServer, tag *string, allowCommands bool) error {
+func (s *ServerStore) writeVirtualServer(ctx context.Context, namespace string, v gateway.VirtualServer, tag *string, allowCommands bool, approve gateway.CommandApproval) error {
 	return s.transact(ctx, func(tx *sql.Tx) error {
 		ensure := func() error {
 			if s.driver == "mysql" {
@@ -234,10 +234,14 @@ func (s *ServerStore) writeVirtualServer(ctx context.Context, namespace string, 
 			return postgresgen.New(tx).DeletePublication(ctx, postgresgen.DeletePublicationParams{Namespace: namespace, ServerID: v.ID})
 		}
 		bind := func(b gateway.ToolBinding) (sql.Result, error) {
-			if s.driver == "mysql" {
-				return mysqlgen.New(tx).BindVirtualTool(ctx, mysqlgen.BindVirtualToolParams{ServerID: v.ID, Alias: b.Alias, Namespace: namespace, CapabilityID: b.CapabilityID, PublicRevision: b.Revision, AllowCommands: allowCommands})
+			allowed, err := allowCommandPublication(ctx, tx, s.driver, namespace, b, allowCommands, approve)
+			if err != nil {
+				return nil, err
 			}
-			return postgresgen.New(tx).BindVirtualTool(ctx, postgresgen.BindVirtualToolParams{ServerID: v.ID, Alias: b.Alias, Namespace: namespace, CapabilityID: b.CapabilityID, PublicRevision: b.Revision, AllowCommands: allowCommands})
+			if s.driver == "mysql" {
+				return mysqlgen.New(tx).BindVirtualTool(ctx, mysqlgen.BindVirtualToolParams{ServerID: v.ID, Alias: b.Alias, Namespace: namespace, CapabilityID: b.CapabilityID, PublicRevision: b.Revision, AllowCommands: allowed})
+			}
+			return postgresgen.New(tx).BindVirtualTool(ctx, postgresgen.BindVirtualToolParams{ServerID: v.ID, Alias: b.Alias, Namespace: namespace, CapabilityID: b.CapabilityID, PublicRevision: b.Revision, AllowCommands: allowed})
 		}
 		switch {
 		case tag == nil:

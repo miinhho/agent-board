@@ -46,6 +46,33 @@ func ExactVerificationPath(path string) bool {
 	return true
 }
 
+type Route struct {
+	Namespace    string `json:"namespace"`
+	CapabilityID string `json:"capability_id"`
+}
+
+type OperatorSettings struct {
+	IndexPath string                     `json:"index_path"`
+	Fixtures  map[string]FixtureSettings `json:"fixtures,omitempty"`
+}
+
+type FixtureSettings struct {
+	UpstreamID string `json:"upstream_id"`
+	Endpoint   string `json:"endpoint"`
+}
+
+func (s OperatorSettings) Verification(routes map[string]Route) *Verification {
+	mounts := make(map[string]OperatorMount, len(routes))
+	for path, route := range routes {
+		fixture := s.Fixtures[path]
+		mounts[path] = OperatorMount{
+			Namespace: route.Namespace, CapabilityID: route.CapabilityID,
+			Fixture: gateway.A2ATarget{UpstreamID: fixture.UpstreamID, Endpoint: fixture.Endpoint},
+		}
+	}
+	return NewVerification(mounts)
+}
+
 type OperatorMount struct {
 	Namespace, CapabilityID string
 	Fixture                 gateway.A2ATarget
@@ -110,7 +137,12 @@ func eligible(mount OperatorMount, target gateway.A2ATarget) bool {
 	return target.UpstreamID != "" && mount.Fixture == target
 }
 
-func (v *Verification) NewHandler(svc *gateway.Service, path string, resolve gateway.PrincipalResolver, transport http.RoundTripper, push *PushRelay) (http.Handler, error) {
+// RouteHandler binds the A2A protocol and any enabled verification and push
+// policies. A nil verification serves the ordinary protocol directly.
+func (v *Verification) RouteHandler(svc *gateway.Service, path, capabilityID string, resolve gateway.PrincipalResolver, transport http.RoundTripper, push *PushRelay) (http.Handler, error) {
+	if v == nil {
+		return mountedHandler(svc, capabilityID, resolve, transport, push, nil)
+	}
 	mount := v.mounts[path]
 	return mountedHandler(svc, mount.CapabilityID, resolve, transport, push, func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -66,6 +66,18 @@ func ParseBearer(header string) (string, error) {
 	return token, nil
 }
 
+// ParseBearerHeaders requires one bounded credential on a live Access request.
+func ParseBearerHeaders(headers []string) (string, error) {
+	if len(headers) != 1 {
+		return "", ErrUnauthenticated
+	}
+	bearer, err := ParseBearer(headers[0])
+	if err != nil || len(bearer) > 256 || ValidateBearerToken(bearer) != nil {
+		return "", ErrUnauthenticated
+	}
+	return bearer, nil
+}
+
 func (c *Credentials) Authenticate(header string) (identity.Principal, error) {
 	raw, err := ParseBearer(header)
 	if err != nil {

@@ -76,7 +76,7 @@ jobs:
           export AGENT_BOARD_SDK_CONSUMER_COMMAND
           AGENT_BOARD_SDK_CONSUMER_COMMAND=$(python -c 'import json, sys; print(json.dumps(sys.argv[1:]))' \
             "$RUNNER_TEMP/consumer/bin/python" -I -m pytest -v "$PWD/sdk/python/tests/installed_e2e.py")
-          go test -v -count=1 -run '^TestInstalledSDKServices$' ./internal/app
+          go test -v -count=1 -run '^TestInstalledSDKServices$' ./internal/app/integration
 
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         if: matrix.language == 'typescript'
@@ -130,4 +130,4 @@ jobs:
           AGENT_BOARD_SDK_CONSUMER_COMMAND=$(python -c 'import json, sys; print(json.dumps(sys.argv[1:]))' \
             cargo test --locked --manifest-path "$manifest" --test sdk_e2e -- --ignored)
           cd ../..
-          go test -v -count=1 -run '^TestInstalledSDKServices$' ./internal/app
+          go test -v -count=1 -run '^TestInstalledSDKServices$' ./internal/app/integration

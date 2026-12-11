@@ -54,7 +54,7 @@ INSERT INTO execution_command_stop_dispatch (run_id, lease_id, lease_until, retr
 			VALUES (?, ?, ?, 0) ON CONFLICT DO NOTHING;
 
 -- name: StopTarget :one
-SELECT t.namespace, t.owner, t.spec
+SELECT t.namespace, t.owner, t.spec, r.trace_context
 			FROM execution_runs r JOIN execution_tasks t ON t.id = r.task_id WHERE r.id = ?;
 
 -- name: LockPendingStop :one

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/miinhho/agent-board/internal/access"
 	"github.com/miinhho/agent-board/internal/platform/auth"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 )
@@ -20,6 +21,24 @@ type TrackedCommands struct {
 	Service *PolicyService
 	Grants  *auth.TrackedGrant
 	Admit   func(ctx context.Context, token string, owner identity.Actor, workload string) error
+}
+
+// NewTrackedCommands binds exact-target grants to the current Access decision.
+func NewTrackedCommands(service *PolicyService, grants *auth.TrackedGrant, authority string, source access.ExecutionPairSource) *TrackedCommands {
+	return &TrackedCommands{Service: service, Grants: grants, Admit: func(ctx context.Context, token string, owner identity.Actor, workload string) error {
+		err := access.ReadExecutionPair(ctx, source, authority, token, owner, workload)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		switch {
+		case err == nil:
+			return nil
+		case errors.Is(err, access.ErrUnauthenticated), errors.Is(err, access.ErrPermissionDenied), errors.Is(err, access.ErrInvalidArgument):
+			return ErrTrackedAdmissionDenied
+		default:
+			return ErrTrackedAdmissionUnavailable
+		}
+	}}
 }
 
 type TrackedLaunch struct {

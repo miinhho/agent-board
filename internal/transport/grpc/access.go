@@ -21,10 +21,6 @@ import (
 
 const AuthorityIDHeader = "x-agent-board-authority-id"
 
-type accessCallerSource interface {
-	GetCaller(context.Context, string) (access.CallerSnapshot, error)
-}
-
 type accessManagementSource interface {
 	accessCallerSource
 	AuthorityID() string
@@ -104,31 +100,6 @@ func requireAccessAuthority(authorityID, bearerlessMethod string) grpc.UnaryServ
 }
 
 func accessCredential(ctx context.Context) string { return ctx.Value(accessBearerKey{}).(string) }
-
-func (s *accessServer) GetCaller(ctx context.Context, _ *accessv1.GetCallerRequest) (*accessv1.GetCallerResponse, error) {
-	return ReadAccessCaller(ctx, s.source, accessCredential(ctx))
-}
-
-// ReadAccessCaller projects discovery only; it does not authorize a scoped operation.
-func ReadAccessCaller(ctx context.Context, source accessCallerSource, bearer string) (*accessv1.GetCallerResponse, error) {
-	caller, err := source.GetCaller(ctx, bearer)
-	if err != nil {
-		return nil, accessWireError(err)
-	}
-	res := &accessv1.GetCallerResponse{
-		SubjectId: caller.Principal.SubjectID, PrincipalKind: string(caller.Principal.Kind),
-		AuthorityId: caller.AuthorityID, AccessAdmin: caller.AccessAdmin,
-	}
-	if len(caller.Assignments) != 0 {
-		res.Namespaces = make([]string, len(caller.Assignments))
-		res.Admissions = make([]*accessv1.NamespaceAdmission, len(caller.Assignments))
-		for i, a := range caller.Assignments {
-			res.Namespaces[i] = a.Namespace
-			res.Admissions[i] = &accessv1.NamespaceAdmission{Namespace: a.Namespace, Role: encodeAccessRole(a.Role)}
-		}
-	}
-	return res, nil
-}
 
 var (
 	errAccessInvalidArgument   = status.Error(codes.InvalidArgument, "invalid access request")

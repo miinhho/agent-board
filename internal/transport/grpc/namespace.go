@@ -37,7 +37,11 @@ func LiveNamespace(admit func(ctx context.Context, bearer, namespace string) (co
 		if err != nil {
 			return nil, err
 		}
-		return admit(ctx, bearer, namespace)
+		scoped, err := admit(ctx, bearer, namespace)
+		if err != nil {
+			return nil, AccessAdmissionError(ctx, err)
+		}
+		return scoped, nil
 	})
 }
 

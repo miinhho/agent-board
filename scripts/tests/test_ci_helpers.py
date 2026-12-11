@@ -51,7 +51,7 @@ class ReportTests(unittest.TestCase):
         complete = leaf_rows + package_rows
         self.assertEqual(self.run_report(complete).returncode, 0)
         for row in (
-            event("pass", "app", "TestServerDatabaseRestartAfterLostAck/postgres/restart"),
+            event("pass", "app/integration", "TestServerDatabaseRestartAfterLostAck/postgres/restart"),
             event("pass", "gateway", "TestManagedMcpUpstreamUses/mysql"),
             event("pass", "execution", "TestExecutionModel"),
             event("pass", "app"),
@@ -63,7 +63,7 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(self.run_report(backend_report, "--database-only").returncode, 0)
         self.assertNotEqual(self.run_report(backend_report).returncode, 0)
         for missing in (
-            event("pass", "app", "TestServerDatabaseWaitpointAcrossRestart/mysql/redelivery"),
+            event("pass", "app/integration", "TestServerDatabaseWaitpointAcrossRestart/mysql/redelivery"),
             event("pass", "gateway/storage", "TestConfiguredGrantContext/mysql"),
             event("pass", "gateway/storage", "TestConfiguredGrantContext/postgres"),
             event("pass", "gateway/storage", "TestConfiguredGrantIndexUpgrade/mysql"),
@@ -99,7 +99,7 @@ class ReportTests(unittest.TestCase):
 
     def test_managed_inbox_poll_requires_receipt_fence_and_restart_leaves(self):
         for leaf in ("decision_fences/stale_revision_during_receipt", "redelivery"):
-            self.assert_required_backend_results("app", "TestManagedInboxServerStores", leaf)
+            self.assert_required_backend_results("app/integration", "TestManagedInboxServerStores", leaf)
 
     def assert_required_backend_results(self, package, name, suffix=""):
         cases = set().union(*(CONTRACTS["required"](engine) for engine in CONTRACTS["ENGINES"]))

@@ -38,5 +38,12 @@ jobs:
           sparse-checkout: manifests/charts
           path: .ci-opensandbox
           persist-credentials: false
+      - name: Ensure the OpenSandbox TLS relay is available
+        run: |
+          if ! command -v socat >/dev/null; then
+            ubuntu_sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+            sudo apt-get "${ubuntu_sources[@]}" update
+            sudo apt-get "${ubuntu_sources[@]}" install -y socat
+          fi
       - name: Verify sandbox process exit on cancellation and Run recovery after service restart
         run: bash scripts/test-opensandbox.sh .ci-opensandbox/manifests/charts

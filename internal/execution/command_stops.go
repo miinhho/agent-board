@@ -22,6 +22,7 @@ type CommandStopClaim struct {
 	RunID, AttemptID, WorkspaceID string
 	WorkloadID                    string
 	Token                         string
+	TraceContext                  string // Existing Run parent; never authority to stop.
 }
 
 func (s *Service) commandStopLoop(ctx context.Context) {
@@ -55,11 +56,20 @@ func (s *Service) commandStopLoop(ctx context.Context) {
 
 func (s *Service) performCommandStop(ctx context.Context, claim CommandStopClaim) (bool, error) {
 	call, cancel := context.WithTimeout(ctx, commandStopTimeout)
+	call, span := startAttemptSpan(s.runTraceParent(call, claim.TraceContext), s.config.Tracer, "execution.command.stop", claim.RunID, claim.AttemptID)
 	confirmed, err := s.stopClaim(call, claim)
 	cancel()
 	confirmed = err == nil && confirmed
 	settle, done := context.WithTimeout(ctx, time.Second)
 	defer done()
 	err = s.store.SettleCommandStop(settle, claim, confirmed)
+	switch {
+	case err != nil:
+		finishAttemptSpan(span, "agent_board.command_stop.outcome", "settlement_failed", true)
+	case confirmed:
+		finishAttemptSpan(span, "agent_board.command_stop.outcome", "confirmed", false)
+	default:
+		finishAttemptSpan(span, "agent_board.command_stop.outcome", "pending", false)
+	}
 	return confirmed && err == nil, err
 }

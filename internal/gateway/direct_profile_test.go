@@ -2,6 +2,7 @@ package gateway_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"slices"
@@ -101,4 +102,78 @@ func testDirectGatewayPublication(t *testing.T, open func() (directProfileStore,
 	if updated.ContentTag == before.ContentTag || !slices.Equal(updated.Server.Tools, base.Tools) {
 		t.Fatalf("conditional publication did not update the binding and tag: %v", updated)
 	}
+
+	approved := command
+	approved.Revision = "v3"
+	approved.Command = &gateway.CommandTarget{ID: "deployed", Revision: "build-6"}
+	binding := gateway.CommandBinding{CapabilityID: approved.ID, CapabilityRevision: approved.Revision, Target: *approved.Command}
+	direct = gateway.NewDirectServiceWithCommands(store, policy, func(namespace string, candidate gateway.CommandBinding) bool {
+		return namespace == operator.Namespace && candidate == binding
+	})
+	wantError(t, direct.PutUpstream(ctx, operator, gateway.Upstream{ID: "insecure", Protocol: gateway.MCP, Endpoint: "http://localhost:8080"}), gateway.ErrInvalid)
+	wantError(t, direct.PutCapability(ctx, operator, command), gateway.ErrInvalid)
+	must(t, direct.PutCapability(ctx, operator, approved))
+	deployed := gateway.ToolBinding{Alias: "deployed", CapabilityID: approved.ID, Revision: approved.Revision}
+	valid := gateway.VirtualServer{ID: base.ID, Tools: []gateway.ToolBinding{base.Tools[0], deployed}}
+	must(t, direct.ReplaceVirtualServer(ctx, operator, valid, updated.ContentTag))
+	published, err := direct.GetManagedVirtualServer(ctx, operator, base.ID)
+	must(t, err)
+	rejected := gateway.VirtualServer{ID: base.ID, Tools: []gateway.ToolBinding{deployed, {Alias: "unapproved", CapabilityID: command.ID, Revision: command.Revision}}}
+	wantError(t, direct.ReplaceVirtualServer(ctx, operator, rejected, published.ContentTag), gateway.ErrNotFound)
+	after, err = direct.GetManagedVirtualServer(ctx, operator, base.ID)
+	must(t, err)
+	if after.ContentTag != published.ContentTag || !slices.Equal(after.Server.Tools, published.Server.Tools) {
+		t.Fatalf("unapproved alias modified the publication: %v", after)
+	}
+
+	must(t, direct.SetGrant(ctx, operator, gateway.Grant{Kind: operator.Kind, SubjectID: operator.SubjectID, Permission: approved.Permission}, true))
+	commandBackend := &directCommandBackend{}
+	invoker := gateway.Invoker{Service: direct, Commands: commandBackend}
+	admitted := false
+	dispatchCtx := gateway.WithDispatchAdmission(ctx, func(_ context.Context, requireOperator bool) error {
+		if requireOperator {
+			t.Fatal("invocation required operator status")
+		}
+		if !admitted {
+			return gateway.ErrForbidden
+		}
+		return nil
+	})
+	_, err = invoker.InvokeAlias(dispatchCtx, operator, base.ID, deployed.Alias, nil)
+	wantError(t, err, gateway.ErrForbidden)
+	if commandBackend.descriptions != 0 || commandBackend.invocations != 0 {
+		t.Fatal("caller revoked after ingress reached the command provider")
+	}
+	admitted = true
+	commandBackend.onDescribe = func() { admitted = false }
+	_, err = invoker.InvokeCapability(dispatchCtx, operator, approved.ID, approved.Revision, nil)
+	wantError(t, err, gateway.ErrForbidden)
+	if commandBackend.invocations != 0 {
+		t.Fatal("caller revoked during command preparation reached command execution")
+	}
+	admitted = true
+	commandBackend.onDescribe = nil
+	result, err := invoker.InvokeAlias(dispatchCtx, operator, base.ID, deployed.Alias, nil)
+	must(t, err)
+	if string(result.Output) != `{"ok":true}` || commandBackend.invocations != 1 {
+		t.Fatalf("approved alias returned %v with %d invocations", result, commandBackend.invocations)
+	}
+}
+
+type directCommandBackend struct {
+	onDescribe                func()
+	descriptions, invocations int
+}
+
+func (c *directCommandBackend) Describe(context.Context, identity.Actor, gateway.CommandBinding) (*gateway.Definition, error) {
+	c.descriptions++
+	if c.onDescribe != nil {
+		c.onDescribe()
+	}
+	return &gateway.Definition{InputSchema: json.RawMessage(`{"type":"object"}`)}, nil
+}
+
+func (c *directCommandBackend) Invoke(context.Context, identity.Actor, gateway.CommandBinding, json.RawMessage) (*gateway.InvocationResult, error) {
+	c.invocations++
+	return &gateway.InvocationResult{Output: json.RawMessage(`{"ok":true}`)}, nil
 }

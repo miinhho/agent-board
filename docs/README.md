@@ -1,6 +1,6 @@
 # Agent Board documentation
 
-- [Inbox quickstart](quickstart.md): start only Inbox and deliver a message.
+- [Inbox quickstart](quickstart.md): start Access and Inbox, then deliver a message.
 - [SDKs](sdk.md): connect and use Go, Python, TypeScript, or Rust.
 - [Operations](operation.md): check configuration, admit namespace members,
   configure TLS, and replace a deployment.
@@ -15,6 +15,6 @@
 | Information | Source of truth |
 | --- | --- |
 | Public gRPC messages and methods | [Protobuf definitions](../api/) |
-| Accepted service configuration | [`serviceSettings` and role settings](../internal/app/settings.go) |
+| Accepted deployment configuration | [Manifest and role inputs](../internal/app/config/manifest/) |
 | Component ownership and shared contracts | [Repository rules](../AGENTS.md) |
 | CI commands and tool versions | [Core](../.github/workflows/ci.yml), [SDKs](../.github/workflows/sdk.yml), [E2E](../.github/workflows/opensandbox.yml) |

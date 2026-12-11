@@ -108,7 +108,7 @@ func TestInstalledA2ADispatchAdmission(t *testing.T) {
 				must(t, err)
 				body = fmt.Sprintf(`{"verification":1,"tag":%q,"request":%s}`, rows[0].Tag, body)
 				media = proofMedia
-				handler, err = verification.NewHandler(svc, path, principal(actor), provider.Client().Transport, nil)
+				handler, err = verification.RouteHandler(svc, path, mount.CapabilityID, principal(actor), provider.Client().Transport, nil)
 				must(t, err)
 			} else {
 				handler, err = a2ahttp.NewHandlerWithTransport(svc, "agent", principal(actor), provider.Client().Transport)

@@ -72,10 +72,10 @@ func (s *Service) InspectCommandRevision(ctx context.Context, actor identity.Act
 	if err != nil {
 		return CommandInspection{}, err
 	}
-	if commands == nil {
+	binding := CommandBinding{CapabilityID: id, CapabilityRevision: revision, Target: target}
+	if commands == nil || !s.commandAllowed(actor.Namespace, binding) {
 		return CommandInspection{Target: target}, nil
 	}
-	binding := CommandBinding{CapabilityID: id, CapabilityRevision: revision, Target: target}
 	detail := CommandInspection{Target: target, Deployment: commands.Deployment(actor.Namespace, binding)}
 	if detail.Deployment.Kind == NoCommandDeployment {
 		return detail, nil
@@ -133,11 +133,20 @@ func (i Invoker) invoke(ctx context.Context, p identity.Actor, input json.RawMes
 		return nil, err
 	}
 	var binding CommandBinding
+	admit := DispatchAdmissionFrom(ctx)
 	if route.Command != nil {
 		if i.Commands == nil {
 			return nil, ErrNotFound
 		}
 		binding = route.CommandBinding()
+		if !i.Service.commandAllowed(p.Namespace, binding) {
+			return nil, ErrNotFound
+		}
+		if admit != nil {
+			if err := admit(ctx, false); err != nil {
+				return nil, err
+			}
+		}
 		definition, err := i.Commands.Describe(ctx, p, binding)
 		if err != nil {
 			return nil, err
@@ -170,6 +179,14 @@ func (i Invoker) invoke(ctx context.Context, p identity.Actor, input json.RawMes
 	if route.Command != nil {
 		if err := beforeDispatch(); err != nil {
 			return nil, err
+		}
+		if admit != nil {
+			if err := admit(ctx, false); err != nil {
+				return nil, err
+			}
+		}
+		if !i.Service.commandAllowed(p.Namespace, binding) {
+			return nil, ErrNotFound
 		}
 		result, err = i.Commands.Invoke(ctx, p, binding, input)
 		if err != nil {

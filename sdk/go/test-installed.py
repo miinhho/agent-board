@@ -60,7 +60,15 @@ def main():
         binary = build_consumer(Path(temp), env)
         env["AGENT_BOARD_SDK_CONSUMER_COMMAND"] = json.dumps([str(binary), "-test.v"])
         subprocess.run(
-            ["go", "test", "-v", "-count=1", "-run", "^TestInstalledSDKServices$", "./internal/app"],
+            [
+                "go",
+                "test",
+                "-v",
+                "-count=1",
+                "-run",
+                "^TestInstalledSDKServices$",
+                "./internal/app/integration",
+            ],
             cwd=ROOT,
             env=env,
             check=True,

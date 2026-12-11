@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -18,6 +17,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -28,15 +28,22 @@ import (
 	gatewayv1 "github.com/miinhho/agent-board/gen/go/gateway/v1"
 	"github.com/miinhho/agent-board/internal/access"
 	accessstorage "github.com/miinhho/agent-board/internal/access/storage"
+	"github.com/miinhho/agent-board/internal/app/config"
+	gatewaydomain "github.com/miinhho/agent-board/internal/gateway"
+	"github.com/miinhho/agent-board/internal/gateway/a2ahttp"
+	"github.com/miinhho/agent-board/internal/platform/directhttp"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/miinhho/agent-board/internal/platform/rpcauth"
 	grpctransport "github.com/miinhho/agent-board/internal/transport/grpc"
 	"github.com/miinhho/agent-board/internal/transport/grpc/wire/decisionv1"
-	"go.uber.org/fx"
+	httptransport "github.com/miinhho/agent-board/internal/transport/http"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/health"
+	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
@@ -57,8 +64,7 @@ func TestDirectGatewayAdmission(t *testing.T) {
 			operator := identity.Principal{Kind: identity.User, SubjectID: "gateway-operator"}
 			adminBearer := access.GenerateBearer()
 			intent := access.BootstrapIntent{AuthorityID: store.AuthorityID(), RequestID: "bootstrap", Principal: admin, CredentialID: "admin"}
-			stage := access.BootstrapStageReceipt{Intent: intent, BearerDigest: sha256.Sum256([]byte(adminBearer))}
-			result, err := store.Bootstrap(ctx, intent, stage, adminBearer)
+			result, err := store.Bootstrap(ctx, intent, adminBearer)
 			mustWork(t, err)
 			if result.State != access.BootstrapCommitted {
 				t.Fatal("Access bootstrap did not commit")
@@ -86,10 +92,8 @@ func TestDirectGatewayAdmission(t *testing.T) {
 			})
 			mustWork(t, err)
 
-			source := grpctransport.ScopeSource(store)
-			readCaller := func(ctx context.Context, bearer string) (*accessv1.GetCallerResponse, error) {
-				return grpctransport.ReadAccessCaller(ctx, store, bearer)
-			}
+			source := access.ScopeSource(store)
+			readCaller := store.GetCaller
 			var wrongRole *grpctransport.GatewayAdmissionClient
 			var stopAccess func()
 			if split {
@@ -105,7 +109,7 @@ func TestDirectGatewayAdmission(t *testing.T) {
 					t.Fatalf("private Access listener accepted an unenrolled certificate: %v", err)
 				}
 				_, err = client.Admit(ctx, "", "red")
-				if status.Code(err) != codes.Unauthenticated {
+				if !errors.Is(err, access.ErrUnauthenticated) {
 					t.Fatalf("Gateway service certificate substituted for caller bearer: %v", err)
 				}
 				// Public discovery remains usable without the enrolled Gateway certificate.
@@ -134,45 +138,17 @@ func TestDirectGatewayAdmission(t *testing.T) {
 				}
 			}
 
-			legacyBearer := strings.Repeat("l", 32)
-			legacyOperator := identity.Actor{Namespace: "blue", Principal: operator}
-			settings := fixtureAdmission(serviceSettings{DataDir: t.TempDir(), Gateway: &gatewaySettings{
-				HTTPListen: "127.0.0.1:0",
-				A2A: map[string]a2aRoute{
+			unregisteredBearer := strings.Repeat("l", 32)
+			routes := &config.GatewayRoutes{
+				A2A: map[string]a2ahttp.Route{
 					"/red-agent":  {Namespace: "red", CapabilityID: "agent"},
 					"/blue-agent": {Namespace: "blue", CapabilityID: "agent"},
 				},
-				A2AOperator: &a2aOperatorSettings{IndexPath: "/ops/a2a"},
-			}}, []fixtureCredential{{Token: legacyBearer, Principal: legacyOperator}}, legacyOperator)
-			fixtureMember(&settings, identity.Actor{Namespace: "red", Principal: operator})
-			cfg := Config{Role: Gateway, Listen: "127.0.0.1:0", ConfigFile: writeTestSettings(t, settings)}
-			resolved, err := resolveSettings(cfg)
-			mustWork(t, err)
-			held := &heldAdmissionSource{ScopeSource: source}
-			resolved.gatewayAdmission = &gatewayAdmission{authority: store.AuthorityID(), source: held, caller: readCaller}
-			conn, web := startAdmissionGraph(t, ctx, cfg, resolved)
-			gateway := gatewayv1.NewGatewayServiceClient(conn)
-			discover := func(bearer string, want codes.Code) *accessv1.GetCallerResponse {
-				t.Helper()
-				reply, err := accessv1.NewAccessServiceClient(conn).GetCaller(rpcauth.Outgoing(ctx, bearer), &accessv1.GetCallerRequest{})
-				if status.Code(err) != want {
-					t.Fatalf("GetCaller: got %v, want %s", err, want)
-				}
-				return reply
+				A2AOperator: &a2ahttp.OperatorSettings{IndexPath: "/ops/a2a"},
 			}
-			discovery := discover(discoveryOnly.Bearer, codes.OK)
-			if discovery.GetSubjectId() != unassigned.SubjectID || discovery.GetAuthorityId() != store.AuthorityID() ||
-				len(discovery.GetNamespaces()) != 0 || len(discovery.GetAdmissions()) != 0 {
-				t.Fatalf("wrong discovery for unassigned Access principal: %v", discovery)
-			}
-			discovery = discover(issued.Bearer, codes.OK)
-			if discovery.GetSubjectId() != operator.SubjectID || len(discovery.GetAdmissions()) != 2 {
-				t.Fatalf("wrong discovery projection for admitted Access caller: %v", discovery)
-			}
-			discover(legacyBearer, codes.Unauthenticated)
 			streams := make(chan admissionStream, 1)
 			var calls atomic.Int32
-			provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			provider := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				calls.Add(1)
 				if r.Header.Get("Authorization") != "" {
 					t.Error("caller bearer reached A2A provider")
@@ -191,6 +167,46 @@ func TestDirectGatewayAdmission(t *testing.T) {
 				_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%q,"result":{"message":{"messageId":"reply","contextId":"conversation","role":"ROLE_AGENT","parts":[{"text":"provider reached"}]}}}`, call.ID)
 			}))
 			t.Cleanup(provider.Close)
+			providerRoots := x509.NewCertPool()
+			providerRoots.AddCert(provider.Certificate())
+			startGateway := func(decision *gatewayAdmission) (*grpc.ClientConn, string) {
+				t.Helper()
+				rpcAddress, webAddress := startLiveGatewayFixture(t, ctx, filepath.Join(t.TempDir(), "gateway.sqlite"), nil, providerRoots, routes, decision)
+				conn, err := grpc.NewClient("passthrough:///"+rpcAddress, grpc.WithNoProxy(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+				mustWork(t, err)
+				t.Cleanup(func() { mustWork(t, conn.Close()) })
+				return conn, "http://" + webAddress
+			}
+			held := &heldAdmissionSource{ScopeSource: source}
+			decision := &gatewayAdmission{authority: store.AuthorityID(), source: held, caller: readCaller}
+			conn, web := startGateway(decision)
+			gateway := gatewayv1.NewGatewayServiceClient(conn)
+			discover := func(bearer string, want codes.Code) *accessv1.GetCallerResponse {
+				t.Helper()
+				reply, err := accessv1.NewAccessServiceClient(conn).GetCaller(rpcauth.Outgoing(ctx, bearer), &accessv1.GetCallerRequest{})
+				if status.Code(err) != want {
+					t.Fatalf("GetCaller: got %v, want %s", err, want)
+				}
+				return reply
+			}
+			discovery := discover(discoveryOnly.Bearer, codes.OK)
+			if discovery.GetSubjectId() != unassigned.SubjectID || discovery.GetAuthorityId() != store.AuthorityID() ||
+				len(discovery.GetNamespaces()) != 0 || len(discovery.GetAdmissions()) != 0 {
+				t.Fatalf("wrong discovery for unassigned Access principal: %v", discovery)
+			}
+			discovery = discover(issued.Bearer, codes.OK)
+			admissions := discovery.GetAdmissions()
+			if discovery.GetSubjectId() != operator.SubjectID || discovery.GetPrincipalKind() != string(operator.Kind) ||
+				discovery.GetAuthorityId() != store.AuthorityID() || discovery.GetAccessAdmin() ||
+				!slices.Equal(discovery.GetNamespaces(), []string{"blue", "red"}) || len(admissions) != 2 ||
+				admissions[0].GetNamespace() != "blue" || admissions[0].GetRole() != accessv1.NamespaceRole_NAMESPACE_ROLE_MEMBER ||
+				admissions[1].GetNamespace() != "red" || admissions[1].GetRole() != accessv1.NamespaceRole_NAMESPACE_ROLE_OPERATOR {
+				t.Fatalf("wrong discovery projection for admitted Access caller: %v", discovery)
+			}
+			if discovery := discover(adminBearer, codes.OK); discovery.GetSubjectId() != admin.SubjectID || !discovery.GetAccessAdmin() {
+				t.Fatalf("wrong discovery projection for Access administrator: %v", discovery)
+			}
+			discover(unregisteredBearer, codes.Unauthenticated)
 			caller := rpcauth.Outgoing(ctx, issued.Bearer)
 			blueOperator := rpcauth.Outgoing(ctx, adminBearer)
 			for ns, setup := range map[string]context.Context{"red": caller, "blue": blueOperator} {
@@ -217,7 +233,7 @@ func TestDirectGatewayAdmission(t *testing.T) {
 			request := func(method, path, bearer string, want int) string {
 				t.Helper()
 				const send = `{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{"message":{"messageId":"call","role":"ROLE_USER","parts":[{"text":"test"}]}}}`
-				req, err := http.NewRequestWithContext(ctx, method, "http://"+web.address.String()+path, strings.NewReader(send))
+				req, err := http.NewRequestWithContext(ctx, method, web+path, strings.NewReader(send))
 				mustWork(t, err)
 				req.Header.Set("Authorization", "Bearer "+bearer)
 				req.Header.Set("Content-Type", "application/json")
@@ -247,16 +263,15 @@ func TestDirectGatewayAdmission(t *testing.T) {
 			upstreams(issued.Bearer, "blue", codes.PermissionDenied)
 			upstreams(issued.Bearer, "Red", codes.InvalidArgument)
 			upstreams(adminBearer, "red", codes.PermissionDenied)
-			upstreams(legacyBearer, "blue", codes.Unauthenticated)
+			upstreams(unregisteredBearer, "blue", codes.Unauthenticated)
 			if wrongRole != nil {
-				bad := resolved
-				bad.gatewayAdmission = &gatewayAdmission{authority: store.AuthorityID(), source: wrongRole, caller: wrongRole.GetCaller}
-				badConn, badWeb := startAdmissionGraph(t, ctx, cfg, bad)
+				bad := &gatewayAdmission{authority: store.AuthorityID(), source: wrongRole, caller: wrongRole.GetCaller}
+				badConn, badWeb := startGateway(bad)
 				_, err := gatewayv1.NewGatewayServiceClient(badConn).ListUpstreams(caller, &gatewayv1.ListUpstreamsRequest{Namespace: "red"})
 				if status.Code(err) != codes.Unavailable {
 					t.Fatalf("unenrolled service credential reported a caller decision: %v", err)
 				}
-				req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+badWeb.address.String()+"/ops/a2a?namespace=red", nil)
+				req, err := http.NewRequestWithContext(ctx, http.MethodGet, badWeb+"/ops/a2a?namespace=red", nil)
 				mustWork(t, err)
 				req.Header.Set("Authorization", "Bearer "+issued.Bearer)
 				response, err := webClient.Do(req)
@@ -332,20 +347,34 @@ func TestDirectGatewayAdmission(t *testing.T) {
 	}
 }
 
-func startAdmissionGraph(t *testing.T, ctx context.Context, cfg Config, resolved resolvedSettings) (*grpc.ClientConn, *gatewayHTTP) {
+func startLiveGatewayFixture(t *testing.T, ctx context.Context, sqlitePath string, serverTLS *tls.Config, providerRoots *x509.CertPool, routes *config.GatewayRoutes, decision *gatewayAdmission) (string, string) {
 	t.Helper()
-	options, err := resolvedOptions(cfg, resolved, nil)
+	commands := gatewaydomain.NewCommandRouter(0, true)
+	service, store, err := buildGateway(ctx, config.Database{SQLite: sqlitePath}, rpcauth.IsOperator, nil)
 	mustWork(t, err)
-	var transport *transport
-	var web *gatewayHTTP
-	application := fx.New(options, fx.Populate(&transport, &web), fx.NopLogger)
-	mustWork(t, application.Start(ctx))
-	t.Cleanup(func() {
-		stopCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		mustWork(t, application.Stop(stopCtx))
-	})
-	return testConnection(t, transport), web
+	t.Cleanup(func() { mustWork(t, store.Close()) })
+	upstream := directhttp.NewTransport()
+	upstream.TLSClientConfig = &tls.Config{RootCAs: providerRoots, MinVersion: tls.VersionTLS12}
+	discovery := newCardDiscoveryTransport().Transport
+	discovery.TLSClientConfig.RootCAs = providerRoots
+	t.Cleanup(upstream.CloseIdleConnections)
+	t.Cleanup(discovery.CloseIdleConnections)
+	protocols, err := gatewayProtocolsWithTransport(nil, httptransport.HTTPSGatewayUpstream{RoundTripper: upstream})
+	mustWork(t, err)
+	srv := newLiveGatewayRPC(serverTLS, service, decision, commands, protocols, routes.A2ACardTargets, discovery, nil)
+	status := health.NewServer()
+	healthpb.RegisterHealthServer(srv, status)
+	rpcAddress, _ := serveDirectWorkspaceTest(t, srv.Serve, srv.Stop)
+	handler, err := newGatewayIngress(routes, httptransport.GatewayAccess{Live: decision.admit}, service, commands, protocols, nil)
+	mustWork(t, err)
+	web := newManifestHTTP(serverTLS, handler)
+	webAddress, _ := serveDirectWorkspaceTest(t, func(listener net.Listener) error {
+		if err := web.Serve(listener); !errors.Is(err, grpc.ErrServerStopped) {
+			return err
+		}
+		return nil
+	}, web.Stop)
+	return rpcAddress, webAddress
 }
 
 func wantAdmissionReason(t *testing.T, err error, reason string) {
@@ -364,7 +393,7 @@ func wantAdmissionReason(t *testing.T, err error, reason string) {
 // Bracket the real dispatch-time Access read: credential revocation precedes
 // the read; registry changes follow it so the local selection check must catch them.
 type heldAdmissionSource struct {
-	grpctransport.ScopeSource
+	access.ScopeSource
 	gate atomic.Pointer[heldAdmission]
 }
 
@@ -404,7 +433,7 @@ func (gate *heldAdmission) wait(ctx context.Context) error {
 	}
 }
 
-func wantRefusedStreamDispatch(t *testing.T, ctx context.Context, client *http.Client, web *gatewayHTTP, held *heldAdmissionSource, path, bearer, namespace string, beforeRead bool, dispatches *atomic.Int32, change func()) {
+func wantRefusedStreamDispatch(t *testing.T, ctx context.Context, client *http.Client, web string, held *heldAdmissionSource, path, bearer, namespace string, beforeRead bool, dispatches *atomic.Int32, change func()) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -485,10 +514,10 @@ func serveAdmissionStream(w http.ResponseWriter, r *http.Request, id string, str
 	<-r.Context().Done()
 }
 
-func admissionStreamRequest(t *testing.T, ctx context.Context, web *gatewayHTTP, path, bearer string) *http.Request {
+func admissionStreamRequest(t *testing.T, ctx context.Context, web, path, bearer string) *http.Request {
 	t.Helper()
 	const send = `{"jsonrpc":"2.0","id":17,"method":"SendStreamingMessage","params":{"message":{"messageId":"stream","role":"ROLE_USER","parts":[{"text":"test"}]}}}`
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+web.address.String()+path, strings.NewReader(send))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, web+path, strings.NewReader(send))
 	mustWork(t, err)
 	req.Header.Set("Authorization", "Bearer "+bearer)
 	req.Header.Set("A2A-Version", "1.0")
@@ -497,7 +526,7 @@ func admissionStreamRequest(t *testing.T, ctx context.Context, web *gatewayHTTP,
 	return req
 }
 
-func openAdmissionStream(t *testing.T, ctx context.Context, client *http.Client, web *gatewayHTTP, bearer string, streams <-chan admissionStream) func(bool, int, string) {
+func openAdmissionStream(t *testing.T, ctx context.Context, client *http.Client, web, bearer string, streams <-chan admissionStream) func(bool, int, string) {
 	t.Helper()
 	req := admissionStreamRequest(t, ctx, web, "/red-agent", bearer)
 	reply, err := client.Do(req)

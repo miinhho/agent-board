@@ -23,7 +23,7 @@ COMMON = {
         "TestAccessServerRefusesIncompatibleAuthority/{}",
         "TestTransferSQLiteAuthority/{}",
     ],
-    "app": [
+    "app/integration": [
         "TestServerDatabaseRestartAfterLostAck/{}/restart",
         "TestServerDatabaseWaitpointAcrossRestart/{}/park",
         "TestServerDatabaseWaitpointAcrossRestart/{}/restart",
@@ -158,8 +158,8 @@ def required(engine):
         cases.add(("workspace/storage", "TestManagedCreatePolicyMySQLRefusesWrongEngine"))
     else:
         cases.update({
-            ("app", "TestLockedPostgresDatabaseFailsRoleStartupAndAllowsRetry/gateway"),
-            ("app", "TestLockedPostgresDatabaseFailsRoleStartupAndAllowsRetry/workspace"),
+            ("app/integration", "TestLockedPostgresDatabaseFailsRoleStartupAndAllowsRetry/gateway"),
+            ("app/integration", "TestLockedPostgresDatabaseFailsRoleStartupAndAllowsRetry/workspace"),
             ("platform/dbtest", "TestPostgresRejectsUnsupportedDatabaseEncodingBeforeMigration"),
             ("platform/dbtest", "TestPostgresUsesUTF8OnEveryConnection"),
             ("platform/schemainit", "TestPostgresInitialDDLIsAtomic"),

@@ -51,10 +51,10 @@ function stageScenarios(consumer, scenarios) {
 	);
 }
 
-function runGoFixture(name, cwd, env) {
+function runGoFixture(name, cwd, env, pkg = "./internal/app/integration") {
 	const { error, status, stdout } = spawnSync(
 		"go",
-		["test", "-json", "-count=1", "-run", `^${name}$`, "./internal/app"],
+		["test", "-json", "-count=1", "-run", `^${name}$`, pkg],
 		{
 			cwd,
 			encoding: "utf8",
@@ -76,12 +76,17 @@ function runGoFixture(name, cwd, env) {
 }
 
 function verifyAccess(cwd, launcher, previous = false) {
-	runGoFixture("TestPackagedTypeScriptAccess", cwd, {
-		GRPC_NODE_USE_ALTERNATIVE_RESOLVER: "false",
-		AGENT_BOARD_ACCESS_SDK_NODE: process.execPath,
-		AGENT_BOARD_ACCESS_SDK_CONSUMER: launcher,
-		AB_ACCESS_PRE_CAS: previous ? "1" : "0",
-	});
+	runGoFixture(
+		"TestPackagedTypeScriptAccess",
+		cwd,
+		{
+			GRPC_NODE_USE_ALTERNATIVE_RESOLVER: "false",
+			AGENT_BOARD_ACCESS_SDK_NODE: process.execPath,
+			AGENT_BOARD_ACCESS_SDK_CONSUMER: launcher,
+			AB_ACCESS_PRE_CAS: previous ? "1" : "0",
+		},
+		previous ? "./internal/app" : undefined,
+	);
 }
 
 function main() {

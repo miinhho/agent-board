@@ -37,7 +37,7 @@ func TestAccessScopeUsesCurrentRoleEvenWithEarlierOperatorContext(t *testing.T) 
 
 	for _, test := range []struct {
 		name   string
-		source grpctransport.ScopeSource
+		source access.ScopeSource
 	}{{"joined", store}, {"split", remote}} {
 		t.Run(test.name, func(t *testing.T) {
 			authority := store.AuthorityID()

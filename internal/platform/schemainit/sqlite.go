@@ -37,6 +37,49 @@ func OpenValidatedSQLite(ctx context.Context, path, role, schema string, validat
 	})
 }
 
+// CreateSQLite durably publishes a new role database at an absent path.
+// The caller must control the filesystem namespace, including all sidecars.
+func CreateSQLite(ctx context.Context, path, role, schema string) error {
+	if err := requireAbsentSQLite(path); err != nil {
+		return err
+	}
+	f, err := namespaceFormat(role)
+	if err != nil {
+		return err
+	}
+	path, err = sqlitePhysicalPath(path)
+	if err != nil {
+		return err
+	}
+	return withSQLiteInitLock(ctx, path+sqliteInitSuffix, role, func() error {
+		if err := requireAbsentSQLite(path); err != nil {
+			return err
+		}
+		return f.installSQLite(ctx, path, sqliteWritablePragmas(role), func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, schema)
+			return err
+		}, publishNewSQLite)
+	})
+}
+
+func requireAbsentSQLite(path string) error {
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		if err == nil {
+			return os.ErrExist
+		}
+		return err
+	}
+	for _, suffix := range [...]string{"-journal", "-wal", "-shm"} {
+		if _, err := os.Lstat(path + suffix); !errors.Is(err, os.ErrNotExist) {
+			if err == nil {
+				return ErrIncompatible
+			}
+			return err
+		}
+	}
+	return nil
+}
+
 // OpenExistingSQLite opens an installed role database without running schema
 // initialization. The caller must already control the filesystem namespace of
 // path (including its parent, the main file and SQLite sidecars) for the pool's
@@ -142,21 +185,54 @@ func openSQLite(ctx context.Context, path, role string, validate func(context.Co
 	}); err != nil {
 		return nil, fmt.Errorf("inspect %s SQLite schema: %w", role, err)
 	}
+	var db *sql.DB
+	err = withSQLiteInitLock(ctx, lockPath, role, func() error {
+		target, err := f.preflightSQLite(ctx, path, validate)
+		if err != nil {
+			return fmt.Errorf("inspect %s SQLite schema: %w", role, err)
+		}
+		pragmas := sqliteWritablePragmas(role)
+		if !target.current {
+			publish := os.Link // Do not clobber a file created outside our initialization lock.
+			if target.file != nil {
+				publish = func(stage, path string) error {
+					if err := os.Chmod(stage, target.file.Mode().Perm()); err != nil {
+						return err
+					}
+					return f.replaceEmptySQLite(ctx, stage, path, target.file)
+				}
+			}
+			if err := f.installSQLite(ctx, path, pragmas, init, publish); err != nil {
+				return fmt.Errorf("initialize %s SQLite schema: %w", role, err)
+			}
+		} else if validate != nil {
+			// Check the live view too: the main-file baseline ignores WAL changes.
+			if err := f.inspectExistingSQLite(ctx, sqliteURI(path, "mode=ro&_pragma="+sqliteBusyTimeout(role)), validate); err != nil {
+				return err
+			}
+		}
+		db, err = f.openSQLiteWAL(ctx, sqliteURI(path, pragmas))
+		return err
+	})
+	return db, err
+}
+
+func withSQLiteInitLock(ctx context.Context, lockPath, role string, use func() error) error {
 	lockDB, err := openSQLitePool(sqliteURI(lockPath, "_pragma=busy_timeout(5000)"))
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer func() { _ = lockDB.Close() }()
 	lock, err := lockDB.Conn(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("open %s SQLite initialization lock: %w", role, err)
+		return fmt.Errorf("open %s SQLite initialization lock: %w", role, err)
 	}
 	defer func() { _ = lock.Close() }()
 	// Keep the stable inode for all openers, and keep the lock past context
 	// cancellation until this opener can no longer publish. BeginTx would
 	// roll back asynchronously when the context is canceled.
 	if _, err := lock.ExecContext(ctx, `BEGIN IMMEDIATE`); err != nil {
-		return nil, fmt.Errorf("lock %s SQLite initialization: %w", role, err)
+		return fmt.Errorf("lock %s SQLite initialization: %w", role, err)
 	}
 	defer func() {
 		if _, err := lock.ExecContext(context.WithoutCancel(ctx), `ROLLBACK`); err != nil {
@@ -164,22 +240,7 @@ func openSQLite(ctx context.Context, path, role string, validate func(context.Co
 		}
 	}()
 
-	target, err := f.preflightSQLite(ctx, path, validate)
-	if err != nil {
-		return nil, fmt.Errorf("inspect %s SQLite schema: %w", role, err)
-	}
-	pragmas := sqliteWritablePragmas(role)
-	if !target.current {
-		if err := f.installSQLite(ctx, path, target.file, pragmas, init); err != nil {
-			return nil, fmt.Errorf("initialize %s SQLite schema: %w", role, err)
-		}
-	} else if validate != nil {
-		// Check the live view too: the main-file baseline ignores WAL changes.
-		if err := f.inspectExistingSQLite(ctx, sqliteURI(path, "mode=ro&_pragma="+sqliteBusyTimeout(role)), validate); err != nil {
-			return nil, err
-		}
-	}
-	return f.openSQLiteWAL(ctx, sqliteURI(path, pragmas))
+	return use()
 }
 
 func sqliteBusyTimeout(role string) string {
@@ -360,7 +421,7 @@ func (f format) requireSQLiteFormat(ctx context.Context, conn Conn) error {
 	return nil
 }
 
-func (f format) installSQLite(ctx context.Context, path string, existing os.FileInfo, pragmas string, init func(*sql.Tx) error) error {
+func (f format) installSQLite(ctx context.Context, path, pragmas string, init func(*sql.Tx) error, publish func(stage, path string) error) error {
 	// A crash before publication can leave a scratch file, never a journal
 	// on the real target. Fully commit and close the staged database first.
 	stage, err := os.CreateTemp(filepath.Dir(path), ".agent-board-schema-*")
@@ -377,14 +438,18 @@ func (f format) installSQLite(ctx context.Context, path string, existing os.File
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if existing == nil {
-		// Do not clobber a file created outside our initialization lock.
-		return os.Link(stage.Name(), path)
-	}
-	if err := os.Chmod(stage.Name(), existing.Mode().Perm()); err != nil {
+	return publish(stage.Name(), path)
+}
+
+func publishNewSQLite(stage, path string) error {
+	file, err := os.OpenFile(stage, os.O_RDWR, 0)
+	if err != nil {
 		return err
 	}
-	return f.replaceEmptySQLite(ctx, stage.Name(), path, existing)
+	if err := errors.Join(file.Sync(), file.Close()); err != nil {
+		return err
+	}
+	return publishSQLiteFile(stage, path)
 }
 
 func (f format) replaceEmptySQLite(ctx context.Context, stage, path string, existing os.FileInfo) error {

@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -39,7 +40,6 @@ var pinnedImage = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:/-]*@sha256:[a-f0
 
 // ApprovedCommandDefinition is deployment policy, never request data. Argv must
 // identify a program that treats its final argument as JSON data, not code.
-// The app validates the object against the registered command's input schema.
 type ApprovedCommandDefinition struct {
 	Image          string
 	Argv           []string
@@ -119,6 +119,59 @@ func uniqueJSONContainer(decoder *json.Decoder, open json.Delim) bool {
 // It must never return partial stdout on failure. Cancellation is not termination.
 type ApprovedCommandProvider interface {
 	RunApproved(ctx context.Context, providerID string, argv []string, maxOutputBytes int) ([]byte, error)
+}
+
+// ApprovedCommand carries the configured policy for one isolated command.
+// The caller identity is supplied by a trusted transport or joined service.
+type ApprovedCommand struct {
+	Definition ApprovedCommandDefinition
+	Policy     ApprovedCommandPolicy
+}
+
+type ApprovedCommandPolicy interface {
+	Permits(identity.Actor) bool
+	InputAllowed(json.RawMessage) bool
+	OutputAllowed(json.RawMessage) bool
+}
+
+// ApprovedCommandTarget identifies an installed Workspace command.
+type ApprovedCommandTarget struct {
+	ID, Revision string
+}
+
+// ApprovedCommands resolves only commands installed by the deployment and
+// executes them under their Workspace policy, regardless of transport.
+type ApprovedCommands struct {
+	service  *Service
+	commands map[ApprovedCommandTarget]ApprovedCommand
+}
+
+func NewApprovedCommands(service *Service, commands map[ApprovedCommandTarget]ApprovedCommand) *ApprovedCommands {
+	return &ApprovedCommands{service: service, commands: commands}
+}
+
+func (r *ApprovedCommands) ImageDigest(id, revision string) (string, bool) {
+	command, ok := r.commands[ApprovedCommandTarget{ID: id, Revision: revision}]
+	_, digest, _ := strings.Cut(command.Definition.Image, "@")
+	return digest, ok
+}
+
+func (r *ApprovedCommands) Invoke(ctx context.Context, caller identity.Actor, id, revision string, input json.RawMessage) (json.RawMessage, error) {
+	command, ok := r.commands[ApprovedCommandTarget{ID: id, Revision: revision}]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	if !command.Policy.Permits(caller) {
+		return nil, ErrNotFound
+	}
+	if !command.Policy.InputAllowed(input) {
+		return nil, ErrInvalidCommandInput
+	}
+	result, err := r.service.RunApprovedCommand(ctx, caller, command.Definition, input)
+	if err == nil && !command.Policy.OutputAllowed(result) {
+		return nil, ErrInvalidCommandOutput
+	}
+	return result, err
 }
 
 // RunApprovedCommand creates a fresh private sandbox for this caller. It does

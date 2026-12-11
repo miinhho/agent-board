@@ -157,21 +157,31 @@ func (s *Store) authenticate(ctx context.Context, r Reader, digest [sha256.Size]
 
 const bearerBytes = 32
 
+// BearerLength is the length of a canonical unpadded base64url Access key.
+const BearerLength = (bearerBytes*8 + 5) / 6
+
 var bearerEncoding = base64.RawURLEncoding.Strict()
 
-func bearerDigest(bearer string) ([sha256.Size]byte, bool) {
-	var raw [bearerBytes]byte
-	if len(bearer) != bearerEncoding.EncodedLen(len(raw)) {
-		return [sha256.Size]byte{}, false
+// ValidBearer reports whether bearer is a canonical Access key, not whether it
+// was generated securely or identifies an active credential.
+func ValidBearer(bearer string) bool {
+	if len(bearer) != BearerLength {
+		return false
 	}
-	if n, err := bearerEncoding.Decode(raw[:], []byte(bearer)); err != nil || n != len(raw) {
+	var raw [bearerBytes]byte
+	n, err := bearerEncoding.Decode(raw[:], []byte(bearer))
+	return err == nil && n == len(raw)
+}
+
+func bearerDigest(bearer string) ([sha256.Size]byte, bool) {
+	if !ValidBearer(bearer) {
 		return [sha256.Size]byte{}, false
 	}
 	return sha256.Sum256([]byte(bearer)), true
 }
 
-// GenerateBearer prepares a bearer for issuance or offline staging, not an
-// accepted credential. It becomes usable only when its verifier commits.
+// GenerateBearer generates an Access key. It becomes an accepted credential
+// only when its verifier commits.
 func GenerateBearer() string {
 	var raw [bearerBytes]byte
 	rand.Read(raw[:])

@@ -1,132 +1,24 @@
 package app
 
 import (
-	"context"
-	"errors"
-	"fmt"
-	"slices"
-	"strings"
-
+	"github.com/miinhho/agent-board/internal/app/config"
 	"go.uber.org/fx"
 )
 
-type Role string
+type Role = config.Role
 
 const (
-	All       Role = "all"
-	Gateway   Role = "gateway"
-	Workspace Role = "workspace"
-	Inbox     Role = "inbox"
-	Execution Role = "execution"
+	Gateway   = config.Gateway
+	Workspace = config.Workspace
+	Inbox     = config.Inbox
+	Execution = config.Execution
 )
 
-var componentRoles = [...]Role{Gateway, Workspace, Inbox, Execution}
-
-type Config struct {
-	Role       Role
-	Listen     string
-	ConfigFile string
-	Check      bool
-	Shard      *ShardConfig
-}
-
-type ShardConfig struct {
-	Mode string
-	ID   string
-}
-
-func selectedRoles(selection Role) ([]Role, error) {
-	if selection == All {
-		return componentRoles[:], nil
-	}
-	var roles []Role
-	for name := range strings.SplitSeq(string(selection), ",") {
-		role := Role(name)
-		if !slices.Contains(componentRoles[:], role) {
-			return nil, fmt.Errorf("unknown role %q", role)
-		}
-		if slices.Contains(roles, role) {
-			return nil, fmt.Errorf("duplicate role %q", role)
-		}
-		roles = append(roles, role)
-	}
-	return roles, nil
-}
-
-func options(cfg Config, components map[Role]fx.Option) (fx.Option, error) {
-	roles, err := selectedRoles(cfg.Role)
-	if err != nil {
-		return nil, err
-	}
-	for role := range components {
-		if !slices.Contains(componentRoles[:], role) {
-			return nil, fmt.Errorf("invalid component registration %q", role)
-		}
-	}
-	if cfg.Listen == "" {
-		return nil, fmt.Errorf("gRPC listen address must not be empty")
-	}
-
-	options := []fx.Option{fx.Supply(cfg), transportModule}
+func assembleRoles(roles []Role, components map[Role]fx.Option, base []fx.Option) []fx.Option {
 	for _, role := range roles {
-		module, ok := components[role]
-		if !ok {
-			if cfg.Role == All {
-				continue
-			}
-			return nil, fmt.Errorf("role %q has no component registered", role)
+		if module := components[role]; module != nil {
+			base = append(base, fx.Module(string(role), module))
 		}
-		options = append(options, module)
 	}
-	// Register resource cleanup before fallible binds, then start consumers before serving gRPC.
-	return fx.Options(append(options, fx.Invoke(reserveTransport, startComponents, registerTransport))...), nil
-}
-
-func Run(cfg Config) error {
-	var configured fx.Option
-	var err error
-	if cfg.ConfigFile == "" {
-		if cfg.Check || cfg.Shard != nil {
-			return errors.New("configuration file required for config check or shard startup")
-		}
-		configured, err = options(cfg, nil)
-	} else {
-		settings, err := resolveSettings(cfg)
-		if err != nil {
-			return err
-		}
-		var guard shardGuard
-		if cfg.Shard != nil {
-			guard, err = resolveShard(*cfg.Shard, settings)
-			if err != nil {
-				return err
-			}
-		}
-		ctx := context.Background()
-		programs, err := compileRuntimePrograms(ctx, settings.runtimes, len(settings.remoteCommands))
-		if err != nil {
-			return err
-		}
-		if cfg.Check {
-			return programs.close(ctx)
-		}
-		if cfg.Shard != nil {
-			lock, err := guard.lockWriter()
-			if err != nil {
-				return errors.Join(err, programs.close(ctx))
-			}
-			defer func() { _ = lock.Close() }()
-		}
-		configured, err := resolvedOptions(cfg, settings, programs)
-		if err != nil {
-			return err
-		}
-		fx.New(configured).Run()
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	fx.New(configured).Run()
-	return nil
+	return base
 }
