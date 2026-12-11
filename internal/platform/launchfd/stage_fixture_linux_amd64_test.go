@@ -110,18 +110,14 @@ func TestNativeKernelStageFixture(t *testing.T) {
 		fixtureCheck(t, r.SetReadDeadline(time.Now().Add(7*time.Second)))
 		return ackWrite, bufio.NewReader(r)
 	}
-	assertStage := func(g *scopeGate, reader *bufio.Reader) {
+	assertStage := func(label string, g *scopeGate, reader *bufio.Reader) {
 		t.Helper()
 		out, err := reader.ReadString('\n')
 		fixtureCheck(t, err)
 		if out != "stage-held-anchor-and-seals\n" {
 			t.Fatal("stage did not verify the actual proc, ext4 and sealed bytes")
 		}
-		membership, err := os.ReadFile(fmt.Sprintf("/proc/%d/cgroup", g.child.Pid))
-		fixtureCheck(t, err)
-		if string(membership) != "0::"+strings.TrimPrefix(cgroup, "/sys/fs/cgroup")+"/worker\n" {
-			t.Fatal("stage was not born in the enrolled scope")
-		}
+		fixturePlacement(t, label, os.Getpid(), g.child.Pid, g.group, filepath.Join(cgroup, "worker"))
 	}
 	g, err := acquireGate(ctx, profile)
 	fixtureCheck(t, err)
@@ -131,7 +127,7 @@ func TestNativeKernelStageFixture(t *testing.T) {
 		fixtureCheck(t, g.close(cleanup))
 	})
 	ack, output := launch(g)
-	assertStage(g, output)
+	assertStage("first", g, output)
 	if duplicate, err := acquireGate(ctx, profile); err == nil {
 		_ = duplicate.close(ctx)
 		t.Fatal("a second holder acquired the scope during the stage")
@@ -157,9 +153,11 @@ func TestNativeKernelStageFixture(t *testing.T) {
 	defer func() { _ = parent.Process.Kill(); _ = parent.Wait() }()
 	line, err := bufio.NewReader(out).ReadString('\n')
 	fixtureCheck(t, err)
-	if line != "orphan-ready\n" {
+	var orphanPID, orphanGroup int
+	if n, err := fmt.Sscanf(line, "orphan-ready %d %d\n", &orphanPID, &orphanGroup); err != nil || n != 2 || orphanPID <= 0 || orphanGroup <= 2 {
 		t.Fatal("old root parent did not place a live worker")
 	}
+	fixturePlacement(t, "orphan", parent.Process.Pid, orphanPID, orphanGroup, filepath.Join(cgroup, "worker"))
 	fixtureCheck(t, parent.Process.Kill())
 	_ = parent.Wait()
 	worker, err := openConfined(groupRoot, "worker", unix.O_PATH|unix.O_DIRECTORY)
@@ -183,7 +181,7 @@ func TestNativeKernelStageFixture(t *testing.T) {
 		t.Fatal("replacement acquired authority without draining the old worker")
 	}
 	ack, output = launch(replacement)
-	assertStage(replacement, output)
+	assertStage("replacement", replacement, output)
 	_, err = ack.Write([]byte{'1'})
 	fixtureCheck(t, err)
 	fixtureCheck(t, ack.Close())
@@ -228,7 +226,7 @@ func TestNativeStageActor(t *testing.T) {
 		if line != "stage-held-anchor-and-seals\n" {
 			t.Fatal("old worker did not enter the cold-start witness")
 		}
-		_, err = fmt.Fprintln(os.Stdout, "orphan-ready")
+		_, err = fmt.Fprintln(os.Stdout, "orphan-ready", g.child.Pid, g.group)
 		fixtureCheck(t, err)
 		<-ctx.Done()
 		return
@@ -276,12 +274,29 @@ func TestNativeStageActor(t *testing.T) {
 		<-time.After(14 * time.Second)
 		return
 	}
+	// StartProcess obtains the pipe through File.Fd, which makes it blocking.
+	// Restore nonblocking mode before wrapping it so Go registers a poll FD.
+	fixtureCheck(t, unix.SetNonblock(5, true))
 	ack := os.NewFile(5, "fixture completion barrier")
 	defer func() { fixtureCheck(t, ack.Close()) }()
 	fixtureCheck(t, ack.SetReadDeadline(time.Now().Add(7*time.Second)))
 	if _, err := io.ReadFull(ack, start[:]); err != nil || start[0] != '1' {
 		t.Fatal("fixture phase ended before the parent observed the pinned live child")
 	}
+}
+
+// The protected overlay correlates these exact live object observations with
+// its independent clone3 syscall trace. Late membership alone is insufficient.
+func fixturePlacement(t *testing.T, label string, parent, child, group int, expected string) {
+	t.Helper()
+	actual, err := os.Readlink(fmt.Sprintf("/proc/%d/fd/%d", parent, group))
+	fixtureCheck(t, err)
+	membership, err := os.ReadFile(fmt.Sprintf("/proc/%d/cgroup", child))
+	fixtureCheck(t, err)
+	if actual != expected || string(membership) != "0::"+strings.TrimPrefix(expected, "/sys/fs/cgroup")+"\n" {
+		t.Fatal("live stage or launcher's cgroup descriptor does not match the enrolled scope")
+	}
+	t.Logf("LAUNCHFD_PLACEMENT %s parent=%d child=%d cgroupfd=%d target=%s", label, parent, child, group, expected)
 }
 
 func fixtureDup(t *testing.T, fd int) int {
