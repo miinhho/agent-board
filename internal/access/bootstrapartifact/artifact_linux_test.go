@@ -28,6 +28,7 @@ func openDir(t *testing.T, path string) *os.File {
 
 func newIdentity(t *testing.T) *age.X25519Identity {
 	t.Helper()
+	//nolint:staticcheck // Enrollment accepts the X25519 artifact format.
 	key, err := age.GenerateX25519Identity()
 	if err != nil {
 		t.Fatal(err)
@@ -262,7 +263,11 @@ func TestFailedDirectoryBarrierCanOnlyRecoverExactArtifact(t *testing.T) {
 		t.Fatal(err)
 	}
 	unsyncable := os.NewFile(uintptr(fd), path)
-	defer unsyncable.Close()
+	defer func() {
+		if err := unsyncable.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	key := []byte(newIdentity(t).String())
 	intent := testIntent()
 	// O_PATH supports the relative filesystem operations, but not fsync.
