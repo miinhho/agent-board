@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"errors"
 	"os"
@@ -68,7 +69,7 @@ func TestNamespaceRevisionsReopen(t *testing.T) {
 	actor := identity.Actor{Namespace: "t", Principal: identity.Principal{SubjectID: "caller", Kind: identity.User}}
 	other := actor
 	other.Namespace = "other"
-	op := func(p identity.Actor) bool { return p == actor || p == other }
+	op := func(_ context.Context, p identity.Actor) bool { return p == actor || p == other }
 	svc := NewService(store, op)
 	target := CommandTarget{ID: "formatter", Revision: "build-6"}
 	v := Capability{ID: "format", Revision: "public-1", InputSchema: `{"type":"object"}`, OutputSchema: `{"type":"object","required":["value"]}`, Permission: "use", Command: &target}
@@ -164,7 +165,7 @@ func TestSQLiteUpstreamUsesReopen(t *testing.T) {
 	}
 	store := open()
 	actor := identity.Actor{Namespace: "work", Principal: identity.Principal{Kind: identity.User, SubjectID: "operator"}}
-	service := NewService(store, func(p identity.Actor) bool { return p == actor })
+	service := NewService(store, func(_ context.Context, p identity.Actor) bool { return p == actor })
 	must(service.PutUpstream(ctx, actor, Upstream{ID: "peer", Protocol: MCP, Endpoint: "https://example.test"}))
 	must(service.PutCapability(ctx, actor, Capability{ID: "echo", Protocol: MCP, UpstreamID: "peer", UpstreamTool: "echo", Permission: "echo"}))
 	must(service.PutVirtualServer(ctx, actor, VirtualServer{ID: "pub", Tools: []ToolBinding{
@@ -188,7 +189,7 @@ SELECT EXISTS (SELECT 1 FROM main.sqlite_schema WHERE type='index' AND name='gat
 	if !installed {
 		t.Fatal("publication index was not installed on the reopened database")
 	}
-	service = NewService(store, func(p identity.Actor) bool { return p == actor })
+	service = NewService(store, func(_ context.Context, p identity.Actor) bool { return p == actor })
 	after, err := service.ListManagedMcpUpstreamUses(ctx, actor, "peer", 1, before.NextPageToken)
 	must(err)
 	want := ManagedMcpUpstreamUse{CapabilityID: "echo", UpstreamTool: "echo", PublicationID: "pub", Alias: "second"}

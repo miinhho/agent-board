@@ -28,21 +28,21 @@ type ManagedMcpTarget struct {
 }
 
 func (s *Service) ListGrants(ctx context.Context, actor identity.Actor) ([]Grant, error) {
-	if err := s.authorizeOperator(actor); err != nil {
+	if err := s.authorizeOperator(ctx, actor); err != nil {
 		return nil, err
 	}
 	return s.store.ListGrants(ctx, actor.Namespace)
 }
 
 func (s *Service) ListManagedVirtualServers(ctx context.Context, actor identity.Actor) ([]string, error) {
-	if err := s.authorizeOperator(actor); err != nil {
+	if err := s.authorizeOperator(ctx, actor); err != nil {
 		return nil, err
 	}
 	return s.store.ListManagedVirtualServers(ctx, actor.Namespace)
 }
 
 func (s *Service) GetManagedVirtualServer(ctx context.Context, actor identity.Actor, id string) (Publication, error) {
-	if err := s.authorizeOperator(actor); err != nil {
+	if err := s.authorizeOperator(ctx, actor); err != nil {
 		return Publication{}, err
 	}
 	if err := ValidateID(id); err != nil {
@@ -52,7 +52,7 @@ func (s *Service) GetManagedVirtualServer(ctx context.Context, actor identity.Ac
 }
 
 func (s *Service) ListManagedMcpTargets(ctx context.Context, actor identity.Actor) ([]ManagedMcpTarget, error) {
-	if err := s.authorizeOperator(actor); err != nil {
+	if err := s.authorizeOperator(ctx, actor); err != nil {
 		return nil, err
 	}
 	return s.store.ListManagedMcpTargets(ctx, actor.Namespace)

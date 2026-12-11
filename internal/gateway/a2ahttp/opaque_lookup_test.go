@@ -1,6 +1,7 @@
 package a2ahttp_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,7 +28,7 @@ func TestOpaqueLookupKeys(t *testing.T) {
 				store, err := gateway.OpenServerStore(ctx, driver, dbtest.DSN(t, driver))
 				must(t, err)
 				t.Cleanup(func() { must(t, store.Close()) })
-				s = gateway.NewService(store, func(p identity.Actor) bool { return p == admin(alice.Namespace) })
+				s = gateway.NewService(store, func(_ context.Context, p identity.Actor) bool { return p == admin(alice.Namespace) })
 			}
 			const endpoint, destination = "https://provider.example/agent", "https://destination.example/events"
 			must(t, s.PutUpstream(ctx, admin(alice.Namespace), gateway.Upstream{ID: "provider", Protocol: gateway.A2A, Endpoint: endpoint}))

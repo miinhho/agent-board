@@ -1,6 +1,7 @@
 package gateway_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/url"
@@ -184,7 +185,7 @@ func openRegistry(t *testing.T, path string) (*gateway.SQLiteStore, *gateway.Ser
 	store, err := gateway.OpenSQLite(t.Context(), path)
 	must(t, err)
 	t.Cleanup(func() { must(t, store.Close()) })
-	return store, gateway.NewService(store, func(p identity.Actor) bool {
+	return store, gateway.NewService(store, func(_ context.Context, p identity.Actor) bool {
 		return p.Kind == identity.Workload && p.SubjectID == "registry"
 	})
 }

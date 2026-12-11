@@ -147,7 +147,7 @@ func gatewayMCPFixture(t *testing.T, upstream *mcp.Server, capabilities []gatewa
 	store, err := gateway.OpenSQLite(ctx, filepath.Join(t.TempDir(), "registry.sqlite"))
 	must(t, err)
 	t.Cleanup(func() { must(t, store.Close()) })
-	svc := gateway.NewService(store, func(p identity.Actor) bool { return p == actor })
+	svc := gateway.NewService(store, func(_ context.Context, p identity.Actor) bool { return p == actor })
 	provider := serveMCPFixture(t, upstream)
 	must(t, svc.PutUpstream(ctx, actor, gateway.Upstream{ID: "provider", Protocol: gateway.MCP, Endpoint: provider.URL}))
 	grant := gateway.Grant{Kind: actor.Kind, SubjectID: actor.SubjectID, Permission: "read"}

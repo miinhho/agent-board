@@ -2,6 +2,7 @@ package a2ahttp_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -111,7 +112,7 @@ func TestPushCreateRecovery(t *testing.T) {
 			open := func() (*gateway.Service, *gateway.SQLiteStore, *httptest.Server, *a2ahttp.PushRelay) {
 				db, err := gateway.OpenSQLite(ctx, path)
 				must(t, err)
-				svc := gateway.NewService(db, func(p identity.Actor) bool { return p == op })
+				svc := gateway.NewService(db, func(_ context.Context, p identity.Actor) bool { return p == op })
 				relay, err := a2ahttp.NewPushRelay(svc, a2ahttp.PushPolicy{RelayURL: "https://relay.example/notify", Destinations: []a2ahttp.PushDestination{{Namespace: alice.Namespace, Capability: "agent", Upstream: provider.URL, URL: dest.URL, Bearer: "fixture-delivery"}}}, nil, func(owner identity.Actor) bool { return owner == alice })
 				must(t, err)
 				h, err := relay.Handler("agent", principal(alice))
@@ -212,7 +213,7 @@ func TestLatePushRejectionDoesNotDiscardSuccessor(t *testing.T) {
 	db, err := gateway.OpenSQLite(ctx, path)
 	must(t, err)
 	t.Cleanup(func() { must(t, db.Close()) })
-	s := gateway.NewService(db, func(p identity.Actor) bool { return p == op })
+	s := gateway.NewService(db, func(_ context.Context, p identity.Actor) bool { return p == op })
 	const endpoint = "https://provider.example/agent"
 	must(t, s.PutUpstream(ctx, op, gateway.Upstream{ID: "provider", Protocol: gateway.A2A, Endpoint: endpoint}))
 	allowAgent(t, s, alice)

@@ -21,7 +21,7 @@ func TestCommandRoutesPersistAndCheckLiveEligibility(t *testing.T) {
 	actor := identity.Actor{Namespace: operator.Namespace, Principal: identity.Principal{SubjectID: "caller", Kind: identity.User}}
 	other := actor
 	other.Namespace = "other"
-	isOperator := func(p identity.Actor) bool { return p == operator }
+	isOperator := func(_ context.Context, p identity.Actor) bool { return p == operator }
 	target := gateway.CommandTarget{ID: "format", Revision: "v1"}
 	command := gateway.Capability{ID: "format-cap", Permission: "tool.format", Command: &target}
 	grant := gateway.Grant{Kind: actor.Kind, SubjectID: actor.SubjectID, Permission: command.Permission}
