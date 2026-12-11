@@ -62,13 +62,15 @@ type OperatorRoute struct {
 // Verification belongs to one serving listener. A rolling deployment must
 // send the inspection and probe to the same generation or the tag won't match.
 type Verification struct {
-	key    [32]byte
-	mounts map[string]OperatorMount
+	key            [32]byte
+	grantCursorKey [32]byte
+	mounts         map[string]OperatorMount
 }
 
 func NewVerification(mounts map[string]OperatorMount) *Verification {
 	v := &Verification{mounts: mounts}
 	rand.Read(v.key[:])
+	rand.Read(v.grantCursorKey[:])
 	return v
 }
 
