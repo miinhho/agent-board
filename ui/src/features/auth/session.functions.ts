@@ -48,4 +48,5 @@ export const signInToAccess = createServerFn({ method: "POST" })
 
 export const signOutOfAccess = createServerFn({ method: "POST" })
   .middleware([privateResponse])
-  .handler(() => endAccessSession());
+  .validator(z.string().min(1))
+  .handler(({ data }) => endAccessSession(data));

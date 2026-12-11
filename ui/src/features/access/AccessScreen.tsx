@@ -9,12 +9,11 @@ import { borderVars, colorVars, spacingVars } from "@astryxdesign/core/theme/tok
 import * as stylex from "@stylexjs/stylex";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import type { AccessFailure, ApiResult } from "../../server/session.server";
 import { AccessSignIn, AccessSignOut } from "./AccessSession";
 import { CredentialIssuer } from "./CredentialIssuer";
 import { changeAccess, getAccessOutcome } from "./access.functions";
 import type { AccessSearch, ChangeIntent, PrincipalKey, ReceiptIntent } from "./access-input";
-import type { AccessOutcome, AccessPage, AccessTask } from "./access-types";
+import type { AccessLoadResult, AccessOutcome, AccessTask } from "./access-types";
 
 const styles = stylex.create({
   page: {
@@ -217,7 +216,7 @@ export function AccessScreen({
   refresh,
   isCurrent,
 }: {
-  result: ApiResult<AccessPage, AccessFailure>;
+  result: AccessLoadResult;
   search: AccessSearch;
   location: string;
   refresh: () => Promise<void>;
@@ -337,6 +336,8 @@ export function AccessScreen({
   }
 
   const page = result.ok && !masked ? result.value : undefined;
+  const signOutGeneration =
+    page?.actor.generation ?? ("generation" in result ? result.generation : undefined);
   const detail = page?.view === "principal" ? page : undefined;
   const currentTask =
     detail &&
@@ -378,8 +379,8 @@ export function AccessScreen({
                 Back to people and workloads
               </Link>
             )}
-            {(page || (!result.ok && result.reason === "denied")) && (
-              <AccessSignOut refresh={refresh} />
+            {signOutGeneration && (
+              <AccessSignOut generation={signOutGeneration} refresh={refresh} />
             )}
           </HStack>
         </nav>

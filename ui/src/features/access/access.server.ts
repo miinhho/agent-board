@@ -12,9 +12,8 @@ import {
   type PrincipalMetadata,
 } from "@agent-board/sdk/access/v1";
 import { rpcResult, withAccessAdmin } from "../../server/session.server";
-import type { AccessFailure, ApiResult } from "../../server/session.server";
 import type { AccessSearch, ChangeIntent, PrincipalKey, ReceiptIntent } from "./access-input";
-import type { AccessOutcome, AccessPage, AccessReceipt } from "./access-types";
+import type { AccessLoadResult, AccessOutcome, AccessPage, AccessReceipt } from "./access-types";
 
 const pageSize = 25;
 const person = PrincipalKind.PRINCIPAL_KIND_USER;
@@ -41,9 +40,9 @@ function isoTime(value: AuditEvent["occurredAt"]) {
   return value && new Date(Number(value.seconds) * 1000 + value.nanos / 1_000_000).toISOString();
 }
 
-export function loadAccess(search: AccessSearch): Promise<ApiResult<AccessPage, AccessFailure>> {
-  return withAccessAdmin((access, actor) =>
-    rpcResult(async (): Promise<AccessPage> => {
+export function loadAccess(search: AccessSearch): Promise<AccessLoadResult> {
+  return withAccessAdmin(async (access, actor) => {
+    const result = await rpcResult(async (): Promise<AccessPage> => {
       const { kind, subject, afterKind, afterSubject } = search;
       if (kind && subject) {
         const detail = await access.getPrincipal({
@@ -89,8 +88,12 @@ export function loadAccess(search: AccessSearch): Promise<ApiResult<AccessPage, 
         principals: list.principals.map(principalRow),
         nextPrincipal: list.nextPrincipal && principal(list.nextPrincipal),
       };
-    }),
-  );
+    });
+    if (!result.ok && result.reason === "denied") {
+      return { ...result, generation: actor.generation };
+    }
+    return result;
+  });
 }
 
 const operations = {

@@ -66,7 +66,13 @@ export function AccessSignIn({ refresh }: { refresh: () => Promise<void> }) {
   );
 }
 
-export function AccessSignOut({ refresh }: { refresh: () => Promise<void> }) {
+export function AccessSignOut({
+  generation,
+  refresh,
+}: {
+  generation: string;
+  refresh: () => Promise<void>;
+}) {
   const hydrated = useHydrated();
   const [pending, setPending] = useState(false);
   const [unconfirmed, setUnconfirmed] = useState(false);
@@ -76,7 +82,7 @@ export function AccessSignOut({ refresh }: { refresh: () => Promise<void> }) {
     setPending(true);
     setUnconfirmed(false);
     try {
-      await signOutOfAccess();
+      await signOutOfAccess({ data: generation });
     } catch {
       setUnconfirmed(true);
     } finally {

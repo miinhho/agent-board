@@ -152,8 +152,11 @@ export const endSession = createServerOnlyFn((generation: string) => {
   sessions.workbench.delete(id);
 });
 
-export const endAccessSession = createServerOnlyFn(() => {
-  revoke("access");
+export const endAccessSession = createServerOnlyFn((generation: string) => {
+  const id = getCookie(cookie("access").name);
+  if (!id || sessions.access.get(id)?.generation !== generation) return;
+  // Leave the browser cookie alone so a late reply cannot clear a replacement.
+  sessions.access.delete(id);
 });
 
 type Authenticated = { state: "signed-in"; user: SessionUser; token: string; generation: string };

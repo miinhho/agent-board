@@ -1,4 +1,4 @@
-import type { AccessActor, AccessFailure } from "../../server/session.server";
+import type { AccessActor, AccessFailure, ApiResult } from "../../server/session.server";
 import type { AssignmentRole, PrincipalKey, ReceiptIntent } from "./access-input";
 
 type Principal = PrincipalKey & { enabled: boolean; accessAdmin: boolean };
@@ -24,6 +24,10 @@ export type AccessPage = {
       nextCredential?: string;
     }
 );
+
+export type AccessLoadResult =
+  | ApiResult<AccessPage, AccessFailure>
+  | { ok: false; reason: "denied"; generation: string };
 
 export type AccessReceipt = {
   requestId: string;

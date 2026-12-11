@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import { AccessAuthority, RpcStatus } from "@agent-board/sdk";
 import { ManagementOperation, NamespaceRole, PrincipalKind } from "@agent-board/sdk/access/v1";
@@ -30,6 +31,10 @@ async function signInAccess(page: Page, url: string, token: string) {
   await page.getByLabel("Access user token").fill(token);
   await page.getByRole("button", { name: "Sign in to Access", exact: true }).press("Enter");
   await expect(page.getByLabel("Access user token")).toHaveCount(0);
+}
+
+function signOutAccess(page: Page) {
+  return page.getByRole("button", { name: "Sign out of Access", exact: true }).click();
 }
 
 async function expectNarrowViewport(page: Page) {
@@ -375,6 +380,8 @@ test("direct Access distinguishes a denied operator from unconfigured administra
   await expect(page.getByRole("heading", { name: "Person: alice" })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "incident-cli" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: /Remove membership/ })).toHaveCount(0);
+  await signOutAccess(page);
+  await expect(page.getByLabel("Access user token")).toBeVisible();
 
   await signInWorkbench(page, unconfiguredURL);
   await page.goto(unconfiguredURL + person);
@@ -384,6 +391,114 @@ test("direct Access distinguishes a denied operator from unconfigured administra
   await page.goBack();
   await expect(page).toHaveURL(consolePath(unconfiguredURL, "/"));
   await expectAccount(page, owner);
+});
+
+test("a held Access sign-out request cannot revoke a replacement session", async ({
+  page,
+  context,
+  accessFixture: fixture,
+}) => {
+  const url = fixture.url + person;
+  await signInWorkbench(page, fixture.url);
+  await signInAccess(page, url, fixture.adminToken);
+  const hold = new AbortController();
+  const posted = page.waitForRequest(
+    (request) => request.method() === "POST" && request.url().includes("/_serverFn/"),
+  );
+  await page.route("**/_serverFn/**", async (route) => {
+    const request = route.request();
+    if (request.method() !== "POST") return route.fallback();
+    if (!hold.signal.aborted) await once(hold.signal, "abort");
+    const currentCookies = await context.cookies(request.url());
+    const headers = {
+      ...request.headers(),
+      cookie: currentCookies.map(({ name, value }) => `${name}=${value}`).join("; "),
+    };
+    const response = await context.request.post(request.url(), {
+      headers,
+      data: request.postData() ?? undefined,
+    });
+    await route.fulfill({ response });
+  });
+  const replacement = await context.newPage();
+  try {
+    await signOutAccess(page);
+    const request = await posted;
+    await replacement.goto(url);
+    await signOutAccess(replacement);
+    await expect(replacement.getByLabel("Access user token")).toBeVisible();
+    await signInAccess(replacement, url, fixture.adminToken);
+    await expect(
+      replacement.getByRole("heading", { name: "Person: alice", exact: true }),
+    ).toBeVisible();
+
+    const completed = request.response();
+    hold.abort();
+    expect((await completed)?.ok()).toBe(true);
+    await replacement.reload();
+    await expect(
+      replacement.getByRole("heading", { name: "Person: alice", exact: true }),
+    ).toBeVisible();
+    await replacement.goto(consolePath(fixture.url, "/"));
+    await expectAccount(replacement, owner);
+  } finally {
+    hold.abort();
+    await replacement.close();
+  }
+});
+
+test("a late Access sign-out reply leaves the replacement signed in and the old session revoked", async ({
+  page,
+  browser,
+  context,
+  accessFixture: fixture,
+}) => {
+  const url = fixture.url + person;
+  await signInWorkbench(page, fixture.url);
+  await signInAccess(page, url, fixture.adminToken);
+  const replay = await browser.newContext({ storageState: await context.storageState() });
+  const hold = new AbortController();
+  const replied = new AbortController();
+  const serverReply = once(replied.signal, "abort");
+  const posted = page.waitForRequest(
+    (request) => request.method() === "POST" && request.url().includes("/_serverFn/"),
+  );
+  const replacement = await context.newPage();
+  try {
+    const oldSession = await replay.newPage();
+    const protectedHeading = (tab: Page) =>
+      tab.getByRole("heading", { name: "Person: alice", exact: true });
+    await oldSession.goto(url);
+    await expect(protectedHeading(oldSession)).toBeVisible();
+    await page.route("**/_serverFn/**", async (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      const response = await route.fetch();
+      replied.abort(response.ok());
+      if (!hold.signal.aborted) await once(hold.signal, "abort");
+      await route.fulfill({ response });
+    });
+    await signOutAccess(page);
+    const request = await posted;
+    await serverReply;
+    expect(replied.signal.reason).toBe(true);
+    await oldSession.reload();
+    await expect(oldSession.getByLabel("Access user token")).toBeVisible();
+    await expect(protectedHeading(oldSession)).toHaveCount(0);
+    await signInAccess(replacement, url, fixture.adminToken);
+    await expect(protectedHeading(replacement)).toBeVisible();
+
+    const completed = request.response();
+    hold.abort();
+    expect((await completed)?.ok()).toBe(true);
+    await replacement.reload();
+    await expect(protectedHeading(replacement)).toBeVisible();
+    await replacement.goto(consolePath(fixture.url, "/"));
+    await expectAccount(replacement, owner);
+  } finally {
+    hold.abort();
+    await replacement.close();
+    await replay.close();
+  }
 });
 
 // Supply the same fixture command built with the original #176 receiver and Go
