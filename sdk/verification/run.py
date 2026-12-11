@@ -264,8 +264,8 @@ def sandbox_fixture(expiry, started, disconnected, *, console=False, execution_d
             if console and self.path == "/__verify/gateway-traces":
                 body = self.rfile.read(int(self.headers["Content-Length"]))
                 with lock:
-                    for method, marker in runtime_span_names.items():
-                        runtime_rpc_counts[method] += body.count(marker)
+                    for method, marker in gateway_span_names.items():
+                        gateway_rpc_counts[method] += body.count(marker)
                 self.send_response(200)
                 self.send_header("Content-Type", "application/x-protobuf")
                 self.end_headers()
@@ -318,9 +318,9 @@ def sandbox_fixture(expiry, started, disconnected, *, console=False, execution_d
                     }],
                 })
                 return
-            if console and route.path == "/__verify/runtime-rpcs":
+            if console and route.path in gateway_rpc_groups:
                 with lock:
-                    counts = dict(runtime_rpc_counts)
+                    counts = {method: gateway_rpc_counts[method] for method in gateway_rpc_groups[route.path]}
                 self.reply_json(200, counts)
                 return
             if route.path in ("/__verify/run-started", "/__verify/run-stopped"):
@@ -453,12 +453,16 @@ def sandbox_fixture(expiry, started, disconnected, *, console=False, execution_d
     command_ready = threading.Condition(lock)
     command_runs, interrupted_runs, disconnected_runs = {}, set(), set()
     recovery_commands = {}
-    runtime_rpc_counts = dict.fromkeys(("InspectCommandRevision", "InvokeCapability"), 0)
-    runtime_span_names = {}
-    for method in runtime_rpc_counts:
+    gateway_rpc_groups = {
+        "/__verify/runtime-rpcs": ("InspectCommandRevision", "InvokeCapability"),
+        "/__verify/configured-grant-rpcs": ("ReadConfiguredGrantContext", "ListGrants"),
+    }
+    gateway_rpc_counts = dict.fromkeys((method for group in gateway_rpc_groups.values() for method in group), 0)
+    gateway_span_names = {}
+    for method in gateway_rpc_counts:
         name = f"gateway.v1.GatewayService/{method}".encode()
         # Match the length-delimited OTLP Span.name field, not a coincidental method substring.
-        runtime_span_names[method] = bytes((0x2a, len(name))) + name
+        gateway_span_names[method] = bytes((0x2a, len(name))) + name
     return FixtureServer(("127.0.0.1", 0), Sandbox)
 
 

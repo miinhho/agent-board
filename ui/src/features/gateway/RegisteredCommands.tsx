@@ -2,6 +2,7 @@ import type { CommandDeployment } from "@agent-board/sdk";
 import { Heading } from "@astryxdesign/core/Heading";
 import * as stylex from "@stylexjs/stylex";
 import { useEffect, useId, useRef } from "react";
+import { ConfiguredGrantsLink, grantSourceHeading } from "./GatewayConfiguredGrants";
 import { InvokeForm } from "./GatewayTools";
 import { runGatewayTool } from "./gateway.functions";
 import type { GatewaySearch } from "./gateway-input";
@@ -13,11 +14,13 @@ export function RegisteredCommands({
   subject,
   view,
   retry,
+  showGrantLink,
 }: {
   namespace: string;
   subject: string;
   view: Extract<GatewayView, { area: "commands" | "command" }>;
   retry: () => void;
+  showGrantLink: boolean;
 }) {
   const list: GatewaySearch = { namespace, area: "commands" };
   const selection = view.area === "command" ? `${view.capability}/${view.revision}` : "";
@@ -64,9 +67,14 @@ export function RegisteredCommands({
   }
   const { capability, revision, detail } = view;
   return (
-    <section ref={pane} tabIndex={-1} aria-labelledby={title} {...stylex.props(styles.stack)}>
+    <section
+      ref={pane}
+      tabIndex={-1}
+      aria-labelledby={grantSourceHeading}
+      {...stylex.props(styles.stack)}
+    >
       <GatewayLink search={list}>All registered commands</GatewayLink>
-      <Heading id={title} level={2} wordBreak="break-word">
+      <Heading id={grantSourceHeading} level={2} tabIndex={-1} wordBreak="break-word">
         {capability} · {revision}
       </Heading>
       {!detail.ok ? (
@@ -89,6 +97,12 @@ export function RegisteredCommands({
               <code>{detail.value.command.id}</code> · <code>{detail.value.command.revision}</code>
             </p>
           </section>
+          {showGrantLink && (
+            <ConfiguredGrantsLink
+              namespace={namespace}
+              source={{ kind: "command", capability, revision }}
+            />
+          )}
           <section aria-label="Deployment match" {...stylex.props(styles.stack, styles.wrap)}>
             <Heading level={3}>Deployment match</Heading>
             <Deployment description={detail.value.deployment} />

@@ -1,42 +1,14 @@
-import { readFileSync } from "node:fs";
-import { once } from "node:events";
-import type { IncomingMessage } from "node:http";
-import { request } from "node:https";
 import {
+  a2aFixture as fixture,
   button,
   consolePath,
   expect,
-  fixtureValue,
   guest,
   heading,
   link,
   signIn,
   test,
 } from "./console";
-
-type Mode = "initial" | "cross" | "cross-read" | "replacement" | "malformed-reply" | "unavailable";
-
-async function fixture(mode?: Mode): Promise<Record<string, number>> {
-  const origin = fixtureValue("AGENT_BOARD_VERIFY_A2A_ORIGIN");
-  const path = mode ? "/__verify/a2a-mode" : "/__verify/a2a-counts";
-  const body = mode ? JSON.stringify(mode) : undefined;
-  const req = request(new URL(path, origin), {
-    ca: readFileSync(fixtureValue("AGENT_BOARD_SDK_CA")),
-    method: mode ? "POST" : "GET",
-    headers: body
-      ? { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) }
-      : {},
-    timeout: 4000,
-  });
-  const response = once(req, "response") as Promise<[IncomingMessage]>;
-  req.on("timeout", () => req.destroy(new Error("A2A fixture did not answer")));
-  req.end(body);
-  const [res] = await response;
-  expect(res.statusCode).toBe(200);
-  const chunks: Buffer[] = [];
-  for await (const chunk of res) chunks.push(Buffer.from(chunk));
-  return JSON.parse(Buffer.concat(chunks).toString());
-}
 
 test("Gateway A2A verifies the exact disposable route without changing the selected listener", async ({
   page,

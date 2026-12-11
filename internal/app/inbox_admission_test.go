@@ -7,24 +7,30 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"database/sql"
+	"errors"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	accessv1 "github.com/miinhho/agent-board/gen/go/access/v1"
 	inboxv1 "github.com/miinhho/agent-board/gen/go/inbox/v1"
 	"github.com/miinhho/agent-board/internal/access"
 	"github.com/miinhho/agent-board/internal/access/accessrpc"
 	"github.com/miinhho/agent-board/internal/inbox"
-	"github.com/miinhho/agent-board/internal/platform/auth"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
+	healthpb "google.golang.org/grpc/health/grpc_health_v1"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
 
@@ -35,6 +41,26 @@ func TestInboxRegistrationUsesLiveAccessAuthority(t *testing.T) {
 			mode = "split"
 		}
 		t.Run(mode, func(t *testing.T) { testInboxLiveAuthority(t, split) })
+	}
+}
+
+func TestLegacyInboxRetainsManualRegistrationWithoutSelector(t *testing.T) {
+	operator := identity.Actor{Namespace: "red", Principal: identity.Principal{Kind: identity.User, SubjectID: "operator"}}
+	worker := identity.Actor{Namespace: "red", Principal: identity.Principal{Kind: identity.Workload, SubjectID: "worker"}}
+	bearer := access.GenerateBearer()
+	cfg := fixtureAdmission(serviceSettings{DataDir: t.TempDir(), Inbox: &inboxSettings{}},
+		[]fixtureCredential{{Token: bearer, Principal: operator}}, operator)
+	fixtureMember(&cfg, worker)
+	client := inboxv1.NewInboxServiceClient(testConnection(t, startRole(t, Inbox, cfg)))
+	ctx := outgoingCredential(t.Context(), bearer)
+	_, err := client.ListSubscriptionWorkloads(ctx, &inboxv1.ListSubscriptionWorkloadsRequest{Namespace: "red"})
+	assertInboxCode(t, err, codes.Unimplemented)
+	reply, err := client.RegisterSubscription(ctx, &inboxv1.RegisterSubscriptionRequest{
+		Namespace: "red", SubscriptionId: "legacy", Topic: "events", WorkloadId: worker.SubjectID,
+	})
+	mustWork(t, err)
+	if reply.GetReceipt().GetSubscriptionId() != "legacy" {
+		t.Fatalf("legacy manual registration receipt: %v", reply)
 	}
 }
 
@@ -74,6 +100,10 @@ func testInboxLiveAuthority(t *testing.T, split bool) {
 	stale := issue(operator, "operator-also-legacy")
 	memberToken := issue(member, "ordinary-publisher").Bearer
 	workloadToken := issue(second, "workload-also-operator").Bearer
+	unassignedWorkload := identity.Principal{Kind: identity.Workload, SubjectID: "unassigned"}
+	_, err = authority.CreatePrincipal(ctx, admin, "unassigned-workload", unassignedWorkload)
+	mustWork(t, err)
+	unassignedToken := issue(unassignedWorkload, "unassigned-token").Bearer
 
 	tlsFixture := inboxAuthorityTLS(t, dir)
 	var decisions inboxAuthority = authority
@@ -95,60 +125,63 @@ func testInboxLiveAuthority(t *testing.T, split bool) {
 		wrongPeer, err := accessrpc.NewInboxAdmissionClient(addr, authority.AuthorityID(), wrongConfig)
 		mustWork(t, err)
 		t.Cleanup(func() { mustWork(t, wrongPeer.Close()) })
-		_, err = wrongPeer.AdmitInboxRegistration(ctx, operatorToken, "red", first.SubjectID)
+		_, err = wrongPeer.GetInboxCaller(ctx, operatorToken)
 		assertInboxCode(t, err, codes.Unavailable)
 		wrongAuthority, err := accessrpc.NewInboxAdmissionClient(addr, "wrong-authority", privateConfig)
 		mustWork(t, err)
 		t.Cleanup(func() { mustWork(t, wrongAuthority.Close()) })
-		_, err = wrongAuthority.ListInboxWorkloads(ctx, operatorToken, "red", access.PageRequest[string]{})
+		_, err = wrongAuthority.AdmitInbox(ctx, operatorToken, "red")
 		assertInboxCode(t, err, codes.Unavailable)
 	}
 
-	// The shadow operator and targets are intentionally allowed by the old policy.
-	// A selected authority must never fall back to that policy on denial or outage.
-	shadow := identity.Principal{Kind: identity.User, SubjectID: "legacy-observer"}
-	policy, err := identity.NewNamespaces(map[string]identity.Membership{"red": {
-		Members:   []identity.Principal{shadow, member, first, second, disabled, outside},
-		Operators: []identity.Principal{shadow},
-	}})
-	mustWork(t, err)
-	observer := access.GenerateBearer()
-	static, err := auth.NewCredentials([]auth.Credential{
-		{Token: observer, Principal: shadow}, {Token: stale.Bearer, Principal: shadow}, {Token: memberToken, Principal: member},
-	})
-	mustWork(t, err)
-	store, err := inbox.OpenSQLite(ctx, filepath.Join(dir, "inbox.sqlite"))
+	path := filepath.Join(dir, "inbox.sqlite")
+	store, err := inbox.OpenSQLite(ctx, path)
 	mustWork(t, err)
 	t.Cleanup(func() { mustWork(t, store.Close()) })
-	svc, err := inbox.NewService(store, time.Minute, policy)
+	server, err := newSelectedInboxServer(tlsFixture.inboxServer, store, time.Minute, authority.AuthorityID(), decisions)
 	mustWork(t, err)
+	addr, _ := serveInboxGRPC(t, server)
 	var lost atomic.Bool
-	endpoint := func(source inboxAuthority) inboxv1.InboxServiceClient {
-		t.Helper()
-		server := grpc.NewServer(grpc.Creds(credentials.NewTLS(tlsFixture.inboxServer)), grpc.ChainUnaryInterceptor(
-			inboxAdmissionUnary(static.Unary()), inboxAdmissionUnary(namespaceUnary(policy)),
-			func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, next grpc.UnaryHandler) (any, error) {
-				res, err := next(ctx, req)
-				if r, ok := req.(*inboxv1.RegisterSubscriptionRequest); ok && err == nil && r.GetSubscriptionId() == "saved" && lost.CompareAndSwap(false, true) {
-					return nil, status.Error(codes.Unavailable, "fixture dropped the committed response")
-				}
-				return res, err
-			},
-		))
-		inboxv1.RegisterInboxServiceServer(server, &inboxRPC{svc: svc, admission: source})
-		addr, _ := serveInboxGRPC(t, server)
-		conn, err := grpc.NewClient(addr, grpc.WithNoProxy(), grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{
-			RootCAs: tlsFixture.roots, ServerName: "inbox.test",
-		})))
+	conn, err := grpc.NewClient(addr, grpc.WithNoProxy(), grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{
+		RootCAs: tlsFixture.roots, ServerName: "inbox.test",
+	})), grpc.WithUnaryInterceptor(func(ctx context.Context, method string, req, reply any, conn *grpc.ClientConn, invoke grpc.UnaryInvoker, opts ...grpc.CallOption) error {
+		err := invoke(ctx, method, req, reply, conn, opts...)
+		if r, ok := req.(*inboxv1.RegisterSubscriptionRequest); ok && err == nil && r.GetSubscriptionId() == "saved" && lost.CompareAndSwap(false, true) {
+			return status.Error(codes.Unavailable, "fixture dropped the committed response")
+		}
+		return err
+	}))
+	mustWork(t, err)
+	t.Cleanup(func() { mustWork(t, conn.Close()) })
+	client := inboxv1.NewInboxServiceClient(conn)
+	discovery := accessv1.NewAccessServiceClient(conn)
+	operatorCtx := outgoingCredential(ctx, operatorToken)
+	for _, c := range []struct {
+		bearer string
+		kind   identity.Kind
+		id     string
+		scopes []string
+	}{
+		{operatorToken, identity.User, operator.SubjectID, []string{"empty", "red"}},
+		{admin, identity.User, "admin", nil},
+		{unassignedToken, identity.Workload, unassignedWorkload.SubjectID, nil},
+	} {
+		view, err := discovery.GetCaller(outgoingCredential(ctx, c.bearer), &accessv1.GetCallerRequest{})
 		mustWork(t, err)
-		t.Cleanup(func() { mustWork(t, conn.Close()) })
-		return inboxv1.NewInboxServiceClient(conn)
+		if view.GetAuthorityId() != authority.AuthorityID() || view.GetPrincipalKind() != string(c.kind) ||
+			view.GetSubjectId() != c.id || !slices.Equal(view.GetNamespaces(), c.scopes) || view.GetAccessAdmin() || len(view.GetAdmissions()) != 0 {
+			t.Fatalf("wrong live caller projection: %v", view)
+		}
 	}
-	client := endpoint(decisions)
-	legacy := endpoint(nil)
-	listReq := &inboxv1.ListSubscriptionWorkloadsRequest{Namespace: "red", PageSize: 1}
-	_, err = legacy.ListSubscriptionWorkloads(outgoingCredential(ctx, observer), listReq)
+	_, err = discovery.GetCaller(ctx, &accessv1.GetCallerRequest{})
+	assertInboxCode(t, err, codes.Unauthenticated)
+	err = conn.Invoke(operatorCtx, "/inbox.v1.InboxService/Unknown", &inboxv1.ListSubscriptionsRequest{}, &inboxv1.ListSubscriptionsResponse{})
 	assertInboxCode(t, err, codes.Unimplemented)
+	_, err = client.ListSubscriptions(operatorCtx, &inboxv1.ListSubscriptionsRequest{Namespace: "red"})
+	mustWork(t, err)
+	listReq := &inboxv1.ListSubscriptionWorkloadsRequest{Namespace: "red", PageSize: 1}
+	_, err = client.ListSubscriptionWorkloads(ctx, listReq)
+	assertInboxCode(t, err, codes.Unauthenticated)
 	visible, err := client.ListSubscriptionWorkloads(outgoingCredential(ctx, operatorToken), listReq)
 	mustWork(t, err)
 	if !slices.Equal(visible.GetWorkloadIds(), []string{first.SubjectID}) || visible.GetNextPageToken() == "" {
@@ -198,7 +231,7 @@ func testInboxLiveAuthority(t *testing.T, split bool) {
 	}
 	assertStored := func(want ...string) {
 		t.Helper()
-		list, err := client.ListSubscriptions(outgoingCredential(ctx, observer), &inboxv1.ListSubscriptionsRequest{Namespace: "red"})
+		list, err := client.ListSubscriptions(operatorCtx, &inboxv1.ListSubscriptionsRequest{Namespace: "red"})
 		mustWork(t, err)
 		var ids []string
 		for _, sub := range list.GetSubscriptions() {
@@ -230,20 +263,204 @@ func testInboxLiveAuthority(t *testing.T, split bool) {
 	register(stale.Bearer, "saved", second.SubjectID, "jobs", codes.OK)
 	register(stale.Bearer, "saved", second.SubjectID, "changed-topic", codes.AlreadyExists)
 
-	_, err = client.Publish(outgoingCredential(ctx, memberToken), &inboxv1.PublishRequest{Namespace: "red", Topic: "jobs", MessageId: "ordinary-publication"})
+	found, err := client.SearchSubscriptions(operatorCtx, &inboxv1.SearchSubscriptionsRequest{Namespace: "red", SubscriptionId: "saved"})
 	mustWork(t, err)
+	if len(found.GetSubscriptions()) != 1 || found.GetSubscriptions()[0].GetWorkloadId() != second.SubjectID {
+		t.Fatalf("exact receipt search: %v", found)
+	}
+	assertSelectedDomainBinding(t, ctx, store, operator)
+	workerCtx := outgoingCredential(ctx, workloadToken)
+	_, err = client.Subscribe(workerCtx, &inboxv1.SubscribeRequest{Namespace: "red", Topic: "jobs", SubscriptionId: "worker-owned"})
+	mustWork(t, err)
+	payload := []byte{0x6f, 0x6b}
+	publisherCtx := outgoingCredential(ctx, memberToken)
+	ordinary, err := client.Publish(publisherCtx, &inboxv1.PublishRequest{Namespace: "red", Topic: "jobs", MessageId: "ordinary-publication", Payload: payload})
+	mustWork(t, err)
+	if ordinary.GetReceipt().GetMessageId() != "ordinary-publication" {
+		t.Fatalf("ordinary publisher receipt: %v", ordinary)
+	}
+	_, err = client.Publish(workerCtx, &inboxv1.PublishRequest{Namespace: "red", Topic: "jobs", MessageId: "workload-publication"})
+	mustWork(t, err)
+	_, err = client.Publish(publisherCtx, &inboxv1.PublishRequest{Namespace: "red", Topic: "without-recipients", MessageId: "zero"})
+	mustWork(t, err)
+	zero, err := client.ListPublicationDeliveries(operatorCtx, &inboxv1.ListPublicationDeliveriesRequest{Namespace: "red", MessageId: "zero"})
+	mustWork(t, err)
+	if len(zero.GetDeliveries()) != 0 || zero.GetNextAfterDeliveryId() != "" {
+		t.Fatalf("known zero-recipient publication was not empty: %v", zero)
+	}
+	_, err = client.ListPublicationDeliveries(operatorCtx, &inboxv1.ListPublicationDeliveriesRequest{Namespace: "red", MessageId: "missing"})
+	assertInboxCode(t, err, codes.NotFound)
+	for _, bearer := range []string{memberToken, workloadToken, admin} {
+		reply, err := client.ListPublicationDeliveries(outgoingCredential(ctx, bearer), &inboxv1.ListPublicationDeliveriesRequest{Namespace: "red", MessageId: "ordinary-publication"})
+		assertInboxCode(t, err, codes.PermissionDenied)
+		if reply != nil {
+			t.Fatalf("non-operator got delivery metadata: %v", reply)
+		}
+	}
+	lease := assertSelectedInboxJourney(t, operatorCtx, workerCtx, client, member.SubjectID, payload)
+	ack := &inboxv1.AckRequest{Namespace: "red", Lease: lease}
+	wrongExpected := metadata.AppendToOutgoingContext(workerCtx, expectedInboxWorkload, first.SubjectID)
+	_, err = client.Ack(wrongExpected, ack)
+	assertInboxCode(t, err, codes.PermissionDenied)
+	_, err = client.Ack(operatorCtx, ack)
+	assertInboxCode(t, err, codes.PermissionDenied)
+	_, err = authority.RemoveAssignment(ctx, admin, "revoke-before-ack", second, "red")
+	mustWork(t, err)
+	// A denied write cannot consume the current lease.
+	_, err = client.Ack(workerCtx, ack)
+	assertInboxCode(t, err, codes.PermissionDenied)
+	assertStoredLiveInboxLease(t, ctx, path, lease)
+	_, err = authority.SetAssignment(ctx, admin, "restore-before-ack", second, "red", access.Member)
+	mustWork(t, err)
+	_, err = client.Ack(workerCtx, ack)
+	mustWork(t, err)
+	claimed, err := client.Claim(workerCtx, &inboxv1.ClaimRequest{Namespace: "red", SubscriptionId: "saved"})
+	mustWork(t, err)
+	held := claimed.GetDelivery().GetLease()
+	if held == nil || claimed.GetDelivery().GetMessageId() != "workload-publication" {
+		t.Fatalf("wrong workload delivery: %v", claimed)
+	}
+	if claimed.GetDelivery().GetPublisherKind() != "workload" || claimed.GetDelivery().GetPublisherSubjectId() != second.SubjectID {
+		t.Fatalf("wrong attested workload publisher: %v", claimed)
+	}
+	toReject, err := client.Claim(workerCtx, &inboxv1.ClaimRequest{Namespace: "red", SubscriptionId: "worker-owned"})
+	mustWork(t, err)
+	_, err = client.Reject(workerCtx, &inboxv1.RejectRequest{Namespace: "red", Lease: toReject.GetDelivery().GetLease(), Reason: "fixture reject"})
+	mustWork(t, err)
+	rejected, err := client.SearchDeliveries(operatorCtx, &inboxv1.SearchDeliveriesRequest{Namespace: "red", SubscriptionId: "worker-owned", State: "rejected"})
+	mustWork(t, err)
+	if len(rejected.GetDeliveries()) != 1 || rejected.GetDeliveries()[0].GetDeliveryId() != toReject.GetDelivery().GetLease().GetDeliveryId() {
+		t.Fatalf("wrong delivery rejected: %v", rejected)
+	}
 	_, err = authority.RevokeCredential(ctx, admin, "revoke-stale-bearer", operator, stale.Receipt.Event.Result.Credential.ID)
 	mustWork(t, err)
 	_, err = client.ListSubscriptionWorkloads(outgoingCredential(ctx, stale.Bearer), listReq)
 	assertInboxCode(t, err, codes.Unauthenticated)
 	register(stale.Bearer, "saved", second.SubjectID, "jobs", codes.Unauthenticated)
 	register(stale.Bearer, "revoked-bearer", second.SubjectID, "jobs", codes.Unauthenticated)
+	_, err = discovery.GetCaller(outgoingCredential(ctx, stale.Bearer), &accessv1.GetCallerRequest{})
+	assertInboxCode(t, err, codes.Unauthenticated)
 	unavailable()
 	_, err = client.ListSubscriptionWorkloads(outgoingCredential(ctx, operatorToken), &inboxv1.ListSubscriptionWorkloadsRequest{Namespace: "empty"})
 	assertInboxCode(t, err, codes.Unavailable)
 	register(stale.Bearer, "outage", second.SubjectID, "jobs", codes.Unavailable)
 	register(stale.Bearer, "saved", second.SubjectID, "jobs", codes.Unavailable)
-	assertStored("saved")
+	_, err = discovery.GetCaller(operatorCtx, &accessv1.GetCallerRequest{})
+	assertInboxCode(t, err, codes.Unavailable)
+	_, err = client.SearchSubscriptions(operatorCtx, &inboxv1.SearchSubscriptionsRequest{Namespace: "red", SubscriptionId: "saved"})
+	assertInboxCode(t, err, codes.Unavailable)
+	_, err = client.Publish(publisherCtx, &inboxv1.PublishRequest{Namespace: "red", Topic: "jobs", MessageId: "outage"})
+	assertInboxCode(t, err, codes.Unavailable)
+	_, err = client.Reject(workerCtx, &inboxv1.RejectRequest{Namespace: "red", Lease: held, Reason: "failed outage settlement"})
+	assertInboxCode(t, err, codes.Unavailable)
+	assertStoredLiveInboxLease(t, ctx, path, held)
+	db := selectedFixtureDB(t, path)
+	var messages, subscriptions int
+	mustWork(t, db.QueryRowContext(ctx, `SELECT COUNT(*) FROM inbox_messages WHERE namespace = ?`, "red").Scan(&messages))
+	mustWork(t, db.QueryRowContext(ctx, `SELECT COUNT(*) FROM inbox_subscriptions WHERE namespace = ?`, "red").Scan(&subscriptions))
+	if messages != 3 || subscriptions != 2 {
+		t.Fatalf("refused operations changed Inbox storage: %d messages, %d subscriptions", messages, subscriptions)
+	}
+	_, err = healthpb.NewHealthClient(conn).Check(ctx, &healthpb.HealthCheckRequest{})
+	mustWork(t, err)
+}
+
+func assertSelectedInboxJourney(t *testing.T, operator, worker context.Context, client inboxv1.InboxServiceClient, publisher string, payload []byte) *inboxv1.Lease {
+	t.Helper()
+	const ns, sub, message = "red", "saved", "ordinary-publication"
+	list, err := client.ListDeliveries(operator, &inboxv1.ListDeliveriesRequest{Namespace: ns, SubscriptionId: sub})
+	mustWork(t, err)
+	if len(list.GetDeliveries()) != 2 {
+		t.Fatalf("saved subscription deliveries: %v", list)
+	}
+	filtered, err := client.SearchDeliveries(operator, &inboxv1.SearchDeliveriesRequest{Namespace: ns, SubscriptionId: sub, MessageId: message})
+	mustWork(t, err)
+	if len(filtered.GetDeliveries()) != 1 || filtered.GetDeliveries()[0].GetMessageId() != message {
+		t.Fatalf("search exact delivery: %v", filtered)
+	}
+	deliveryID := filtered.GetDeliveries()[0].GetDeliveryId()
+	detail, err := client.GetDelivery(operator, &inboxv1.GetDeliveryRequest{Namespace: ns, SubscriptionId: sub, DeliveryId: deliveryID})
+	mustWork(t, err)
+	if detail.GetDelivery().GetPublisherSubjectId() != publisher || detail.GetDelivery().GetPublisherKind() != "user" ||
+		!slices.Equal(detail.GetPayloadPreview(), payload) {
+		t.Fatalf("wrong attested publisher or payload: %v", detail)
+	}
+	request := &inboxv1.ListPublicationDeliveriesRequest{Namespace: ns, MessageId: message, PageSize: 1}
+	first, err := client.ListPublicationDeliveries(operator, request)
+	mustWork(t, err)
+	request.AfterDeliveryId = first.GetNextAfterDeliveryId()
+	next, err := client.ListPublicationDeliveries(operator, request)
+	mustWork(t, err)
+	if len(first.GetDeliveries()) != 1 || len(next.GetDeliveries()) != 1 || first.GetNextAfterDeliveryId() == "" ||
+		next.GetNextAfterDeliveryId() != "" {
+		t.Fatalf("publication exact pages: %v then %v", first, next)
+	}
+	recipients := map[string]string{}
+	for _, result := range []*inboxv1.PublicationDeliverySummary{first.GetDeliveries()[0], next.GetDeliveries()[0]} {
+		recipients[result.GetSubscriptionId()] = result.GetDeliveryId()
+	}
+	if recipients[sub] != deliveryID || recipients["worker-owned"] == "" || recipients["worker-owned"] == deliveryID {
+		t.Fatalf("wrong publication fanout: %v", recipients)
+	}
+	claim, err := client.Claim(worker, &inboxv1.ClaimRequest{Namespace: ns, SubscriptionId: sub})
+	mustWork(t, err)
+	lease := claim.GetDelivery().GetLease()
+	if lease.GetDeliveryId() != deliveryID || lease.GetToken() == "" {
+		t.Fatalf("claim did not return the exact observed delivery: %v", claim)
+	}
+	return lease
+}
+
+func assertSelectedDomainBinding(t *testing.T, ctx context.Context, store inbox.Store, principal identity.Principal) {
+	t.Helper()
+	actor := identity.Actor{Namespace: "red", Principal: principal}
+	svc, err := inbox.NewLiveService(store, time.Minute, inboxAdmissionForActor)
+	mustWork(t, err)
+	invocation := context.WithValue(ctx, inboxDecisionKey{}, inboxRequestAdmission{actor: actor, operator: true})
+	items, _, err := svc.ListSubscriptions(invocation, actor, "", 1)
+	mustWork(t, err)
+	if len(items) != 1 || items[0].ID != "saved" {
+		t.Fatalf("matching request decision did not admit the exact record: %v", items)
+	}
+	for _, impostor := range []identity.Actor{
+		{Namespace: "empty", Principal: principal},
+		{Namespace: "red", Principal: identity.Principal{Kind: identity.User, SubjectID: "different"}},
+		{Namespace: "red", Principal: identity.Principal{Kind: identity.Workload, SubjectID: principal.SubjectID}},
+	} {
+		if _, _, err := svc.ListSubscriptions(invocation, impostor, "", 1); !errors.Is(err, inbox.ErrPermissionDenied) {
+			t.Fatalf("mismatched request decision returned %v", err)
+		}
+	}
+	if _, _, err := svc.ListSubscriptions(ctx, actor, "", 1); !errors.Is(err, inbox.ErrPermissionDenied) {
+		t.Fatalf("missing request decision returned %v", err)
+	}
+}
+
+func assertStoredLiveInboxLease(t *testing.T, ctx context.Context, path string, lease *inboxv1.Lease) {
+	t.Helper()
+	db := selectedFixtureDB(t, path)
+	var token, state string
+	var seconds int64
+	var nanos int32
+	err := db.QueryRowContext(ctx, `SELECT state, token, expires_seconds, expires_nanos FROM inbox_deliveries WHERE id = ?`, lease.GetDeliveryId()).
+		Scan(&state, &token, &seconds, &nanos)
+	mustWork(t, err)
+	if state != "pending" || token != lease.GetToken() || seconds != lease.GetExpiresAt().GetSeconds() || nanos != lease.GetExpiresAt().GetNanos() {
+		t.Fatal("refused settlement changed persisted lease or expiry")
+	}
+}
+
+func selectedFixtureDB(t *testing.T, path string) *sql.DB {
+	t.Helper()
+	path = filepath.ToSlash(path)
+	if !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+	dsn := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro"}
+	db, err := sql.Open("sqlite", dsn.String())
+	mustWork(t, err)
+	t.Cleanup(func() { mustWork(t, db.Close()) })
+	return db
 }
 
 func bootstrapInboxAuthority(t *testing.T, store *access.Store) string {
