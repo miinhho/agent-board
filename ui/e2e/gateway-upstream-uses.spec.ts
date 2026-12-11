@@ -169,6 +169,15 @@ test("trace 56 saved Gateway uses across pages and recover exact stale alias lin
         await page.setViewportSize({ width: 390, height: 844 });
         await expect(secondSame).toBeFocused();
         await expect(secondSame).toBeInViewport();
+        const returnedPage = page.url();
+        const secondAlias = link(uses, `${secondPublication} / z-02`);
+        await secondAlias.press("Enter");
+        await expect(heading(page, secondPublication)).toBeVisible();
+        await expect(page.getByRole("textbox", { name: /^Alias\b/ })).toHaveValue("z-02");
+        await page.goBack();
+        await expect(page).toHaveURL(returnedPage);
+        await expect(secondAlias).toBeFocused();
+        await expect(secondAlias).toBeInViewport();
         await page.reload();
         await expect(secondSame).toBeFocused();
         await expect(rows).toHaveCount(6);

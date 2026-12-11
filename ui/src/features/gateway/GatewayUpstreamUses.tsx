@@ -11,6 +11,12 @@ import { GatewayLink, Problem, gatewayStyles as styles } from "./gateway-ui";
 const headingId = "gateway-upstream-uses-heading";
 type FocusKey = NonNullable<GatewaySearch["traceFocus"]>;
 
+declare module "@tanstack/history" {
+  interface HistoryState {
+    gatewayUpstreamUsesEntry?: string;
+  }
+}
+
 function rowId({ capability, revision, publication, alias }: FocusKey) {
   return `upstream-use-${JSON.stringify([capability, revision, publication, alias])}`;
 }
@@ -48,8 +54,12 @@ export function useUpstreamTraceFocus(search: GatewaySearch, active: boolean, se
     const from = previous.current;
     previous.current = location;
     if (!active) return;
+    const entry = location.state.__TSR_key;
     const back =
-      from && location.state.__TSR_index < from.state.__TSR_index
+      from &&
+      entry &&
+      from.state.gatewayUpstreamUsesEntry === entry &&
+      location.state.__TSR_index < from.state.__TSR_index
         ? followedUpstreamBinding(gatewaySearch.parse(from.search))
         : undefined;
     const restored =
@@ -58,7 +68,7 @@ export function useUpstreamTraceFocus(search: GatewaySearch, active: boolean, se
       back?.returnSearch.usesPageToken === search.usesPageToken
         ? back?.focus
         : undefined;
-    const focus = search.traceFocus ?? restored;
+    const focus = restored ?? search.traceFocus;
     const target =
       (focus && document.getElementById(rowId(focus))) ?? document.getElementById(headingId);
     target?.focus();
@@ -77,6 +87,9 @@ export function GatewayUpstreamUses({
   retry: () => void;
 }) {
   const pane = useRef<HTMLElement>(null);
+  const entry = useRouterState({
+    select: (state) => (state.resolvedLocation ?? state.location).state.__TSR_key,
+  });
   useRevealFocusOnResize(pane, `a[id^="upstream-use-"], #${headingId}`);
   if (!view.page.ok) {
     return (
@@ -117,6 +130,7 @@ export function GatewayUpstreamUses({
               use={use}
               source={base}
               pageToken={search.usesPageToken}
+              sourceEntry={entry}
             />
           ))}
         </ul>
@@ -146,10 +160,12 @@ function UpstreamUseRow({
   use,
   source,
   pageToken,
+  sourceEntry,
 }: {
   use: ManagedMcpUpstreamUse;
   source: { namespace: string; upstream: string };
   pageToken?: string;
+  sourceEntry?: string;
 }) {
   const { capability, revision, publication, alias } = focusKey(use);
   return (
@@ -161,6 +177,7 @@ function UpstreamUseRow({
       {publication ? (
         <GatewayLink
           id={rowId({ capability, revision, publication, alias })}
+          state={{ gatewayUpstreamUsesEntry: sourceEntry }}
           search={{
             namespace: source.namespace,
             area: "publications",
