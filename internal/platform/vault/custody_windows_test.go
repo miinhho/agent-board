@@ -302,18 +302,27 @@ type winVaultFixture struct {
 
 func newWinVaultFixture(t *testing.T) winVaultFixture {
 	t.Helper()
-	// A runner's shared temp ACL may give unrelated principals delete rights.
-	// Use a uniquely named disposable subdirectory of the test user's profile;
-	// never change ACLs on existing profile or system directories.
-	home, err := os.UserHomeDir()
+	// The hosted gate supplies its reviewed system-volume root. Local tests
+	// default to the profile unless the caller supplies a trusted fixture base.
+	base, supplied := os.LookupEnv("AGENT_BOARD_WINDOWS_TEST_ROOT")
+	if !supplied {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			t.Fatal(err)
+		}
+		base = home
+	} else if len(filepath.VolumeName(base)) != 2 || !filepath.IsAbs(base) || filepath.Clean(base) != base {
+		t.Fatal("AGENT_BOARD_WINDOWS_TEST_ROOT must be a canonical absolute drive path")
+	}
+	root, err := os.MkdirTemp(base, "agent-board-vault-test-")
 	if err != nil {
 		t.Fatal(err)
 	}
-	root, err := os.MkdirTemp(home, "agent-board-vault-test-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	t.Cleanup(func() {
+		if err := os.RemoveAll(root); err != nil {
+			t.Errorf("remove Windows vault fixture: %v", err)
+		}
+	})
 	// Use the actual owner selected at creation and leave it unchanged.
 	sd, err := windows.GetNamedSecurityInfo(root, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
 	if err != nil {
