@@ -20,7 +20,8 @@ jobs:
       github.actor == github.repository_owner &&
       github.triggering_actor == github.repository_owner &&
       vars.LAUNCHFD_NATIVE_SOURCE_SHA != '' &&
-      github.event.pull_request.head.sha == vars.LAUNCHFD_NATIVE_GATE_SHA
+      github.event.pull_request.head.sha == vars.LAUNCHFD_NATIVE_GATE_SHA &&
+      github.sha == vars.LAUNCHFD_NATIVE_MERGE_SHA
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -38,19 +39,26 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ github.event.pull_request.head.sha }}
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - name: Verify the exact reviewed source and gate
         env:
           SOURCE: ${{ vars.LAUNCHFD_NATIVE_SOURCE_SHA }}
           GATE: ${{ vars.LAUNCHFD_NATIVE_GATE_SHA }}
+          MERGE: ${{ vars.LAUNCHFD_NATIVE_MERGE_SHA }}
         run: |
           set -euo pipefail
           test "$SOURCE" = 05796f4f960bc5661b8a1eeadd1b7cc690628cf9
-          [[ "$GATE" =~ ^[0-9a-f]{40}$ ]]
+          workflow='.github/workflows/launchfd-native-qualification.yml'
+          [[ "$GATE" =~ ^[0-9a-f]{40}$ && "$MERGE" =~ ^[0-9a-f]{40}$ ]]
+          test "$GITHUB_SHA" = "$MERGE"
+          test "${GITHUB_WORKFLOW_REF%@*}" = "$GITHUB_REPOSITORY/$workflow"
+          [[ "$GITHUB_WORKFLOW_SHA" == "$MERGE" || "$GITHUB_WORKFLOW_SHA" == "$GATE" ]]
           test "$(git rev-parse HEAD)" = "$GATE"
-          test "$(git show -s --format=%P HEAD)" = "$SOURCE"
-          test "$(git diff --name-only "$SOURCE" "$GATE")" = '.github/workflows/launchfd-native-qualification.yml'
+          test "$(git show -s --format=%P HEAD)" = 3e7af6b10c9ca9906fd144362647bd9598db16fa
+          test "$(git show -s --format=%P HEAD^)" = "$SOURCE"
+          test "$(git diff --name-only "$SOURCE" HEAD^)" = "$workflow"
+          test "$(git diff --name-only HEAD^ HEAD)" = "$workflow"
           test "$(uname -m)" = x86_64
           kernel=$(uname -r)
           [[ "$kernel" =~ ^7\.0\.[0-9]+-.*$ ]]
@@ -58,8 +66,9 @@ jobs:
           for tool in curl gcc make mkfs.ext4 mount python3 sudo timeout unshare; do
             command -v "$tool"
           done
-          printf 'source=%s gate=%s runner=%s/%s kernel=%s\n' \
-            "$SOURCE" "$GATE" "${ImageOS:-unknown}" "${ImageVersion:-unknown}" "$kernel"
+          printf 'source=%s gate=%s merge=%s workflow_sha=%s workflow_ref=%s runner=%s/%s kernel=%s\n' \
+            "$SOURCE" "$GATE" "$GITHUB_SHA" "$GITHUB_WORKFLOW_SHA" "$GITHUB_WORKFLOW_REF" \
+            "${ImageOS:-unknown}" "${ImageVersion:-unknown}" "$kernel"
       - name: Attribute birth placement and verify fixture cleanup
         shell: bash
         run: |
