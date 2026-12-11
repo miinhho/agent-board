@@ -131,6 +131,58 @@ func writerFixture(t *testing.T) (w *LinuxVaultWriter, identities vaultDir, allo
 	return w, identities, allow
 }
 
+func TestLinuxVaultCustodyPeerDisconnectAndReconnect(t *testing.T) {
+	id, err := newVaultID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := &net.UnixAddr{Name: "@agent-board-vault-test-" + string(id), Net: "unixpacket"}
+	listener, err := net.ListenUnix("unixpacket", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeWriterHandle(listener)
+	if err := listener.SetDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name       string
+		disconnect bool
+		want       error
+	}{
+		{name: "departed_writer", disconnect: true},
+		{name: "replacement_read_error", want: ErrWriterCustody},
+	} {
+		if !t.Run(tc.name, func(t *testing.T) {
+			client, err := net.DialUnix("unixpacket", nil, addr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer closeWriterHandle(client)
+			server, err := listener.AcceptUnix()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer closeWriterHandle(server)
+			deadline := time.Now()
+			if tc.disconnect {
+				if err := client.Close(); err != nil {
+					t.Fatal(err)
+				}
+				deadline = deadline.Add(time.Second)
+			}
+			if err := server.SetReadDeadline(deadline); err != nil {
+				t.Fatal(err)
+			}
+			if err := serveLinuxVaultCustody(vaultDir{}, server, nil); !errors.Is(err, tc.want) {
+				t.Fatalf("custody connection: got %v, want %v", err, tc.want)
+			}
+		}) {
+			return
+		}
+	}
+}
+
 func writerKey(t *testing.T, custody vaultDir) LinuxVaultUnlock {
 	t.Helper()
 	id, recipient, err := makeLinuxVaultIdentity(custody)

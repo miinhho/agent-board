@@ -2,6 +2,7 @@ package vault
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"os"
@@ -131,7 +132,7 @@ func writerPeer(conn *net.UnixConn, expected uint32) bool {
 func serveLinuxVaultCustody(dir vaultDir, conn *net.UnixConn, authorize func(LinuxVaultCustodyRequest) bool) error {
 	for {
 		data, received, err := receiveCustody(conn)
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			return nil
 		}
 		if received >= 0 {
