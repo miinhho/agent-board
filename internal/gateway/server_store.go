@@ -39,7 +39,7 @@ func OpenServerStore(ctx context.Context, driver, dsn string) (*ServerStore, err
 	if s.postgres {
 		schema = postgresSchema
 	}
-	err = schemainit.InitServer(ctx, db, driver, "gateway", `SELECT pg_advisory_xact_lock(1150154945, 1)`, func(conn schemainit.Conn) error {
+	err = schemainit.InitServer(ctx, db, driver, "gateway", gatewayPostgresSchemaLock, func(conn schemainit.Conn) error {
 		for statement := range strings.SplitSeq(schema, ";") {
 			if q := strings.TrimSpace(statement); q != "" {
 				if _, err := conn.ExecContext(ctx, q); err != nil {
@@ -47,8 +47,14 @@ func OpenServerStore(ctx context.Context, driver, dsn string) (*ServerStore, err
 				}
 			}
 		}
+		if !s.postgres {
+			return ensureGrantPageIndex(ctx, conn, driver)
+		}
 		return nil
 	})
+	if err == nil && s.postgres {
+		err = ensurePostgresGrantPageIndex(ctx, db)
+	}
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("initialize gateway schema: %w", err), db.Close())
 	}

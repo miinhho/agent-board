@@ -71,6 +71,7 @@ type Service struct {
 	store         Store
 	leaseDuration time.Duration
 	admission     identity.Namespaces
+	liveAdmission func(context.Context, identity.Actor) (admitted, operator bool)
 }
 
 func NewService(store Store, leaseDuration time.Duration, admission identity.Namespaces) (*Service, error) {
@@ -80,8 +81,27 @@ func NewService(store Store, leaseDuration time.Duration, admission identity.Nam
 	return &Service{store: store, leaseDuration: leaseDuration, admission: admission}, nil
 }
 
-func (s *Service) Publish(ctx context.Context, actor identity.Actor, req PublishRequest) error {
+// NewLiveService accepts actors only from its receiving authority's request check.
+func NewLiveService(store Store, leaseDuration time.Duration, admission func(context.Context, identity.Actor) (admitted, operator bool)) (*Service, error) {
+	if store == nil || leaseDuration <= 0 || admission == nil {
+		return nil, ErrInvalidArgument
+	}
+	return &Service{store: store, leaseDuration: leaseDuration, liveAdmission: admission}, nil
+}
+
+func (s *Service) admitsActor(ctx context.Context, actor identity.Actor) bool {
 	if !validActor(actor) {
+		return false
+	}
+	if s.liveAdmission == nil {
+		return true
+	}
+	admitted, _ := s.liveAdmission(ctx, actor)
+	return admitted
+}
+
+func (s *Service) Publish(ctx context.Context, actor identity.Actor, req PublishRequest) error {
+	if !s.admitsActor(ctx, actor) {
 		return ErrPermissionDenied
 	}
 	if req.Topic == "" || req.MessageID == "" {
@@ -94,7 +114,7 @@ func (s *Service) Publish(ctx context.Context, actor identity.Actor, req Publish
 }
 
 func (s *Service) Subscribe(ctx context.Context, actor identity.Actor, req SubscribeRequest) error {
-	if !validWorkload(actor) {
+	if actor.Kind != identity.Workload || !s.admitsActor(ctx, actor) {
 		return ErrPermissionDenied
 	}
 	if req.Topic == "" || req.SubscriptionID == "" {
@@ -105,38 +125,34 @@ func (s *Service) Subscribe(ctx context.Context, actor identity.Actor, req Subsc
 
 // A false result with no error means there was no eligible delivery.
 func (s *Service) Claim(ctx context.Context, actor identity.Actor, subscriptionID string) (Delivery, bool, error) {
-	if err := validateConsumer(actor, subscriptionID); err != nil {
+	if err := s.validateConsumer(ctx, actor, subscriptionID); err != nil {
 		return Delivery{}, false, err
 	}
 	return s.store.Claim(ctx, actor, subscriptionID, s.leaseDuration)
 }
 
 func (s *Service) Ack(ctx context.Context, actor identity.Actor, lease Lease) error {
-	if err := validateConsumer(actor, lease.SubscriptionID); err != nil {
+	if err := s.validateConsumer(ctx, actor, lease.SubscriptionID); err != nil {
 		return err
 	}
 	return s.store.Ack(ctx, actor, lease)
 }
 
 func (s *Service) Reject(ctx context.Context, actor identity.Actor, lease Lease, reason string) error {
-	if err := validateConsumer(actor, lease.SubscriptionID); err != nil {
+	if err := s.validateConsumer(ctx, actor, lease.SubscriptionID); err != nil {
 		return err
 	}
 	return s.store.Reject(ctx, actor, lease, reason)
 }
 
-func validateConsumer(actor identity.Actor, subscriptionID string) error {
-	if !validWorkload(actor) {
+func (s *Service) validateConsumer(ctx context.Context, actor identity.Actor, subscriptionID string) error {
+	if actor.Kind != identity.Workload || !s.admitsActor(ctx, actor) {
 		return ErrPermissionDenied
 	}
 	if subscriptionID == "" {
 		return ErrInvalidArgument
 	}
 	return nil
-}
-
-func validWorkload(actor identity.Actor) bool {
-	return validActor(actor) && actor.Kind == identity.Workload
 }
 
 func validActor(actor identity.Actor) bool {

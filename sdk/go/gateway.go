@@ -117,6 +117,14 @@ type ManagedVirtualServer struct {
 
 type Grant struct{ PrincipalKind, SubjectID, Permission string }
 
+type ConfiguredGrantPrincipal struct{ PrincipalKind, SubjectID string }
+
+type ConfiguredGrantPage struct {
+	Permission    string
+	Principals    []ConfiguredGrantPrincipal
+	NextPageToken string
+}
+
 type ToolResult struct {
 	Content           []JSON `json:"content"`
 	StructuredContent any    `json:"structuredContent"`
@@ -390,6 +398,37 @@ func (g *Grants) List(ctx context.Context) ([]Grant, error) {
 	return mapSlice(res.GetGrants(), func(grant *wire.Grant) Grant {
 		return Grant{PrincipalKind: grant.GetPrincipalKind(), SubjectID: grant.GetSubjectId(), Permission: grant.GetPermission()}
 	}), nil
+}
+
+// ForSavedBinding reads grants for the exact saved alias. An empty binding revision is unversioned.
+func (g *Grants) ForSavedBinding(ctx context.Context, publicationID string, binding ToolBinding, pageToken string, pageSize int32) (ConfiguredGrantPage, error) {
+	return g.readConfigured(ctx, &wire.ConfiguredGrantSource{Selector: &wire.ConfiguredGrantSource_Binding{
+		Binding: &wire.ConfiguredGrantBinding{
+			PublicationId: publicationID, Alias: binding.Alias, CapabilityId: binding.CapabilityID, PublicRevision: &binding.Revision,
+		},
+	}}, pageToken, pageSize)
+}
+
+// ForCommandRevision reads grants for the public capability revision, not the provider revision.
+func (g *Grants) ForCommandRevision(ctx context.Context, capabilityID, revision, pageToken string, pageSize int32) (ConfiguredGrantPage, error) {
+	return g.readConfigured(ctx, &wire.ConfiguredGrantSource{Selector: &wire.ConfiguredGrantSource_Command{
+		Command: &wire.ConfiguredGrantCommand{CapabilityId: capabilityID, PublicRevision: &revision},
+	}}, pageToken, pageSize)
+}
+
+func (g *Grants) readConfigured(ctx context.Context, source *wire.ConfiguredGrantSource, pageToken string, pageSize int32) (ConfiguredGrantPage, error) {
+	res, err := unary(ctx, *g.role, wire.NewGatewayServiceClient, wire.GatewayServiceClient.ReadConfiguredGrantContext, &wire.ReadConfiguredGrantContextRequest{
+		Namespace: g.role.namespace, Source: source, PageToken: pageToken, PageSize: pageSize,
+	})
+	if err != nil {
+		return ConfiguredGrantPage{}, err
+	}
+	return ConfiguredGrantPage{
+		Permission: res.GetPermission(), NextPageToken: res.GetNextPageToken(),
+		Principals: mapSlice(res.GetPrincipals(), func(p *wire.ConfiguredGrantPrincipal) ConfiguredGrantPrincipal {
+			return ConfiguredGrantPrincipal{PrincipalKind: p.GetPrincipalKind(), SubjectID: p.GetSubjectId()}
+		}),
+	}, nil
 }
 
 func (g *Grants) Allow(ctx context.Context, grant Grant) error {

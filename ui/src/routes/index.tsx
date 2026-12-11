@@ -9,6 +9,7 @@ import { useState } from "react";
 import type { FormEvent } from "react";
 import { AgentBoardShell } from "../components/AgentBoardShell";
 import { useRouteRetry } from "../components/use-route-retry";
+import { AccessEntryLink } from "../features/access/AccessNavigation";
 import { signIn } from "../features/auth/session.functions";
 import { ExecutionConsole } from "../features/execution/ExecutionConsole";
 import { getExecution } from "../features/execution/execution.functions";
@@ -117,6 +118,7 @@ function Home() {
         <Heading level={1}>Agent Board</Heading>
         <p role="alert">Agent Board could not verify your session.</p>
         <Button label="Try again" onClick={() => void router.invalidate()} />
+        <AccessEntryLink />
       </main>
     );
   }
@@ -180,6 +182,7 @@ function SignIn({ onSignedIn }: { onSignedIn: () => Promise<void> }) {
         {error && <p role="alert">{error}</p>}
         <Button type="submit" label="Sign in" variant="primary" isLoading={pending} />
       </form>
+      <AccessEntryLink />
     </main>
   );
 }

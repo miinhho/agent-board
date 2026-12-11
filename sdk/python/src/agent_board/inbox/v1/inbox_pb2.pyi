@@ -199,6 +199,58 @@ class SubscriptionReceipt(_message.Message):
 Global___SubscriptionReceipt: _TypeAlias = SubscriptionReceipt  # noqa: Y015
 
 @_typing.final
+class ListSubscriptionWorkloadsRequest(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    PAGE_TOKEN_FIELD_NUMBER: _builtins.int
+    PAGE_SIZE_FIELD_NUMBER: _builtins.int
+    NAMESPACE_FIELD_NUMBER: _builtins.int
+    page_token: _builtins.str
+    """Opaque seek token from a preceding page in this namespace."""
+    page_size: _builtins.int
+    """Zero selects the default (50); maximum 100."""
+    namespace: _builtins.str
+    def __init__(
+        self,
+        *,
+        page_token: _builtins.str = ...,
+        page_size: _builtins.int = ...,
+        namespace: _builtins.str = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["namespace", b"namespace", "page_size", b"page_size", "page_token", b"page_token"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___ListSubscriptionWorkloadsRequest: _TypeAlias = ListSubscriptionWorkloadsRequest  # noqa: Y015
+
+@_typing.final
+class ListSubscriptionWorkloadsResponse(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    WORKLOAD_IDS_FIELD_NUMBER: _builtins.int
+    NEXT_PAGE_TOKEN_FIELD_NUMBER: _builtins.int
+    next_page_token: _builtins.str
+    @_builtins.property
+    def workload_ids(self) -> _containers.RepeatedScalarFieldContainer[_builtins.str]:
+        """Enabled workloads currently assigned to this namespace, not evidence of liveness."""
+
+    def __init__(
+        self,
+        *,
+        workload_ids: _abc.Iterable[_builtins.str] | None = ...,
+        next_page_token: _builtins.str = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["next_page_token", b"next_page_token", "workload_ids", b"workload_ids"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___ListSubscriptionWorkloadsResponse: _TypeAlias = ListSubscriptionWorkloadsResponse  # noqa: Y015
+
+@_typing.final
 class SubscriptionSummary(_message.Message):
     DESCRIPTOR: _descriptor.Descriptor
 

@@ -313,14 +313,8 @@ func (s *Service) Delete(ctx context.Context, actor identity.Actor, id string) e
 }
 
 func (s *Service) Run(ctx context.Context, actor identity.Actor, id string, command Command) (RunResult, error) {
-	record, err := s.lookup(ctx, actor, id)
+	record, err := s.commandTarget(ctx, actor, id, command)
 	if err != nil {
-		return RunResult{}, err
-	}
-	if !record.active(time.Now()) {
-		return RunResult{}, ErrNotFound
-	}
-	if err := validateCommand(command); err != nil {
 		return RunResult{}, err
 	}
 	ctx, cancel := context.WithDeadline(ctx, record.ExpiresAt)
@@ -329,6 +323,20 @@ func (s *Service) Run(ctx context.Context, actor identity.Actor, id string, comm
 		return s.runAttempt(ctx, record, command)
 	}
 	return s.provider.Run(ctx, record.ProviderID, command)
+}
+
+func (s *Service) commandTarget(ctx context.Context, actor identity.Actor, id string, command Command) (Record, error) {
+	record, err := s.lookup(ctx, actor, id)
+	if err != nil {
+		return Record{}, err
+	}
+	if !record.active(time.Now()) {
+		return Record{}, ErrNotFound
+	}
+	if err := validateCommand(command); err != nil {
+		return Record{}, err
+	}
+	return record, nil
 }
 
 func (s *Service) lookup(ctx context.Context, actor identity.Actor, id string) (Record, error) {

@@ -12,7 +12,7 @@ function visibleNavigation(id: string | undefined) {
   }
 }
 
-export function useBoardDrawer(showOperator: boolean) {
+export function useBoardDrawer(showOperator: boolean, showAccess: boolean) {
   const router = useRouter();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const drawer = useRef<HTMLDialogElement>(null);
@@ -61,9 +61,11 @@ export function useBoardDrawer(showOperator: boolean) {
       const target = mobile
         ? drawerToggle.current
         : (visibleNavigation(previous.dataset.boardNav) ??
-          (previous.dataset.boardNav && previous.dataset.boardNav !== "drawer-toggle"
-            ? visibleNavigation("gateway")
-            : undefined) ??
+          (previous.hasAttribute("data-board-access")
+            ? visibleNavigation("admin")
+            : previous.dataset.boardNav && previous.dataset.boardNav !== "drawer-toggle"
+              ? visibleNavigation("gateway")
+              : undefined) ??
           visibleNavigation("collapse"));
       target?.focus({ preventScroll: true });
     },
@@ -71,20 +73,23 @@ export function useBoardDrawer(showOperator: boolean) {
   );
 
   useLayoutEffect(() => {
-    if (showOperator) return;
     const previous = lastNavigationFocus.current;
-    if (
-      previous?.dataset.boardOperator &&
-      !previous.isConnected &&
-      document.activeElement === document.body
-    ) {
-      (
-        visibleNavigation("gateway") ??
-        drawerToggle.current ??
-        visibleNavigation("collapse")
-      )?.focus({ preventScroll: true });
-    }
-  }, [showOperator]);
+    if (!previous || previous.isConnected || document.activeElement !== document.body) return;
+    const branch =
+      !showAccess && previous.hasAttribute("data-board-access")
+        ? "admin"
+        : !showOperator && previous.dataset.boardOperator
+          ? "gateway"
+          : undefined;
+    if (!branch) return;
+    if (branch === "admin" && drawer.current?.open) closeDrawer(false);
+    const target =
+      visibleNavigation(branch) ??
+      visibleNavigation("drawer-toggle") ??
+      visibleNavigation("collapse");
+    if (target) target.focus({ preventScroll: true });
+    else focusBoardWork();
+  }, [closeDrawer, showAccess, showOperator]);
 
   useEffect(() => {
     const unsubscribe = router.subscribe("onBeforeNavigate", ({ fromLocation, toLocation }) => {

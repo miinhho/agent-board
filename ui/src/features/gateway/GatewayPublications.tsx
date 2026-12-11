@@ -8,6 +8,7 @@ import { useBlocker, useRouter } from "@tanstack/react-router";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Dispatch, FormEvent, RefObject, SetStateAction } from "react";
 import type { ApiResult } from "../../server/session.server";
+import { ConfiguredGrantsLink, grantSourceHeading } from "./GatewayConfiguredGrants";
 import { followedUpstreamBinding } from "./GatewayUpstreamUses";
 import { getManagedPublication, writeGateway } from "./gateway.functions";
 import { bindingInput, gatewaySearch, publicationInput, replacementInput } from "./gateway-input";
@@ -212,7 +213,9 @@ export function usePublicationEditor({
     (sourceMissing || (!problem && source?.ok && traceRemoved)) &&
     !signOut.quarantined ? (
       <section {...stylex.props(styles.stack)}>
-        <Heading level={2}>Saved binding no longer exists</Heading>
+        <Heading level={2} id={grantSourceHeading} tabIndex={-1}>
+          Saved binding no longer exists
+        </Heading>
         <GatewayLink search={follow.returnSearch}>Return to uses for {follow.upstream}</GatewayLink>
         {!sourceMissing && (
           <GatewayLink
@@ -250,6 +253,7 @@ export function usePublicationEditor({
         <PublicationDraftEditor
           key={key}
           namespace={search.namespace}
+          traceOrigin={search.traceOrigin}
           state={state}
           targets={"targets" in source.value ? source.value.targets : undefined}
           departurePending={signOut.pending || departure.pending}
@@ -666,6 +670,7 @@ function usePublicationBindings({
 
 function PublicationDraftEditor({
   namespace,
+  traceOrigin,
   state,
   targets,
   departurePending,
@@ -679,6 +684,7 @@ function PublicationDraftEditor({
   read,
 }: {
   namespace: string;
+  traceOrigin?: GatewaySearch["traceOrigin"];
   state: EditorState;
   targets?: ManagedMcpTarget[];
   departurePending: boolean;
@@ -761,7 +767,7 @@ function PublicationDraftEditor({
 
   return (
     <section {...stylex.props(styles.stack)}>
-      <h2 ref={heading} tabIndex={-1} {...stylex.props(styles.wrap)}>
+      <h2 ref={heading} id={grantSourceHeading} tabIndex={-1} {...stylex.props(styles.wrap)}>
         {snapshot?.virtualServer.id ?? "Create publication"}
       </h2>
       {snapshot && !needsRead && (
@@ -783,6 +789,7 @@ function PublicationDraftEditor({
         liveSearch={
           snapshot && !needsRead ? { namespace, publication: snapshot.virtualServer.id } : undefined
         }
+        traceOrigin={traceOrigin}
         onEdit={editBinding}
         onToggleRemoval={toggleRemoval}
       />
@@ -895,6 +902,7 @@ function PublicationBindings({
   savedBindings,
   locked,
   liveSearch,
+  traceOrigin,
   onEdit,
   onToggleRemoval,
 }: {
@@ -904,6 +912,7 @@ function PublicationBindings({
   savedBindings: ReadonlyMap<string, ToolBinding>;
   locked: boolean;
   liveSearch?: { namespace: string; publication: string };
+  traceOrigin?: GatewaySearch["traceOrigin"];
   onEdit: (binding: ToolBinding) => void;
   onToggleRemoval: (binding: DraftBinding) => void;
 }) {
@@ -960,6 +969,19 @@ function PublicationBindings({
                 <GatewayLink search={{ ...liveSearch, area: "mcp", tool: alias }}>
                   Check live alias
                 </GatewayLink>
+              )}
+              {canInspect && !locked && (
+                <ConfiguredGrantsLink
+                  namespace={liveSearch.namespace}
+                  traceOrigin={traceOrigin}
+                  source={{
+                    kind: "binding",
+                    publication: liveSearch.publication,
+                    alias,
+                    capability: capabilityId,
+                    revision,
+                  }}
+                />
               )}
             </div>
           </li>

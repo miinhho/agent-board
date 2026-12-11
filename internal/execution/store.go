@@ -8,7 +8,6 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/miinhho/agent-board/internal/platform/identity"
@@ -44,11 +43,8 @@ func OpenSQLiteStore(ctx context.Context, path string) (Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := ensureTaskDiscoveryIndex(ctx, store.queries); err != nil {
-		return nil, errors.Join(fmt.Errorf("initialize execution Task discovery: %w", err), store.Close())
-	}
-	if err := ensureCommandStopDispatch(ctx, store.queries); err != nil {
-		return nil, errors.Join(fmt.Errorf("initialize execution command stop dispatch: %w", err), store.Close())
+	if err := store.initializeRuntimeSchema(ctx, ensureExecutionRuntimeSchema); err != nil {
+		return nil, errors.Join(err, store.Close())
 	}
 	return store, nil
 }
@@ -176,68 +172,93 @@ func (s *sqlStore) ReplayTask(ctx context.Context, actor identity.Actor, key str
 	return replayTask(ctx, s.queries, key, raw, Task{Owner: actor, Spec: spec})
 }
 
-func (s *sqlStore) CreateTask(ctx context.Context, actor identity.Actor, key string, spec TaskSpec, origin RunOrigin) (Task, error) {
+type taskReservation struct {
+	task     Task
+	key      string
+	raw      []byte
+	calendar cron.Schedule
+}
+
+func prepareTaskReservation(actor identity.Actor, key string, spec TaskSpec) (taskReservation, error) {
 	var err error
 	var calendar cron.Schedule
 	if spec.Schedule.Cron != "" {
 		calendar, err = parseCalendar(spec.Schedule.Cron)
 		if err != nil {
-			return Task{}, err
+			return taskReservation{}, err
 		}
 	}
 	raw, err := json.Marshal(spec)
 	if err != nil {
+		return taskReservation{}, err
+	}
+	return taskReservation{Task{Owner: actor, Spec: spec}, key, raw, calendar}, nil
+}
+
+func (s *sqlStore) CreateTask(ctx context.Context, actor identity.Actor, key string, spec TaskSpec, origin RunOrigin) (Task, error) {
+	reservation, err := prepareTaskReservation(actor, key, spec)
+	if err != nil {
 		return Task{}, err
 	}
-	task := Task{Owner: actor, Spec: spec}
 	err = s.write(ctx, func(tx queries) error {
-		now, err := s.currentTime(ctx, tx)
-		if err != nil {
-			return err
-		}
-		task.ID, task.CreatedAt = rand.Text(), now
-		var next int64
-		if spec.Schedule.Kind == ScheduleRecurring {
-			next = micros(spec.Schedule.At)
-			if calendar != nil {
-				next = micros(nextCalendarSlot(calendar, now, lastCalendarStart(spec.RunTimeout)))
-			}
-		}
-		inserted, err := tx.insertUnique(ctx, `INSERT INTO execution_tasks (id, namespace, owner, request_key, spec, created_at, subscription, next_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			tx.value(task.ID), tx.value(actor.Namespace), tx.value(actor.SubjectID), tx.key(key), raw, micros(now), tx.value(spec.SignalSubscriptionID), next)
-		if err != nil {
-			return err
-		}
-		if !inserted {
-			task, err = replayTask(ctx, tx, key, raw, task)
-			if errors.Is(err, ErrNotFound) {
-				return ErrConflict
-			}
-			return err
-		}
-		if calendar != nil && next == 0 {
-			return ErrInvalid
-		}
-		if spec.Schedule.Kind != ScheduleImmediate && spec.Schedule.Kind != ScheduleOnce {
-			return nil
-		}
-		due := now
-		if spec.Schedule.Kind == ScheduleOnce {
-			due = spec.Schedule.At
-		}
-		var run Run
-		run, err = s.createRun(ctx, tx, task, "initial", "", nil, now, due, origin)
-		if err != nil {
-			return err
-		}
-		task.InitialRunID = run.ID
-		_, err = tx.ExecContext(ctx, `UPDATE execution_tasks SET initial_run_id = ? WHERE id = ?`, tx.value(run.ID), tx.value(task.ID))
-		return err
+		return s.reserveTask(ctx, tx, &reservation, "", origin)
 	})
 	if err != nil {
 		return Task{}, err
 	}
-	return task, nil
+	return reservation.task, nil
+}
+
+func (s *sqlStore) reserveTask(ctx context.Context, tx queries, reservation *taskReservation, consumer string, origin RunOrigin) error {
+	now, err := s.currentTime(ctx, tx)
+	if err != nil {
+		return err
+	}
+	task := &reservation.task
+	actor, spec := task.Owner, task.Spec
+	task.ID, task.CreatedAt = rand.Text(), now
+	var next int64
+	if spec.Schedule.Kind == ScheduleRecurring {
+		next = micros(spec.Schedule.At)
+		if reservation.calendar != nil {
+			next = micros(nextCalendarSlot(reservation.calendar, now, lastCalendarStart(spec.RunTimeout)))
+		}
+	}
+	inserted, err := tx.insertUnique(ctx, `INSERT INTO execution_tasks (id, namespace, owner, request_key, spec, created_at, subscription, next_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		tx.value(task.ID), tx.value(actor.Namespace), tx.value(actor.SubjectID), tx.key(reservation.key), reservation.raw, micros(now), tx.value(spec.SignalSubscriptionID), next)
+	if err != nil {
+		return err
+	}
+	if !inserted {
+		*task, err = replayTask(ctx, tx, reservation.key, reservation.raw, *task)
+		if errors.Is(err, ErrNotFound) {
+			return ErrConflict
+		}
+		return err
+	}
+	if reservation.calendar != nil && next == 0 {
+		return ErrInvalid
+	}
+	if consumer != "" && spec.SignalSubscriptionID != "" {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO execution_task_inbox_consumers (task_id, workload_id) VALUES (?, ?)`,
+			tx.value(task.ID), tx.value(consumer)); err != nil {
+			return err
+		}
+	}
+	if spec.Schedule.Kind != ScheduleImmediate && spec.Schedule.Kind != ScheduleOnce {
+		return nil
+	}
+	due := now
+	if spec.Schedule.Kind == ScheduleOnce {
+		due = spec.Schedule.At
+	}
+	run, err := s.createRun(ctx, tx, *task, "initial", "", nil, now, due, origin)
+	if err != nil {
+		return err
+	}
+	task.InitialRunID = run.ID
+	_, err = tx.ExecContext(ctx, `UPDATE execution_tasks SET initial_run_id = ? WHERE id = ?`, tx.value(run.ID), tx.value(task.ID))
+	return err
 }
 
 func (s *sqlStore) GetTask(ctx context.Context, actor identity.Actor, id string) (Task, error) {
