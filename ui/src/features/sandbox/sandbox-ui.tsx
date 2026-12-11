@@ -65,6 +65,7 @@ export const sandboxStyles = stylex.create({
   marginless: { margin: 0 },
   references: { margin: 0, paddingInlineStart: spacingVars["--spacing-5"] },
   check: { display: "flex", alignItems: "baseline", gap: spacingVars["--spacing-2"] },
+  reviewCheckbox: { scrollMarginBlock: spacingVars["--spacing-2"] },
 });
 
 export const sandboxFailures: Record<ApiFailure, string> = {

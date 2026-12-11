@@ -27,6 +27,24 @@ function reviewReferences(page: Page) {
   return page.getByRole("checkbox", { name: "I reviewed the Task references above." });
 }
 
+async function expectReviewFocusInViewport(page: Page) {
+  const checkbox = reviewReferences(page);
+  await expect(checkbox).toBeFocused();
+  await expect(checkbox).toBeInViewport({ ratio: 1 });
+  await expect
+    .poll(() =>
+      checkbox.evaluate((element) => {
+        const { outlineStyle, outlineWidth, outlineOffset } = getComputedStyle(element);
+        if (!element.matches(":focus-visible") || outlineStyle === "none") return false;
+        const outset = Number.parseFloat(outlineWidth) + Number.parseFloat(outlineOffset);
+        const { top, bottom } = element.getBoundingClientRect();
+        const banner = document.querySelector('[role="banner"]')?.getBoundingClientRect();
+        return top - outset >= Math.max(0, banner?.bottom ?? 0) && bottom + outset <= innerHeight;
+      }),
+    )
+    .toBe(true);
+}
+
 async function allocations(): Promise<string[]> {
   const response = await providerWitness("recovery-allocations");
   expect(response.ok, "fixture exposes allocations made through the create-then-502 path").toBe(
@@ -138,8 +156,20 @@ test(
 test("Sandbox: preserve the inventory and exact lookup through reflow and Back", async ({
   page,
   consoleURL,
+  operator,
 }) => {
-  const workspace = fixtureValue("AGENT_BOARD_SDK_WORKSPACE");
+  const { id: workspace } = await operator.workspaces.create({
+    operationId: unique("sandbox-reflow"),
+    image: fixtureImage,
+  });
+  const referenceCount = 6;
+  for (let index = 0; index < referenceCount; index++) {
+    await operator.execution.tasks.create(unique("sandbox-reflow-reference"), {
+      workspaceId: workspace,
+      argv: ["sdk-finish"],
+      schedule: { kind: "manual" },
+    });
+  }
   const after = workspace.slice(0, -1);
   await page.setViewportSize({ width: 1920, height: 1000 });
   await signIn(page, consoleURL);
@@ -179,18 +209,30 @@ test("Sandbox: preserve the inventory and exact lookup through reflow and Back",
   await expect(text(observation, "Running")).toBeVisible();
   await expect(button(observation, "Check provider")).toBeFocused();
   const references = detail.getByRole("region", { name: "Task reference scan" });
-  const referenceCount = await references.getByRole("link").count();
-  for (let index = 0; index <= referenceCount; index++) await page.keyboard.press("Tab");
+  const taskLinks = references.getByRole("link");
+  await expect(taskLinks).toHaveCount(referenceCount);
+  for (let index = 0; index < referenceCount; index++) await page.keyboard.press("Tab");
+  await expect(taskLinks.last()).toBeFocused();
   const reviewed = reviewReferences(page);
+  // Start the last Tab with the checkbox just beyond the viewport edge, independent of font metrics.
+  const initialClipping = await reviewed.evaluate((element) => {
+    window.scrollBy({
+      top: Math.floor(element.getBoundingClientRect().bottom) - innerHeight - 1,
+      behavior: "instant",
+    });
+    return element.getBoundingClientRect().bottom - innerHeight;
+  });
+  expect(initialClipping).toBeGreaterThan(0);
+  expect(initialClipping).toBeLessThan(3);
+  await page.keyboard.press("Tab");
   await expect(reviewed).toBeFocused();
   await page.keyboard.press("Space");
   await expect(reviewed).toBeChecked();
-  await expect(reviewed).toBeInViewport({ ratio: 1 });
+  await expectReviewFocusInViewport(page);
   const selected = page.url();
 
   await page.setViewportSize({ width: 390, height: 650 });
-  await expect(reviewed).toBeInViewport({ ratio: 1 });
-  await expect(reviewed).toBeFocused();
+  await expectReviewFocusInViewport(page);
   await expect(reviewed).toBeChecked();
   await expect(page).toHaveURL(selected);
   await expect(text(observation, "Running")).toBeVisible();
