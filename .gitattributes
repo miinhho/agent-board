@@ -5,4 +5,3 @@ scripts/test_opensandbox_harness.py text eol=lf
 go.mod text eol=lf
 go.sum text eol=lf
 sdk/typescript/** text=auto eol=lf
-ui/** text=auto eol=lf

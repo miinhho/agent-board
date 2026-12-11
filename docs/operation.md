@@ -64,11 +64,10 @@ development. Use trusted DNS and restrict outbound traffic to approved
 destinations; Gateway does not use the environment's HTTP proxy for card
 discovery.
 
-In the Web UI, open Gateway **Upstreams** in the target namespace and select
-**Register from approved card**. Enter the approved upstream ID. An operator
-can also call `RegisterA2ACard` through the Gateway SDK. The receipt reports
-the selected endpoint and its committed streaming and push flags. It does
-not confirm a mounted route, an invocation grant, or a working agent.
+Call `RegisterA2ACard` through the Gateway SDK or gRPC API in the target
+namespace, using the approved upstream ID. The receipt reports the selected
+endpoint and its committed streaming and push flags. It does not confirm a
+mounted route, an invocation grant, or a working agent.
 
 When upgrading from a deployment using `gateway.a2a_cards`, stop every old
 startup writer sharing the Gateway database before registering anything
