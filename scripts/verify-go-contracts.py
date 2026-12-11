@@ -10,10 +10,19 @@ from pathlib import Path
 
 PACKAGE_PREFIX = "github.com/miinhho/agent-board/internal/"
 REPLAY = re.compile(r'To (?:try to )?reproduce, specify .* -rapid\.failfile="([^"]+)"')
+ENGINES = ("sqlite", "mysql", "postgres")
 
 
 # Require leaf results, not a passing parent whose database tests all skipped.
 COMMON = {
+    "access/storage": [
+        "TestConcurrentBootstrapHasOneWinner/{}",
+        "TestConcurrentRevocationCannotRemoveLastNonexpiringAdmin/{}",
+        "TestMutationRollsBackWhenAuditCannotCommit/{}",
+        "TestAdmissionUsesOneReadSnapshotWhilePolicyChanges/{}",
+        "TestAccessServerRefusesIncompatibleAuthority/{}",
+        "TestTransferSQLiteAuthority/{}",
+    ],
     "app": [
         "TestServerDatabaseRestartAfterLostAck/{}/restart",
         "TestServerDatabaseWaitpointAcrossRestart/{}/park",
@@ -33,7 +42,7 @@ COMMON = {
         "TestManagedInboxServerStores/{}/redelivery",
         "TestManagedInboxServerStores/{}/original_claimant",
     ],
-    "execution": [
+    "execution/storage": [
         "TestServerStore/{}/lease_recovery",
         "TestServerStore/{}/buffered_wake_and_deadline_stop",
         "TestServerStore/{}/reservations_and_receipts",
@@ -45,31 +54,36 @@ COMMON = {
         "TestServerStore/{}/locked_signal_deadline",
         "TestServerStore/{}/wait_order",
         "TestServerLeaseClock/{}",
-        "TestNamespaceWakeIsolation/{}",
-        "TestExecutionRefusesLegacyServerSchema/{}",
         "TestServerLeaseClockRechecksLockedRows/{}",
-        "TestManagedTaskSelectionSurvivesServerRestart/{}",
         "TestServerWorkloadAssignments/{}/restart_and_scope",
         "TestServerWorkloadAssignments/{}/interleaved_writes",
         "TestServerWorkloadAssignments/{}/namespace_gate",
-        "TestServerWorkloadAssignments/{}/populated_cutover/unverified_sources",
-        "TestServerWorkloadAssignments/{}/populated_cutover/source_recheck",
-        "TestServerWorkloadAssignments/{}/populated_cutover/failed_backfill",
-        "TestServerWorkloadAssignments/{}/populated_cutover/validated_restart",
+        "TestInstalledServer/{}/refuses_legacy",
+    ],
+    "execution": [
+        "TestNamespaceWakeIsolation/{}",
+        "TestExecutionRefusesLegacyServerSchema/{}",
+        "TestManagedTaskSelectionSurvivesServerRestart/{}",
+        "TestInstalledServerTrackedStopsUseExactClaimAcrossRestart/{}",
+        "TestInstalledServerNamespaceFences/{}",
     ],
     "gateway": [
         "TestServerRegistry/{}",
         "TestServerTaskAndPushRecovery/{}",
         "TestManagedMcpUpstreamUses/{}",
+    ],
+    "gateway/storage": [
+        "TestCardRegistrationSurvivesReopen/{}",
         "TestConfiguredGrantContext/{}",
         "TestConfiguredGrantIndexUpgrade/{}",
     ],
     "gateway/a2ahttp": ["TestOpaqueLookupKeys/{}"],
-    "inbox": [
-        "TestInboxServer/{}/routing",
-        "TestInboxServer/{}/competing",
-        "TestInboxServer/{}/reopen",
-        "TestInboxServer/{}/rollback",
+    "inbox/storage": [
+        "TestInboxStorageContract/{}/routing",
+        "TestInboxStorageContract/{}/competing",
+        "TestInboxStorageContract/{}/reopen",
+        "TestInboxStorageContract/{}/rollback",
+        "TestInboxStorageContract/{}/incompatible",
         "TestInboxExactPublicationDeliveries/{}",
     ],
     "platform/dbtest": ["TestIsolatedDatabase/{}"],
@@ -81,22 +95,48 @@ COMMON = {
         "TestConcurrentCreateDoesNotResubmitMutation/{}",
         "TestCommandStopBeforeHandle/{}",
         "TestAttemptCommandFenceAndHandleSurviveRestart/{}",
-        "TestManagedAttemptWorkspaceLifecycle/{}",
         "TestApprovedCommandExactResultAndPrivateFreshSandbox/{}",
         "TestServerStoreConcurrentOpenAndProviderSelection/{}",
         "TestWorkspaceOpaqueBindings/{}",
         "TestWorkspaceNamespaceIsolation/{}",
         "TestWorkspaceDiscovery/{}",
-        "TestManagedCreatePolicyUpgradeAndRestart/{}",
+        "TestManagedCreatePolicyRestart/{}",
         "TestManagedCreatePolicyEditDuringProviderCreate/{}",
         "TestManagedCreatePolicyConcurrentRevision/{}",
+    ],
+    "workspace/storage": [
+        "TestManagedAttemptWorkspaceLifecycle/{}",
+        "TestManagedCreatePolicyReservationRollback/{}",
+        "TestInstalledServerPolicySchema/{}",
+        "TestInstalledServerWaitsForLegacySchema/{}",
         "TestManagedCreatePolicyServerNamespaceGate/{}",
         "TestManagedCreatePolicyServerNamespaceGate/{}/committed_gate",
     ],
 }
+SQLITE = {
+    ("access/storage", f"{test}/sqlite")
+    for test in (
+        "TestConcurrentBootstrapHasOneWinner",
+        "TestConcurrentRevocationCannotRemoveLastNonexpiringAdmin",
+        "TestMutationRollsBackWhenAuditCannotCommit",
+        "TestAdmissionUsesOneReadSnapshotWhilePolicyChanges",
+    )
+} | {
+    ("gateway/storage", "TestCardRegistrationSurvivesReopen/sqlite"),
+    ("workspace", "TestCommandStopBeforeHandle/sqlite"),
+    ("workspace", "TestAmbiguousCreateReconcilesAcrossRestart/sqlite"),
+    ("workspace/storage", "TestManagedAttemptWorkspaceLifecycle/sqlite"),
+    ("workspace/storage", "TestManagedCreatePolicyReservationRollback/sqlite"),
+    ("workspace/storage", "TestManagedCreatePolicySQLiteRefusesIncompatible"),
+    ("app", "TestTrackedWorkspacePeerBoundary/joined"),
+    ("app", "TestTrackedWorkspacePeerBoundary/split"),
+} | {
+    ("inbox/storage", f"TestInboxStorageContract/sqlite/{case}")
+    for case in ("routing", "competing", "reopen", "rollback", "incompatible")
+}
 MODELS = {
-    ("inbox", "TestInboxRapidOracle"),
-    ("inbox", "TestInboxRapidScopedOracle"),
+    ("inbox/storage", "TestInboxRapidOracle"),
+    ("inbox/storage", "TestInboxRapidScopedOracle"),
     ("execution", "TestExecutionModel"),
     ("execution", "TestExecutionModelReclaimsBufferedWait"),
     ("execution", "TestRecurringScheduleModel"),
@@ -105,25 +145,24 @@ MODELS = {
 
 
 def required(engine):
+    if engine == "sqlite":
+        return SQLITE.copy()
     cases = {(package, test.format(engine)) for package, tests in COMMON.items() for test in tests}
     if engine == "mysql":
-        cases.add(("gateway", "TestConfiguredGrantIndexCatalog/mysql"))
-        cases.add(("inbox", "TestInboxServerMySQLRepeatedHour"))
-        cases.add(("execution", "TestServerWorkloadAssignments/mysql/malformed_index/marker_absent"))
-        cases.add(("execution", "TestServerWorkloadAssignments/mysql/malformed_index/marker_published"))
+        cases.add(("gateway/storage", "TestConfiguredGrantIndexCatalog/mysql"))
+        cases.add(("inbox/storage", "TestInboxServerMySQLRepeatedHour"))
+        cases.add(("execution/storage", "TestServerWorkloadAssignments/mysql/malformed_index/marker_absent"))
+        cases.add(("execution/storage", "TestServerWorkloadAssignments/mysql/malformed_index/marker_published"))
         cases.add(("platform/schemainit", "TestMySQLResumesAfterFirstCoreDDL"))
         cases.add(("platform/schemainit", "TestMySQLCancellationReleasesSessionLock"))
-        cases.add(("workspace", "TestManagedCreatePolicyMySQLResumesDDL"))
-        cases.add(("workspace", "TestManagedCreatePolicyMySQLRefusesWrongEngine"))
+        cases.add(("workspace/storage", "TestManagedCreatePolicyMySQLRefusesWrongEngine"))
     else:
         cases.update({
             ("app", "TestLockedPostgresDatabaseFailsRoleStartupAndAllowsRetry/gateway"),
             ("app", "TestLockedPostgresDatabaseFailsRoleStartupAndAllowsRetry/workspace"),
-            ("inbox", "TestInboxPublicationIndexUpgradesExistingPostgres"),
             ("platform/dbtest", "TestPostgresRejectsUnsupportedDatabaseEncodingBeforeMigration"),
             ("platform/dbtest", "TestPostgresUsesUTF8OnEveryConnection"),
             ("platform/schemainit", "TestPostgresInitialDDLIsAtomic"),
-            ("workspace", "TestManagedCreatePolicyPostgresUpgradeRollsBack"),
         })
     return cases
 
@@ -146,7 +185,7 @@ def read_report(path):
 
 
 def verify(events, *, database_only=False):
-    suites = {label: required(label) for label in ("mysql", "postgres")}
+    suites = {label: required(label) for label in ENGINES}
     if not database_only:
         suites["Rapid domain models"] = MODELS
     remaining = set.union(*suites.values())
@@ -164,7 +203,7 @@ def verify(events, *, database_only=False):
             continue
         if action == "pass":
             remaining.discard((pkg, test))
-        elif action == "skip" and {"mysql", "postgres"}.intersection(test.split("/")):
+        elif action == "skip" and ((pkg, test) in remaining or set(ENGINES).intersection(test.split("/"))):
             skipped.add((pkg, test))
     for label, cases in suites.items():
         print(f"{label}: {len(cases - remaining)}/{len(cases)} required contracts passed")
@@ -219,7 +258,7 @@ def main():
     if args.database_pattern:
         if args.report is not None:
             parser.error("--database-pattern does not take a report")
-        tests = {name.split("/", 1)[0] for _, name in required("mysql") | required("postgres")}
+        tests = {name.split("/", 1)[0] for engine in ENGINES for _, name in required(engine)}
         print("^(" + "|".join(sorted(tests)) + ")$")
         return 0
     if args.report is None:

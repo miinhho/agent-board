@@ -1,0 +1,12 @@
+syntax = "proto3";
+
+package access.executiondecision.v1;
+
+import "internal/transport/grpc/wire/decisionv1/decision.proto";
+
+option go_package = "github.com/miinhho/agent-board/internal/transport/grpc/wire/executiondecisionv1";
+
+service ExecutionAdmission {
+  rpc Admit(agentboard.internal.access.decision.v1.AdmitRequest) returns (agentboard.internal.access.decision.v1.AdmitResponse);
+  rpc AdmitPair(agentboard.internal.access.decision.v1.AdmitPairRequest) returns (agentboard.internal.access.decision.v1.AdmitPairResponse);
+}

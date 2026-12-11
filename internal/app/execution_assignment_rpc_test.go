@@ -15,8 +15,11 @@ import (
 
 	wire "github.com/miinhho/agent-board/gen/go/execution/v1"
 	"github.com/miinhho/agent-board/internal/execution"
+	executionstorage "github.com/miinhho/agent-board/internal/execution/storage"
 	"github.com/miinhho/agent-board/internal/platform/auth"
 	"github.com/miinhho/agent-board/internal/platform/identity"
+	"github.com/miinhho/agent-board/internal/platform/rpcauth"
+	grpctransport "github.com/miinhho/agent-board/internal/transport/grpc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
@@ -68,14 +71,13 @@ func TestManagedExecutionAssignmentReceiver(t *testing.T) {
 	if !roots.AppendCertsFromPEM(ca) {
 		t.Fatal("invalid fixture CA")
 	}
-	start := func() (*execution.WorkloadAssignmentStore, wire.ExecutionWorkloadAssignmentServiceClient, wire.ExecutionServiceClient, func()) {
-		store, err := execution.OpenSQLiteWithWorkloadAssignments(ctx, path, execution.WorkloadAssignmentCutover{})
+	start := func() (*executionstorage.WorkloadAssignmentStore, wire.ExecutionWorkloadAssignmentServiceClient, wire.ExecutionServiceClient, func()) {
+		store, err := executionstorage.OpenInstalledSQLite(ctx, path)
 		mustWork(t, err)
-		tasks, assignments, err := newManagedExecutionReceivers(ctx, store, execution.Config{Runner: programRunner{}}, operatorDecision, admit)
+		taskService, assignmentService, err := execution.NewManagedWorkloadAssignmentServices(store, execution.Config{Runner: selectedFixtureRunner{}}, operatorDecision, admit)
 		mustWork(t, err)
 		server := configuredGRPC(&tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}, creds, policy)
-		wire.RegisterExecutionServiceServer(server, tasks)
-		wire.RegisterExecutionWorkloadAssignmentServiceServer(server, assignments)
+		grpctransport.RegisterManagedExecution(server, taskService, assignmentService)
 		lis, err := net.Listen("tcp", "127.0.0.1:0")
 		mustWork(t, err)
 		go func() { _ = server.Serve(lis) }()
@@ -102,7 +104,7 @@ func TestManagedExecutionAssignmentReceiver(t *testing.T) {
 		}
 	}
 	store, assignmentRPC, taskRPC, stop := start()
-	admin, member, workload := outgoingCredential(ctx, operatorToken), outgoingCredential(ctx, ownerToken), outgoingCredential(ctx, workloadToken)
+	admin, member, workload := rpcauth.Outgoing(ctx, operatorToken), rpcauth.Outgoing(ctx, ownerToken), rpcauth.Outgoing(ctx, workloadToken)
 	checkTasks := func(want ...string) {
 		t.Helper()
 		list, err := taskRPC.ListTasks(member, &wire.ListTasksRequest{Namespace: namespace})

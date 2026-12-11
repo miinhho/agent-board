@@ -1,12 +1,13 @@
 package app
 
 import (
-	"bytes"
+	"crypto/ecdsa"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
+	"github.com/miinhho/agent-board/internal/app/config"
 	"net"
 	"os"
 	"path/filepath"
@@ -14,46 +15,64 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"filippo.io/age"
-	"github.com/miinhho/agent-board/internal/platform/vault"
 )
 
 const (
-	providerKeyID      = vault.EntryID("3123456789abcdef0123456789abcdef")
+	providerKeyFile    = "provider-key.json"
 	providerFixtureKey = "synthetic-provider-key-never-log"
 )
 
-func workspaceBootstrapDocument(t *testing.T, roles []string, listen, access, origin, source string) string {
+func workspaceBootstrapDocument(t *testing.T, roles []string, listen, access, origin string) string {
 	t.Helper()
 	selected, err := json.Marshal(roles)
 	mustWork(t, err)
-	var roleSections string
+	var sections, peers, extra string
 	clients := map[string]bootstrapKeyPair{}
 	if slices.Contains(roles, "inbox") {
-		roleSections += `"inbox":{"database":{"driver":"sqlite","data_dir":"state"}},`
-		clients["inbox"] = bootstrapKeyPair{Cert: "inbox-client.pem", KeyRef: vault.Ref{ID: accessKeyID, Type: vault.TLSPrivateKey}}
+		sections += `"inbox":{"database":{"driver":"sqlite","data_dir":"state"}},`
+		peers += fmt.Sprintf(`"address":%q,"ca":"trust/access.pem","inbox_server_cert":"inbox-peer.pem",`, access)
+		clients["inbox"] = bootstrapKeyPair{Cert: "inbox-client.pem", KeyFile: accessKeyFile}
 	}
 	if slices.Contains(roles, "workspace") {
-		roleSections += fmt.Sprintf(`"workspace":{"database":{"driver":"sqlite","data_dir":"state"},
-		  "default_image":"sandbox:test","default_ttl":"2m","max_ttl":"10m",
-		  "provider":{"name":"opensandbox","origin":%q,"ca":"trust/provider.pem","api_key_ref":{"id":%q,"type":"workspace_api_key"}}
-		},`, origin, providerKeyID)
-		clients["workspace"] = bootstrapKeyPair{Cert: "workspace-client.pem", KeyRef: vault.Ref{ID: workspaceAccessKeyID, Type: vault.TLSPrivateKey}}
+		sections += fmt.Sprintf(`"workspace":{"database":{"driver":"sqlite","data_dir":"workspace-state"},"create_limits":{"approved_images":["sandbox:test"],"max_ttl":"10m"},"provider":{"name":"opensandbox","origin":%q,"ca":"trust/provider.pem","execd_ca":"trust/execd.pem","api_key_file":%q}},`, origin, providerKeyFile)
+		workPeer := access
+		if slices.Contains(roles, "inbox") {
+			workPeer = "tls://127.0.0.1:8444"
+			extra = `,"workspace":{"grpc":"127.0.0.1:8081","tls":{"cert":"work-listener.pem","key_file":"work-listener-key.pem"}}`
+		}
+		peers += fmt.Sprintf(`"workspace_peer":{"address":%q,"ca":"trust/access.pem","server_cert":"trust/access-leaf.pem"},`, workPeer)
+		clients["workspace"] = bootstrapKeyPair{Cert: "workspace-client.pem", KeyFile: workspaceAccessKeyFile}
 	}
 	clientConfig, err := json.Marshal(clients)
 	mustWork(t, err)
-	return fmt.Sprintf(`{
-	  "version":1,"scope_id":"roles-test","roles":%s,
-	  "listeners":{"grpc":%q},
-	  "access":{"authority_id":%q,"address":%q,"ca":"trust/access.pem","clients":%s},
-	  %s "secrets":%s
-	}`, selected, listen, testAuthorityID, access, clientConfig, roleSections, source)
+	return fmt.Sprintf(`{"version":1,"roles":%s,"listeners":{"grpc":%q,"tls":{"cert":"listener.pem","key_file":%q}%s},%s"access":{"authority_id":%q,%s"clients":%s}}`, selected, listen, listenerKeyFile, extra, sections, testAuthorityID, peers, clientConfig)
+}
+
+// Public listener and peer leaves deliberately use distinct keys even under
+// a common root: admission checks the parsed identity, not its filename.
+func mixedTLSFiles(t *testing.T, ca tls.Certificate, issuer *ecdsa.PrivateKey) map[string][]byte {
+	t.Helper()
+	files := map[string][]byte{"trust/access.pem": []byte(bootstrapTestCertificatePEM(ca))}
+	for i, pair := range []struct {
+		cert, key string
+		usage     x509.ExtKeyUsage
+	}{
+		{"listener.pem", listenerKeyFile, x509.ExtKeyUsageServerAuth}, {"work-listener.pem", "work-listener-key.pem", x509.ExtKeyUsageServerAuth},
+		{"inbox-peer.pem", "", x509.ExtKeyUsageServerAuth}, {"trust/access-leaf.pem", "", x509.ExtKeyUsageServerAuth},
+		{"inbox-client.pem", accessKeyFile, x509.ExtKeyUsageClientAuth}, {"workspace-client.pem", workspaceAccessKeyFile, x509.ExtKeyUsageClientAuth},
+	} {
+		cert, key := bootstrapTestCertificate(t, int64(100+i), ca.Leaf, issuer, pair.usage, "access.test")
+		files[pair.cert] = []byte(bootstrapTestCertificatePEM(cert))
+		if pair.key != "" {
+			files[pair.key] = bootstrapTestKey(t, key)
+		}
+	}
+	return files
 }
 
 func TestBootstrapWorkspaceManifestRejectsInvalidRoleTopology(t *testing.T) {
 	dir := t.TempDir()
-	baseline := workspaceBootstrapDocument(t, []string{"workspace", "inbox"}, "127.0.0.1:8080", "tls://access.test:443", "https://provider.test", `{"source":"mounted","path":"bundle"}`)
+	baseline := workspaceBootstrapDocument(t, []string{"workspace", "inbox"}, "127.0.0.1:8080", "tls://access.test:443", "https://provider.test")
 	for _, tc := range []struct{ name, from, to string }{
 		{"missing selected section", `"inbox":{"database":{"driver":"sqlite","data_dir":"state"}},`, ``},
 		{"unselected section", `["workspace","inbox"]`, `["inbox"]`},
@@ -67,7 +86,7 @@ func TestBootstrapWorkspaceManifestRejectsInvalidRoleTopology(t *testing.T) {
 		{"query", `https://provider.test`, `https://provider.test?token=synthetic-provider-key-never-log`},
 		{"fragment", `https://provider.test`, `https://provider.test#`},
 		{"invalid port", `https://provider.test`, `https://provider.test:65536`},
-		{"wrong kind of ref", `"workspace_api_key"`, `"workload_bearer"`},
+		{"legacy key ref", `"api_key_file"`, `"api_key_ref"`},
 		{"raw credential", `"name":"opensandbox"`, `"name":"opensandbox","api_key":"synthetic-provider-key-never-log"`},
 		{"no trust locator", `"ca":"trust/provider.pem",`, ``},
 	} {
@@ -81,6 +100,48 @@ func TestBootstrapWorkspaceManifestRejectsInvalidRoleTopology(t *testing.T) {
 				t.Fatalf("expected sanitized manifest rejection, got %v", err)
 			}
 		})
+	}
+}
+
+func TestBootstrapManagedWorkspaceManifest(t *testing.T) {
+	dir := t.TempDir()
+	baseline := workspaceBootstrapDocument(t, []string{"workspace"}, "127.0.0.1:8080", "tls://access.test:443", "https://provider.test")
+	_, err := parseBootstrapManifest([]byte(baseline), dir)
+	mustWork(t, err)
+	for _, tc := range []struct{ name, from, to string }{
+		{"legacy defaults", `"create_limits"`, `"default_image":"sandbox:test","create_limits"`},
+		{"missing execd roots", `,"execd_ca":"trust/execd.pem"`, ""},
+		{"missing pinned decision leaf", `,"server_cert":"trust/access-leaf.pem"`, ""},
+		{"legacy shared peer", `"workspace_peer":{"address":"tls://access.test:443","ca":"trust/access.pem","server_cert":"trust/access-leaf.pem"}`, `"address":"tls://access.test:443","ca":"trust/access.pem"`},
+		{"fractional TTL", `"10m"`, `"60.5s"`},
+		{"inactive command limit", `"max_ttl":"10m"`, `"max_ttl":"10m","max_command_ttl":"1m"`},
+		{"zero decision port", `"tls://access.test:443"`, `"tls://access.test:0"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := strings.Replace(baseline, tc.from, tc.to, 1)
+			if input == baseline {
+				t.Fatal("fixture did not exercise replacement")
+			}
+			_, err := parseBootstrapManifest([]byte(input), dir)
+			if !errors.Is(err, errBootstrapManifest) {
+				t.Fatalf("expected manifest rejection; got %v", err)
+			}
+		})
+	}
+	mixed := strings.Replace(baseline, `["workspace"]`, `["workspace","inbox"]`, 1)
+	mixed = strings.Replace(mixed, `"access":{`, `"access":{"address":"tls://access.test:444","ca":"trust/inbox-access.pem","inbox_server_cert":"trust/inbox-access-leaf.pem",`, 1)
+	mixed = strings.Replace(mixed, `"clients":{`, fmt.Sprintf(`"clients":{"inbox":{"cert":"inbox-client.pem","key_file":%q},`, accessKeyFile), 1)
+	mixed = strings.Replace(mixed, `"workspace":{"database"`, `"inbox":{"database":{"driver":"sqlite","data_dir":"inbox-state"}},"workspace":{"database"`, 1)
+	if _, err := parseBootstrapManifest([]byte(mixed), dir); !errors.Is(err, errBootstrapManifest) {
+		t.Fatalf("combined split roles without secondary Workspace listener: %v", err)
+	}
+	extra := fmt.Sprintf(`"workspace":{"grpc":"127.0.0.1:8081","tls":{"cert":"workspace-secondary.pem","key_file":%q}},`, "f123456789abcdef0123456789abcdef")
+	mixed = strings.Replace(mixed, `"listeners":{`, `"listeners":{`+extra, 1)
+	_, err = parseBootstrapManifest([]byte(mixed), dir)
+	mustWork(t, err)
+	colliding := strings.Replace(mixed, `"127.0.0.1:8081"`, `"127.0.0.1:8080"`, 1)
+	if _, err := parseBootstrapManifest([]byte(colliding), dir); !errors.Is(err, errBootstrapManifest) {
+		t.Fatalf("combined roles with overlapping bind addresses: %v", err)
 	}
 }
 
@@ -102,146 +163,117 @@ func TestBootstrapWorkspacePreflightBindsCredentialAndSeparateTrustOffline(t *te
 	providerCA, providerCAKey := bootstrapTestCertificate(t, 4, nil, nil, 0)
 	providerServer, _ := bootstrapTestCertificate(t, 5, providerCA.Leaf, providerCAKey, x509.ExtKeyUsageServerAuth)
 	providerCAInput := bootstrapTestCertificatePEM(providerCA)
-	unlock := bootstrapTestIdentity(t)
-
-	for _, mode := range []struct {
-		name, source string
-		identity     *age.X25519Identity
+	listener, listenerKey := bootstrapTestCertificate(t, 7, accessCA.Leaf, accessCAKey, x509.ExtKeyUsageServerAuth)
+	secondary, secondaryKey := bootstrapTestCertificate(t, 8, accessCA.Leaf, accessCAKey, x509.ExtKeyUsageServerAuth)
+	workPeer, _ := bootstrapTestCertificate(t, 9, accessCA.Leaf, accessCAKey, x509.ExtKeyUsageServerAuth)
+	for _, tc := range []struct {
+		name    string
+		roles   []string
+		want    error
+		message string
 	}{
-		{"mounted", `{"source":"mounted","path":"bundle"}`, nil},
-		{"age", `{"source":"age","path":"bundle.age","unlock":"identity","identity_path":"custody/key.age"}`, unlock},
+		{name: "both roles", roles: []string{"workspace", "inbox"}},
+		{name: "only Workspace", roles: []string{"workspace"}},
+		{name: "only Inbox", roles: []string{"inbox"}},
+		{name: "absent file", want: config.ErrFile},
+		{name: "unbound payload", message: "invalid API key payload"},
+		{name: "duplicate payload origin", message: "invalid API key payload"},
+		{name: "invalid header value", message: "invalid API key payload"},
+		{name: "different authority", message: "API key origin does not match"},
+		{name: "not the exact origin", message: "API key origin does not match"},
+		{name: "missing provider trust", message: "CA: cannot read deployment file"},
+		{name: "invalid provider trust before valid CA", message: "CA: invalid certificate bundle"},
 	} {
-		t.Run(mode.name, func(t *testing.T) {
-			for _, tc := range []struct {
-				name    string
-				roles   []string
-				want    error
-				message string
-			}{
-				{name: "both roles", roles: []string{"workspace", "inbox"}},
-				{name: "only Workspace", roles: []string{"workspace"}},
-				{name: "only Inbox", roles: []string{"inbox"}},
-				{name: "absent ref", want: vault.ErrEntryNotFound},
-				{name: "wrong ref type", want: vault.ErrEntryType},
-				{name: "wrong role set", want: vault.ErrBindingMismatch},
-				{name: "unbound payload", message: "invalid API key payload"},
-				{name: "duplicate payload origin", message: "invalid API key payload"},
-				{name: "invalid header value", message: "invalid API key payload"},
-				{name: "different authority", message: "API key origin does not match"},
-				{name: "not the exact origin", message: "API key origin does not match"},
-				{name: "missing provider trust", message: "CA: cannot read certificate input"},
-				{name: "invalid provider trust before valid CA", message: "CA: invalid certificate bundle"},
-			} {
-				t.Run(tc.name, func(t *testing.T) {
-					roles := tc.roles
-					if roles == nil {
-						roles = []string{"workspace", "inbox"}
-					}
-					dir := t.TempDir()
-					plan, err := parseBootstrapManifest([]byte(workspaceBootstrapDocument(t, roles, bind.Addr().String(), "tls://"+access.Addr().String(), origin, mode.source)), dir)
-					mustWork(t, err)
-					wantWorkspace := slices.Contains(roles, "workspace")
-					if wantWorkspace && plan.workspace.ca != filepath.Join(dir, "trust", "provider.pem") {
-						t.Fatal("provider trust was not resolved against manifest root")
-					}
+		t.Run(tc.name, func(t *testing.T) {
+			roles := tc.roles
+			if roles == nil {
+				roles = []string{"workspace", "inbox"}
+			}
+			dir := t.TempDir()
+			plan, err := parseBootstrapManifest([]byte(workspaceBootstrapDocument(t, roles, bind.Addr().String(), "tls://"+access.Addr().String(), origin)), dir)
+			mustWork(t, err)
+			wantWorkspace := slices.Contains(roles, "workspace")
+			if wantWorkspace && plan.workspace.ca != filepath.Join(dir, "trust", "provider.pem") {
+				t.Fatal("provider trust was not resolved against manifest root")
+			}
 
-					credential := func(at, key string) vault.Entry {
-						payload, err := json.Marshal(map[string]string{"origin": at, "api_key": key})
+			credential := func(at, key string) []byte {
+				payload, err := json.Marshal(map[string]string{"origin": at, "api_key": key})
+				mustWork(t, err)
+				return payload
+			}
+			files := map[string][]byte{
+				"listener.pem": []byte(bootstrapTestCertificatePEM(listener)), listenerKeyFile: bootstrapTestKey(t, listenerKey),
+				"inbox-peer.pem": []byte(bootstrapTestCertificatePEM(accessServer)), "trust/access-leaf.pem": []byte(bootstrapTestCertificatePEM(workPeer)),
+				"trust/access.pem": []byte(bootstrapTestCertificatePEM(accessCA)), "inbox-client.pem": []byte(bootstrapTestCertificatePEM(accessClient)), accessKeyFile: bootstrapTestKey(t, accessKey),
+				"workspace-client.pem": []byte(bootstrapTestCertificatePEM(workspaceClient)), workspaceAccessKeyFile: bootstrapTestKey(t, workspaceKey),
+				"work-listener.pem": []byte(bootstrapTestCertificatePEM(secondary)), "work-listener-key.pem": bootstrapTestKey(t, secondaryKey),
+				"trust/provider.pem": []byte(providerCAInput), "trust/execd.pem": []byte(providerCAInput), providerKeyFile: credential(origin, providerFixtureKey),
+			}
+			switch tc.name {
+			case "only Inbox", "unbound payload":
+				files[providerKeyFile] = []byte(providerFixtureKey)
+			case "absent file":
+				delete(files, providerKeyFile)
+			case "duplicate payload origin":
+				files[providerKeyFile] = []byte(fmt.Sprintf(`{"origin":"https://different.test","orig\u0069n":%q,"api_key":%q}`, origin, providerFixtureKey))
+			case "invalid header value":
+				files[providerKeyFile] = credential(origin, providerFixtureKey+"\r\nOther: header")
+			case "different authority":
+				files[providerKeyFile] = credential("https://"+access.Addr().String(), providerFixtureKey)
+			case "not the exact origin":
+				files[providerKeyFile] = credential(origin+"/", providerFixtureKey)
+			case "missing provider trust":
+				delete(files, "trust/provider.pem")
+			case "invalid provider trust before valid CA":
+				files["trust/provider.pem"] = []byte("-----BEGIN CERTIFICATE-----\n" + providerFixtureKey + "\n-----END CERTIFICATE-----\n" + providerCAInput)
+			}
+			writeBootstrapFiles(t, dir, files)
+			ready, err := plan.preflight()
+			if tc.want != nil || tc.message != "" {
+				if err == nil || tc.want != nil && !errors.Is(err, tc.want) || tc.message != "" && !strings.Contains(err.Error(), tc.message) || strings.Contains(err.Error(), providerFixtureKey) {
+					t.Fatalf("expected a sanitized preflight rejection, got %v", err)
+				}
+				if ready.workspace != nil || ready.access.clients != nil || ready.databases[Inbox].selected() {
+					t.Fatal("preflight returned partially prepared settings after rejection")
+				}
+			} else {
+				mustWork(t, err)
+				if len(ready.access.clients) != len(roles) {
+					t.Fatal("preflight prepared a client outside the selected split roles")
+				}
+				if !slices.Contains(roles, "inbox") && ready.databases[Inbox].selected() || slices.Contains(roles, "inbox") && ready.databases[Inbox].sqlite != filepath.Join(dir, "state", "inbox.sqlite") {
+					t.Fatal("preflight prepared a store outside the selected Inbox scope")
+				}
+				if !wantWorkspace {
+					if ready.workspace != nil {
+						t.Fatal("Inbox-only preflight consumed provider inputs")
+					}
+				} else {
+					work := ready.workspace
+					if work == nil || ready.databases[Workspace].sqlite != filepath.Join(dir, "workspace-state", "workspace.sqlite") || work.limits == nil || work.origin != origin || work.apiKey != providerFixtureKey {
+						t.Fatal("expected managed Workspace and destination-bound credential")
+					}
+					if strings.Contains(fmt.Sprintf("%#v %#v", ready, work), providerFixtureKey) {
+						t.Fatal("ready settings formatting leaks provider credentials")
+					}
+					accessTLS := ready.access.clients[Workspace]
+					for _, spec := range []struct {
+						own, foreign *x509.Certificate
+						roots        *x509.CertPool
+						name         string
+					}{{providerServer.Leaf, accessServer.Leaf, work.tls.RootCAs, work.tls.ServerName}, {accessServer.Leaf, providerServer.Leaf, accessTLS.RootCAs, accessTLS.ServerName}} {
+						options := x509.VerifyOptions{Roots: spec.roots, DNSName: spec.name}
+						_, err := spec.own.Verify(options)
 						mustWork(t, err)
-						return vault.Entry{Type: vault.WorkspaceAPIKey, Value: payload}
-					}
-					entries := map[vault.EntryID]vault.Entry{
-						accessKeyID:          {Type: vault.TLSPrivateKey, Value: bootstrapTestKey(t, accessKey)},
-						workspaceAccessKeyID: {Type: vault.TLSPrivateKey, Value: bootstrapTestKey(t, workspaceKey)},
-						providerKeyID:        credential(origin, providerFixtureKey),
-						unusedKeyID:          {Type: vault.WorkspaceAPIKey, Value: []byte("unrelated-malformed-credential")},
-						listenerKeyID:        credential(origin, "synthetic-other-credential-same-origin"),
-					}
-					binding := vault.Binding{ScopeID: "roles-test", Roles: roles}
-					trust := strings.NewReader(providerCAInput)
-					in := bootstrapInputs{
-						accessCA: strings.NewReader(bootstrapTestCertificatePEM(accessCA)),
-						accessCerts: map[Role]io.Reader{
-							Inbox:     strings.NewReader(bootstrapTestCertificatePEM(accessClient)),
-							Workspace: strings.NewReader(bootstrapTestCertificatePEM(workspaceClient)),
-						},
-						providerCA: trust,
-					}
-					switch tc.name {
-					case "only Inbox", "unbound payload":
-						entries[providerKeyID] = vault.Entry{Type: vault.WorkspaceAPIKey, Value: []byte(providerFixtureKey)}
-					case "absent ref":
-						delete(entries, providerKeyID)
-					case "wrong ref type":
-						entries[providerKeyID] = vault.Entry{Type: vault.WorkloadBearer, Value: []byte(providerFixtureKey)}
-					case "wrong role set":
-						binding.Roles = []string{"inbox"}
-					case "duplicate payload origin":
-						entries[providerKeyID] = vault.Entry{Type: vault.WorkspaceAPIKey, Value: []byte(fmt.Sprintf(`{"origin":"https://different.test","orig\u0069n":%q,"api_key":%q}`, origin, providerFixtureKey))}
-					case "invalid header value":
-						entries[providerKeyID] = credential(origin, providerFixtureKey+"\r\nOther: header")
-					case "different authority":
-						entries[providerKeyID] = credential("https://"+access.Addr().String(), providerFixtureKey)
-					case "not the exact origin":
-						entries[providerKeyID] = credential(origin+"/", providerFixtureKey)
-					case "missing provider trust":
-						in.providerCA = nil
-					case "invalid provider trust before valid CA":
-						in.providerCA = strings.NewReader("-----BEGIN CERTIFICATE-----\n" + providerFixtureKey + "\n-----END CERTIFICATE-----\n" + providerCAInput)
-					}
-					var recipient *age.X25519Recipient
-					if mode.identity != nil {
-						recipient = mode.identity.Recipient()
-						in.identity = strings.NewReader(mode.identity.String())
-					}
-					in.source = bytes.NewReader(bootstrapTestBundle(t, binding, entries, recipient))
-					ready, err := plan.preflight(in, nil)
-					if tc.want != nil || tc.message != "" {
-						if err == nil || tc.want != nil && !errors.Is(err, tc.want) || tc.message != "" && !strings.Contains(err.Error(), tc.message) || strings.Contains(err.Error(), providerFixtureKey) {
-							t.Fatalf("expected a sanitized preflight rejection, got %v", err)
-						}
-						if ready.workspace != nil || ready.access.clients != nil || ready.inboxDatabase != "" {
-							t.Fatal("preflight returned partially prepared settings after rejection")
-						}
-					} else {
-						mustWork(t, err)
-						if len(ready.access.clients) != len(roles) {
-							t.Fatal("preflight prepared a client outside the selected split roles")
-						}
-						if !slices.Contains(roles, "inbox") && ready.inboxDatabase != "" || slices.Contains(roles, "inbox") && ready.inboxDatabase != filepath.Join(dir, "state", "inbox.sqlite") {
-							t.Fatal("preflight prepared a store outside the selected Inbox scope")
-						}
-						if !wantWorkspace {
-							if ready.workspace != nil || trust.Len() != len(providerCAInput) {
-								t.Fatal("Inbox-only preflight consumed provider inputs")
-							}
-						} else {
-							work := ready.workspace
-							if work == nil || work.database != filepath.Join(dir, "state", "workspace.sqlite") || work.config.DefaultImage != "sandbox:test" || work.origin != origin || work.apiKey != providerFixtureKey {
-								t.Fatal("expected selected Workspace store, policy and destination-bound credential")
-							}
-							if strings.Contains(fmt.Sprintf("%#v %#v", ready, work), providerFixtureKey) {
-								t.Fatal("ready settings formatting leaks provider credentials")
-							}
-							accessTLS := ready.access.clients[Workspace]
-							for _, spec := range []struct {
-								own, foreign *x509.Certificate
-								roots        *x509.CertPool
-								name         string
-							}{{providerServer.Leaf, accessServer.Leaf, work.tls.RootCAs, work.tls.ServerName}, {accessServer.Leaf, providerServer.Leaf, accessTLS.RootCAs, accessTLS.ServerName}} {
-								options := x509.VerifyOptions{Roots: spec.roots, DNSName: spec.name}
-								_, err := spec.own.Verify(options)
-								mustWork(t, err)
-								if _, err := spec.foreign.Verify(options); err == nil {
-									t.Fatal("provider and Access unexpectedly shared trust")
-								}
-							}
+						if _, err := spec.foreign.Verify(options); err == nil {
+							t.Fatal("provider and Access unexpectedly shared trust")
 						}
 					}
-					if _, err := os.Stat(filepath.Join(dir, "state")); !os.IsNotExist(err) {
-						t.Fatalf("preflight touched SQLite storage: %v", err)
-					}
-				})
+				}
+			}
+			if _, err := os.Stat(filepath.Join(dir, "state")); !os.IsNotExist(err) {
+				t.Fatalf("preflight touched SQLite storage: %v", err)
 			}
 		})
 	}

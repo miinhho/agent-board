@@ -9,7 +9,9 @@ import (
 	"time"
 
 	"github.com/miinhho/agent-board/internal/execution"
+	executionstorage "github.com/miinhho/agent-board/internal/execution/storage"
 	"github.com/miinhho/agent-board/internal/inbox"
+	inboxstorage "github.com/miinhho/agent-board/internal/inbox/storage"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 )
 
@@ -20,7 +22,7 @@ func BenchmarkExecutionListRunIDs(b *testing.B) {
 	for _, size := range []int{128, 1024} {
 		b.Run(fmt.Sprintf("runs=%d", size), func(b *testing.B) {
 			ctx := b.Context()
-			store, err := execution.OpenSQLiteStore(ctx, filepath.Join(b.TempDir(), "execution.sqlite"))
+			store, err := executionstorage.OpenSQLiteStore(ctx, filepath.Join(b.TempDir(), "execution.sqlite"))
 			requireOK(b, err)
 			b.Cleanup(func() {
 				if err := store.Close(); err != nil {
@@ -65,7 +67,7 @@ func BenchmarkInboxPublishClaimAck(b *testing.B) {
 	consumer := identity.Actor{Namespace: owner.Namespace, Principal: identity.Principal{Kind: identity.Workload, SubjectID: "worker"}}
 	ctx := b.Context()
 	path := filepath.Join(b.TempDir(), "inbox.sqlite")
-	var store *inbox.SQLiteStore
+	var store *inboxstorage.SQLiteStore
 	b.Cleanup(func() {
 		if store != nil {
 			if err := store.Close(); err != nil {
@@ -75,7 +77,7 @@ func BenchmarkInboxPublishClaimAck(b *testing.B) {
 	})
 	open := func() *inbox.Service {
 		var err error
-		store, err = inbox.OpenSQLite(ctx, path)
+		store, err = inboxstorage.OpenSQLite(ctx, path)
 		requireOK(b, err)
 		service, err := inbox.NewService(store, time.Minute, identity.Namespaces{})
 		requireOK(b, err)

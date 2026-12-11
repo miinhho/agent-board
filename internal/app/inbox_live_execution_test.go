@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -12,10 +13,13 @@ import (
 
 	inboxv1 "github.com/miinhho/agent-board/gen/go/inbox/v1"
 	"github.com/miinhho/agent-board/internal/access"
-	"github.com/miinhho/agent-board/internal/access/accessrpc"
+	accessstorage "github.com/miinhho/agent-board/internal/access/storage"
 	"github.com/miinhho/agent-board/internal/execution"
-	"github.com/miinhho/agent-board/internal/inbox"
+	executionstorage "github.com/miinhho/agent-board/internal/execution/storage"
+	inboxstorage "github.com/miinhho/agent-board/internal/inbox/storage"
 	"github.com/miinhho/agent-board/internal/platform/identity"
+	"github.com/miinhho/agent-board/internal/platform/rpcauth"
+	grpctransport "github.com/miinhho/agent-board/internal/transport/grpc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
@@ -26,7 +30,7 @@ func TestSelectedSplitInboxRedeliveryAfterLostExecutionAck(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	defer cancel()
 	dir := t.TempDir()
-	authority, err := access.OpenSQLite(ctx, filepath.Join(dir, "access.sqlite"))
+	authority, err := accessstorage.OpenSQLite(ctx, filepath.Join(dir, "access.sqlite"))
 	mustWork(t, err)
 	t.Cleanup(func() { mustWork(t, authority.Close()) })
 	admin := bootstrapInboxAuthority(t, authority)
@@ -46,10 +50,10 @@ func TestSelectedSplitInboxRedeliveryAfterLostExecutionAck(t *testing.T) {
 	userBearer, workerBearer := issue(user), issue(worker)
 
 	certs := inboxAuthorityTLS(t, dir)
-	private, err := accessrpc.NewInboxAdmissionServer(authority, certs.accessServer, certs.enrolled.Leaf)
+	private, err := grpctransport.NewInboxAdmissionServer(authority, certs.accessServer, certs.enrolled.Leaf)
 	mustWork(t, err)
 	privateAddr, _ := serveInboxGRPC(t, private)
-	decisions, err := accessrpc.NewInboxAdmissionClient(privateAddr, authority.AuthorityID(), &tls.Config{
+	decisions, err := grpctransport.NewInboxAdmissionClient(privateAddr, authority.AuthorityID(), &tls.Config{
 		RootCAs: certs.roots, ServerName: "access.test", Certificates: []tls.Certificate{certs.enrolled},
 	})
 	mustWork(t, err)
@@ -57,20 +61,28 @@ func TestSelectedSplitInboxRedeliveryAfterLostExecutionAck(t *testing.T) {
 	inboxPath, executionPath := filepath.Join(dir, "inbox.sqlite"), filepath.Join(dir, "execution.sqlite")
 	owner := identity.Actor{Namespace: ns, Principal: user}
 	consumer := identity.Actor{Namespace: ns, Principal: worker}
+	var taskID string
 	start := func(dropBeforeCommit bool) (*execution.Service, inboxv1.InboxServiceClient, <-chan *inboxv1.Lease, func()) {
 		t.Helper()
-		inboxStore, err := inbox.OpenSQLite(ctx, inboxPath)
+		inboxStore, err := inboxstorage.OpenSQLite(ctx, inboxPath)
 		mustWork(t, err)
-		server, err := newSelectedInboxServer(certs.inboxServer, inboxStore, 500*time.Millisecond, authority.AuthorityID(), decisions)
+		server, _, err := grpctransport.NewInboxServer(certs.inboxServer, inboxStore, 500*time.Millisecond, authority.AuthorityID(), decisions)
 		mustWork(t, err)
 		addr, stopInbox := serveInboxGRPC(t, server)
 		settlement := make(chan *inboxv1.Lease, 1)
 		var committedAck atomic.Bool
+		var svc *execution.Service
 		conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{RootCAs: certs.roots, ServerName: "inbox.test"})),
 			grpc.WithUnaryInterceptor(func(ctx context.Context, method string, req, reply any, conn *grpc.ClientConn, invoke grpc.UnaryInvoker, opts ...grpc.CallOption) error {
 				ack, ok := req.(*inboxv1.AckRequest)
 				if !ok {
 					return invoke(ctx, method, req, reply, conn, opts...)
+				}
+				if dropBeforeCommit {
+					ids, next, err := svc.ListRunIDs(ctx, owner, taskID, "", 2)
+					if err != nil || len(ids) != 1 || next != "" {
+						t.Errorf("Execution attempted the Inbox ACK before its Run was visible: ids=%v next=%q err=%v", ids, next, err)
+					}
 				}
 				if !dropBeforeCommit {
 					if err := invoke(ctx, method, req, reply, conn, opts...); err != nil {
@@ -90,14 +102,14 @@ func TestSelectedSplitInboxRedeliveryAfterLostExecutionAck(t *testing.T) {
 			}))
 		mustWork(t, err)
 		client := inboxv1.NewInboxServiceClient(conn)
-		executionStore, err := execution.OpenSQLiteStore(ctx, executionPath)
+		executionStore, err := executionstorage.OpenSQLiteStore(ctx, executionPath)
 		mustWork(t, err)
-		svc, err := execution.NewService(executionStore, execution.Config{Runner: selectedFixtureRunner{}, DecodeSignal: decodeSignal,
+		svc, err = execution.NewService(executionStore, execution.Config{Runner: selectedFixtureRunner{}, DecodeSignal: decodeSignal,
 			InboxFor: func(a identity.Actor) execution.Inbox {
 				if a != owner || committedAck.Load() {
 					return nil
 				}
-				return remoteInbox{client: client, token: workerBearer, expected: consumer}
+				return grpctransport.NewInboxClient(client, consumer, workerBearer)
 			},
 		})
 		mustWork(t, err)
@@ -124,12 +136,13 @@ func TestSelectedSplitInboxRedeliveryAfterLostExecutionAck(t *testing.T) {
 		}
 	}
 	first, client, settlements, stop := start(true)
-	_, err = client.Subscribe(outgoingCredential(ctx, workerBearer), &inboxv1.SubscribeRequest{Namespace: ns, Topic: sub, SubscriptionId: sub})
+	_, err = client.Subscribe(rpcauth.Outgoing(ctx, workerBearer), &inboxv1.SubscribeRequest{Namespace: ns, Topic: sub, SubscriptionId: sub})
 	mustWork(t, err)
 	task, err := first.CreateTask(ctx, owner, "task", execution.TaskSpec{WorkspaceID: "workspace", Argv: []string{"program"}, MaxFailures: 1,
 		Schedule: execution.Schedule{Kind: execution.ScheduleEvent}, SignalSubscriptionID: sub, SignalPublisher: user})
 	mustWork(t, err)
-	_, err = client.Publish(outgoingCredential(ctx, userBearer), &inboxv1.PublishRequest{Namespace: ns, Topic: sub, MessageId: message, Payload: []byte(`{"payload":{"signal":1}}`)})
+	taskID = task.ID
+	_, err = client.Publish(rpcauth.Outgoing(ctx, userBearer), &inboxv1.PublishRequest{Namespace: ns, Topic: sub, MessageId: message, Payload: []byte(`{"payload":{"signal":1}}`)})
 	mustWork(t, err)
 	mustWork(t, first.Start(ctx))
 	old := await(settlements)
@@ -163,12 +176,12 @@ func TestSelectedSplitInboxRedeliveryAfterLostExecutionAck(t *testing.T) {
 	if got := inspect(restarted); got != runID {
 		t.Fatalf("redelivery created Run %q, want original %q", got, runID)
 	}
-	_, err = client.Ack(outgoingCredential(ctx, workerBearer), &inboxv1.AckRequest{Namespace: ns, Lease: old})
+	_, err = client.Ack(rpcauth.Outgoing(ctx, workerBearer), &inboxv1.AckRequest{Namespace: ns, Lease: old})
 	assertInboxCode(t, err, codes.FailedPrecondition)
 	awaitSignalAck(t, ctx, inboxPath, ns, sub, message)
-	_, err = client.Ack(outgoingCredential(ctx, workerBearer), &inboxv1.AckRequest{Namespace: ns, Lease: fresh})
+	_, err = client.Ack(rpcauth.Outgoing(ctx, workerBearer), &inboxv1.AckRequest{Namespace: ns, Lease: fresh})
 	assertInboxCode(t, err, codes.FailedPrecondition)
-	next, err := client.Claim(outgoingCredential(ctx, workerBearer), &inboxv1.ClaimRequest{Namespace: ns, SubscriptionId: sub})
+	next, err := client.Claim(rpcauth.Outgoing(ctx, workerBearer), &inboxv1.ClaimRequest{Namespace: ns, SubscriptionId: sub})
 	mustWork(t, err)
 	if next.GetDelivery() != nil {
 		t.Fatalf("lost ACK response reopened an already settled delivery: %v", next)
@@ -179,4 +192,8 @@ type selectedFixtureRunner struct{}
 
 func (selectedFixtureRunner) Run(context.Context, execution.AttemptInput) (execution.Outcome, error) {
 	return execution.Outcome{}, nil
+}
+
+func (selectedFixtureRunner) StopClaim(context.Context, execution.CommandStopClaim) (bool, error) {
+	return false, errors.New("unexpected command stop in Inbox fixture")
 }

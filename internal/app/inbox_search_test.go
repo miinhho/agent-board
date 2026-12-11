@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"github.com/miinhho/agent-board/internal/platform/rpcauth"
 	"strings"
 	"testing"
 
@@ -24,9 +25,9 @@ func TestInboxSearchRequiresScopedOperator(t *testing.T) {
 	otherWorker.Namespace = other.Namespace
 	fixtureMember(&cfg, otherWorker)
 	client := inboxv1.NewInboxServiceClient(testConnection(t, startRole(t, Inbox, cfg)))
-	admin := outgoingCredential(t.Context(), opToken)
-	consume := outgoingCredential(t.Context(), workerToken)
-	publish := outgoingCredential(t.Context(), userToken)
+	admin := rpcauth.Outgoing(t.Context(), opToken)
+	consume := rpcauth.Outgoing(t.Context(), workerToken)
+	publish := rpcauth.Outgoing(t.Context(), userToken)
 	register := func(namespace, id, topic string) {
 		t.Helper()
 		_, err := client.RegisterSubscription(admin, &inboxv1.RegisterSubscriptionRequest{Namespace: namespace, SubscriptionId: id, Topic: topic, WorkloadId: worker.SubjectID})

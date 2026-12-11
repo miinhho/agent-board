@@ -1,6 +1,7 @@
 package app
 
 import (
+	"github.com/miinhho/agent-board/internal/platform/rpcauth"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -27,7 +28,7 @@ func TestWorkspaceDiscoveryRPCIsOwnerScoped(t *testing.T) {
 		DataDir: t.TempDir(), Workspace: &workspaceSettings{URL: provider.URL, AllowLoopbackHTTP: true, DefaultImage: "test:image"},
 	}, []fixtureCredential{{ownerToken, owner}, {operatorToken, operator}, {workerToken, worker}}, operator, other)
 	client := workspacev1.NewWorkspaceServiceClient(testConnection(t, startRole(t, Workspace, cfg)))
-	ownerCtx := outgoingCredential(t.Context(), ownerToken)
+	ownerCtx := rpcauth.Outgoing(t.Context(), ownerToken)
 	created, err := client.CreateWorkspace(ownerCtx, &workspacev1.CreateWorkspaceRequest{Namespace: owner.Namespace, OperationId: "create-for-discovery"})
 	mustWork(t, err)
 	request := &workspacev1.ListWorkspacesRequest{Namespace: owner.Namespace, PageSize: 1}
@@ -36,12 +37,12 @@ func TestWorkspaceDiscoveryRPCIsOwnerScoped(t *testing.T) {
 	if entries := page.GetWorkspaces(); len(entries) != 1 || entries[0].GetId() != created.GetWorkspace().GetId() || entries[0].GetImage() != "test:image" || entries[0].GetRecordedExpiresAt() == nil || page.GetNextAfterWorkspaceId() != "" {
 		t.Fatalf("unexpected workspace binding page: %v", page)
 	}
-	page, err = client.ListWorkspaces(outgoingCredential(t.Context(), operatorToken), request)
+	page, err = client.ListWorkspaces(rpcauth.Outgoing(t.Context(), operatorToken), request)
 	mustWork(t, err)
 	if len(page.GetWorkspaces()) != 0 {
 		t.Fatalf("operator listed another owner's workspace: %v", page)
 	}
-	if _, err := client.ListWorkspaces(outgoingCredential(t.Context(), workerToken), request); status.Code(err) != codes.PermissionDenied {
+	if _, err := client.ListWorkspaces(rpcauth.Outgoing(t.Context(), workerToken), request); status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("workload listed workspaces: %v", err)
 	}
 	request.Namespace = other.Namespace
@@ -50,7 +51,7 @@ func TestWorkspaceDiscoveryRPCIsOwnerScoped(t *testing.T) {
 	if len(page.GetWorkspaces()) != 0 {
 		t.Fatalf("owner listed a binding from another namespace: %v", page)
 	}
-	if _, err := client.ListWorkspaces(outgoingCredential(t.Context(), operatorToken), request); status.Code(err) != codes.PermissionDenied {
+	if _, err := client.ListWorkspaces(rpcauth.Outgoing(t.Context(), operatorToken), request); status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("unadmitted user listed a namespace: %v", err)
 	}
 	if calls.Load() != 1 {
@@ -77,7 +78,7 @@ func TestWorkspaceCreateUnknownRPCPreservesOperation(t *testing.T) {
 		URL: provider.URL, AllowLoopbackHTTP: true, DefaultImage: "test:image", AllowedImages: []string{"other:image"},
 	}}, []fixtureCredential{{token, owner}})
 	client := workspacev1.NewWorkspaceServiceClient(testConnection(t, startRole(t, Workspace, cfg)))
-	ctx := outgoingCredential(t.Context(), token)
+	ctx := rpcauth.Outgoing(t.Context(), token)
 	request := &workspacev1.CreateWorkspaceRequest{Namespace: owner.Namespace, OperationId: "lost-reply"}
 	for range 2 {
 		_, err := client.CreateWorkspace(ctx, request)

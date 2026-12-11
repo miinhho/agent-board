@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/miinhho/agent-board/internal/platform/rpcauth"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -51,7 +52,7 @@ func TestGatewayDiscoveredAgentBlockingFollowUp(t *testing.T) {
 	}}, []fixtureCredential{{Token: token, Principal: op}}, op)
 	var web *gatewayHTTP
 	client := gatewayv1.NewGatewayServiceClient(testConnection(t, startRole(t, Gateway, cfg, fx.Populate(&web))))
-	ctx := outgoingCredential(t.Context(), token)
+	ctx := rpcauth.Outgoing(t.Context(), token)
 	_, err := client.RegisterA2ACard(ctx, &gatewayv1.RegisterA2ACardRequest{Namespace: op.Namespace, UpstreamId: "provider"})
 	mustWork(t, err)
 	_, err = client.PutCapability(ctx, &gatewayv1.PutCapabilityRequest{Namespace: op.Namespace, Capability: &gatewayv1.Capability{Id: "approval", Protocol: gatewayv1.Protocol_PROTOCOL_A2A, UpstreamId: "provider", Permission: "review"}})

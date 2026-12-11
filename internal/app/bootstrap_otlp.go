@@ -5,11 +5,10 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"github.com/miinhho/agent-board/internal/app/config"
 	"io"
 	"os"
 	"strings"
-
-	"github.com/miinhho/agent-board/internal/platform/vault"
 )
 
 var bootstrapOTLPSignalNames = [...]string{"traces", "metrics", "logs"}
@@ -69,17 +68,17 @@ func (signals bootstrapOTLPSignals) rejectAmbient() error {
 }
 
 type bootstrapOTLPManifest struct {
-	Origin    string            `json:"origin"`
-	Signals   []string          `json:"signals"`
-	CA        string            `json:"ca"`
-	HeaderRef *vault.Ref        `json:"header_ref"`
-	ClientTLS *bootstrapKeyPair `json:"client_tls"`
+	Origin     string            `json:"origin"`
+	Signals    []string          `json:"signals"`
+	CA         string            `json:"ca"`
+	HeaderFile *string           `json:"header_file"`
+	ClientTLS  *bootstrapKeyPair `json:"client_tls"`
 }
 
 type bootstrapOTLPPlan struct {
 	origin, serverName, ca string
 	signals                bootstrapOTLPSignals
-	headerRef              *vault.Ref
+	headerFile             *string
 	clientTLS              *bootstrapKeyPair
 }
 
@@ -100,15 +99,15 @@ func (m *bootstrapOTLPManifest) plan(dir string) (*bootstrapOTLPPlan, error) {
 	if !ok || signals == 0 || !validBootstrapFilePath(m.CA) {
 		return nil, fmt.Errorf("%w: telemetry requires an HTTPS origin, distinct signals and CA", errBootstrapManifest)
 	}
-	if m.HeaderRef != nil && !validBootstrapRef(*m.HeaderRef, vault.OTLPHeader) {
-		return nil, fmt.Errorf("%w: telemetry.header_ref", errBootstrapManifest)
+	if m.HeaderFile != nil && !resolveBootstrapFile(dir, m.HeaderFile) {
+		return nil, fmt.Errorf("%w: telemetry.header_file", errBootstrapManifest)
 	}
-	if m.ClientTLS != nil && !m.ClientTLS.plan(dir, vault.OTLPClientKey) {
+	if m.ClientTLS != nil && !m.ClientTLS.plan(dir) {
 		return nil, fmt.Errorf("%w: telemetry.client_tls", errBootstrapManifest)
 	}
 	return &bootstrapOTLPPlan{
 		origin: m.Origin, serverName: host, ca: resolvePath(dir, m.CA), signals: signals,
-		headerRef: m.HeaderRef, clientTLS: m.ClientTLS,
+		headerFile: m.HeaderFile, clientTLS: m.ClientTLS,
 	}, nil
 }
 
@@ -132,8 +131,8 @@ type bootstrapOTLPClientKey struct {
 	KeyPEM      []byte                   `json:"key_pem"`
 }
 
-func (p *bootstrapOTLPPlan) preflight(snapshot *vault.Snapshot, ca, clientCert io.Reader) (*bootstrapOTLPReady, error) {
-	roots, err := bootstrapRoots(ca)
+func (p *bootstrapOTLPPlan) preflight(keys *bootstrapTLSKeys) (*bootstrapOTLPReady, error) {
+	roots, err := bootstrapRoots(p.ca)
 	if err != nil {
 		return nil, fmt.Errorf("CA: %w", err)
 	}
@@ -146,16 +145,19 @@ func (p *bootstrapOTLPPlan) preflight(snapshot *vault.Snapshot, ca, clientCert i
 			ready.endpoints[i] = p.origin + "/v1/" + signal
 		}
 	}
-	if p.headerRef != nil {
-		name, value, err := p.header(snapshot)
+	if p.headerFile != nil {
+		name, value, err := p.header()
 		if err != nil {
 			return nil, fmt.Errorf("header: %w", err)
 		}
 		ready.headerName, ready.headerValue = name, value
 	}
 	if p.clientTLS != nil {
-		cert, err := p.clientCertificate(snapshot, clientCert)
+		cert, err := p.clientCertificate()
 		if err != nil {
+			return nil, fmt.Errorf("client TLS: %w", err)
+		}
+		if err := keys.add(cert.Leaf); err != nil {
 			return nil, fmt.Errorf("client TLS: %w", err)
 		}
 		ready.tls.Certificates = []tls.Certificate{cert}
@@ -163,14 +165,14 @@ func (p *bootstrapOTLPPlan) preflight(snapshot *vault.Snapshot, ca, clientCert i
 	return &ready, nil
 }
 
-func (p *bootstrapOTLPPlan) header(snapshot *vault.Snapshot) (string, string, error) {
-	payload, err := snapshot.Resolve(*p.headerRef)
+func (p *bootstrapOTLPPlan) header() (string, string, error) {
+	payload, err := config.ReadFile(*p.headerFile, maxCredentialBytes)
 	if err != nil {
 		return "", "", err
 	}
 	defer clear(payload)
 	var header bootstrapOTLPHeader
-	if !decodeBootstrapJSON(payload, &header) || !validBootstrapOTLPHeader(header) {
+	if !config.DecodeDeploymentJSON(payload, &header) || !validBootstrapOTLPHeader(header) {
 		return "", "", errors.New("invalid OTLP header payload")
 	}
 	if !p.matches(header.Destination) {
@@ -191,14 +193,14 @@ func validBootstrapOTLPHeader(header bootstrapOTLPHeader) bool {
 	}) < 0
 }
 
-func (p *bootstrapOTLPPlan) clientCertificate(snapshot *vault.Snapshot, cert io.Reader) (tls.Certificate, error) {
-	payload, err := snapshot.Resolve(p.clientTLS.KeyRef)
+func (p *bootstrapOTLPPlan) clientCertificate() (tls.Certificate, error) {
+	payload, err := config.ReadFile(p.clientTLS.KeyFile, maxCredentialBytes)
 	if err != nil {
 		return tls.Certificate{}, err
 	}
 	defer clear(payload)
 	var key bootstrapOTLPClientKey
-	valid := decodeBootstrapJSON(payload, &key)
+	valid := config.DecodeDeploymentJSON(payload, &key)
 	defer clear(key.KeyPEM)
 	if !valid || len(key.KeyPEM) == 0 {
 		return tls.Certificate{}, errors.New("invalid OTLP client key payload")
@@ -206,5 +208,5 @@ func (p *bootstrapOTLPPlan) clientCertificate(snapshot *vault.Snapshot, cert io.
 	if !p.matches(key.Destination) {
 		return tls.Certificate{}, errors.New("OTLP client key destination does not match configured origin and signals")
 	}
-	return bootstrapCertificateWithKey(cert, key.KeyPEM, x509.ExtKeyUsageClientAuth)
+	return bootstrapCertificateWithKey(p.clientTLS.Cert, key.KeyPEM, x509.ExtKeyUsageClientAuth)
 }

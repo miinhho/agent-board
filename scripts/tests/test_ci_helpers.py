@@ -45,7 +45,7 @@ class ReportTests(unittest.TestCase):
         return execute(REPORT, self.report, *args, cwd=self.root)
 
     def test_only_complete_passing_contracts_satisfy_the_gate(self):
-        cases = sorted(CONTRACTS["required"]("mysql") | CONTRACTS["required"]("postgres") | CONTRACTS["MODELS"])
+        cases = sorted(set().union(CONTRACTS["MODELS"], *(CONTRACTS["required"](engine) for engine in CONTRACTS["ENGINES"])))
         leaf_rows = [event("pass", pkg, test) for pkg, test in cases]
         package_rows = [event("pass", pkg) for pkg in sorted({pkg for pkg, _ in cases})]
         complete = leaf_rows + package_rows
@@ -64,28 +64,29 @@ class ReportTests(unittest.TestCase):
         self.assertNotEqual(self.run_report(backend_report).returncode, 0)
         for missing in (
             event("pass", "app", "TestServerDatabaseWaitpointAcrossRestart/mysql/redelivery"),
-            event("pass", "gateway", "TestConfiguredGrantContext/mysql"),
-            event("pass", "gateway", "TestConfiguredGrantContext/postgres"),
-            event("pass", "gateway", "TestConfiguredGrantIndexUpgrade/mysql"),
-            event("pass", "gateway", "TestConfiguredGrantIndexUpgrade/postgres"),
-            event("pass", "gateway", "TestConfiguredGrantIndexCatalog/mysql"),
-            event("pass", "inbox", "TestInboxExactPublicationDeliveries/mysql"),
-            event("pass", "inbox", "TestInboxExactPublicationDeliveries/postgres"),
-            event("pass", "inbox", "TestInboxPublicationIndexUpgradesExistingPostgres"),
+            event("pass", "gateway/storage", "TestConfiguredGrantContext/mysql"),
+            event("pass", "gateway/storage", "TestConfiguredGrantContext/postgres"),
+            event("pass", "gateway/storage", "TestConfiguredGrantIndexUpgrade/mysql"),
+            event("pass", "gateway/storage", "TestConfiguredGrantIndexUpgrade/postgres"),
+            event("pass", "gateway/storage", "TestConfiguredGrantIndexCatalog/mysql"),
+            event("pass", "inbox/storage", "TestInboxExactPublicationDeliveries/mysql"),
+            event("pass", "inbox/storage", "TestInboxExactPublicationDeliveries/postgres"),
+            event("pass", "inbox/storage", "TestInboxStorageContract/sqlite/incompatible"),
+            event("pass", "access/storage", "TestTransferSQLiteAuthority/postgres"),
         ):
             with self.subTest(missing=missing):
                 result = self.run_report([row for row in backend_report if row != missing], "--database-only")
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(missing["Test"], result.stderr)
-        catalog = event("pass", "gateway", "TestConfiguredGrantIndexCatalog/mysql")
+        catalog = event("pass", "gateway/storage", "TestConfiguredGrantIndexCatalog/mysql")
         skipped_catalog = [row for row in backend_report if row != catalog]
-        skipped_catalog.append(event("skip", "gateway", catalog["Test"]))
+        skipped_catalog.append(event("skip", "gateway/storage", catalog["Test"]))
         result = self.run_report(skipped_catalog, "--database-only")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(catalog["Test"], result.stderr)
-        result = self.run_report(complete + [event("skip", "inbox", "TestInboxServer/mysql/extra")])
+        result = self.run_report(complete + [event("skip", "inbox/storage", "TestInboxStorageContract/mysql/extra")])
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("TestInboxServer/mysql/extra", result.stderr)
+        self.assertIn("TestInboxStorageContract/mysql/extra", result.stderr)
         result = self.run_report(complete + [event("fail", "gateway", "TestUnrelated")])
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("TestUnrelated", result.stderr)
@@ -94,14 +95,14 @@ class ReportTests(unittest.TestCase):
         self.assert_required_backend_results("execution", "TestManagedTaskSelectionSurvivesServerRestart")
 
     def test_managed_attempt_lifecycle_requires_both_backends(self):
-        self.assert_required_backend_results("workspace", "TestManagedAttemptWorkspaceLifecycle")
+        self.assert_required_backend_results("workspace/storage", "TestManagedAttemptWorkspaceLifecycle")
 
     def test_managed_inbox_poll_requires_receipt_fence_and_restart_leaves(self):
         for leaf in ("decision_fences/stale_revision_during_receipt", "redelivery"):
             self.assert_required_backend_results("app", "TestManagedInboxServerStores", leaf)
 
     def assert_required_backend_results(self, package, name, suffix=""):
-        cases = CONTRACTS["required"]("mysql") | CONTRACTS["required"]("postgres")
+        cases = set().union(*(CONTRACTS["required"](engine) for engine in CONTRACTS["ENGINES"]))
         complete = [event("pass", pkg, test) for pkg, test in sorted(cases)]
         complete += [event("pass", pkg) for pkg in sorted({pkg for pkg, _ in cases})]
         complete.append(event("pass", package, name))

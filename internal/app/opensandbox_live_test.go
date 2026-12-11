@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"github.com/miinhho/agent-board/internal/platform/rpcauth"
 	"os"
 	"testing"
 	"time"
@@ -35,7 +36,7 @@ func TestLiveOpenSandboxLifecycle(t *testing.T) {
 	client := workspacev1.NewWorkspaceServiceClient(testConnection(t, startRole(t, Workspace, settings)))
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
-	ownerCtx := outgoingCredential(ctx, ownerToken)
+	ownerCtx := rpcauth.Outgoing(ctx, ownerToken)
 	created, err := client.CreateWorkspace(ownerCtx, &workspacev1.CreateWorkspaceRequest{Namespace: owner.Namespace, OperationId: rand.Text()})
 	mustWork(t, err)
 	id := created.GetWorkspace().GetId()
@@ -46,7 +47,7 @@ func TestLiveOpenSandboxLifecycle(t *testing.T) {
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if _, err := client.DeleteWorkspace(outgoingCredential(ctx, ownerToken), deleteRequest); err != nil {
+		if _, err := client.DeleteWorkspace(rpcauth.Outgoing(ctx, ownerToken), deleteRequest); err != nil {
 			t.Error(err)
 		}
 	})
@@ -58,7 +59,7 @@ func TestLiveOpenSandboxLifecycle(t *testing.T) {
 		return current.GetWorkspace().GetState() == "Running"
 	})
 	command := &workspacev1.RunCommandRequest{Namespace: owner.Namespace, WorkspaceId: id, Argv: []string{"/bin/sh", "-c", "exit 23"}}
-	if _, err := client.RunCommand(outgoingCredential(ctx, otherToken), command); status.Code(err) != codes.NotFound {
+	if _, err := client.RunCommand(rpcauth.Outgoing(ctx, otherToken), command); status.Code(err) != codes.NotFound {
 		t.Fatalf("non-owner command returned %v, want NotFound", err)
 	}
 	result, err := client.RunCommand(ownerCtx, command)

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"github.com/miinhho/agent-board/internal/platform/rpcauth"
 	"slices"
 	"strings"
 	"testing"
@@ -30,7 +31,7 @@ func TestGetCallerOnInboxOnlyDeployment(t *testing.T) {
 		{bobToken, bob, []string{"blue"}},
 		{workerToken, worker, []string{"blue"}},
 	} {
-		got, err := client.GetCaller(outgoingCredential(t.Context(), tc.token), &accessv1.GetCallerRequest{})
+		got, err := client.GetCaller(rpcauth.Outgoing(t.Context(), tc.token), &accessv1.GetCallerRequest{})
 		mustWork(t, err)
 		if got.GetSubjectId() != tc.actor.SubjectID || got.GetPrincipalKind() != string(tc.actor.Kind) || !slices.Equal(got.GetNamespaces(), tc.want) {
 			t.Fatalf("unexpected caller view: %v", got)

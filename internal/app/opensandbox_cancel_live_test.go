@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"crypto/rand"
+	"github.com/miinhho/agent-board/internal/platform/rpcauth"
 	"os"
 	"testing"
 	"time"
@@ -45,7 +46,7 @@ func verifyLiveSandboxCancellation(t *testing.T, cfg *workspaceSettings, running
 	execution := executionv1.NewExecutionServiceClient(testConnection(t, startRole(t, Execution, settings)))
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
-	ownerCtx := outgoingCredential(ctx, ownerToken)
+	ownerCtx := rpcauth.Outgoing(ctx, ownerToken)
 	created, err := space.CreateWorkspace(ownerCtx, &workspacev1.CreateWorkspaceRequest{Namespace: owner.Namespace, OperationId: rand.Text()})
 	mustWork(t, err)
 	workspaceID := created.GetWorkspace().GetId()
@@ -55,7 +56,7 @@ func verifyLiveSandboxCancellation(t *testing.T, cfg *workspaceSettings, running
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		if _, err := space.DeleteWorkspace(outgoingCredential(ctx, ownerToken), &workspacev1.DeleteWorkspaceRequest{Namespace: owner.Namespace, WorkspaceId: workspaceID}); err != nil {
+		if _, err := space.DeleteWorkspace(rpcauth.Outgoing(ctx, ownerToken), &workspacev1.DeleteWorkspaceRequest{Namespace: owner.Namespace, WorkspaceId: workspaceID}); err != nil {
 			t.Error(err)
 		}
 	})
@@ -155,7 +156,7 @@ exit 21`, "cancel-observer", marker, target, phase}})
 
 	// A stop RPC has a five-second confirmation window. Allow a retry and
 	// independent process probes without waiting for the command's own timeout.
-	observationCtx, stop := context.WithTimeout(outgoingCredential(t.Context(), ownerToken), 12*time.Second)
+	observationCtx, stop := context.WithTimeout(rpcauth.Outgoing(t.Context(), ownerToken), 12*time.Second)
 	defer stop()
 	requested := time.Now()
 	request := &executionv1.CancelRunRequest{Namespace: owner.Namespace, RunId: runID}

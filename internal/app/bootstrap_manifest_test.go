@@ -1,17 +1,16 @@
 package app
 
 import (
-	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"io"
+	"github.com/miinhho/agent-board/internal/app/config"
+	"github.com/miinhho/agent-board/internal/platform/sqlitestate"
 	"math/big"
 	"net"
 	"os"
@@ -19,54 +18,55 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"filippo.io/age"
-	"github.com/miinhho/agent-board/internal/platform/vault"
 )
 
 const (
-	listenerKeyID        = vault.EntryID("0123456789abcdef0123456789abcdef")
-	accessKeyID          = vault.EntryID("1123456789abcdef0123456789abcdef")
-	unusedKeyID          = vault.EntryID("2123456789abcdef0123456789abcdef")
-	workspaceAccessKeyID = vault.EntryID("6123456789abcdef0123456789abcdef")
-	testAuthorityID      = "7123456789abcdef0123456789abcdef"
+	listenerKeyFile        = "listener-key.pem"
+	accessKeyFile          = "access-key.pem"
+	workspaceAccessKeyFile = "workspace-key.pem"
+	testAuthorityID        = "7123456789abcdef0123456789abcdef"
 )
 
-func bootstrapTestIdentity(t *testing.T) *age.X25519Identity {
+func bootstrapStatePath(t *testing.T, root, name string) string {
 	t.Helper()
-	//nolint:staticcheck // The native custody format accepts exactly one classical X25519 identity.
-	identity, err := age.GenerateX25519Identity()
+	path := filepath.Join(root, name, name+".sqlite")
+	lock, err := sqlitestate.Hold(path)
 	mustWork(t, err)
-	return identity
+	mustWork(t, lock.Close())
+	return path
 }
 
-func inboxBootstrapManifest(listen, access, source string) string {
+func writeBootstrapFiles(t *testing.T, dir string, files map[string][]byte) {
+	t.Helper()
+	for name, data := range files {
+		path := resolvePath(dir, name)
+		mustWork(t, os.MkdirAll(filepath.Dir(path), 0700))
+		mustWork(t, os.WriteFile(path, data, 0600))
+	}
+}
+
+func inboxBootstrapManifest(listen, access string) string {
 	return fmt.Sprintf(`{
-	  "version": 1,
-	  "scope_id": "inbox-test",
-	  "roles": ["inbox"],
-	  "listeners": {"grpc": %q, "tls": {"cert":"inbox.pem", "key_ref":{"id":%q,"type":"tls_private_key"}}},
-	  "access": {"authority_id":%q, "address":%q, "ca":"ca.pem", "clients":{"inbox":{
-	    "cert":"access-client.pem","key_ref":{"id":%q,"type":"tls_private_key"}
-	  }}},
-	  "inbox": {"database":{"driver":"sqlite", "data_dir":"state"}, "lease_duration":"20s"},
-	  "secrets": %s
-	}`, listen, listenerKeyID, testAuthorityID, access, accessKeyID, source)
+  "version": 1, "roles": ["inbox"],
+  "listeners": {"grpc": %q, "tls": {"cert":"inbox.pem", "key_file":%q}},
+  "access": {"authority_id":%q, "address":%q, "ca":"ca.pem", "inbox_server_cert":"peer.pem", "clients":{"inbox":{
+    "cert":"access-client.pem","key_file":%q
+  }}},
+  "inbox": {"database":{"driver":"sqlite", "data_dir":"state"}, "lease_duration":"20s"}
+ }`, listen, listenerKeyFile, testAuthorityID, access, accessKeyFile)
 }
 
 func TestBootstrapPublicLocatorsRejectAliasesBeforeResolution(t *testing.T) {
-	const source = `{"source":"age","path":"bundle/vault.age","unlock":"identity","identity_path":"key/identity.age"}`
-	base := workspaceBootstrapDocument(t, []string{"inbox", "workspace"}, "127.0.0.1:0", "tls://access.test:443", "https://provider.test", source)
-	base = strings.Replace(base, `"grpc":"127.0.0.1:0"`, fmt.Sprintf(`"grpc":"127.0.0.1:0","tls":{"cert":"trust/listener.pem","key_ref":{"id":%q,"type":"tls_private_key"}}`, listenerKeyID), 1)
-	base = strings.Replace(base, `"secrets":`, fmt.Sprintf(`"telemetry":{"origin":"https://collector.test","signals":["traces"],"ca":"trust/collector.pem","client_tls":{"cert":"trust/collector-client.pem","key_ref":{"id":%q,"type":"otlp_client_key"}}},"secrets":`, otlpClientKeyID), 1)
+	base := workspaceBootstrapDocument(t, []string{"inbox", "workspace"}, "127.0.0.1:8080", "tls://access.test:443", "https://provider.test")
+	base = strings.Replace(base, `"version":`, `"telemetry":{"origin":"https://collector.test","signals":["traces"],"ca":"trust/collector.pem","client_tls":{"cert":"trust/collector-client.pem","key_file":"collector-key.json"}},"version":`, 1)
 	dir := t.TempDir()
 	plan, err := parseBootstrapManifest([]byte(base), dir)
 	mustWork(t, err)
-	if plan.listenerTLS == nil || plan.telemetry.clientTLS == nil {
+	if plan.listener.TLS.Cert == "" || plan.telemetry.clientTLS == nil {
 		t.Fatal("fixture did not select both optional certificate paths")
 	}
 	for _, tc := range []struct{ name, canonical, alias string }{
-		{"listener trailing slash", "trust/listener.pem", "trust/listener.pem/"},
+		{"listener trailing slash", "listener.pem", "listener.pem/"},
 		{"Access roots trailing backslash", "trust/access.pem", `trust/access.pem\`},
 		{"Inbox client redundant component", "inbox-client.pem", "./inbox-client.pem"},
 		{"Workspace client parent component", "workspace-client.pem", "trust/../workspace-client.pem"},
@@ -89,24 +89,24 @@ func TestBootstrapPublicLocatorsRejectAliasesBeforeResolution(t *testing.T) {
 
 func TestBootstrapManifestRejectsAmbiguousOrUnsafeInputs(t *testing.T) {
 	dir := t.TempDir()
-	base := inboxBootstrapManifest("0.0.0.0:8080", "tls://access.example.test:443", `{"source":"mounted","path":"bundle.json"}`)
+	base := inboxBootstrapManifest("0.0.0.0:8080", "tls://access.example.test:443")
 	for _, tc := range []struct{ name, from, to string }{
 		{"duplicate version", `"version": 1`, `"version": 1, "version": 1`},
 		{"unknown version", `"version": 1`, `"version": 2`},
 		{"unversioned", `"version": 1,`, ``},
-		{"duplicate nested field via escaped key", `"source":"mounted"`, `"source":"age","sourc\u0065":"mounted"`},
+		{"duplicate nested field via escaped key", `"ca":"ca.pem"`, `"ca":"other.pem","c\u0061":"ca.pem"`},
 		{"folded nested key", `"ca":"ca.pem"`, `"CA":"ca.pem"`},
 		{"legacy credential field", `"version": 1`, `"version": 1, "credentials":[{"token":"redact-test-sentinel"}]`},
 		{"raw TLS key", `"cert":"access-client.pem"`, `"cert":"access-client.pem","key":"redact-test-sentinel"`},
 		{"duplicate roles", `["inbox"]`, `["inbox","inbox"]`},
 		{"disabled role section", `"version": 1`, `"version": 1, "workspace":{}`},
-		{"unimplemented storage", `"sqlite"`, `"postgres"`},
-		{"non-loopback plain bind", `"tls": {"cert":"inbox.pem", "key_ref":{"id":"0123456789abcdef0123456789abcdef","type":"tls_private_key"}}`, `"tls":null`},
+		{"missing server storage credentials", `"sqlite"`, `"postgres"`},
+		{"non-loopback plain bind", `"tls": {"cert":"inbox.pem", "key_file":"listener-key.pem"}`, `"tls":null`},
 		{"plaintext authority", `tls://access.example.test:443`, `127.0.0.1:443`},
 		{"credential in authority URL", `tls://access.example.test:443`, `tls://redact-test-sentinel@access.example.test:443`},
-		{"untyped key", `"tls_private_key"`, `"database_password"`},
-		{"ancestor path", `"bundle.json"`, `"../bundle.json"`},
-		{"source disagreement", `"bundle.json"`, `"bundle.json","unlock":"identity","identity_path":"identity"`},
+		{"legacy key reference", `"key_file":"listener-key.pem"`, `"key_ref":{"id":"a","type":"tls_private_key"}`},
+		{"ancestor path", `"listener-key.pem"`, `"../listener-key.pem"`},
+		{"vault section", `"version": 1`, `"version": 1,"secrets":{}`},
 		{"multiple documents", "", "{} "},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -139,149 +139,86 @@ func TestBootstrapPreflightPinsScopedSourcesWithoutActivation(t *testing.T) {
 	authorityRoots := bootstrapTestCertificatePEM(otherCA) + "\r\n" + strings.ReplaceAll(bootstrapTestCertificatePEM(ca), "\n", "\r\n")
 	listenerChain := bootstrapTestCertificatePEM(listener, intermediate)
 	callerChain := bootstrapTestCertificatePEM(caller, intermediate)
-	unlock := bootstrapTestIdentity(t)
-	wrongIdentity := bootstrapTestIdentity(t)
-	const mounted = `{"source":"mounted","path":"projected/bundle.json"}`
-	const encrypted = `{"source":"age","path":"vault/bundle.age","unlock":"identity","identity_path":"custody/key.age"}`
-
-	for _, tc := range []struct {
-		name, source string
-		age          bool
-	}{{"mounted", mounted, false}, {"age_identity", encrypted, true}} {
-		t.Run(tc.name, func(t *testing.T) {
+	manifest := inboxBootstrapManifest(bind.Addr().String(), "tls://"+peer.Addr().String())
+	for _, failure := range []string{
+		"", "missing", "wrong key", "wrong TLS purpose", "bad listener intermediate", "bad Access client intermediate", "bad authority CA", "malformed CA PEM then valid CA", "malformed CA DER then valid CA",
+	} {
+		label := failure
+		if label == "" {
+			label = "valid"
+		}
+		t.Run(label, func(t *testing.T) {
 			dir := t.TempDir()
-			plan, err := parseBootstrapManifest([]byte(inboxBootstrapManifest(bind.Addr().String(), "tls://"+peer.Addr().String(), tc.source)), dir)
-			mustWork(t, err)
-			if plan.access.remote.ca != filepath.Join(dir, "ca.pem") || plan.listenerTLS.Cert != filepath.Join(dir, "inbox.pem") || plan.access.remote.clients[Inbox].Cert != filepath.Join(dir, "access-client.pem") || !filepath.IsAbs(plan.secrets.Path) {
-				t.Fatal("input locators did not resolve against the supplied manifest directory")
+			files := map[string][]byte{
+				"deployment.json": []byte(manifest), "peer.pem": []byte(bootstrapTestCertificatePEM(otherLeaf)), "inbox.pem": []byte(listenerChain), listenerKeyFile: bootstrapTestKey(t, serverKey), "access-client.pem": []byte(callerChain), accessKeyFile: bootstrapTestKey(t, callerKey), "ca.pem": []byte(authorityRoots),
 			}
-			if tc.age && plan.secrets.IdentityPath != filepath.Join(dir, "custody", "key.age") {
-				t.Fatal("identity locator did not resolve independently of the ciphertext")
+			var want error
+			var diagnostic string
+			switch failure {
+			case "missing":
+				delete(files, accessKeyFile)
+				want = config.ErrFile
+			case "wrong key":
+				files[listenerKeyFile] = bootstrapTestKey(t, wrongKey)
+				diagnostic = "invalid certificate and private key pair"
+			case "wrong TLS purpose":
+				files[listenerKeyFile] = files[accessKeyFile]
+				files["inbox.pem"] = []byte(callerChain)
+				diagnostic = "does not permit its configured TLS use"
+			case "bad listener intermediate", "bad Access client intermediate":
+				badDER := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("unused-fixture-sensitive-value")}))
+				if failure == "bad listener intermediate" {
+					files["inbox.pem"] = []byte(bootstrapTestCertificatePEM(listener) + badDER + bootstrapTestCertificatePEM(intermediate))
+				} else {
+					files["access-client.pem"] = []byte(bootstrapTestCertificatePEM(caller) + badDER + bootstrapTestCertificatePEM(intermediate))
+				}
+				diagnostic = "invalid certificate chain"
+			case "bad authority CA":
+				files["ca.pem"] = []byte("unused-fixture-sensitive-value")
+				diagnostic = "invalid certificate bundle"
+			case "malformed CA PEM then valid CA":
+				files["ca.pem"] = []byte("-----BEGIN CERTIFICATE-----\nunused-fixture-sensitive-value\n-----END CERTIFICATE-----\n" + authorityRoots)
+				diagnostic = "invalid certificate bundle"
+			case "malformed CA DER then valid CA":
+				badDER := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("unused-fixture-sensitive-value")})
+				files["ca.pem"] = []byte(string(badDER) + authorityRoots)
+				diagnostic = "invalid CA certificate"
 			}
-			for _, failure := range []string{
-				"", "missing", "wrong type", "wrong scope", "wrong roles", "wrong key", "wrong TLS purpose",
-				"bad listener intermediate", "bad Access client intermediate", "bad authority CA",
-				"malformed CA PEM then valid CA", "malformed CA DER then valid CA",
-				"damaged source", "wrong source", "wrong unlock",
-			} {
-				if !tc.age && failure == "wrong unlock" {
-					continue
+			writeBootstrapFiles(t, dir, files)
+			ready, err := prepareDeployment(filepath.Join(dir, "deployment.json"))
+			if failure == "" {
+				mustWork(t, err)
+				if ready.databases[Inbox].sqlite != filepath.Join(dir, "state", "inbox.sqlite") || ready.inboxLease != 20*time.Second {
+					t.Fatal("preflight did not prepare the selected Inbox storage and lease")
 				}
-				label := failure
-				if label == "" {
-					label = "valid"
+				if ready.listen != bind.Addr().String() || ready.access.target != peer.Addr().String() || ready.access.authorityID != testAuthorityID {
+					t.Fatal("preflight did not preserve the distinct bind and Access authority")
 				}
-				t.Run(label, func(t *testing.T) {
-					binding := vault.Binding{ScopeID: "inbox-test", Roles: []string{"inbox"}}
-					entries := map[vault.EntryID]vault.Entry{
-						listenerKeyID: {Type: vault.TLSPrivateKey, Value: bootstrapTestKey(t, serverKey)},
-						accessKeyID:   {Type: vault.TLSPrivateKey, Value: bootstrapTestKey(t, callerKey)},
-						unusedKeyID:   {Type: vault.TLSPrivateKey, Value: []byte("unused-fixture-sensitive-value")},
+				accessTLS := ready.access.clients[Inbox]
+				if accessTLS == nil || !ready.listenerTLS.Certificates[0].Leaf.Equal(listener.Leaf) || !accessTLS.Certificates[0].Leaf.Equal(caller.Leaf) {
+					t.Fatal("preflight did not prepare the selected TLS pairs")
+				}
+				for _, pair := range []struct {
+					cert  tls.Certificate
+					usage x509.ExtKeyUsage
+				}{{ready.listenerTLS.Certificates[0], x509.ExtKeyUsageServerAuth}, {accessTLS.Certificates[0], x509.ExtKeyUsageClientAuth}} {
+					if len(pair.cert.Certificate) != 2 {
+						t.Fatal("preflight lost part of the configured certificate chain")
 					}
-					in := bootstrapInputs{
-						listenerCert: strings.NewReader(listenerChain),
-						accessCerts:  map[Role]io.Reader{Inbox: strings.NewReader(callerChain)},
-						accessCA:     strings.NewReader(authorityRoots),
-					}
-					var want error
-					var diagnostic string
-					switch failure {
-					case "missing":
-						delete(entries, accessKeyID)
-						want = vault.ErrEntryNotFound
-					case "wrong type":
-						entries[accessKeyID] = vault.Entry{Type: vault.WorkspaceAPIKey, Value: []byte("unused-fixture-sensitive-value")}
-						want = vault.ErrEntryType
-					case "wrong scope":
-						binding.ScopeID = "different-service"
-						want = vault.ErrBindingMismatch
-					case "wrong roles":
-						binding.Roles = []string{"inbox", "execution"}
-						want = vault.ErrBindingMismatch
-					case "wrong key":
-						entries[listenerKeyID] = vault.Entry{Type: vault.TLSPrivateKey, Value: bootstrapTestKey(t, wrongKey)}
-						diagnostic = "invalid certificate and private key pair"
-					case "wrong TLS purpose":
-						entries[listenerKeyID] = entries[accessKeyID]
-						in.listenerCert = strings.NewReader(callerChain)
-						diagnostic = "does not permit its configured TLS use"
-					case "bad listener intermediate", "bad Access client intermediate":
-						badDER := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("unused-fixture-sensitive-value")}))
-						if failure == "bad listener intermediate" {
-							in.listenerCert = strings.NewReader(bootstrapTestCertificatePEM(listener) + badDER + bootstrapTestCertificatePEM(intermediate))
-						} else {
-							in.accessCerts[Inbox] = strings.NewReader(bootstrapTestCertificatePEM(caller) + badDER + bootstrapTestCertificatePEM(intermediate))
-						}
-						diagnostic = "invalid certificate chain"
-					case "bad authority CA":
-						in.accessCA = strings.NewReader("unused-fixture-sensitive-value")
-						diagnostic = "invalid certificate bundle"
-					case "malformed CA PEM then valid CA":
-						in.accessCA = strings.NewReader("-----BEGIN CERTIFICATE-----\nunused-fixture-sensitive-value\n-----END CERTIFICATE-----\n" + authorityRoots)
-						diagnostic = "invalid certificate bundle"
-					case "malformed CA DER then valid CA":
-						badDER := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("unused-fixture-sensitive-value")})
-						in.accessCA = strings.NewReader(string(badDER) + authorityRoots)
-						diagnostic = "invalid CA certificate"
-					}
-					var recipient *age.X25519Recipient
-					if tc.age != (failure == "wrong source") {
-						recipient = unlock.Recipient()
-					}
-					bundle := bootstrapTestBundle(t, binding, entries, recipient)
-					if failure == "damaged source" {
-						bundle = bundle[:len(bundle)/2]
-						diagnostic = "secrets: "
-					}
-					in.source = bytes.NewReader(bundle)
-					if tc.age {
-						key := unlock
-						if failure == "wrong unlock" {
-							key = wrongIdentity
-							want = vault.ErrUnlock
-						}
-						in.identity = strings.NewReader(key.String())
-					}
-					if failure == "wrong source" {
-						diagnostic = "secrets: "
-					}
-
-					ready, err := plan.preflight(in, nil)
-					if failure == "" {
-						mustWork(t, err)
-						if ready.inboxDatabase != filepath.Join(dir, "state", "inbox.sqlite") || ready.inboxLease != 20*time.Second {
-							t.Fatal("preflight did not prepare the selected Inbox storage and lease")
-						}
-						if ready.listen != bind.Addr().String() || ready.access.target != peer.Addr().String() || ready.access.authorityID != testAuthorityID {
-							t.Fatal("preflight did not preserve the distinct bind and Access authority")
-						}
-						accessTLS := ready.access.clients[Inbox]
-						if accessTLS == nil || !ready.listenerTLS.Certificates[0].Leaf.Equal(listener.Leaf) || !accessTLS.Certificates[0].Leaf.Equal(caller.Leaf) {
-							t.Fatal("preflight did not prepare the selected TLS pairs")
-						}
-						for _, pair := range []struct {
-							cert  tls.Certificate
-							usage x509.ExtKeyUsage
-						}{{ready.listenerTLS.Certificates[0], x509.ExtKeyUsageServerAuth}, {accessTLS.Certificates[0], x509.ExtKeyUsageClientAuth}} {
-							if len(pair.cert.Certificate) != 2 {
-								t.Fatal("preflight lost part of the configured certificate chain")
-							}
-							inter, err := x509.ParseCertificate(pair.cert.Certificate[1])
-							mustWork(t, err)
-							pool := x509.NewCertPool()
-							pool.AddCert(inter)
-							_, err = pair.cert.Leaf.Verify(x509.VerifyOptions{Roots: accessTLS.RootCAs, Intermediates: pool, DNSName: accessTLS.ServerName, KeyUsages: []x509.ExtKeyUsage{pair.usage}})
-							mustWork(t, err)
-						}
-						_, err = otherLeaf.Leaf.Verify(x509.VerifyOptions{Roots: accessTLS.RootCAs, DNSName: accessTLS.ServerName})
-						mustWork(t, err)
-					} else if err == nil || want != nil && !errors.Is(err, want) || diagnostic != "" && !strings.Contains(err.Error(), diagnostic) || strings.Contains(err.Error(), "unused-fixture-sensitive-value") {
-						t.Fatalf("expected a sanitized %s rejection, got %v", failure, err)
-					}
-					if _, err := os.Stat(filepath.Join(dir, "state")); !os.IsNotExist(err) {
-						t.Fatalf("offline preflight touched storage: %v", err)
-					}
-				})
+					inter, err := x509.ParseCertificate(pair.cert.Certificate[1])
+					mustWork(t, err)
+					pool := x509.NewCertPool()
+					pool.AddCert(inter)
+					_, err = pair.cert.Leaf.Verify(x509.VerifyOptions{Roots: accessTLS.RootCAs, Intermediates: pool, DNSName: accessTLS.ServerName, KeyUsages: []x509.ExtKeyUsage{pair.usage}})
+					mustWork(t, err)
+				}
+				_, err = otherLeaf.Leaf.Verify(x509.VerifyOptions{Roots: accessTLS.RootCAs, DNSName: accessTLS.ServerName})
+				mustWork(t, err)
+			} else if err == nil || want != nil && !errors.Is(err, want) || diagnostic != "" && !strings.Contains(err.Error(), diagnostic) || strings.Contains(err.Error(), "unused-fixture-sensitive-value") {
+				t.Fatalf("expected a sanitized %s rejection, got %v", failure, err)
+			}
+			if _, err := os.Stat(filepath.Join(dir, "state")); !os.IsNotExist(err) {
+				t.Fatalf("offline preflight touched storage: %v", err)
 			}
 		})
 	}
@@ -329,24 +266,6 @@ func bootstrapTestCertificatePEM(certs ...tls.Certificate) string {
 		_ = pem.Encode(&out, &pem.Block{Type: "CERTIFICATE", Bytes: cert.Certificate[0]})
 	}
 	return out.String()
-}
-
-func bootstrapTestBundle(t *testing.T, binding vault.Binding, entries map[vault.EntryID]vault.Entry, recipient *age.X25519Recipient) []byte {
-	t.Helper()
-	if recipient != nil {
-		snapshot, err := vault.NewSnapshot(binding, 1, entries)
-		mustWork(t, err)
-		var cipher bytes.Buffer
-		mustWork(t, vault.SealX25519(&cipher, snapshot, recipient))
-		return cipher.Bytes()
-	}
-	wire := make(map[vault.EntryID]map[string]any, len(entries))
-	for id, entry := range entries {
-		wire[id] = map[string]any{"type": entry.Type, "value": entry.Value}
-	}
-	bundle, err := json.Marshal(map[string]any{"version": 1, "scope_id": binding.ScopeID, "roles": binding.Roles, "generation": 1, "entries": wire})
-	mustWork(t, err)
-	return bundle
 }
 
 func bootstrapTestKey(t *testing.T, key *ecdsa.PrivateKey) []byte {

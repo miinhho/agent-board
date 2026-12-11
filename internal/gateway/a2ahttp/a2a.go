@@ -310,7 +310,7 @@ func (h *messageEndpoint) SendMessage(ctx context.Context, req *a2a.SendMessageR
 	if err != nil {
 		return nil, err
 	}
-	result, err := h.sendUnary(ctx, scope.route.Endpoint, out)
+	result, err := h.sendUnary(ctx, scope, out)
 	if err != nil {
 		return nil, publicError(err)
 	}
@@ -333,7 +333,11 @@ func (h *messageEndpoint) SendMessage(ctx context.Context, req *a2a.SendMessageR
 				return nil, ctx.Err()
 			case <-time.After(200 * time.Millisecond):
 			}
-			v, err = h.GetTask(ctx, &a2a.GetTaskRequest{ID: scope.id, HistoryLength: scope.history})
+			if gateway.DispatchAdmissionFrom(ctx) == nil {
+				v, err = h.GetTask(ctx, &a2a.GetTaskRequest{ID: scope.id, HistoryLength: scope.history})
+			} else {
+				v, err = h.getTask(ctx, scope)
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -405,6 +409,11 @@ func projectUpdate(s taskScope, ev a2a.Event) error {
 
 func publicError(err error) error {
 	switch {
+	case errors.Is(err, gateway.ErrAuthorityUnavailable):
+		return admissionUnavailable()
+	case errors.Is(err, errStaleVerification):
+		return a2a.NewError(a2a.ErrUnsupportedOperation, "A2A verification selection changed").
+			WithErrorInfoMeta(map[string]string{"agentBoardVerification": "stale"})
 	case errors.Is(err, gateway.ErrInvalid), errors.Is(err, a2a.ErrInvalidParams):
 		return a2a.ErrInvalidParams
 	case errors.Is(err, gateway.ErrNotFound), errors.Is(err, a2a.ErrTaskNotFound):
@@ -426,14 +435,19 @@ func (h *messageEndpoint) GetTask(ctx context.Context, req *a2a.GetTaskRequest) 
 	if req == nil || req.ID == "" || req.Tenant != "" || (req.HistoryLength != nil && *req.HistoryLength < 0) {
 		return nil, a2a.ErrInvalidParams
 	}
-	route, err := h.service.ResolveA2ATask(ctx, ingress.Principal(ctx), h.capabilityID, string(req.ID))
+	scope, err := h.taskScope(ctx, req.Tenant, req.ID)
 	if err != nil {
-		return nil, publicError(err)
-	}
-	if err := checkVerification(ctx, route); err != nil {
 		return nil, err
 	}
-	return h.taskUnary(ctx, route, req.ID, methodGetTask, &a2a.GetTaskRequest{ID: a2a.TaskID(route.UpstreamID), HistoryLength: req.HistoryLength}, req.HistoryLength)
+	if err := checkVerification(ctx, scope.route); err != nil {
+		return nil, err
+	}
+	scope.history = req.HistoryLength
+	return h.getTask(ctx, scope)
+}
+
+func (h *messageEndpoint) getTask(ctx context.Context, scope taskScope) (*a2a.Task, error) {
+	return h.taskUnary(ctx, scope, methodGetTask, &a2a.GetTaskRequest{ID: a2a.TaskID(scope.route.UpstreamID), HistoryLength: scope.history})
 }
 
 func (*messageEndpoint) ListTasks(context.Context, *a2a.ListTasksRequest) (*a2a.ListTasksResponse, error) {
@@ -444,11 +458,11 @@ func (h *messageEndpoint) CancelTask(ctx context.Context, req *a2a.CancelTaskReq
 	if req == nil || req.ID == "" || req.Tenant != "" {
 		return nil, a2a.ErrInvalidParams
 	}
-	route, err := h.service.ResolveA2ATask(ctx, ingress.Principal(ctx), h.capabilityID, string(req.ID))
+	scope, err := h.taskScope(ctx, req.Tenant, req.ID)
 	if err != nil {
-		return nil, publicError(err)
+		return nil, err
 	}
-	return h.taskUnary(ctx, route, req.ID, methodCancelTask, &a2a.CancelTaskRequest{ID: a2a.TaskID(route.UpstreamID)}, nil)
+	return h.taskUnary(ctx, scope, methodCancelTask, &a2a.CancelTaskRequest{ID: a2a.TaskID(scope.route.UpstreamID)})
 }
 
 func (*messageEndpoint) GetExtendedAgentCard(context.Context, *a2a.GetExtendedAgentCardRequest) (*a2a.AgentCard, error) {

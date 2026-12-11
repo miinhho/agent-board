@@ -13,11 +13,12 @@ import (
 	"github.com/a2aproject/a2a-go/v2/a2asrv"
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/gateway/a2ahttp"
+	"github.com/miinhho/agent-board/internal/gateway/storage"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 )
 
 func TestDiscoveryRequiresOperatorApprovedCompatibleCard(t *testing.T) {
-	store, err := gateway.OpenSQLite(t.Context(), filepath.Join(t.TempDir(), "gateway.db"))
+	store, err := storage.OpenSQLite(t.Context(), filepath.Join(t.TempDir(), "gateway.db"))
 	must(t, err)
 	t.Cleanup(func() { must(t, store.Close()) })
 	operator := admin(alice.Namespace)

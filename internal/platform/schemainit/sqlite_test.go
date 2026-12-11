@@ -94,7 +94,7 @@ func testSQLiteConcurrentInitializer(t *testing.T, cancelWhilePaused bool) {
 	first := make(chan error, 1)
 	go func() {
 		defer close(done)
-		db, err := openSQLite(firstCtx, path, "inbox", func(tx *sql.Tx) error {
+		db, err := openSQLite(firstCtx, path, "inbox", nil, func(tx *sql.Tx) error {
 			if _, err := tx.ExecContext(firstCtx, testInboxSchema+`; INSERT INTO inbox_messages VALUES ('first initializer')`); err != nil {
 				return err
 			}
@@ -238,7 +238,7 @@ func TestSQLiteInitializerProcess(t *testing.T) {
 	if path == "" {
 		t.Skip("subprocess fixture")
 	}
-	db, err := openSQLite(t.Context(), path, "inbox", func(tx *sql.Tx) error {
+	db, err := openSQLite(t.Context(), path, "inbox", nil, func(tx *sql.Tx) error {
 		// Force dirty pages out of SQLite's cache before killing the process.
 		if _, err := tx.ExecContext(t.Context(), `PRAGMA cache_size=1; `+testInboxSchema+
 			`; INSERT INTO inbox_messages VALUES (hex(randomblob(65536)))`); err != nil {

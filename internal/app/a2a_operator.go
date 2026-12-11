@@ -1,14 +1,15 @@
 package app
 
 import (
-	"encoding/json"
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/gateway/a2ahttp"
+	"github.com/miinhho/agent-board/internal/platform/identity"
+	"github.com/miinhho/agent-board/internal/platform/rpcauth"
 )
 
 type a2aOperatorSettings struct {
@@ -31,9 +32,9 @@ func (cfg gatewaySettings) validateA2AOperator(occupied map[string]struct{}) err
 	}
 	for path, fixture := range policy.Fixtures {
 		_, mounted := cfg.A2A[path]
-		endpoint, err := url.Parse(fixture.Endpoint)
+		endpoint, err := gateway.ParseA2AEndpoint(fixture.Endpoint)
 		if !mounted || !a2ahttp.ExactVerificationPath(path) || gateway.ValidateID(fixture.UpstreamID) != nil ||
-			err != nil || endpoint.Scheme != "https" || gateway.ValidateA2AHTTPS(fixture.Endpoint) != nil {
+			err != nil || endpoint.Scheme != "https" {
 			return fmt.Errorf("invalid gateway.a2a_operator fixture for path %q", path)
 		}
 	}
@@ -54,46 +55,14 @@ func mountA2AOperator(settings resolvedSettings, service *gateway.Service, route
 		}
 	}
 	verification := a2ahttp.NewVerification(mounts)
-	routes[policy.IndexPath] = settings.gatewayHTTPAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		if r.URL.EscapedPath() != policy.IndexPath {
-			http.NotFound(w, r)
-			return
-		}
-		if r.Method != http.MethodGet {
-			w.Header().Set("Allow", http.MethodGet)
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-		query, err := url.ParseQuery(r.URL.RawQuery)
-		namespaces := query["namespace"]
-		if err != nil || len(namespaces) != 1 {
-			http.Error(w, "expected one namespace", http.StatusBadRequest)
-			return
-		}
-		ctx, ok := settings.admitGatewayHTTP(w, r, namespaces[0], false)
+	index := verification.IndexHandler(policy.IndexPath, service, func(w http.ResponseWriter, r *http.Request, namespace string) (context.Context, identity.Actor, bool) {
+		ctx, ok := settings.admitGatewayHTTP(w, r, namespace)
 		if !ok {
-			return
+			return nil, identity.Actor{}, false
 		}
-		actor, _ := actorFrom(ctx)
-		if query.Has("mode") || query.Has("path") || query.Has("capability") ||
-			query.Has("pageSize") || query.Has("pageToken") {
-			a2aConfiguredGrantContext(ctx, w, service, verification, actor, query)
-			return
-		}
-		rows, err := verification.Index(ctx, service, actor)
-		if errors.Is(err, gateway.ErrForbidden) {
-			http.Error(w, "operator access denied", http.StatusForbidden)
-			return
-		}
-		if err != nil {
-			http.Error(w, "route inspection unavailable", http.StatusServiceUnavailable)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(struct {
-			Routes []a2ahttp.OperatorRoute `json:"routes"`
-		}{rows})
-	}))
+		actor, _ := rpcauth.Actor(ctx)
+		return ctx, actor, true
+	})
+	routes[policy.IndexPath] = settings.gatewayHTTPAuth(index)
 	return verification
 }

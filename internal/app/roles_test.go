@@ -12,7 +12,9 @@ import (
 
 	inboxv1 "github.com/miinhho/agent-board/gen/go/inbox/v1"
 	"github.com/miinhho/agent-board/internal/platform/identity"
+	"github.com/miinhho/agent-board/internal/platform/rpcauth"
 	"github.com/miinhho/agent-board/internal/platform/tracecontext"
+	grpctransport "github.com/miinhho/agent-board/internal/transport/grpc"
 	"go.uber.org/fx"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -43,8 +45,8 @@ func TestInboxRoleAuthenticatesPublisherAndConsumer(t *testing.T) {
 	})
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	publisher := outgoingCredential(ctx, publisherToken)
-	consumer := outgoingCredential(ctx, consumerToken)
+	publisher := rpcauth.Outgoing(ctx, publisherToken)
+	consumer := rpcauth.Outgoing(ctx, consumerToken)
 	client := inboxv1.NewInboxServiceClient(conn)
 	request := &inboxv1.PublishRequest{Namespace: user.Namespace, Topic: "events", MessageId: "id", Payload: []byte(`{"subject":"execution"}`)}
 	if _, err := client.Publish(ctx, request); status.Code(err) != codes.Unauthenticated {
@@ -75,7 +77,7 @@ func TestInboxRoleAuthenticatesPublisherAndConsumer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(trailer.Get(inboxPublisherTraceparent)) != 0 {
+	if len(trailer.Get(grpctransport.InboxPublisherTraceparent)) != 0 {
 		t.Fatal("public Claim received peer-only publisher metadata")
 	}
 	delivery := response.GetDelivery()
@@ -89,10 +91,10 @@ func TestInboxRoleAuthenticatesPublisherAndConsumer(t *testing.T) {
 	if _, err := client.Ack(consumer, &inboxv1.AckRequest{Namespace: user.Namespace, Lease: delivery.GetLease()}); status.Code(err) != codes.FailedPrecondition {
 		t.Fatalf("settlement replay did not produce a stale lease: %v", err)
 	}
-	optedIn := metadata.AppendToOutgoingContext(consumer, wantInboxTraceparent, "1")
+	optedIn := metadata.AppendToOutgoingContext(consumer, grpctransport.InboxWantTraceparent, "1")
 	response, err = client.Claim(optedIn, &inboxv1.ClaimRequest{Namespace: user.Namespace, SubscriptionId: "traced"}, grpc.Trailer(&trailer))
 	mustWork(t, err)
-	if delivery := response.GetDelivery(); delivery.GetMessageId() != "id" || singleTraceparent(trailer.Get(inboxPublisherTraceparent)) != parent {
+	if delivery := response.GetDelivery(); delivery.GetMessageId() != "id" || grpctransport.SingleInboxTraceparent(trailer.Get(grpctransport.InboxPublisherTraceparent)) != parent {
 		t.Fatalf("peer claim did not receive the persisted publisher parent: %v", delivery)
 	}
 	_, err = client.Ack(consumer, &inboxv1.AckRequest{Namespace: user.Namespace, Lease: response.GetDelivery().GetLease()})
@@ -102,12 +104,12 @@ func TestInboxRoleAuthenticatesPublisherAndConsumer(t *testing.T) {
 		headers []string
 	}{{"missing", nil}, {"malformed", []string{"not a parent"}}, {"duplicate", []string{parent, parent}}} {
 		carrier := metadata.MD{tracecontext.Header: publication.headers}
-		ctx := outgoingCredential(metadata.NewOutgoingContext(ctx, carrier), publisherToken)
+		ctx := rpcauth.Outgoing(metadata.NewOutgoingContext(ctx, carrier), publisherToken)
 		_, err := client.Publish(ctx, &inboxv1.PublishRequest{Namespace: user.Namespace, Topic: "events", MessageId: publication.id})
 		mustWork(t, err)
 		response, err := client.Claim(optedIn, &inboxv1.ClaimRequest{Namespace: user.Namespace, SubscriptionId: "traced"}, grpc.Trailer(&trailer))
 		mustWork(t, err)
-		if response.GetDelivery().GetMessageId() != publication.id || len(trailer.Get(inboxPublisherTraceparent)) != 0 {
+		if response.GetDelivery().GetMessageId() != publication.id || len(trailer.Get(grpctransport.InboxPublisherTraceparent)) != 0 {
 			t.Fatalf("%s parent affected delivery or leaked into its trailer: %v", publication.id, response)
 		}
 		_, err = client.Ack(consumer, &inboxv1.AckRequest{Namespace: user.Namespace, Lease: response.GetDelivery().GetLease()})
@@ -128,8 +130,8 @@ func TestInboxTracedPublicationAtClaimLimit(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	const parent = "00-0123456789abcdef0123456789abcdef-1122334455667788-01"
-	publisher := metadata.AppendToOutgoingContext(outgoingCredential(ctx, publisherToken), tracecontext.Header, parent)
-	consumer := metadata.AppendToOutgoingContext(outgoingCredential(ctx, consumerToken), wantInboxTraceparent, "1")
+	publisher := metadata.AppendToOutgoingContext(rpcauth.Outgoing(ctx, publisherToken), tracecontext.Header, parent)
+	consumer := metadata.AppendToOutgoingContext(rpcauth.Outgoing(ctx, consumerToken), grpctransport.InboxWantTraceparent, "1")
 	longID := strings.Repeat("s", 1024)
 	if _, err := client.Subscribe(consumer, &inboxv1.SubscribeRequest{Namespace: user.Namespace, Topic: "events", SubscriptionId: longID + "s"}); status.Code(err) != codes.InvalidArgument {
 		t.Fatalf("oversized subscription ID: %v", err)
@@ -157,7 +159,7 @@ func TestInboxTracedPublicationAtClaimLimit(t *testing.T) {
 		d.GetLease().GetNamespace() != user.Namespace || d.GetPublisherSubjectId() != user.SubjectID || d.GetPublisherKind() != string(user.Kind) {
 		t.Fatalf("claim returned message %q (%d bytes) from %q/%q/%q", d.GetMessageId(), len(d.GetPayload()), d.GetLease().GetNamespace(), d.GetPublisherSubjectId(), d.GetPublisherKind())
 	}
-	if parents := trailer.Get(inboxPublisherTraceparent); len(parents) != 1 || parents[0] != parent {
+	if parents := trailer.Get(grpctransport.InboxPublisherTraceparent); len(parents) != 1 || parents[0] != parent {
 		t.Fatalf("publisher trace trailer = %q, want %q", parents, parent)
 	}
 	lease := d.GetLease()

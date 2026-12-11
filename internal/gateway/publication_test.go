@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/miinhho/agent-board/internal/gateway"
+	"github.com/miinhho/agent-board/internal/gateway/storage"
 	"github.com/miinhho/agent-board/internal/platform/dbtest"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 )
@@ -19,7 +20,7 @@ func TestManagedPublicationCompareAndReplace(t *testing.T) {
 			if backend == "sqlite" {
 				path := filepath.Join(t.TempDir(), "gateway.sqlite")
 				for i := range stores {
-					store, err := gateway.OpenSQLite(ctx, path)
+					store, err := storage.OpenSQLite(ctx, path)
 					must(t, err)
 					t.Cleanup(func() { must(t, store.Close()) })
 					stores[i] = store

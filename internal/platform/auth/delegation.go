@@ -76,7 +76,7 @@ func (d *Delegation) IssueCommand(user identity.Actor, executor, commandID, revi
 }
 
 func (d *Delegation) issue(user identity.Actor, executor, workspace, revision, tokenIssuer, tokenAudience, tokenScope string, now time.Time) (string, error) {
-	if user.Kind != identity.User || !user.Valid() || !identity.ValidNamespace(user.Namespace) || executor == "" || workspace == "" {
+	if user.Kind != identity.User || !user.Valid() || executor == "" || workspace == "" {
 		return "", ErrDelegation
 	}
 	claims := delegationClaims{
@@ -101,21 +101,26 @@ func (d *Delegation) VerifyCommand(raw string, workload identity.Actor, commandI
 }
 
 func (d *Delegation) verify(raw string, workload identity.Actor, workspace, revision, tokenIssuer, tokenAudience, tokenScope string, now time.Time) (identity.Actor, error) {
-	if workload.Kind != identity.Workload || !workload.Valid() || !identity.ValidNamespace(workload.Namespace) || workspace == "" {
+	if workload.Kind != identity.Workload || !workload.Valid() || workspace == "" {
 		return identity.Actor{}, ErrDelegation
 	}
-	claims := new(delegationClaims)
-	_, err := jwt.ParseWithClaims(raw, claims, func(*jwt.Token) (any, error) { return d.key, nil },
-		jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}), jwt.WithIssuer(tokenIssuer), jwt.WithAudience(tokenAudience),
-		jwt.WithExpirationRequired(), jwt.WithTimeFunc(func() time.Time { return now }))
-	// Tolerate clock skew only for issuance; JWT leeway would also extend expiry.
-	if err != nil || claims.Subject == "" || claims.Namespace != workload.Namespace ||
-		claims.Executor != workload.SubjectID || claims.WorkspaceID != workspace || claims.Scope != tokenScope || claims.Revision != revision ||
-		claims.IssuedAt == nil || claims.IssuedAt.After(now.Add(issuedAtSkew)) {
-		return identity.Actor{}, ErrDelegation
-	}
-	if validity := claims.ExpiresAt.Sub(claims.IssuedAt.Time); validity <= 0 || validity > lifetime {
+	var claims delegationClaims
+	if !parseDelegation(raw, &claims, &claims.RegisteredClaims, d.key, tokenIssuer, tokenAudience, now) ||
+		claims.Subject == "" || claims.Namespace != workload.Namespace || claims.Executor != workload.SubjectID ||
+		claims.WorkspaceID != workspace || claims.Scope != tokenScope || claims.Revision != revision {
 		return identity.Actor{}, ErrDelegation
 	}
 	return identity.Actor{Namespace: claims.Namespace, Principal: identity.Principal{SubjectID: claims.Subject, Kind: identity.User}}, nil
+}
+
+func parseDelegation(raw string, claims jwt.Claims, times *jwt.RegisteredClaims, key []byte, tokenIssuer, tokenAudience string, now time.Time) bool {
+	_, err := jwt.ParseWithClaims(raw, claims, func(*jwt.Token) (any, error) { return key, nil },
+		jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}), jwt.WithIssuer(tokenIssuer), jwt.WithAudience(tokenAudience),
+		jwt.WithExpirationRequired(), jwt.WithTimeFunc(func() time.Time { return now }))
+	// Tolerate clock skew only for issuance; JWT leeway would also extend expiry.
+	if err != nil || times.IssuedAt == nil || times.IssuedAt.After(now.Add(issuedAtSkew)) {
+		return false
+	}
+	validity := times.ExpiresAt.Sub(times.IssuedAt.Time)
+	return validity > 0 && validity <= lifetime
 }

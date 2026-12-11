@@ -11,10 +11,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/miinhho/agent-board/internal/platform/rpcauth"
+
 	gatewayv1 "github.com/miinhho/agent-board/gen/go/gateway/v1"
 	workspacev1 "github.com/miinhho/agent-board/gen/go/workspace/v1"
 	"github.com/miinhho/agent-board/internal/platform/auth"
 	"github.com/miinhho/agent-board/internal/platform/identity"
+	grpctransport "github.com/miinhho/agent-board/internal/transport/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
@@ -134,7 +137,7 @@ func checkWorkspaceApprovedCommand(t *testing.T, tlsDir string) {
 		t.Cleanup(func() { mustWork(t, wsConn.Close()) })
 	}
 	command := workspacev1.NewApprovedCommandServiceClient(wsConn)
-	workerCtx := outgoingCredential(t.Context(), workerToken)
+	workerCtx := rpcauth.Outgoing(t.Context(), workerToken)
 	cmdReq := &workspacev1.InvokeApprovedCommandRequest{Namespace: owner.Namespace, CommandId: policy.ID, Revision: policy.Revision, ArgumentsJson: []byte(input)}
 	if _, err := command.InvokeApprovedCommand(workerCtx, cmdReq); status.Code(err) != codes.PermissionDenied || creates.Load() != 0 {
 		t.Fatalf("workload bypassed delegation: %v, created = %d", err, creates.Load())
@@ -143,7 +146,7 @@ func checkWorkspaceApprovedCommand(t *testing.T, tlsDir string) {
 	mustWork(t, err)
 	badToken, err := delegation.IssueCommand(owner, worker.SubjectID, policy.ID, "wrong-revision", time.Now())
 	mustWork(t, err)
-	unscoped := metadata.AppendToOutgoingContext(workerCtx, commandDelegationHeader, badToken)
+	unscoped := metadata.AppendToOutgoingContext(workerCtx, grpctransport.WorkspaceCommandDelegationHeader, badToken)
 	if _, err := command.InvokeApprovedCommand(unscoped, cmdReq); status.Code(err) != codes.PermissionDenied || creates.Load() != 0 {
 		t.Fatalf("mismatched revision allocated sandbox: %v, created = %d", err, creates.Load())
 	}
@@ -152,13 +155,13 @@ func checkWorkspaceApprovedCommand(t *testing.T, tlsDir string) {
 		// namespaces, and this exact target is approved in both.
 		wrongNamespace, err := delegation.IssueCommand(otherOwner, otherWorker.SubjectID, policy.ID, policy.Revision, time.Now())
 		mustWork(t, err)
-		signed := metadata.AppendToOutgoingContext(workerCtx, commandDelegationHeader, wrongNamespace)
+		signed := metadata.AppendToOutgoingContext(workerCtx, grpctransport.WorkspaceCommandDelegationHeader, wrongNamespace)
 		if _, err := command.InvokeApprovedCommand(signed, cmdReq); status.Code(err) != codes.PermissionDenied || creates.Load() != 0 {
 			t.Fatalf("mismatched signed namespace allocated sandbox: %v, created = %d", err, creates.Load())
 		}
 	}
 	client := gatewayv1.NewGatewayServiceClient(conn)
-	ctx := outgoingCredential(t.Context(), userToken)
+	ctx := rpcauth.Outgoing(t.Context(), userToken)
 	grant := registerApprovedCommandFixture(t, ctx, client, owner.Namespace, policy)
 	req := &gatewayv1.CallToolRequest{Namespace: owner.Namespace, VirtualServerId: "tools", Alias: "increment", ArgumentsJson: []byte(`{"n":9007199254740993.1}`)}
 	if _, err := client.CallTool(ctx, req); status.Code(err) != codes.InvalidArgument || creates.Load() != 0 {

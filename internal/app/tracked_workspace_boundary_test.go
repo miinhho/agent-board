@@ -1,0 +1,255 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/miinhho/agent-board/internal/access"
+	accessstorage "github.com/miinhho/agent-board/internal/access/storage"
+	"github.com/miinhho/agent-board/internal/execution"
+	"github.com/miinhho/agent-board/internal/platform/auth"
+	"github.com/miinhho/agent-board/internal/platform/identity"
+	grpctransport "github.com/miinhho/agent-board/internal/transport/grpc"
+	"github.com/miinhho/agent-board/internal/workspace"
+	"github.com/miinhho/agent-board/internal/workspace/opensandbox"
+	workspacestorage "github.com/miinhho/agent-board/internal/workspace/storage"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+func TestTrackedWorkspacePeerBoundary(t *testing.T) {
+	for _, mode := range []string{"joined", "split"} {
+		t.Run(mode, func(t *testing.T) { testTrackedWorkspacePeerBoundary(t, mode == "split") })
+	}
+}
+
+func testTrackedWorkspacePeerBoundary(t *testing.T, split bool) {
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	dir := t.TempDir()
+	accessStore, err := accessstorage.OpenSQLite(ctx, filepath.Join(dir, "access.sqlite"))
+	mustWork(t, err)
+	closeAccess := sync.OnceFunc(func() { mustWork(t, accessStore.Close()) })
+	t.Cleanup(closeAccess)
+	admin := bootstrapInboxAuthority(t, accessStore)
+	const ns = "red"
+	_, err = accessStore.CreateNamespace(ctx, admin, "add-red", ns)
+	mustWork(t, err)
+	owner := addInboxAuthorityPrincipal(t, accessStore, admin, "owner", identity.User, ns, access.Operator)
+	worker := addInboxAuthorityPrincipal(t, accessStore, admin, "worker", identity.Workload, ns, access.Member)
+	other := addInboxAuthorityPrincipal(t, accessStore, admin, "other", identity.Workload, ns, access.Member)
+	issue := func(principal identity.Principal) access.Issuance {
+		out, err := accessStore.IssueCredential(ctx, admin, "issue-"+principal.SubjectID, principal, func() (access.CredentialSpec, error) {
+			return access.CredentialSpec{Label: principal.SubjectID}, nil
+		})
+		mustWork(t, err)
+		return out
+	}
+	token, wrongToken := issue(worker), issue(other)
+	actor := identity.Actor{Namespace: ns, Principal: owner}
+	pin := accessStore.AuthorityID()
+	grants, err := auth.NewTrackedGrant(pin, bytes.Repeat([]byte{1}, 32), bytes.Repeat([]byte{2}, 32))
+	mustWork(t, err)
+
+	type resolutionGate struct{ entered, release chan struct{} }
+	var blocked atomic.Pointer[resolutionGate]
+	var posts, stops atomic.Int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /v1/sandboxes", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": "sandbox", "status": map[string]string{"state": "Running"}, "expiresAt": time.Now().Add(time.Minute)})
+	})
+	mux.HandleFunc("GET /v1/sandboxes/sandbox/endpoints/44772", func(w http.ResponseWriter, r *http.Request) {
+		if gate := blocked.Swap(nil); gate != nil {
+			close(gate.entered)
+			select {
+			case <-gate.release:
+			case <-r.Context().Done():
+				return
+			}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{"endpoint": "https://" + r.Host + "/execd"})
+	})
+	mux.HandleFunc("POST /execd/command", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		switch n := posts.Add(1); n {
+		case 1:
+			_, _ = io.WriteString(w, "data: {\"type\":\"init\",\"text\":\"completed\"}\n\ndata: {\"type\":\"execution_complete\",\"exit_code\":7}\n\n")
+		case 2:
+			// Lose the stream before the handle; the reservation alone must fence retry.
+		case 3:
+			// Lose the result after the handle; exact cleanup must remain possible.
+			_, _ = io.WriteString(w, "data: {\"type\":\"init\",\"text\":\"exact\"}\n\n")
+		default:
+			t.Errorf("unexpected command POST %d", n)
+		}
+	})
+	mux.HandleFunc("DELETE /execd/command", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("id") != "exact" {
+			t.Errorf("stop targeted %q", r.URL.Query().Get("id"))
+		}
+		stops.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("GET /execd/command/status/exact", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": "exact", "finished_at": time.Now().UTC()})
+	})
+	httpProvider := httptest.NewTLSServer(mux)
+	defer httpProvider.Close()
+	roots := x509.NewCertPool()
+	roots.AddCert(httpProvider.Certificate())
+	provider, err := opensandbox.New(opensandbox.Config{URL: httpProvider.URL, APIKey: "fixture", TLS: &opensandbox.TLSConfig{
+		LifecycleRootCAs: roots, LifecycleServerName: "127.0.0.1", ExecdRootCAs: roots,
+	}})
+	mustWork(t, err)
+	store, err := workspacestorage.OpenSQLiteWithCreatePolicy(ctx, filepath.Join(dir, "workspace.sqlite"))
+	mustWork(t, err)
+	defer func() { mustWork(t, store.Close()) }()
+	mustWork(t, store.SetProvider(ctx, workspaceProviderName))
+	limits := workspace.CreatePolicyLimits{ApprovedImages: []string{"fixture"}, MaxTTL: time.Minute, ApprovedCommandMaxTTL: time.Minute}
+	service, err := workspace.NewPolicyService(store, provider, limits, func(_ context.Context, caller identity.Actor) (bool, error) { return caller == actor, nil })
+	mustWork(t, err)
+	defer service.StopObservers()
+	zero := int64(0)
+	_, err = service.SetCreatePolicy(ctx, actor, workspace.SetCreatePolicyRequest{RequestID: "policy", ExpectedRevision: &zero,
+		Policy: workspace.Config{DefaultImage: "fixture", AllowedImages: []string{"fixture"}, DefaultTTL: time.Minute, MaxTTL: time.Minute}})
+	mustWork(t, err)
+	space, err := service.Create(ctx, actor, workspace.CreateRequest{OperationID: "workspace"})
+	mustWork(t, err)
+	var source executionPairAdmission = accessStore
+	loseAuthority := closeAccess
+	if split {
+		accessTLS, workspaceTLS, _ := directWorkspaceTestTLS(t)
+		server, err := grpctransport.NewWorkspaceAdmissionServer(accessStore, accessTLS, workspaceTLS.Certificates[0].Leaf)
+		mustWork(t, err)
+		addr, stop := serveDirectWorkspaceTest(t, server.Serve, server.Stop)
+		client, err := grpctransport.NewWorkspaceAdmissionClient(addr, pin, workspaceTLS)
+		mustWork(t, err)
+		defer func() { mustWork(t, client.Close()) }()
+		source, loseAuthority = client, stop
+	}
+	commands := newTrackedWorkspace(service, grants, pin, source)
+	var peer execution.TrackedWorkspace = commands // No Workspace listener in the joined case.
+	if split {
+		peer = splitTrackedWorkspace(t, ctx, commands)
+	}
+
+	target := auth.TrackedTarget{Namespace: ns, Workspace: space.ID, Attempt: "complete"}
+	grant, err := grants.IssueRun(actor, worker.SubjectID, space.ID, target.Attempt, time.Now())
+	mustWork(t, err)
+	launch := workspace.TrackedLaunch{Target: target, Grant: grant, Bearer: token.Bearer, Argv: []string{"program"}}
+	for name, change := range map[string]func(*workspace.TrackedLaunch){
+		"wrong namespace": func(r *workspace.TrackedLaunch) { r.Target.Namespace = "blue" },
+		"wrong attempt":   func(r *workspace.TrackedLaunch) { r.Target.Attempt = "different" },
+		"wrong workspace": func(r *workspace.TrackedLaunch) { r.Target.Workspace = "different" },
+		"invalid grant":   func(r *workspace.TrackedLaunch) { r.Grant = "invalid" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			changed := launch
+			change(&changed)
+			_, err := peer.Launch(ctx, changed)
+			if (!split && !errors.Is(err, auth.ErrDelegation)) || (split && status.Code(err) != codes.PermissionDenied) || posts.Load() != 0 {
+				t.Fatalf("invalid request reached the provider: error=%v posts=%d", err, posts.Load())
+			}
+		})
+	}
+	wrong := launch
+	wrong.Bearer = wrongToken.Bearer
+	result, err := peer.Launch(ctx, wrong)
+	if err != nil || result.Refusal != workspace.LaunchDenied || posts.Load() != 0 {
+		t.Fatalf("mismatched workload: result=%+v error=%v posts=%d", result, err, posts.Load())
+	}
+	runner := execution.WorkspaceRunner{Workspace: peer, Grants: grants,
+		Bearer: func(caller identity.Actor) string {
+			if caller.SubjectID == other.SubjectID {
+				return wrongToken.Bearer
+			}
+			return token.Bearer
+		},
+		Admit: func(call context.Context, bearer string, owner identity.Actor, worker string) error {
+			return admitInstalledPair(call, accessStore, pin, bearer, owner, worker)
+		}}
+	attempt := execution.AttemptInput{Run: execution.Run{ID: "run", Owner: actor}, Attempt: execution.Attempt{ID: target.Attempt},
+		Spec: execution.TaskSpec{WorkspaceID: space.ID, Argv: launch.Argv}, WorkloadID: worker.SubjectID}
+	out, err := runner.Run(ctx, attempt)
+	if err != nil || out.ExitCode != 7 || posts.Load() != 1 {
+		t.Fatalf("authorized launch: outcome=%+v error=%v posts=%d", out, err, posts.Load())
+	}
+	for i, name := range []string{"lost-handle", "lost-outcome"} {
+		attempt.Attempt.ID = name
+		for range 2 {
+			_, err := runner.Run(ctx, attempt)
+			var refused *execution.AttemptNotSubmitted
+			if err == nil || errors.As(err, &refused) || posts.Load() != int32(i+2) {
+				t.Fatalf("%s launch/retry: error=%v posts=%d", name, err, posts.Load())
+			}
+		}
+	}
+	refusalAtFence := func(name string, reason execution.AttemptReason, change func()) {
+		t.Helper()
+		attempt.Attempt.ID = name
+		gate := &resolutionGate{entered: make(chan struct{}), release: make(chan struct{})}
+		blocked.Store(gate)
+		done := make(chan error, 1)
+		go func() { _, err := runner.Run(ctx, attempt); done <- err }()
+		select {
+		case <-gate.entered:
+		case err := <-done:
+			t.Fatalf("launch did not reach Workspace's provider resolution: %v", err)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+		func() {
+			defer close(gate.release)
+			change()
+		}()
+		err := <-done
+		var refused *execution.AttemptNotSubmitted
+		if !errors.As(err, &refused) || refused.Reason != reason || refused.AttemptID != name || posts.Load() != 3 {
+			t.Fatalf("%s at Workspace fence: error=%v posts=%d", name, err, posts.Load())
+		}
+	}
+	refusalAtFence("revoked", execution.AttemptAdmissionDenied, func() {
+		_, err := accessStore.RevokeCredential(ctx, admin, "revoke-worker", worker, token.Receipt.Event.Result.Credential.ID)
+		mustWork(t, err)
+	})
+	confirmed, err := runner.StopClaim(ctx, execution.CommandStopClaim{Owner: actor, RunID: attempt.Run.ID,
+		AttemptID: "lost-outcome", WorkspaceID: space.ID, WorkloadID: worker.SubjectID, Token: "durable-stop-lease"})
+	if err != nil || !confirmed || stops.Load() != 1 {
+		t.Fatalf("exact cleanup after revocation: confirmed=%t error=%v stops=%d", confirmed, err, stops.Load())
+	}
+	attempt.WorkloadID = other.SubjectID
+	refusalAtFence("authority-down", execution.AttemptAdmissionUnavailable, loseAuthority)
+}
+
+func splitTrackedWorkspace(t *testing.T, ctx context.Context, commands *workspace.TrackedCommands) execution.TrackedWorkspace {
+	t.Helper()
+	serverTLS, worker, alternate := directWorkspaceTestTLS(t)
+	server := trackedWorkspaceReceiver(&bootstrapDecisionReady{
+		bootstrapListenerReady: bootstrapListenerReady{tls: serverTLS}, client: worker.Certificates[0].Leaf,
+	}, commands)
+	addr, _ := serveDirectWorkspaceTest(t, server.Serve, server.Stop)
+	dial := func(config *tls.Config) grpctransport.TrackedWorkspaceClient {
+		conn, err := dialInstalledPeer(addr, config)
+		mustWork(t, err)
+		t.Cleanup(func() { mustWork(t, conn.Close()) })
+		return grpctransport.NewTrackedWorkspaceClient(conn)
+	}
+	_, err := dial(alternate).Stop(ctx, workspace.TrackedStop{})
+	if status.Code(err) != codes.Unavailable {
+		t.Fatalf("unenrolled peer reached Workspace receiver: %v", err)
+	}
+	return dial(worker)
+}

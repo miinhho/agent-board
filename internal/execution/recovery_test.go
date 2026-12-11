@@ -105,7 +105,7 @@ func TestEventDispatchSurvivesProcessCrash(t *testing.T) {
 			}
 			var runID string
 			if point == "before-commit" {
-				_, err := s.store.(*sqlStore).db.ExecContext(t.Context(), `DROP TRIGGER test_signal_barrier`)
+				_, err := s.store.(*testSQLStore).db.ExecContext(t.Context(), `DROP TRIGGER test_signal_barrier`)
 				check(t, err)
 				runID = replay("", RunQueued, 0)
 			} else {
@@ -208,7 +208,7 @@ func TestExecutionCrashChild(t *testing.T) {
 	check(t, err)
 	if point == "before-commit" {
 		// The production transaction must have written both rows before pausing.
-		_, err := s.store.(*sqlStore).db.ExecContext(t.Context(), `CREATE TRIGGER test_signal_barrier AFTER INSERT ON execution_receipts
+		_, err := s.store.(*testSQLStore).db.ExecContext(t.Context(), `CREATE TRIGGER test_signal_barrier AFTER INSERT ON execution_receipts
 			WHEN EXISTS (SELECT 1 FROM execution_runs WHERE id = NEW.run_id AND status = 'queued')
 			BEGIN SELECT test_execution_crash(); END`)
 		check(t, err)
@@ -254,7 +254,7 @@ func TestFailedClaimRollsBackAttemptAndPreservesDispatch(t *testing.T) {
 	s := testOpen(t, path)
 	task := makeTask(t, s, "task", spec())
 	run := makeRun(t, s, task, "run", []byte("original"))
-	_, err := s.store.(*sqlStore).db.ExecContext(t.Context(), `CREATE TRIGGER fail_claim BEFORE UPDATE OF status ON execution_runs WHEN NEW.status = 'running' BEGIN SELECT RAISE(ABORT,'claim fault'); END`)
+	_, err := s.store.(*testSQLStore).db.ExecContext(t.Context(), `CREATE TRIGGER fail_claim BEFORE UPDATE OF status ON execution_runs WHEN NEW.status = 'running' BEGIN SELECT RAISE(ABORT,'claim fault'); END`)
 	check(t, err)
 	_, err = s.claim(t.Context())
 	if err == nil || !strings.Contains(err.Error(), "claim fault") {
@@ -267,7 +267,7 @@ func TestFailedClaimRollsBackAttemptAndPreservesDispatch(t *testing.T) {
 	if got := readRun(t, s, run.ID); got.Status != RunQueued || got.ActiveAttemptID != "" || got.AttemptCount != 0 || len(attempts) != 0 {
 		t.Fatalf("partial claim after reopen: %+v, attempts %+v", got, attempts)
 	}
-	_, err = s.store.(*sqlStore).db.ExecContext(t.Context(), `DROP TRIGGER fail_claim`)
+	_, err = s.store.(*testSQLStore).db.ExecContext(t.Context(), `DROP TRIGGER fail_claim`)
 	check(t, err)
 	claimed := claimRun(t, s, run.ID)
 	if claimed.Attempt.Number != 1 || string(claimed.Run.Input) != "original" {
@@ -387,7 +387,7 @@ func TestFailedReconcileDoesNotMaskFutureRetry(t *testing.T) {
 		check(t, s.finishProgram(t.Context(), claimRun(t, s, healthy.ID), Outcome{ExitCode: 1}, nil))
 		retry := readRun(t, s, healthy.ID)
 
-		_, err := s.store.(*sqlStore).db.ExecContext(t.Context(), `CREATE TRIGGER fail_attempt_expiry BEFORE UPDATE OF failures ON execution_runs
+		_, err := s.store.(*testSQLStore).db.ExecContext(t.Context(), `CREATE TRIGGER fail_attempt_expiry BEFORE UPDATE OF failures ON execution_runs
 			WHEN OLD.status = 'running' BEGIN SELECT RAISE(ABORT, 'forced expiry error'); END`)
 		check(t, err)
 		check(t, s.Close())
@@ -494,7 +494,7 @@ func TestSQLiteClaimsShareLimitAndBoundWriterContention(t *testing.T) {
 	task := makeTask(t, a, "task", spec())
 	first := makeRun(t, a, task, "first", nil)
 
-	lock, err := a.store.(*sqlStore).db.BeginTx(ctx, nil)
+	lock, err := a.store.(*testSQLStore).db.BeginTx(ctx, nil)
 	check(t, err)
 	defer func() { _ = lock.Rollback() }()
 	_, err = b.StartRun(ctx, testOwner, task.ID, "second", nil)

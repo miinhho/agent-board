@@ -25,13 +25,107 @@ const (
 // OpenSQLite checks the role format and opens a WAL pool for the given file.
 // Incompatible existing files never reach a writable connection.
 func OpenSQLite(ctx context.Context, path, role, schema string) (*sql.DB, error) {
-	return openSQLite(ctx, path, role, func(tx *sql.Tx) error {
+	return OpenValidatedSQLite(ctx, path, role, schema, nil)
+}
+
+// OpenValidatedSQLite installs schema on a fresh target. On reopen, validate
+// must check the existing role layout without writing to it.
+func OpenValidatedSQLite(ctx context.Context, path, role, schema string, validate func(context.Context, Conn) error) (*sql.DB, error) {
+	return openSQLite(ctx, path, role, validate, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, schema)
 		return err
 	})
 }
 
-func openSQLite(ctx context.Context, path, role string, init func(*sql.Tx) error) (*sql.DB, error) {
+// OpenExistingSQLite opens an installed role database without running schema
+// initialization. The caller must already control the filesystem namespace of
+// path (including its parent, the main file and SQLite sidecars) for the pool's
+// lifetime. Checking SQLite contents does not establish that custody.
+//
+// validate must be a read-only check. It runs against both the main file and the
+// live database before any writable connection, since a WAL can change the view.
+func OpenExistingSQLite(ctx context.Context, path, role string, validate func(context.Context, Conn) error) (*sql.DB, error) {
+	f, err := namespaceFormat(role)
+	if err != nil {
+		return nil, err
+	}
+	path, err = sqlitePhysicalPath(path)
+	if err != nil {
+		return nil, err
+	}
+	file, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !file.Mode().IsRegular() || file.Size() == 0 {
+		return nil, fmt.Errorf("installed SQLite target must be a nonempty regular file: %w", ErrIncompatible)
+	}
+
+	// Reject a wrong baseline without letting even a read-only WAL connection
+	// touch shared memory. The role marker and authority predate WAL mode.
+	if err := f.inspectExistingSQLite(ctx, sqliteURI(path, "mode=ro&immutable=1"), validate); err != nil {
+		return nil, err
+	}
+	if err := f.inspectExistingSQLite(ctx, sqliteURI(path, "mode=ro&_pragma="+sqliteBusyTimeout(role)), func(ctx context.Context, conn Conn) error {
+		if err := validate(ctx, conn); err != nil {
+			return err
+		}
+		var result string
+		if err := conn.QueryRowContext(ctx, `PRAGMA main.quick_check(1)`).Scan(&result); err != nil {
+			return err
+		}
+		if result != "ok" {
+			return fmt.Errorf("installed SQLite integrity check failed: %w", ErrIncompatible)
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	return f.openSQLiteWAL(ctx, sqliteURI(path, sqliteWritablePragmas(role)))
+}
+
+// InspectColdSQLite inspects a checkpointed, existing role database without
+// creating a pool that can write files. The caller must exclude all writers
+// and control the namespace until inspect returns.
+func InspectColdSQLite(ctx context.Context, path, role string, inspect func(context.Context, Conn) error) error {
+	f, err := namespaceFormat(role)
+	if err != nil {
+		return err
+	}
+	path, err = sqlitePhysicalPath(path)
+	if err != nil {
+		return err
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || info.Size() == 0 {
+		return ErrIncompatible
+	}
+	// An immutable connection ignores journals, so refuse even an apparently
+	// empty sidecar rather than guessing whether the main file is authoritative.
+	for _, suffix := range [...]string{"-journal", "-wal", "-shm"} {
+		if _, err := os.Lstat(path + suffix); !errors.Is(err, os.ErrNotExist) {
+			return ErrIncompatible
+		}
+	}
+	return f.inspectExistingSQLite(ctx, sqliteURI(path, "mode=ro&immutable=1"), inspect)
+}
+
+func (f format) inspectExistingSQLite(ctx context.Context, dsn string, validate func(context.Context, Conn) error) (err error) {
+	db, err := openSQLitePool(dsn)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, db.Close()) }()
+	if err := f.requireSQLiteFormat(ctx, db); err != nil {
+		return err
+	}
+	return sqliteInspectionError(validate(ctx, db))
+}
+
+func openSQLite(ctx context.Context, path, role string, validate func(context.Context, Conn) error, init func(*sql.Tx) error) (*sql.DB, error) {
 	f, err := namespaceFormat(role)
 	if err != nil {
 		return nil, err
@@ -43,7 +137,7 @@ func openSQLite(ctx context.Context, path, role string, init func(*sql.Tx) error
 
 	lockPath := path + sqliteInitSuffix
 	if err := preflightBeforeSQLiteLock(lockPath, func() error {
-		_, err := f.preflightSQLite(ctx, path)
+		_, err := f.preflightSQLite(ctx, path, validate)
 		return err
 	}); err != nil {
 		return nil, fmt.Errorf("inspect %s SQLite schema: %w", role, err)
@@ -70,25 +164,37 @@ func openSQLite(ctx context.Context, path, role string, init func(*sql.Tx) error
 		}
 	}()
 
-	target, err := f.preflightSQLite(ctx, path)
+	target, err := f.preflightSQLite(ctx, path, validate)
 	if err != nil {
 		return nil, fmt.Errorf("inspect %s SQLite schema: %w", role, err)
 	}
-	busyTimeout := "busy_timeout(5000)"
-	if role == "execution" {
-		busyTimeout = "busy_timeout(1000)"
-	}
-	pragmas := url.Values{
-		"mode":    {"rw"},
-		"_pragma": {busyTimeout, "foreign_keys(1)", "synchronous(FULL)"},
-		"_txlock": {"immediate"},
-	}.Encode()
+	pragmas := sqliteWritablePragmas(role)
 	if !target.current {
 		if err := f.installSQLite(ctx, path, target.file, pragmas, init); err != nil {
 			return nil, fmt.Errorf("initialize %s SQLite schema: %w", role, err)
 		}
+	} else if validate != nil {
+		// Check the live view too: the main-file baseline ignores WAL changes.
+		if err := f.inspectExistingSQLite(ctx, sqliteURI(path, "mode=ro&_pragma="+sqliteBusyTimeout(role)), validate); err != nil {
+			return nil, err
+		}
 	}
 	return f.openSQLiteWAL(ctx, sqliteURI(path, pragmas))
+}
+
+func sqliteBusyTimeout(role string) string {
+	if role == "execution" {
+		return "busy_timeout(1000)"
+	}
+	return "busy_timeout(5000)"
+}
+
+func sqliteWritablePragmas(role string) string {
+	return url.Values{
+		"mode":    {"rw"},
+		"_pragma": {sqliteBusyTimeout(role), "foreign_keys(1)", "synchronous(FULL)"},
+		"_txlock": {"immediate"},
+	}.Encode()
 }
 
 func preflightBeforeSQLiteLock(lockPath string, inspect func() error) error {
@@ -169,14 +275,14 @@ type sqliteTarget struct {
 	current bool
 }
 
-func (f format) preflightSQLite(ctx context.Context, path string) (sqliteTarget, error) {
+func (f format) preflightSQLite(ctx context.Context, path string, validate func(context.Context, Conn) error) (sqliteTarget, error) {
 	file, err := os.Stat(path)
 	if err == nil {
 		if !file.Mode().IsRegular() {
 			return sqliteTarget{}, fmt.Errorf("SQLite target is not a regular file: %w", ErrIncompatible)
 		}
 		if file.Size() != 0 {
-			current, err := f.inspectSQLiteMain(ctx, path)
+			current, err := f.inspectSQLiteMain(ctx, path, validate)
 			if err != nil || current {
 				return sqliteTarget{file: file, current: current}, err
 			}
@@ -202,7 +308,7 @@ func (f format) preflightSQLiteJournals(path string) error {
 	return nil
 }
 
-func (f format) inspectSQLiteMain(ctx context.Context, path string) (bool, error) {
+func (f format) inspectSQLiteMain(ctx context.Context, path string, validate func(context.Context, Conn) error) (bool, error) {
 	// A conventional read-only WAL connection can touch or create SHM.
 	// The main file is sufficient when the marker precedes WAL mode.
 	db, err := openSQLitePool(sqliteURI(path, "mode=ro&immutable=1"))
@@ -212,16 +318,12 @@ func (f format) inspectSQLiteMain(ctx context.Context, path string) (bool, error
 	defer func() { _ = db.Close() }()
 	current, err := f.inspect(ctx, db, sqliteCatalog)
 	if err != nil {
-		var sqliteErr *sqlite.Error
-		if errors.As(err, &sqliteErr) {
-			switch sqliteErr.Code() & 0xff {
-			case sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB:
-				return false, fmt.Errorf("%w: %w", ErrIncompatible, err)
-			}
-		}
-		return false, err
+		return false, sqliteInspectionError(err)
 	}
 	if current {
+		if validate != nil {
+			return true, sqliteInspectionError(validate(ctx, db))
+		}
 		return true, nil
 	}
 	var occupied bool
@@ -234,6 +336,28 @@ func (f format) inspectSQLiteMain(ctx context.Context, path string) (bool, error
 		return false, fmt.Errorf("SQLite target contains unrelated schema or database metadata: %w", ErrIncompatible)
 	}
 	return false, nil
+}
+
+func sqliteInspectionError(err error) error {
+	var sqliteErr *sqlite.Error
+	if errors.As(err, &sqliteErr) {
+		switch sqliteErr.Code() & 0xff {
+		case sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB:
+			return fmt.Errorf("%w: %w", ErrIncompatible, err)
+		}
+	}
+	return err
+}
+
+func (f format) requireSQLiteFormat(ctx context.Context, conn Conn) error {
+	current, err := f.inspect(ctx, conn, sqliteCatalog)
+	if err != nil {
+		return sqliteInspectionError(err)
+	}
+	if !current {
+		return fmt.Errorf("missing %s SQLite format marker: %w", f.role, ErrIncompatible)
+	}
+	return nil
 }
 
 func (f format) installSQLite(ctx context.Context, path string, existing os.FileInfo, pragmas string, init func(*sql.Tx) error) error {
@@ -269,7 +393,7 @@ func (f format) replaceEmptySQLite(ctx context.Context, stage, path string, exis
 	const sharingViolation syscall.Errno = 32
 	deadline := time.Now().Add(time.Second)
 	for {
-		target, err := f.preflightSQLite(ctx, path)
+		target, err := f.preflightSQLite(ctx, path, nil)
 		if err != nil {
 			return err
 		}
@@ -327,12 +451,8 @@ func (f format) openSQLiteWAL(ctx context.Context, dsn string) (*sql.DB, error) 
 	if err != nil {
 		return nil, err
 	}
-	current, err := f.inspect(ctx, db, sqliteCatalog)
-	if err != nil {
+	if err := f.requireSQLiteFormat(ctx, db); err != nil {
 		return nil, errors.Join(err, db.Close())
-	}
-	if !current {
-		return nil, errors.Join(ErrIncompatible, db.Close())
 	}
 	if err := sqliteJournalMode(ctx, db, "wal"); err != nil {
 		return nil, errors.Join(err, db.Close())

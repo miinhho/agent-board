@@ -21,9 +21,11 @@ import (
 	gatewayv1 "github.com/miinhho/agent-board/gen/go/gateway/v1"
 	inboxv1 "github.com/miinhho/agent-board/gen/go/inbox/v1"
 	"github.com/miinhho/agent-board/internal/access"
-	"github.com/miinhho/agent-board/internal/access/accessrpc"
-	"github.com/miinhho/agent-board/internal/inbox"
+	accessstorage "github.com/miinhho/agent-board/internal/access/storage"
+	inboxstorage "github.com/miinhho/agent-board/internal/inbox/storage"
 	"github.com/miinhho/agent-board/internal/platform/identity"
+	"github.com/miinhho/agent-board/internal/platform/rpcauth"
+	grpctransport "github.com/miinhho/agent-board/internal/transport/grpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"go.uber.org/fx"
 	"google.golang.org/grpc"
@@ -74,7 +76,7 @@ func startBrowserAccess(t *testing.T, dir string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	store, err := access.OpenSQLite(ctx, filepath.Join(dir, "access.sqlite"))
+	store, err := accessstorage.OpenSQLite(ctx, filepath.Join(dir, "access.sqlite"))
 	mustWork(t, err)
 	t.Cleanup(func() { mustWork(t, store.Close()) })
 	admin := bootstrapInboxAuthority(t, store)
@@ -115,7 +117,7 @@ func startBrowserAccess(t *testing.T, dir string) {
 			ClientCAs:    roots, MinVersion: tls.VersionTLS12,
 		}
 	}
-	management, err := accessrpc.NewServer(store, serverTLS("public"))
+	management, err := grpctransport.NewAccessServer(store, serverTLS("public"))
 	mustWork(t, err)
 	managementAddr, _ := serveInboxGRPC(t, management)
 
@@ -125,12 +127,10 @@ func startBrowserAccess(t *testing.T, dir string) {
 	writeSplitTLSLeaf(t, inboxDir, "receiver", "localhost", ca, signer)
 	gatewayPeer := writeBrowserClientCertificate(t, gatewayDir, ca, signer)
 	inboxPeer := writeBrowserClientCertificate(t, inboxDir, ca, signer)
-	gatewayDecisionTLS := serverTLS("gateway-decision")
-	gatewayDecisionTLS.ClientAuth = tls.VerifyClientCertIfGiven
-	gatewayDecisionServer, err := accessrpc.NewGatewayAdmissionServer(store, gatewayDecisionTLS, gatewayPeer)
+	gatewayDecisionServer, err := grpctransport.NewSelectedGatewayAdmissionServer(store, serverTLS("gateway-decision"), gatewayPeer)
 	mustWork(t, err)
 	gatewayDecisionAddr, _ := serveInboxGRPC(t, gatewayDecisionServer)
-	inboxDecisionServer, err := accessrpc.NewInboxAdmissionServer(store, serverTLS("inbox-decision"), inboxPeer)
+	inboxDecisionServer, err := grpctransport.NewInboxAdmissionServer(store, serverTLS("inbox-decision"), inboxPeer)
 	mustWork(t, err)
 	inboxDecisionAddr, _ := serveInboxGRPC(t, inboxDecisionServer)
 
@@ -168,7 +168,7 @@ func startBrowserDomainReceiver(t *testing.T, role, dir string, setup browserRec
 	}
 	var addr string
 	var conn *grpc.ClientConn
-	caller := outgoingCredential(ctx, setup.Witness)
+	caller := rpcauth.Outgoing(ctx, setup.Witness)
 	switch role {
 	case "gateway":
 		decision := dialGatewayAdmission(t, setup.DecisionAddress, setup.AuthorityID, privateTLS)
@@ -182,17 +182,17 @@ func startBrowserDomainReceiver(t *testing.T, role, dir string, setup browserRec
 			seedBrowserGateway(t, caller, client, alice, ns, setup.ProviderURL+"/"+ns)
 		}
 	case "inbox":
-		decision, err := accessrpc.NewInboxAdmissionClient(setup.DecisionAddress, setup.AuthorityID, privateTLS)
+		decision, err := grpctransport.NewInboxAdmissionClient(setup.DecisionAddress, setup.AuthorityID, privateTLS)
 		mustWork(t, err)
 		t.Cleanup(func() { mustWork(t, decision.Close()) })
-		broker, err := inbox.OpenSQLite(ctx, filepath.Join(dir, "inbox.sqlite"))
+		broker, err := inboxstorage.OpenSQLite(ctx, filepath.Join(dir, "inbox.sqlite"))
 		mustWork(t, err)
 		t.Cleanup(func() { mustWork(t, broker.Close()) })
 		config := &tls.Config{
 			Certificates: []tls.Certificate{browserCertificate(t, dir, "receiver")},
 			MinVersion:   tls.VersionTLS12,
 		}
-		server, err := newSelectedInboxServer(config, broker, time.Minute, setup.AuthorityID, decision)
+		server, _, err := grpctransport.NewInboxServer(config, broker, time.Minute, setup.AuthorityID, decision)
 		mustWork(t, err)
 		addr, _ = serveInboxGRPC(t, server)
 		conn = dial(addr)

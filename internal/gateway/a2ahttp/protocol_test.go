@@ -21,6 +21,7 @@ import (
 	"github.com/a2aproject/a2a-go/v2/a2asrv"
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/gateway/a2ahttp"
+	"github.com/miinhho/agent-board/internal/gateway/storage"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 )
 
@@ -31,7 +32,7 @@ func admin(namespace string) identity.Actor {
 }
 func registry(t *testing.T) *gateway.Service {
 	t.Helper()
-	db, err := gateway.OpenSQLite(t.Context(), filepath.Join(t.TempDir(), "gateway.db"))
+	db, err := storage.OpenSQLite(t.Context(), filepath.Join(t.TempDir(), "gateway.db"))
 	must(t, err)
 	t.Cleanup(func() { must(t, db.Close()) })
 	return gateway.NewService(db, func(_ context.Context, p identity.Actor) bool { return p == admin(p.Namespace) })
@@ -195,7 +196,7 @@ func TestDiscoveredAgentStreamSubscriptionAndPush(t *testing.T) {
 		w.WriteHeader(204)
 	}))
 	t.Cleanup(dest.Close)
-	policy := a2ahttp.PushPolicy{RelayURL: srv.URL + "/relay", Destinations: []a2ahttp.PushDestination{{Namespace: alice.Namespace, Capability: "agent", Upstream: endpoint, URL: dest.URL, Bearer: "fixture-destination"}}}
+	policy := a2ahttp.PushPolicy{RelayURL: srv.URL + "/relay", Destinations: []a2ahttp.PushDestination{{PushScope: a2ahttp.PushScope{Namespace: alice.Namespace, Capability: "agent", Upstream: endpoint, URL: dest.URL}, Bearer: "fixture-destination"}}}
 	var revoked atomic.Bool
 	relay, err := a2ahttp.NewPushRelay(svc, policy, nil, func(owner identity.Actor) bool {
 		return owner == alice && !revoked.Load()
@@ -203,7 +204,7 @@ func TestDiscoveredAgentStreamSubscriptionAndPush(t *testing.T) {
 	must(t, err)
 	mux.Handle(relay.Path(), relay)
 	for _, actor := range []identity.Actor{alice, other} {
-		h, err := relay.Handler("agent", principal(actor))
+		h, err := relay.Handler("agent", principal(actor), nil)
 		must(t, err)
 		mux.Handle("/"+actor.Namespace, h)
 	}

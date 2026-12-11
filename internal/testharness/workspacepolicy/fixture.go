@@ -19,9 +19,10 @@ import (
 	"github.com/miinhho/agent-board/internal/platform/auth"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/miinhho/agent-board/internal/testharness/testtls"
+	grpctransport "github.com/miinhho/agent-board/internal/transport/grpc"
 	"github.com/miinhho/agent-board/internal/workspace"
 	"github.com/miinhho/agent-board/internal/workspace/opensandbox"
-	"github.com/miinhho/agent-board/internal/workspace/policyrpc"
+	workspacestorage "github.com/miinhho/agent-board/internal/workspace/storage"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
@@ -128,7 +129,7 @@ func writeSandbox(w http.ResponseWriter, code int, entry Creation) {
 type Server struct {
 	Address string
 	server  *grpc.Server
-	store   *workspace.PolicySQLiteStore
+	store   *workspacestorage.PolicySQLiteStore
 	service *workspace.PolicyService
 }
 
@@ -143,7 +144,7 @@ func (f *Fixture) Listen(ctx context.Context) (_ *Server, err error) {
 	if err != nil {
 		return nil, err
 	}
-	store, err := workspace.OpenSQLiteWithCreatePolicy(ctx, f.path)
+	store, err := workspacestorage.OpenSQLiteWithCreatePolicy(ctx, f.path)
 	if err != nil {
 		return nil, err
 	}
@@ -172,7 +173,7 @@ func (f *Fixture) Listen(ctx context.Context) (_ *Server, err error) {
 			svc.StopObservers()
 		}
 	}()
-	rpc, err := policyrpc.New(svc, subject)
+	rpc, err := grpctransport.NewWorkspacePolicyServer(svc, subject)
 	if err != nil {
 		return nil, err
 	}

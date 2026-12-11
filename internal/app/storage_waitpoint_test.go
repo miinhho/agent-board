@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/miinhho/agent-board/internal/platform/rpcauth"
 	"testing"
 	"time"
 
@@ -85,8 +86,9 @@ func (r signalReceipt) holdInsert(t *testing.T, ctx context.Context, db *sql.DB,
 	mustWork(t, err)
 	t.Cleanup(func() { _ = tx.Rollback() })
 	pidQuery := `SELECT pg_backend_pid()`
-	waitQuery := `SELECT EXISTS(SELECT 1 FROM pg_stat_activity
-		WHERE datname = current_database() AND $1 = ANY(pg_blocking_pids(pid)) AND query LIKE 'INSERT INTO execution_receipts%')`
+	waitQuery := `SELECT EXISTS(SELECT 1 FROM pg_locks
+		WHERE relation = 'execution_receipts'::regclass AND mode = 'RowExclusiveLock'
+		AND NOT granted AND $1 = ANY(pg_blocking_pids(pid)))`
 	if driver == "mysql" {
 		pidQuery = `SELECT CONNECTION_ID()`
 		waitQuery = `SELECT EXISTS(SELECT 1 FROM performance_schema.data_lock_waits w
@@ -291,7 +293,7 @@ func testDatabaseWaitpoint(t *testing.T, driver string) {
 		c := startDatabaseClients(t, f.settings, "", nil)
 		ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 		defer cancel()
-		user, consumer := outgoingCredential(ctx, f.owner.Token), outgoingCredential(ctx, f.worker.Token)
+		user, consumer := rpcauth.Outgoing(ctx, f.owner.Token), rpcauth.Outgoing(ctx, f.worker.Token)
 		origin.park(t, user, consumer, c, owner.Principal, topic, streams)
 		sibling.park(t, user, consumer, c, owner.Principal, topic, streams)
 		if origin.taskID == sibling.taskID || origin.runID == sibling.runID {
@@ -328,7 +330,7 @@ func testDatabaseWaitpoint(t *testing.T, driver string) {
 			case <-ackCtx.Done():
 			}
 		})
-		user := outgoingCredential(ctx, f.owner.Token)
+		user := rpcauth.Outgoing(ctx, f.owner.Token)
 		// Settle the sibling first so the origin's deliberately lost ACK can
 		// only be reclaimed by the next deployment.
 		for _, p := range []*databaseWaitpoint{&sibling, &origin} {
@@ -386,7 +388,7 @@ func testDatabaseWaitpoint(t *testing.T, driver string) {
 			case <-ackCtx.Done():
 			}
 		})
-		user, consumer := outgoingCredential(ctx, f.owner.Token), outgoingCredential(ctx, f.worker.Token)
+		user, consumer := rpcauth.Outgoing(ctx, f.owner.Token), rpcauth.Outgoing(ctx, f.worker.Token)
 		var current *inboxv1.Lease
 		select {
 		case current = <-inFlight:

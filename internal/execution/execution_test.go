@@ -23,13 +23,13 @@ func testOpen(t *testing.T, path string, options ...func(*Config)) *Service {
 	if path == "" {
 		path = filepath.Join(t.TempDir(), "execution.sqlite")
 	}
-	cfg := Config{Path: path, PollInterval: 10 * time.Millisecond, Runner: programFunc(func(context.Context, AttemptInput) (Outcome, error) {
+	cfg := Config{PollInterval: 10 * time.Millisecond, Runner: programFunc(func(context.Context, AttemptInput) (Outcome, error) {
 		return Outcome{}, nil
 	})}
 	for _, option := range options {
 		option(&cfg)
 	}
-	s, err := Open(t.Context(), cfg)
+	s, err := openServiceForTest(t.Context(), path, cfg)
 	check(t, err)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -118,7 +118,7 @@ func readRun(t *testing.T, s *Service, id string) Run {
 }
 
 func fixedClock(s *Service) *time.Time {
-	now := clockTime(time.Now())
+	now := ClockTime(time.Now())
 	s.setTestClock(func() time.Time { return now })
 	return &now
 }
@@ -359,7 +359,17 @@ func TestOwnerAndPublisherScopes(t *testing.T) {
 		t.Fatalf("manual key replay = %+v; want %q", r2, r.ID)
 	}
 }
-func (s *Service) setTestClock(now func() time.Time) {
-	s.now = now
-	s.store.(*sqlStore).now = now
+
+func TestExecutionWakeUsesStoreClock(t *testing.T) {
+	s := testOpen(t, "")
+	now := time.Date(2099, time.January, 1, 0, 0, 0, 0, time.UTC)
+	s.setTestClock(func() time.Time { return now })
+	request := spec()
+	request.Schedule = Schedule{Kind: ScheduleOnce, At: now.Add(time.Minute)}
+	makeTask(t, s, "future-clock", request)
+	_, delay, err := s.nextWake(t.Context(), true, WakeBackoff{})
+	check(t, err)
+	if delay < 59*time.Second || delay > time.Minute {
+		t.Fatalf("wake delay with skewed store clock = %s, want near 1m", delay)
+	}
 }

@@ -4,9 +4,9 @@ import (
 	"context"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/miinhho/agent-board/internal/platform/identity"
-	"github.com/miinhho/agent-board/internal/platform/schemainit"
 )
 
 type stoppingRunner struct {
@@ -151,13 +151,13 @@ func TestPendingCommandStopDispatchesOnRestart(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			ctx := t.Context()
 			path := filepath.Join(t.TempDir(), "stop-restart.db")
-			// Populate the previous SQLite layout, before any dispatch table exists.
-			db, err := schemainit.OpenSQLite(ctx, path, "execution", sqliteSchema)
-			check(t, err)
-			t.Cleanup(func() { check(t, db.Close()) })
-			s, err := NewService(&sqlStore{queries: queries{conn: db}, db: db}, Config{
+			s, err := openServiceForTest(ctx, path, Config{
 				Runner: programFunc(func(context.Context, AttemptInput) (Outcome, error) { return Outcome{}, nil }),
 			})
+			check(t, err)
+			t.Cleanup(func() { check(t, s.Close()) })
+			// Simulate a store created before the introduction of stop leases.
+			_, err = s.store.(*testSQLStore).db.ExecContext(ctx, "DROP TABLE execution_command_stop_dispatch")
 			check(t, err)
 			now := fixedClock(s)
 			task := makeTask(t, s, "target", spec())
@@ -258,13 +258,13 @@ func TestCommandStopLeaseAndCooldownSurviveRestart(t *testing.T) {
 	if duplicate.RunID != "" {
 		t.Fatalf("service restart bypassed active stop lease: %+v", duplicate)
 	}
-	*fixedClock(s) = now.Add(commandStopLease)
+	*fixedClock(s) = now.Add(time.Minute)
 	replacement, err := s.store.ClaimCommandStop(ctx, "", "")
 	check(t, err)
 	if replacement.RunID != run.ID || replacement.AttemptID != attempt.Attempt.ID || replacement.Token == original.Token {
 		t.Fatalf("reclaimed wrong stop: %+v, original %+v", replacement, original)
 	}
-	wantError(t, s.store.SettleCommandStop(ctx, original, true), errStaleCommandStop)
+	wantError(t, s.store.SettleCommandStop(ctx, original, true), ErrStaleCommandStop)
 	check(t, s.store.SettleCommandStop(ctx, replacement, false))
 	other, otherAttempt := makePending("other")
 	otherStop, err := s.store.ClaimCommandStop(ctx, "", "")
@@ -275,14 +275,14 @@ func TestCommandStopLeaseAndCooldownSurviveRestart(t *testing.T) {
 	check(t, s.store.SettleCommandStop(ctx, otherStop, true))
 	check(t, s.Close())
 	s = testOpen(t, path)
-	backoff := now.Add(commandStopLease)
+	backoff := now.Add(time.Minute)
 	*fixedClock(s) = backoff
 	notDue, err := s.store.ClaimCommandStop(ctx, "", "")
 	check(t, err)
 	if notDue.RunID != "" || readRun(t, s, run.ID).CommandStop != "pending" {
 		t.Fatalf("failed stop cooldown or pending state was lost: %+v", notDue)
 	}
-	*fixedClock(s) = backoff.Add(commandStopCooldown)
+	*fixedClock(s) = backoff.Add(time.Minute)
 	later, err := s.store.ClaimCommandStop(ctx, "", "")
 	check(t, err)
 	if later.RunID != run.ID || later.AttemptID != attempt.Attempt.ID {

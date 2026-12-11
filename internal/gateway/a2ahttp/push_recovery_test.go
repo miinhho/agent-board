@@ -16,6 +16,7 @@ import (
 	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/gateway/a2ahttp"
+	"github.com/miinhho/agent-board/internal/gateway/storage"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 )
 
@@ -109,13 +110,13 @@ func TestPushCreateRecovery(t *testing.T) {
 				w.WriteHeader(204)
 			}))
 			t.Cleanup(dest.Close)
-			open := func() (*gateway.Service, *gateway.SQLiteStore, *httptest.Server, *a2ahttp.PushRelay) {
-				db, err := gateway.OpenSQLite(ctx, path)
+			open := func() (*gateway.Service, *storage.SQLiteStore, *httptest.Server, *a2ahttp.PushRelay) {
+				db, err := storage.OpenSQLite(ctx, path)
 				must(t, err)
 				svc := gateway.NewService(db, func(_ context.Context, p identity.Actor) bool { return p == op })
-				relay, err := a2ahttp.NewPushRelay(svc, a2ahttp.PushPolicy{RelayURL: "https://relay.example/notify", Destinations: []a2ahttp.PushDestination{{Namespace: alice.Namespace, Capability: "agent", Upstream: provider.URL, URL: dest.URL, Bearer: "fixture-delivery"}}}, nil, func(owner identity.Actor) bool { return owner == alice })
+				relay, err := a2ahttp.NewPushRelay(svc, a2ahttp.PushPolicy{RelayURL: "https://relay.example/notify", Destinations: []a2ahttp.PushDestination{{PushScope: a2ahttp.PushScope{Namespace: alice.Namespace, Capability: "agent", Upstream: provider.URL, URL: dest.URL}, Bearer: "fixture-delivery"}}}, nil, func(owner identity.Actor) bool { return owner == alice })
 				must(t, err)
-				h, err := relay.Handler("agent", principal(alice))
+				h, err := relay.Handler("agent", principal(alice), nil)
 				must(t, err)
 				return svc, db, httptest.NewServer(h), relay
 			}
@@ -210,7 +211,7 @@ func TestLatePushRejectionDoesNotDiscardSuccessor(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "registry.db")
 	op := admin(alice.Namespace)
-	db, err := gateway.OpenSQLite(ctx, path)
+	db, err := storage.OpenSQLite(ctx, path)
 	must(t, err)
 	t.Cleanup(func() { must(t, db.Close()) })
 	s := gateway.NewService(db, func(_ context.Context, p identity.Actor) bool { return p == op })
@@ -221,7 +222,7 @@ func TestLatePushRejectionDoesNotDiscardSuccessor(t *testing.T) {
 	must(t, err)
 	task, err := s.ResolvePushTask(ctx, alice, "agent", id)
 	must(t, err)
-	other, err := gateway.OpenSQLite(ctx, path)
+	other, err := storage.OpenSQLite(ctx, path)
 	must(t, err)
 	t.Cleanup(func() { must(t, other.Close()) })
 	next := other.PushBindingsForTask(id)
@@ -234,8 +235,20 @@ func TestLatePushRejectionDoesNotDiscardSuccessor(t *testing.T) {
 		must(t, err)
 		must(t, task.Settle(ctx, r, gateway.PushConfirmed))
 	}
+	anon.Access = gateway.PushCredentialRef{AuthorityID: "authority", CredentialID: "original-credential"}
+	anon.RelayURL = "https://relay.example/callback"
+	rebound := anon
+	rebound.Access.CredentialID = "replacement-credential"
 	original, err := task.Reserve(ctx, anon, time.Now().Add(-time.Second))
 	must(t, err)
+	if _, err := next.Reserve(ctx, rebound, until); !errors.Is(err, gateway.ErrConflict) {
+		t.Fatalf("a later credential rebound the original pending attempt: %v", err)
+	}
+	moved := anon
+	moved.RelayURL += "/changed"
+	if _, err := next.Reserve(ctx, moved, until); !errors.Is(err, gateway.ErrConflict) {
+		t.Fatalf("a changed relay reused the original pending attempt: %v", err)
+	}
 	winner, err := next.Reserve(ctx, anon, until)
 	must(t, err)
 	if !winner.Retry || winner.ID == "" || winner.ID == "one" || winner.ID == "two" || winner.Credential != original.Credential || winner.RemoteID != original.RemoteID {
@@ -254,7 +267,7 @@ func TestLatePushRejectionDoesNotDiscardSuccessor(t *testing.T) {
 	}
 	d, err := s.ResolvePushDelivery(ctx, winner.Credential)
 	must(t, err)
-	if d.Task != id || d.Token != anon.Token || d.Destination != anon.Destination {
+	if d.Task != id || d.Token != anon.Token || d.Destination != anon.Destination || d.Access != anon.Access {
 		t.Fatalf("callback wasn't activated on the winning registration: %+v", d)
 	}
 	replay, err := task.Reserve(ctx, anon, until)
@@ -262,10 +275,13 @@ func TestLatePushRejectionDoesNotDiscardSuccessor(t *testing.T) {
 	if replay.ID != winner.ID || replay.Credential != "" {
 		t.Fatal("late rejection discarded active replay identity")
 	}
+	if _, err := next.Reserve(ctx, rebound, until); !errors.Is(err, gateway.ErrConflict) {
+		t.Fatalf("a later credential rebound the confirmed registration: %v", err)
+	}
 	// Deleting the anonymous registration must also release its replay key,
 	// without affecting independent caller-assigned IDs.
 	must(t, task.Remove(ctx, replay.PushBinding))
-	replacement, err := next.Reserve(ctx, anon, until)
+	replacement, err := next.Reserve(ctx, rebound, until)
 	must(t, err)
 	if replacement.ID == winner.ID || replacement.Retry {
 		t.Fatal("deleted registration still claimed the replay key")

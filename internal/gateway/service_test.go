@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/miinhho/agent-board/internal/gateway"
+	"github.com/miinhho/agent-board/internal/gateway/storage"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 )
 
@@ -180,9 +181,9 @@ func TestRegisterSelfContainedSchemas(t *testing.T) {
 	must(t, svc.PutCapability(t.Context(), operator, c))
 }
 
-func openRegistry(t *testing.T, path string) (*gateway.SQLiteStore, *gateway.Service) {
+func openRegistry(t *testing.T, path string) (*storage.SQLiteStore, *gateway.Service) {
 	t.Helper()
-	store, err := gateway.OpenSQLite(t.Context(), path)
+	store, err := storage.OpenSQLite(t.Context(), path)
 	must(t, err)
 	t.Cleanup(func() { must(t, store.Close()) })
 	return store, gateway.NewService(store, func(_ context.Context, p identity.Actor) bool {

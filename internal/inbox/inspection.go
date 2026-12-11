@@ -50,7 +50,7 @@ func (s *Service) isOperator(ctx context.Context, actor identity.Actor) bool {
 	if s.liveAdmission == nil {
 		return s.admission.IsOperator(actor)
 	}
-	admitted, operator := s.liveAdmission(ctx, actor)
+	admitted, operator := s.scopedAdmission(ctx, actor)
 	return admitted && operator
 }
 
@@ -70,11 +70,19 @@ func (s *Service) RegisterSubscription(ctx context.Context, actor identity.Actor
 	return s.store.Subscribe(ctx, owner, req)
 }
 
-// RegisterAdmittedSubscription stores a subscription for an owner verified by
-// the current receiving authority, without consulting legacy membership.
-func (s *Service) RegisterAdmittedSubscription(ctx context.Context, owner identity.Actor, req SubscribeRequest) error {
-	if s.liveAdmission == nil || owner.Kind != identity.Workload || !s.admitsActor(ctx, owner) {
+// RegistrationAdmission checks the current operator and requested owner together.
+type RegistrationAdmission func(ctx context.Context, bearer, namespace, workloadID string) (identity.Actor, error)
+
+func (s *Service) RegisterLiveSubscription(ctx context.Context, bearer, namespace, workloadID string, req SubscribeRequest) error {
+	if s.registerOwner == nil {
 		return ErrPermissionDenied
+	}
+	owner, err := s.registerOwner(ctx, bearer, namespace, workloadID)
+	if err != nil {
+		return err
+	}
+	if !validActor(owner) || owner.Namespace != namespace || owner.Kind != identity.Workload || owner.SubjectID != workloadID {
+		return ErrAuthorityUnavailable
 	}
 	if !validSubscriptionID(req.SubscriptionID) || req.Topic == "" {
 		return ErrInvalidArgument

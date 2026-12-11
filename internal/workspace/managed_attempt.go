@@ -18,20 +18,20 @@ type ManagedAttemptBinding struct {
 	RunID, AttemptID, WorkspaceID, CommandID     string
 }
 
-func (b ManagedAttemptBinding) valid() bool {
+func (b ManagedAttemptBinding) Valid() bool {
 	if b.Owner.Kind != identity.User || b.Workload.Kind != identity.Workload || !identity.ValidNamespace(b.Owner.Namespace) {
 		return false
 	}
 	for _, id := range [...]string{b.AuthorityID, b.ExecutionID, b.WorkspaceServiceID, b.Owner.SubjectID,
 		b.Workload.SubjectID, b.RunID, b.AttemptID, b.WorkspaceID, b.CommandID} {
-		if !managedAttemptID(id) {
+		if !ValidManagedAttemptID(id) {
 			return false
 		}
 	}
 	return true
 }
 
-func managedAttemptID(id string) bool { return id != "" && len(id) <= 256 && safeText(id) }
+func ValidManagedAttemptID(id string) bool { return id != "" && len(id) <= 256 && safeText(id) }
 
 type ManagedAttemptState string
 
@@ -67,20 +67,31 @@ type ManagedAttemptEvidence struct {
 	ProviderCommand ManagedProviderCommand
 }
 
-// Read returns only the evidence for the exact binding. It does not register
-// or reserve a command, including when the binding is unknown.
-func (s *ManagedAttemptStore) Read(ctx context.Context, binding ManagedAttemptBinding) (ManagedAttemptEvidence, error) {
-	key, err := managedBindingKey(binding)
-	if err != nil {
-		return ManagedAttemptEvidence{}, err
-	}
-	return readManagedAttempt(s.db.QueryRowContext(ctx, s.queries.read, key.attempt[:]), key)
+// ManagedAttemptStore owns the durable lifecycle of an exact attempt binding.
+type ManagedAttemptStore interface {
+	Read(context.Context, ManagedAttemptBinding) (ManagedAttemptEvidence, error)
+	Prepare(context.Context, ManagedAttemptBinding, string) (ManagedAttemptEvidence, error)
+	ReserveSubmission(context.Context, ManagedAttemptBinding) (bool, error)
+	SealNoSubmit(context.Context, ManagedAttemptBinding, ManagedAdmissionRejection) (ManagedAttemptEvidence, error)
+	RequestStop(context.Context, ManagedAttemptBinding) (ManagedAttemptEvidence, error)
+	BindHandle(context.Context, ManagedAttemptBinding, ManagedProviderCommand) (ManagedAttemptEvidence, error)
+	RecordExit(context.Context, ManagedAttemptBinding, ManagedProviderCommand) (ManagedAttemptEvidence, error)
+}
+
+// ManagedAttemptLifecycle defines transitions independently of how a store
+// locks and commits evidence. Change applies transitions only to known bindings.
+type ManagedAttemptLifecycle struct {
+	change func(context.Context, ManagedAttemptBinding, func(*ManagedAttemptEvidence) error) (ManagedAttemptEvidence, error)
+}
+
+func NewManagedAttemptLifecycle(change func(context.Context, ManagedAttemptBinding, func(*ManagedAttemptEvidence) error) (ManagedAttemptEvidence, error)) ManagedAttemptLifecycle {
+	return ManagedAttemptLifecycle{change: change}
 }
 
 // ReserveSubmission grants submission only to the caller whose transition
 // from prepared commits while its Workspace remains active. An inactive
 // Workspace fences a prepared attempt without claiming an Access refusal.
-func (s *ManagedAttemptStore) ReserveSubmission(ctx context.Context, binding ManagedAttemptBinding) (bool, error) {
+func (s ManagedAttemptLifecycle) ReserveSubmission(ctx context.Context, binding ManagedAttemptBinding) (bool, error) {
 	won := false
 	evidence, err := s.change(ctx, binding, func(current *ManagedAttemptEvidence) error {
 		if current.State == ManagedAttemptPrepared {
@@ -94,7 +105,7 @@ func (s *ManagedAttemptStore) ReserveSubmission(ctx context.Context, binding Man
 
 // SealNoSubmit records an admission refusal only while submission has not been
 // reserved. The result may instead be the conflicting, already committed state.
-func (s *ManagedAttemptStore) SealNoSubmit(ctx context.Context, binding ManagedAttemptBinding, reason ManagedAdmissionRejection) (ManagedAttemptEvidence, error) {
+func (s ManagedAttemptLifecycle) SealNoSubmit(ctx context.Context, binding ManagedAttemptBinding, reason ManagedAdmissionRejection) (ManagedAttemptEvidence, error) {
 	if reason != ManagedAdmissionDenied && reason != ManagedAdmissionUnavailable {
 		return ManagedAttemptEvidence{}, ErrInvalidArgument
 	}
@@ -108,7 +119,7 @@ func (s *ManagedAttemptStore) SealNoSubmit(ctx context.Context, binding ManagedA
 
 // RequestStop fences a known prepared command or leaves a reserved command
 // pending. It never registers an unknown binding or confirms provider exit.
-func (s *ManagedAttemptStore) RequestStop(ctx context.Context, binding ManagedAttemptBinding) (ManagedAttemptEvidence, error) {
+func (s ManagedAttemptLifecycle) RequestStop(ctx context.Context, binding ManagedAttemptBinding) (ManagedAttemptEvidence, error) {
 	return s.change(ctx, binding, func(current *ManagedAttemptEvidence) error {
 		switch current.State {
 		case ManagedAttemptPrepared:
@@ -122,7 +133,7 @@ func (s *ManagedAttemptStore) RequestStop(ctx context.Context, binding ManagedAt
 
 // BindHandle records the identity observed by the provider callback. A pending
 // stop stays pending when its handle arrives; this method never interrupts it.
-func (s *ManagedAttemptStore) BindHandle(ctx context.Context, binding ManagedAttemptBinding, command ManagedProviderCommand) (ManagedAttemptEvidence, error) {
+func (s ManagedAttemptLifecycle) BindHandle(ctx context.Context, binding ManagedAttemptBinding, command ManagedProviderCommand) (ManagedAttemptEvidence, error) {
 	if command.Handle == "" || !safeText(command.Handle) {
 		return ManagedAttemptEvidence{}, ErrInvalidArgument
 	}
@@ -143,7 +154,7 @@ func (s *ManagedAttemptStore) BindHandle(ctx context.Context, binding ManagedAtt
 
 // RecordExit persists externally verified terminal evidence for the stored
 // command. It is not a provider status check or an interrupt acknowledgment.
-func (s *ManagedAttemptStore) RecordExit(ctx context.Context, binding ManagedAttemptBinding, command ManagedProviderCommand) (ManagedAttemptEvidence, error) {
+func (s ManagedAttemptLifecycle) RecordExit(ctx context.Context, binding ManagedAttemptBinding, command ManagedProviderCommand) (ManagedAttemptEvidence, error) {
 	if command.Handle == "" {
 		return ManagedAttemptEvidence{}, ErrInvalidArgument
 	}

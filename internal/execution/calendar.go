@@ -10,7 +10,7 @@ import (
 
 var calendarParser = cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow)
 
-func parseCalendar(expression string) (cron.Schedule, error) {
+func ParseCalendar(expression string) (cron.Schedule, error) {
 	if strings.HasPrefix(expression, "CRON_TZ=") || strings.HasPrefix(expression, "TZ=") {
 		return nil, ErrInvalid
 	}
@@ -47,13 +47,17 @@ func nextCalendarSlot(schedule cron.Schedule, after, limit time.Time) time.Time 
 	return time.Time{}
 }
 
-func recurrenceSlots(spec Schedule, due, now time.Time, timeout time.Duration) (time.Time, time.Time, error) {
+func FirstCalendarSlot(schedule cron.Schedule, after time.Time, timeout time.Duration) time.Time {
+	return nextCalendarSlot(schedule, after, lastCalendarStart(timeout))
+}
+
+func RecurrenceSlots(spec Schedule, due, now time.Time, timeout time.Duration) (time.Time, time.Time, error) {
 	if spec.Cron == "" {
 		interval := spec.Every.Microseconds()
 		slot := now.UnixMicro() - (now.UnixMicro()-due.UnixMicro())%interval
 		return instant(slot), instant(slot + interval), nil
 	}
-	schedule, err := parseCalendar(spec.Cron)
+	schedule, err := ParseCalendar(spec.Cron)
 	if err != nil {
 		return time.Time{}, time.Time{}, err
 	}

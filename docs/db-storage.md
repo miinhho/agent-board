@@ -1,9 +1,10 @@
 # Choose a component database
 
-Gateway, Workspace, Inbox and Execution each own a database. Omit `database`
-from a role's configuration to use `<data_dir>/<role>.sqlite`. To use a
-server, provision a database and add `database` to that role's existing
-section. These fragments select different engines for Inbox and Execution:
+For `agent-board start --manifest`, see the [deployment manifest instructions](operation.md#start-from-a-deployment-manifest).
+The `-config` interface instead accepts a driver DSN. Gateway, Workspace,
+Inbox and Execution each own their database. Omit `database` from a role's
+configuration to use `<data_dir>/<role>.sqlite`. These `-config` fragments
+select different engines for Inbox and Execution:
 
 ```json
 {
@@ -57,20 +58,11 @@ rejects server-backed roles because a local volume marker and writer lock
 cannot protect a remote database. Starting the role directly still uses its
 database transactions, leases, and fencing.
 
-## Databases from before namespace support
+## Changing storage and recovering state
 
-Startup refuses incompatible databases, including databases that use the
-old tenant-based schema. It does not migrate or delete their contents. A
-config-only check does not inspect database records, so it cannot detect
-this incompatibility.
-
-Keep the existing database and its backups intact. To start the new version,
-use a fresh database target and configure explicit namespace admission.
-Changing the target starts with empty state; it does not transfer data.
-If the old state is still needed, keep it with the previous compatible
-deployment rather than directing the new binary at it.
-
-## Cutover and recovery
+Use a fresh database for a first installation. Startup refuses incompatible
+schemas without adopting their data. The offline configuration check does
+not open a database and cannot establish that its schema is usable.
 
 Changing a DSN selects different state; it does not move rows. A fresh
 database starts empty. A new Inbox does not contain the subscriptions,
@@ -96,6 +88,27 @@ cross-engine conversion, or replication between shards.
   restore the previous configuration. After it accepts writes, switching the
   config back forks the history; reconcile or restore the affected state
   before reopening traffic.
+
+### Transfer an Access authority to a server database
+
+Stop the SQLite Access process and take a restorable backup. Restore that
+backup to an isolated location and run the transfer against the restored
+SQLite database and a fresh, dedicated MySQL or PostgreSQL database. Select
+the destination in the [deployment manifest](operation.md#start-from-a-deployment-manifest)
+with the existing `access.authority_id`. Do not open the destination to
+traffic before verification.
+
+```sh
+agent-board access transfer --source /restore/access.sqlite --manifest /etc/agent-board/input/deployment.json
+```
+
+Start Access from that manifest. Verify the authority ID, an existing active
+credential, a previously revoked credential, audit history, and replay of a
+known management request. Stop and restart Access against the same database and
+repeat those checks before switching clients. Transfer refuses a populated
+destination; it does not merge authorities or synchronize future writes.
+Retain the source backup. Do not restart the old writer after switching traffic
+unless you have reconciled writes accepted by the destination.
 
 ## Verify against disposable servers
 

@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"fmt"
+	"github.com/miinhho/agent-board/internal/platform/rpcauth"
 	"io"
 	"net"
 	"net/http"
@@ -181,7 +182,7 @@ func checkDirectGateway(t *testing.T, proxyHits *atomic.Int32) {
 					return tr
 				}),
 			)))
-			bindTelemetryRoutes(t, outgoingCredential(ctx, token), gateway, origin, actor)
+			bindTelemetryRoutes(t, rpcauth.Outgoing(ctx, token), gateway, origin, actor)
 			ingress := "http://" + web.address.String()
 			session, err := mcp.NewClient(&mcp.Implementation{Name: "fixture-caller"}, nil).Connect(ctx, &mcp.StreamableClientTransport{
 				Endpoint: ingress + "/mcp", HTTPClient: &http.Client{Transport: joinedClientTransport{token: token}}, DisableStandaloneSSE: true,

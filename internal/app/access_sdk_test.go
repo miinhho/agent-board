@@ -14,8 +14,9 @@ import (
 	"time"
 
 	"github.com/miinhho/agent-board/internal/access"
-	"github.com/miinhho/agent-board/internal/access/accessrpc"
+	accessstorage "github.com/miinhho/agent-board/internal/access/storage"
 	"github.com/miinhho/agent-board/internal/platform/identity"
+	grpctransport "github.com/miinhho/agent-board/internal/transport/grpc"
 )
 
 func TestPackagedTypeScriptAccess(t *testing.T) {
@@ -36,7 +37,7 @@ func TestPackagedTypeScriptAccess(t *testing.T) {
 	cert, err := tls.LoadX509KeyPair(certPath, keyPath)
 	mustWork(t, err)
 
-	store, err := access.OpenSQLite(ctx, filepath.Join(dir, "access.sqlite"))
+	store, err := accessstorage.OpenSQLite(ctx, filepath.Join(dir, "access.sqlite"))
 	mustWork(t, err)
 	t.Cleanup(func() { mustWork(t, store.Close()) })
 	principal := identity.Principal{Kind: identity.User, SubjectID: "access-sdk-admin"}
@@ -48,7 +49,7 @@ func TestPackagedTypeScriptAccess(t *testing.T) {
 	if out.State != access.BootstrapCommitted {
 		t.Fatal("fixture rejected the staged credential")
 	}
-	receiver, err := accessrpc.NewServer(store, &tls.Config{Certificates: []tls.Certificate{cert}})
+	receiver, err := grpctransport.NewAccessServer(store, &tls.Config{Certificates: []tls.Certificate{cert}})
 	mustWork(t, err)
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	mustWork(t, err)

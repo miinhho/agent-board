@@ -136,7 +136,7 @@ func checkModelError(t *rapid.T, got, want error) {
 }
 
 func openModelService(t *rapid.T, path string) *Service {
-	s, err := Open(t.Context(), Config{Path: path,
+	s, err := openServiceForTest(t.Context(), path, Config{
 		Runner: programFunc(func(context.Context, AttemptInput) (Outcome, error) { return Outcome{}, nil })})
 	checkModelError(t, err, nil)
 	return s
@@ -160,7 +160,7 @@ func TestExecutionModel(t *testing.T) {
 		checkModelError(rt, err, nil)
 		// Pin fixture IDs, inserting them in reverse ID order so the
 		// tied claim always distinguishes ID order from insertion order.
-		db := s.store.(*sqlStore).db
+		db := s.store.(*testSQLStore).db
 		for i := len(m.runs) - 1; i >= 0; i-- {
 			r := &m.runs[i]
 			r.key, r.input = fmt.Sprintf("run-%d", i), fmt.Sprintf("input-%d", i)

@@ -2,6 +2,7 @@ package opensandbox
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,6 +22,15 @@ type Config struct {
 	URL               string
 	APIKey            string
 	AllowLoopbackHTTP bool
+	TLS               *TLSConfig
+}
+
+// TLSConfig selects explicit HTTPS trust for the lifecycle and direct execd clients.
+// Execd verifies the hostname of each advertised endpoint, not LifecycleServerName.
+type TLSConfig struct {
+	LifecycleRootCAs    *x509.CertPool
+	LifecycleServerName string
+	ExecdRootCAs        *x509.CertPool
 }
 
 // Validate checks the base URL and transport policy without constructing a client.
@@ -34,6 +44,14 @@ func (cfg Config) parseBaseURL() (*url.URL, error) {
 	if err != nil || (base.Scheme != "http" && base.Scheme != "https") || base.Hostname() == "" ||
 		base.RawQuery != "" || base.ForceQuery || base.Fragment != "" || base.User != nil {
 		return nil, errors.New("invalid OpenSandbox base URL: expected an HTTP(S) URL without credentials, query or fragment")
+	}
+	if cfg.TLS != nil {
+		if cfg.AllowLoopbackHTTP {
+			return nil, errors.New("OpenSandbox explicit TLS cannot allow loopback HTTP")
+		}
+		if cfg.TLS.LifecycleRootCAs == nil || strings.TrimSpace(cfg.TLS.LifecycleServerName) == "" || cfg.TLS.ExecdRootCAs == nil {
+			return nil, errors.New("OpenSandbox explicit TLS requires lifecycle roots and server name and execd roots")
+		}
 	}
 	if err := checkTransportURL(base, cfg.AllowLoopbackHTTP); err != nil {
 		return nil, fmt.Errorf("invalid OpenSandbox base URL: %w", err)
@@ -53,26 +71,21 @@ func New(cfg Config) (*Provider, error) {
 	if err != nil {
 		return nil, err
 	}
-	transport := sdk.DefaultTransport()
-	// Keep the SDK's TLS policy and pooling, but never consult ambient proxies.
-	transport.Proxy = nil
-	stream := transport.Clone()
-	stream.DisableKeepAlives = true
-	stream.ResponseHeaderTimeout = 30 * time.Second
-	client := &http.Client{
-		Transport: &secureTransport{transport: transport, stream: stream, allowLoopbackHTTP: cfg.AllowLoopbackHTTP},
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			// Do not follow redirects that could resend a mutation or credentials.
-			return errors.New("OpenSandbox redirects are not allowed")
-		},
+	var lifecycleClient, execdClient *http.Client
+	if cfg.TLS == nil {
+		lifecycleClient = newHTTPClient(cfg.AllowLoopbackHTTP, nil, "")
+		execdClient = lifecycleClient
+	} else {
+		lifecycleClient = newHTTPClient(false, cfg.TLS.LifecycleRootCAs, cfg.TLS.LifecycleServerName)
+		execdClient = newHTTPClient(false, cfg.TLS.ExecdRootCAs, "")
 	}
 	connection := sdk.ConnectionConfig{
 		Protocol:   base.Scheme,
-		HTTPClient: client,
+		HTTPClient: execdClient,
 	}
 	// Resolve a fresh endpoint and its credentials for each command operation.
 	lifecycle := sdk.NewLifecycleClientWithCache(strings.TrimRight(base.String(), "/")+"/"+sdk.APIVersion,
-		cfg.APIKey, nil, sdk.WithHTTPClient(client), sdk.WithTimeout(sdk.DefaultRequestTimeout))
+		cfg.APIKey, nil, sdk.WithHTTPClient(lifecycleClient), sdk.WithTimeout(sdk.DefaultRequestTimeout))
 	return &Provider{connection: connection, lifecycle: lifecycle}, nil
 }
 

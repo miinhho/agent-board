@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/miinhho/agent-board/internal/app/config"
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/platform/auth"
 	"github.com/miinhho/agent-board/internal/platform/identity"
@@ -44,83 +45,6 @@ type resolvedSettings struct {
 	runtimes            []resolvedRuntime
 }
 
-// Struct field names are exact. Map keys and embedded schemas retain their
-// case-sensitive meanings rather than being folded like Go struct fields.
-func checkConfigKeys(dec *json.Decoder, shape reflect.Type, rejectNull bool) error {
-	if shape != nil && shape.Kind() == reflect.Pointer {
-		shape = shape.Elem()
-	}
-	if shape == reflect.TypeFor[json.RawMessage]() {
-		shape = nil
-	}
-	token, err := dec.Token()
-	if err != nil {
-		return err
-	}
-	if rejectNull && token == nil {
-		return errors.New("null configuration value")
-	}
-	switch token {
-	case json.Delim('{'):
-		var fields map[string]reflect.Type
-		var member reflect.Type
-		if shape != nil {
-			switch shape.Kind() {
-			case reflect.Struct:
-				fields = make(map[string]reflect.Type, shape.NumField())
-				for i := range shape.NumField() {
-					field := shape.Field(i)
-					name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
-					if !field.IsExported() || name == "-" {
-						continue
-					}
-					if name == "" {
-						name = field.Name
-					}
-					fields[name] = field.Type
-				}
-			case reflect.Map:
-				member = shape.Elem()
-			}
-		}
-		seen := map[string]struct{}{}
-		for dec.More() {
-			key, err := dec.Token()
-			if err != nil {
-				return err
-			}
-			name := key.(string)
-			if _, ok := seen[name]; ok {
-				return errors.New("duplicate configuration object key")
-			}
-			seen[name] = struct{}{}
-			if fields != nil {
-				var known bool
-				member, known = fields[name]
-				if !known {
-					return errors.New("unknown configuration field")
-				}
-			}
-			if err := checkConfigKeys(dec, member, rejectNull); err != nil {
-				return err
-			}
-		}
-		_, err = dec.Token()
-	case json.Delim('['):
-		var member reflect.Type
-		if shape != nil && (shape.Kind() == reflect.Slice || shape.Kind() == reflect.Array) {
-			member = shape.Elem()
-		}
-		for dec.More() {
-			if err := checkConfigKeys(dec, member, rejectNull); err != nil {
-				return err
-			}
-		}
-		_, err = dec.Token()
-	}
-	return err
-}
-
 func resolveSettings(cfg Config) (resolvedSettings, error) {
 	roles, err := selectedRoles(cfg.Role)
 	if err != nil {
@@ -141,7 +65,7 @@ func resolveSettings(cfg Config) (resolvedSettings, error) {
 	r := resolvedSettings{roles: roles, storage: make(map[Role]storageTarget, len(roles))}
 	tokens := json.NewDecoder(bytes.NewReader(data))
 	tokens.UseNumber()
-	if err := checkConfigKeys(tokens, reflect.TypeFor[serviceSettings](), false); err != nil {
+	if err := config.CheckJSONKeys(tokens, reflect.TypeFor[serviceSettings](), false); err != nil {
 		return resolvedSettings{}, errors.New("invalid or ambiguous configuration JSON")
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))

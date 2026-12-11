@@ -30,9 +30,9 @@ func (pollingInbox) Reject(_ context.Context, _ Lease, reason string) error {
 
 func inboxPollFixture(t testing.TB, count int) (*Service, []Task) {
 	t.Helper()
-	s, err := Open(t.Context(), Config{
-		Path: filepath.Join(t.TempDir(), "poll.sqlite"), PollInterval: 10 * time.Millisecond,
-		Runner: programFunc(func(context.Context, AttemptInput) (Outcome, error) { return Outcome{}, nil }),
+	s, err := openServiceForTest(t.Context(), filepath.Join(t.TempDir(), "poll.sqlite"), Config{
+		PollInterval: 10 * time.Millisecond,
+		Runner:       programFunc(func(context.Context, AttemptInput) (Outcome, error) { return Outcome{}, nil }),
 	})
 	check(t, err)
 	t.Cleanup(func() { check(t, s.Close()) })
@@ -86,7 +86,7 @@ func TestInboxSlowClaimDoesNotStarveHealthyBinding(t *testing.T) {
 			},
 			ack: func(ctx context.Context, lease Lease) error {
 				var input string
-				err := s.store.(*sqlStore).db.QueryRowContext(ctx, `SELECT r.input FROM execution_receipts e JOIN execution_runs r ON r.id = e.run_id
+				err := s.store.(*testSQLStore).db.QueryRowContext(ctx, `SELECT r.input FROM execution_receipts e JOIN execution_runs r ON r.id = e.run_id
 					WHERE e.task_id = ? AND e.message_id = ? AND r.task_id = e.task_id AND r.status = 'queued'`, healthy.ID, lease.DeliveryID).Scan(&input)
 				if err == nil && input != lease.DeliveryID {
 					err = fmt.Errorf("ACK for %q saw committed Run input %q", lease.DeliveryID, input)

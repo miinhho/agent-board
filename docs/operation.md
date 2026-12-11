@@ -28,6 +28,63 @@ rotating it does not reconfigure a running process. See the
 [configuration definitions](../internal/app/settings.go) for the full schema
 and the [Inbox quickstart](quickstart.md) for a complete example.
 
+### Start from a deployment manifest
+
+Have the deployment supervisor supply the manifest and its referenced files.
+Restrict writes to the deployment administrator and give the service account
+read access only to the credentials its roles need. Use the same manifest and
+service account for the offline check and startup:
+
+```sh
+agent-board config check --manifest /etc/agent-board/input/deployment.json
+agent-board start --manifest /etc/agent-board/input/deployment.json
+```
+
+Provide private keys, passwords and bearer credentials in files, not in
+arguments or the manifest. Relative paths resolve from the manifest directory.
+Rotate credentials by replacing the files and restarting the process.
+Check the replacement before admitting traffic, then make an authenticated
+request using the new credential. The offline check does not contact the
+remote service and cannot verify that it accepts the credential.
+
+Execution and Workspace must agree on their tracked-command signing keys.
+Supply separate `run_key_file` and `stop_key_file` inputs. Each file binds
+its key to one Access authority and one purpose (`run` or `stop`); swapping
+the files is a configuration error.
+
+The installed manifest uses a separate database for each role, including
+Access. Select SQLite with `data_dir`, or select `mysql` or `postgres` with
+an explicit server target, trusted CA, and a password file. Supply the client
+certificate and private-key file together if your database requires mutual TLS.
+The database credential must match the role, database, user and TLS destination
+that will use it. Do not put a DSN or password in the manifest.
+
+Provision a dedicated database and role-scoped account before starting. Set
+PostgreSQL to require SCRAM over TLS and omit `HOME` and PostgreSQL connection
+environment variables from the installed service process. Configure the
+MySQL account to require a password and your chosen client certificate policy.
+Use a dedicated fresh database for a first install.
+
+### Enroll the first Access administrator
+
+On Linux, have the deployment administrator provision
+`/etc/agent-board/access-enrollment.json` for the intended phase and
+non-root operator. Set `database` to the SQLite file, not its directory.
+Keep the database and artifact directories separate, owned by the operator
+with mode `0700`, under administrator-controlled parents.
+Run `agent-board access initialize-store` to obtain the authority ID.
+For stage and commit, bind that ID, the administrator and credential IDs,
+request ID, artifact directory, and pinned X25519 identity in the record.
+Give the operator's primary group read access to the root-owned identity
+file (`0440`); pin the exact file bytes, including any final newline.
+Run `agent-board access stage` before `agent-board access commit`.
+Keep `first-admin.age` and its decryption identity separate; the
+artifact contains the administrator bearer. Commit prints a public receipt,
+not the bearer. Service startup does not read this artifact.
+
+To run an enrolled Access authority on MySQL or PostgreSQL, first use this
+SQLite enrollment procedure, then [transfer the stopped authority](db-storage.md#transfer-an-access-authority-to-a-server-database).
+
 ## Admit principals to namespaces
 
 A credential identifies a user or workload, not a namespace. Admit the
@@ -146,3 +203,36 @@ Check node and volume identity before admitting traffic. Do not force-detach
 or move the state while the old writer can still reach it. The file lock is
 local fencing, not a cross-host failover mechanism. Active/active access to
 the same namespace and automatic failover are not supported by this layout.
+
+### Recover a pending Gateway A2A push registration on SQLite
+
+Use this procedure when the provider may have accepted a Create, Gateway
+lost the response, and the creating credential has since been revoked.
+For a confirmed registration, use the authenticated A2A Delete operation.
+
+1. Withdraw Gateway ingress and callbacks, stop the writer, and preserve a
+   fresh cold backup outside the state directory. Do not ignore WAL sidecars.
+2. On Linux/amd64, as the non-root state owner, run the commands below against
+   the absolute path in the private `0700` Gateway state directory. The
+   `push-inventory` emits one JSON record per pending configuration, with
+   the exact provider task and configuration IDs. Use the output only if
+   the command exits zero.
+3. Using independently authorized provider administration, confirm that
+   the original Create cannot still commit. Delete the exact configuration
+   if present, then verify its absence. A Not Found response while the
+   original Create may still be in flight proves nothing. If the provider
+   cannot establish quiescence, stop; do not retire the local record.
+4. Save the matching JSON line verbatim as `record.json`. Run `push-retire`
+   only after completing the provider check and preserving the backup.
+   The two flags attest to work you already did; the command does not
+   contact the provider or take a backup. On `record-changed`, inventory
+   again and repeat the exact provider checks. Never force the deletion.
+
+```sh
+agent-board gateway push-inventory --offline-sqlite /var/lib/agent-board/gateway/gateway.sqlite
+agent-board gateway push-retire --offline-sqlite /var/lib/agent-board/gateway/gateway.sqlite \
+  --provider-quiesced-and-absent --cold-backup-preserved < record.json
+```
+
+Restart Gateway and verify the replacement registration and callback before
+restoring traffic. These commands operate on SQLite only.

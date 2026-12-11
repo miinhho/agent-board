@@ -71,7 +71,8 @@ type Service struct {
 	store         Store
 	leaseDuration time.Duration
 	admission     identity.Namespaces
-	liveAdmission func(context.Context, identity.Actor) (admitted, operator bool)
+	liveAdmission ScopeAdmission
+	registerOwner RegistrationAdmission
 }
 
 func NewService(store Store, leaseDuration time.Duration, admission identity.Namespaces) (*Service, error) {
@@ -82,11 +83,11 @@ func NewService(store Store, leaseDuration time.Duration, admission identity.Nam
 }
 
 // NewLiveService accepts actors only from its receiving authority's request check.
-func NewLiveService(store Store, leaseDuration time.Duration, admission func(context.Context, identity.Actor) (admitted, operator bool)) (*Service, error) {
-	if store == nil || leaseDuration <= 0 || admission == nil {
+func NewLiveService(store Store, leaseDuration time.Duration, admission ScopeAdmission, register RegistrationAdmission) (*Service, error) {
+	if store == nil || leaseDuration <= 0 || admission == nil || register == nil {
 		return nil, ErrInvalidArgument
 	}
-	return &Service{store: store, leaseDuration: leaseDuration, liveAdmission: admission}, nil
+	return &Service{store: store, leaseDuration: leaseDuration, liveAdmission: admission, registerOwner: register}, nil
 }
 
 func (s *Service) admitsActor(ctx context.Context, actor identity.Actor) bool {
@@ -96,7 +97,7 @@ func (s *Service) admitsActor(ctx context.Context, actor identity.Actor) bool {
 	if s.liveAdmission == nil {
 		return true
 	}
-	admitted, _ := s.liveAdmission(ctx, actor)
+	admitted, _ := s.scopedAdmission(ctx, actor)
 	return admitted
 }
 

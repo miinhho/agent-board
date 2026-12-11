@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/miinhho/agent-board/internal/platform/rpcauth"
 	"io"
 	"net"
 	"net/http"
@@ -21,6 +22,7 @@ import (
 	"github.com/a2aproject/a2a-go/v2/a2a"
 	gatewayv1 "github.com/miinhho/agent-board/gen/go/gateway/v1"
 	"github.com/miinhho/agent-board/internal/gateway"
+	gatewaystorage "github.com/miinhho/agent-board/internal/gateway/storage"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"go.uber.org/fx"
 	"google.golang.org/protobuf/proto"
@@ -144,7 +146,7 @@ func TestGatewayCardProcessRestart(t *testing.T) {
 		}
 	}
 
-	authorized := outgoingCredential(ctx, token)
+	authorized := rpcauth.Outgoing(ctx, token)
 	client, webOrigin, stop := start()
 	if fetchedA.Load() != 0 || fetchedB.Load() != 0 {
 		t.Fatalf("initial HTTP startup fetched a card: A=%d B=%d", fetchedA.Load(), fetchedB.Load())
@@ -174,7 +176,7 @@ func TestGatewayCardProcessRestart(t *testing.T) {
 		t.Fatalf("restart changed persisted upstream: %v", list)
 	}
 	mustWork(t, stop())
-	store, err := gateway.OpenSQLite(ctx, cfg.database("gateway"))
+	store, err := gatewaystorage.OpenSQLite(ctx, cfg.database("gateway"))
 	mustWork(t, err)
 	t.Cleanup(func() { mustWork(t, store.Close()) })
 	streaming, push, err := store.A2AFeatures(ctx, op, "agent", endpointA)

@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"github.com/miinhho/agent-board/internal/platform/rpcauth"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -26,7 +27,7 @@ func TestGatewayManagedPublicationRequiresOperator(t *testing.T) {
 	member.Namespace = "secondary"
 	fixtureMember(&cfg, member)
 	g := gatewayv1.NewGatewayServiceClient(testConnection(t, startRole(t, Gateway, cfg)))
-	admin, caller := outgoingCredential(t.Context(), opToken), outgoingCredential(t.Context(), userToken)
+	admin, caller := rpcauth.Outgoing(t.Context(), opToken), rpcauth.Outgoing(t.Context(), userToken)
 	_, err := g.PutUpstream(admin, &gatewayv1.PutUpstreamRequest{Namespace: op.Namespace,
 		Upstream: &gatewayv1.Upstream{Id: "mcp", Endpoint: "https://example.test/mcp", Protocol: gatewayv1.Protocol_PROTOCOL_MCP}})
 	mustWork(t, err)
@@ -91,9 +92,9 @@ func TestGatewayManagedMcpTargets(t *testing.T) {
 		[]fixtureCredential{{mainToken, main}, {sharedToken, shared}, {userToken, user}}, main, shared)
 	fixtureMember(&cfg, identity.Actor{Namespace: shared.Namespace, Principal: main.Principal})
 	g := gatewayv1.NewGatewayServiceClient(testConnection(t, startRole(t, Gateway, cfg)))
-	mainCtx := outgoingCredential(t.Context(), mainToken)
-	sharedCtx := outgoingCredential(t.Context(), sharedToken)
-	userCtx := outgoingCredential(t.Context(), userToken)
+	mainCtx := rpcauth.Outgoing(t.Context(), mainToken)
+	sharedCtx := rpcauth.Outgoing(t.Context(), sharedToken)
+	userCtx := rpcauth.Outgoing(t.Context(), userToken)
 	var upstreamRequests atomic.Int32
 	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		upstreamRequests.Add(1)

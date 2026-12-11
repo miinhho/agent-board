@@ -1,10 +1,14 @@
 package opensandbox
 
 import (
+	"crypto/x509"
 	"errors"
 	"net/http"
 	"net/netip"
 	"net/url"
+	"time"
+
+	sdk "github.com/alibaba/OpenSandbox/sdks/sandbox/go"
 )
 
 var errHTTPSRequired = errors.New("OpenSandbox requires HTTPS; HTTP is allowed only for literal loopback addresses with explicit opt-in")
@@ -21,8 +25,26 @@ func checkTransportURL(target *url.URL, allowLoopbackHTTP bool) error {
 	return errHTTPSRequired
 }
 
-// The SDK shares this transport across lifecycle and execd clients. Check the
-// actual request URL, including any scheme or host selected by the SDK.
+func newHTTPClient(allowLoopbackHTTP bool, roots *x509.CertPool, serverName string) *http.Client {
+	transport := sdk.DefaultTransport()
+	transport.Proxy = nil
+	if roots != nil {
+		transport.TLSClientConfig.RootCAs = roots.Clone()
+		transport.TLSClientConfig.ServerName = serverName
+	}
+	stream := transport.Clone()
+	stream.DisableKeepAlives = true
+	stream.ResponseHeaderTimeout = 30 * time.Second
+	return &http.Client{
+		Transport: &secureTransport{transport: transport, stream: stream, allowLoopbackHTTP: allowLoopbackHTTP},
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			// Do not follow redirects that could resend a mutation or credentials.
+			return errors.New("OpenSandbox redirects are not allowed")
+		},
+	}
+}
+
+// Check the actual request URL, including any scheme or host selected by the SDK.
 type secureTransport struct {
 	transport         *http.Transport
 	stream            *http.Transport

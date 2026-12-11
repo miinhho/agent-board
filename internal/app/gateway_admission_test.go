@@ -27,9 +27,11 @@ import (
 	accessv1 "github.com/miinhho/agent-board/gen/go/access/v1"
 	gatewayv1 "github.com/miinhho/agent-board/gen/go/gateway/v1"
 	"github.com/miinhho/agent-board/internal/access"
-	"github.com/miinhho/agent-board/internal/access/accessrpc"
-	"github.com/miinhho/agent-board/internal/access/accessrpc/decisionv1"
+	accessstorage "github.com/miinhho/agent-board/internal/access/storage"
 	"github.com/miinhho/agent-board/internal/platform/identity"
+	"github.com/miinhho/agent-board/internal/platform/rpcauth"
+	grpctransport "github.com/miinhho/agent-board/internal/transport/grpc"
+	"github.com/miinhho/agent-board/internal/transport/grpc/wire/decisionv1"
 	"go.uber.org/fx"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
@@ -48,7 +50,7 @@ func TestDirectGatewayAdmission(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
 			defer cancel()
-			store, err := access.OpenSQLite(ctx, filepath.Join(t.TempDir(), "access.sqlite"))
+			store, err := accessstorage.OpenSQLite(ctx, filepath.Join(t.TempDir(), "access.sqlite"))
 			mustWork(t, err)
 			t.Cleanup(func() { mustWork(t, store.Close()) })
 			admin := identity.Principal{Kind: identity.User, SubjectID: "access-admin"}
@@ -84,14 +86,14 @@ func TestDirectGatewayAdmission(t *testing.T) {
 			})
 			mustWork(t, err)
 
-			source := scopedAdmission(store)
+			source := grpctransport.ScopeSource(store)
 			readCaller := func(ctx context.Context, bearer string) (*accessv1.GetCallerResponse, error) {
-				return accessrpc.ReadCaller(ctx, store, bearer)
+				return grpctransport.ReadAccessCaller(ctx, store, bearer)
 			}
-			var wrongRole *accessrpc.GatewayAdmissionClient
+			var wrongRole *grpctransport.GatewayAdmissionClient
 			var stopAccess func()
 			if split {
-				accessAddress, clientTLS, otherTLS, stop := startGatewayAdmissionReceiver(t, store)
+				accessAddress, publicAddress, clientTLS, otherTLS, stop := startGatewayAdmissionReceiver(t, store)
 				stopAccess = stop
 				client := dialGatewayAdmission(t, accessAddress, store.AuthorityID(), clientTLS)
 				source, readCaller = client, client.GetCaller
@@ -99,7 +101,9 @@ func TestDirectGatewayAdmission(t *testing.T) {
 				_, err := dialGatewayAdmission(t, accessAddress, "not-this-authority", clientTLS).Admit(ctx, issued.Bearer, "red")
 				wantAdmissionReason(t, err, "AUTHORITY_MISMATCH")
 				_, err = wrongRole.Admit(ctx, issued.Bearer, "red")
-				wantAdmissionReason(t, err, "GATEWAY_TRUST_MISMATCH")
+				if status.Code(err) != codes.Unavailable {
+					t.Fatalf("private Access listener accepted an unenrolled certificate: %v", err)
+				}
 				_, err = client.Admit(ctx, "", "red")
 				if status.Code(err) != codes.Unauthenticated {
 					t.Fatalf("Gateway service certificate substituted for caller bearer: %v", err)
@@ -107,17 +111,27 @@ func TestDirectGatewayAdmission(t *testing.T) {
 				// Public discovery remains usable without the enrolled Gateway certificate.
 				publicTLS := clientTLS.Clone()
 				publicTLS.Certificates = nil
-				public, err := grpc.NewClient("passthrough:///"+accessAddress, grpc.WithNoProxy(), grpc.WithTransportCredentials(credentials.NewTLS(publicTLS)))
-				mustWork(t, err)
-				t.Cleanup(func() { mustWork(t, public.Close()) })
-				pinned := metadata.AppendToOutgoingContext(outgoingCredential(ctx, issued.Bearer), accessrpc.AuthorityIDHeader, store.AuthorityID())
+				dial := func(address string) *grpc.ClientConn {
+					conn, err := grpc.NewClient("passthrough:///"+address, grpc.WithNoProxy(), grpc.WithTransportCredentials(credentials.NewTLS(publicTLS)))
+					mustWork(t, err)
+					t.Cleanup(func() { mustWork(t, conn.Close()) })
+					return conn
+				}
+				pinned := metadata.AppendToOutgoingContext(rpcauth.Outgoing(ctx, issued.Bearer), grpctransport.AuthorityIDHeader, store.AuthorityID())
+				_, err = decisionv1.NewGatewayAdmissionClient(dial(accessAddress)).GetCaller(pinned, &accessv1.GetCallerRequest{})
+				if status.Code(err) != codes.Unavailable {
+					t.Fatalf("private Access listener accepted a caller without a workload certificate: %v", err)
+				}
+				public := dial(publicAddress)
 				discovery, err := accessv1.NewAccessServiceClient(public).GetCaller(pinned, &accessv1.GetCallerRequest{})
 				mustWork(t, err)
 				if discovery.GetSubjectId() != operator.SubjectID || len(discovery.GetAdmissions()) != 2 {
 					t.Fatalf("wrong public discovery: %v", discovery)
 				}
 				_, err = decisionv1.NewGatewayAdmissionClient(public).GetCaller(pinned, &accessv1.GetCallerRequest{})
-				wantAdmissionReason(t, err, "GATEWAY_TRUST_MISMATCH")
+				if status.Code(err) != codes.Unimplemented {
+					t.Fatalf("public Access listener exposed private Gateway decisions: %v", err)
+				}
 			}
 
 			legacyBearer := strings.Repeat("l", 32)
@@ -134,13 +148,13 @@ func TestDirectGatewayAdmission(t *testing.T) {
 			cfg := Config{Role: Gateway, Listen: "127.0.0.1:0", ConfigFile: writeTestSettings(t, settings)}
 			resolved, err := resolveSettings(cfg)
 			mustWork(t, err)
-			held := &heldAdmissionSource{scopedAdmission: source}
+			held := &heldAdmissionSource{ScopeSource: source}
 			resolved.gatewayAdmission = &gatewayAdmission{authority: store.AuthorityID(), source: held, caller: readCaller}
 			conn, web := startAdmissionGraph(t, ctx, cfg, resolved)
 			gateway := gatewayv1.NewGatewayServiceClient(conn)
 			discover := func(bearer string, want codes.Code) *accessv1.GetCallerResponse {
 				t.Helper()
-				reply, err := accessv1.NewAccessServiceClient(conn).GetCaller(outgoingCredential(ctx, bearer), &accessv1.GetCallerRequest{})
+				reply, err := accessv1.NewAccessServiceClient(conn).GetCaller(rpcauth.Outgoing(ctx, bearer), &accessv1.GetCallerRequest{})
 				if status.Code(err) != want {
 					t.Fatalf("GetCaller: got %v, want %s", err, want)
 				}
@@ -177,8 +191,8 @@ func TestDirectGatewayAdmission(t *testing.T) {
 				_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%q,"result":{"message":{"messageId":"reply","contextId":"conversation","role":"ROLE_AGENT","parts":[{"text":"provider reached"}]}}}`, call.ID)
 			}))
 			t.Cleanup(provider.Close)
-			caller := outgoingCredential(ctx, issued.Bearer)
-			blueOperator := outgoingCredential(ctx, adminBearer)
+			caller := rpcauth.Outgoing(ctx, issued.Bearer)
+			blueOperator := rpcauth.Outgoing(ctx, adminBearer)
 			for ns, setup := range map[string]context.Context{"red": caller, "blue": blueOperator} {
 				_, err = gateway.PutUpstream(setup, &gatewayv1.PutUpstreamRequest{Namespace: ns, Upstream: &gatewayv1.Upstream{
 					Id: "provider", Endpoint: provider.URL, Protocol: gatewayv1.Protocol_PROTOCOL_A2A,
@@ -191,7 +205,7 @@ func TestDirectGatewayAdmission(t *testing.T) {
 			}
 			upstreams := func(bearer, namespace string, want codes.Code) {
 				t.Helper()
-				call := metadata.AppendToOutgoingContext(outgoingCredential(ctx, bearer), "x-agent-board-namespace", "red")
+				call := metadata.AppendToOutgoingContext(rpcauth.Outgoing(ctx, bearer), "x-agent-board-namespace", "red")
 				_, err := gateway.ListUpstreams(call, &gatewayv1.ListUpstreamsRequest{Namespace: namespace})
 				if status.Code(err) != want {
 					t.Fatalf("ListUpstreams(%s): got %v, want %s", namespace, err, want)
@@ -276,9 +290,9 @@ func TestDirectGatewayAdmission(t *testing.T) {
 				}})
 				mustWork(t, err)
 			}
-			wantRefusedStreamDispatch(t, ctx, webClient, web, held, issued.Bearer, &calls, func() { changeBlueGrant(false) })
+			wantRefusedStreamDispatch(t, ctx, webClient, web, held, "/blue-agent", issued.Bearer, "blue", false, &calls, func() { changeBlueGrant(false) })
 			changeBlueGrant(true)
-			wantRefusedStreamDispatch(t, ctx, webClient, web, held, issued.Bearer, &calls, func() { changeBlueEndpoint(provider.URL + "/replacement") })
+			wantRefusedStreamDispatch(t, ctx, webClient, web, held, "/blue-agent", issued.Bearer, "blue", false, &calls, func() { changeBlueEndpoint(provider.URL + "/replacement") })
 			changeBlueEndpoint(provider.URL)
 			_, err = store.SetAssignment(ctx, adminBearer, "downgrade", operator, "red", access.Member)
 			mustWork(t, err)
@@ -291,8 +305,12 @@ func TestDirectGatewayAdmission(t *testing.T) {
 			providerFailure := openAdmissionStream(t, ctx, webClient, web, issued.Bearer, streams)
 			providerFailure(true, -32603, "")
 			next := openAdmissionStream(t, ctx, webClient, web, issued.Bearer, streams)
-			_, err = store.RevokeCredential(ctx, adminBearer, "revoke", operator, credentialID)
-			mustWork(t, err)
+			// The new request passed initial admission and is about to reauthorize
+			// for dispatch. Revoke now; the already-open stream must stop too.
+			wantRefusedStreamDispatch(t, ctx, webClient, web, held, "/red-agent", issued.Bearer, "red", true, &calls, func() {
+				_, err := store.RevokeCredential(ctx, adminBearer, "revoke", operator, credentialID)
+				mustWork(t, err)
+			})
 			next(false, -32001, "")
 			discover(issued.Bearer, codes.Unauthenticated)
 			upstreams(issued.Bearer, "red", codes.Unauthenticated)
@@ -343,48 +361,67 @@ func wantAdmissionReason(t *testing.T, err error, reason string) {
 	t.Fatalf("want Unavailable/%s, got %v", reason, err)
 }
 
-// Deliver the real Access answer (joined SQLite or the split TLS receiver)
-// only after the test has changed the separate Gateway registry.
+// Bracket the real dispatch-time Access read: credential revocation precedes
+// the read; registry changes follow it so the local selection check must catch them.
 type heldAdmissionSource struct {
-	scopedAdmission
+	grpctransport.ScopeSource
 	gate atomic.Pointer[heldAdmission]
 }
 
 type heldAdmission struct {
-	bearer  string
-	count   atomic.Int32
-	ready   chan struct{}
-	release chan struct{}
+	bearer, namespace string
+	beforeRead        bool
+	count             atomic.Int32
+	ready             chan struct{}
+	release           chan struct{}
 }
 
 func (s *heldAdmissionSource) Admit(ctx context.Context, bearer, namespace string) (access.Admission, error) {
-	reply, err := s.scopedAdmission.Admit(ctx, bearer, namespace)
 	gate := s.gate.Load()
-	if err == nil && gate != nil && gate.bearer == bearer && namespace == "blue" && gate.count.Add(1) == 2 {
-		close(gate.ready)
-		select {
-		case <-gate.release:
-		case <-ctx.Done():
-			return access.Admission{}, ctx.Err()
-		}
+	if gate == nil || gate.bearer != bearer || gate.namespace != namespace || gate.count.Add(1) != 2 {
+		return s.ScopeSource.Admit(ctx, bearer, namespace)
 	}
-	return reply, err
+	if gate.beforeRead {
+		if err := gate.wait(ctx); err != nil {
+			return access.Admission{}, err
+		}
+		return s.ScopeSource.Admit(ctx, bearer, namespace)
+	}
+	reply, err := s.ScopeSource.Admit(ctx, bearer, namespace)
+	if err != nil {
+		return access.Admission{}, err
+	}
+	return reply, gate.wait(ctx)
 }
 
-func wantRefusedStreamDispatch(t *testing.T, ctx context.Context, client *http.Client, web *gatewayHTTP, held *heldAdmissionSource, bearer string, dispatches *atomic.Int32, change func()) {
+func (gate *heldAdmission) wait(ctx context.Context) error {
+	close(gate.ready)
+	select {
+	case <-gate.release:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func wantRefusedStreamDispatch(t *testing.T, ctx context.Context, client *http.Client, web *gatewayHTTP, held *heldAdmissionSource, path, bearer, namespace string, beforeRead bool, dispatches *atomic.Int32, change func()) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	gate := &heldAdmission{bearer: bearer, ready: make(chan struct{}), release: make(chan struct{})}
+	gate := &heldAdmission{bearer: bearer, namespace: namespace, beforeRead: beforeRead, ready: make(chan struct{}), release: make(chan struct{})}
 	held.gate.Store(gate)
 	defer held.gate.Store(nil)
 	before := dispatches.Load()
-	req := admissionStreamRequest(t, ctx, web, "/blue-agent", bearer)
+	req := admissionStreamRequest(t, ctx, web, path, bearer)
 	done := make(chan error, 1)
 	go func() {
 		reply, err := client.Do(req)
 		if err == nil {
 			defer func() { _ = reply.Body.Close() }()
+			if reply.StatusCode != http.StatusOK {
+				done <- fmt.Errorf("got status %s after initial admission, want A2A response", reply.Status)
+				return
+			}
 			decoder := json.NewDecoder(reply.Body)
 			if strings.HasPrefix(reply.Header.Get("Content-Type"), "text/event-stream") {
 				done <- errors.New("unmodified route unexpectedly opened provider stream")
@@ -401,7 +438,7 @@ func wantRefusedStreamDispatch(t *testing.T, ctx context.Context, client *http.C
 	select {
 	case <-gate.ready:
 	case err := <-done:
-		t.Fatalf("stream resolved before fresh Access answer was held: %v", err)
+		t.Fatalf("stream resolved before reaching the dispatch decision: %v", err)
 	case <-ctx.Done():
 		t.Fatal("stream never reached the decision barrier")
 	}
@@ -411,10 +448,10 @@ func wantRefusedStreamDispatch(t *testing.T, ctx context.Context, client *http.C
 	case err := <-done:
 		mustWork(t, err)
 	case <-ctx.Done():
-		t.Fatal("stream did not finish after releasing the Access answer")
+		t.Fatal("stream did not finish after releasing the dispatch decision")
 	}
 	if after := dispatches.Load(); after != before {
-		t.Fatalf("provider was contacted after Gateway selection changed: %d → %d", before, after)
+		t.Fatalf("provider was contacted after request was fenced: %d → %d", before, after)
 	}
 }
 
@@ -519,15 +556,15 @@ func openAdmissionStream(t *testing.T, ctx context.Context, client *http.Client,
 	}
 }
 
-func dialGatewayAdmission(t *testing.T, address, authority string, config *tls.Config) *accessrpc.GatewayAdmissionClient {
+func dialGatewayAdmission(t *testing.T, address, authority string, config *tls.Config) *grpctransport.GatewayAdmissionClient {
 	t.Helper()
-	client, err := accessrpc.NewGatewayAdmissionClient(address, authority, config)
+	client, err := grpctransport.NewGatewayAdmissionClient(address, authority, config)
 	mustWork(t, err)
 	t.Cleanup(func() { mustWork(t, client.Close()) })
 	return client
 }
 
-func startGatewayAdmissionReceiver(t *testing.T, store *access.Store) (string, *tls.Config, *tls.Config, func()) {
+func startGatewayAdmissionReceiver(t *testing.T, store *access.Store) (string, string, *tls.Config, *tls.Config, func()) {
 	t.Helper()
 	dir := t.TempDir()
 	serverCA, serverKey := writeTestTLSIssuer(t, dir, "server")
@@ -547,23 +584,32 @@ func startGatewayAdmissionReceiver(t *testing.T, store *access.Store) (string, *
 	}
 	gatewayCert := admissionClientCertificate(t, clientCA, clientKey)
 	otherCert := admissionClientCertificate(t, clientCA, clientKey)
-	receiver, err := accessrpc.NewGatewayAdmissionServer(store, &tls.Config{
-		Certificates: []tls.Certificate{serverCert}, ClientAuth: tls.VerifyClientCertIfGiven, ClientCAs: roots("client"), MinVersion: tls.VersionTLS12,
-	}, gatewayCert.Leaf)
+	publicConfig := &tls.Config{Certificates: []tls.Certificate{serverCert}, MinVersion: tls.VersionTLS12}
+	publicReceiver, err := grpctransport.NewAccessServer(store, publicConfig)
 	mustWork(t, err)
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	privateConfig := publicConfig.Clone()
+	privateConfig.ClientCAs = roots("client")
+	privateConfig.ClientAuth = tls.RequireAndVerifyClientCert
+	privateReceiver, err := grpctransport.NewSelectedGatewayAdmissionServer(store, privateConfig, gatewayCert.Leaf)
 	mustWork(t, err)
-	served := make(chan error, 1)
-	go func() { served <- receiver.Serve(listener) }()
-	stop := sync.OnceFunc(func() {
-		receiver.Stop()
-		mustWork(t, <-served)
-	})
-	t.Cleanup(stop)
+	serve := func(receiver *grpctransport.AccessReceiver) (string, func()) {
+		listener, err := net.Listen("tcp4", "127.0.0.1:0")
+		mustWork(t, err)
+		served := make(chan error, 1)
+		go func() { served <- receiver.Serve(listener) }()
+		stop := sync.OnceFunc(func() {
+			receiver.Stop()
+			mustWork(t, <-served)
+		})
+		t.Cleanup(stop)
+		return listener.Addr().String(), stop
+	}
+	publicAddress, _ := serve(publicReceiver)
+	privateAddress, stop := serve(privateReceiver)
 	clientTLS := &tls.Config{Certificates: []tls.Certificate{gatewayCert}, RootCAs: roots("server"), ServerName: "127.0.0.1", MinVersion: tls.VersionTLS12}
 	otherTLS := clientTLS.Clone()
 	otherTLS.Certificates = []tls.Certificate{otherCert}
-	return listener.Addr().String(), clientTLS, otherTLS, stop
+	return privateAddress, publicAddress, clientTLS, otherTLS, stop
 }
 
 func admissionClientCertificate(t *testing.T, ca *x509.Certificate, key ed25519.PrivateKey) tls.Certificate {

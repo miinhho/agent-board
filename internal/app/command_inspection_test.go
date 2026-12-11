@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"github.com/miinhho/agent-board/internal/platform/rpcauth"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -73,7 +74,7 @@ func TestInspectExactCommandRuntime(t *testing.T) {
 	for _, artifact := range artifacts {
 		mustWork(t, os.Remove(artifact.Path))
 	}
-	ctx := func(n int) context.Context { return outgoingCredential(t.Context(), credentials[n].Token) }
+	ctx := func(n int) context.Context { return rpcauth.Outgoing(t.Context(), credentials[n].Token) }
 	for _, revision := range []string{"r1", "r2", "r3"} {
 		binding, ok := bindings[revision]
 		if !ok {
@@ -199,7 +200,7 @@ func TestInspectWorkspaceCommandRoutes(t *testing.T) {
 	}, []fixtureCredential{{Token: userToken, Principal: owner}}, owner)
 	fixtureMember(&settings, worker)
 	client := gatewayv1.NewGatewayServiceClient(testConnection(t, startRole(t, Role("gateway,workspace"), settings)))
-	ctx := outgoingCredential(t.Context(), userToken)
+	ctx := rpcauth.Outgoing(t.Context(), userToken)
 	_, err := client.SetGrant(ctx, &gatewayv1.SetGrantRequest{Namespace: owner.Namespace, Allowed: true, Grant: &gatewayv1.Grant{
 		PrincipalKind: "user", SubjectId: owner.SubjectID, Permission: "use.command",
 	}})

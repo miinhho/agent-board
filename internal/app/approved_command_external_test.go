@@ -14,10 +14,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/miinhho/agent-board/internal/platform/rpcauth"
+
 	gatewayv1 "github.com/miinhho/agent-board/gen/go/gateway/v1"
 	workspacev1 "github.com/miinhho/agent-board/gen/go/workspace/v1"
 	"github.com/miinhho/agent-board/internal/platform/auth"
 	"github.com/miinhho/agent-board/internal/platform/identity"
+	grpctransport "github.com/miinhho/agent-board/internal/transport/grpc"
 	"go.uber.org/fx"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -83,7 +86,7 @@ func TestRegisteredExternalCommandWithoutWorkspace(t *testing.T) {
 	fixtureMember(&settings, worker)
 	conn := testConnection(t, startRole(t, Gateway, settings))
 	client := gatewayv1.NewGatewayServiceClient(conn)
-	ctx := outgoingCredential(t.Context(), userToken)
+	ctx := rpcauth.Outgoing(t.Context(), userToken)
 	grant := registerApprovedCommandFixture(t, ctx, client, owner.Namespace, policy)
 	routes, err := client.ListTools(ctx, &gatewayv1.ListToolsRequest{Namespace: owner.Namespace, VirtualServerId: "tools"})
 	mustWork(t, err)
@@ -207,7 +210,7 @@ func TestRegisteredCommandPeerTimeout(t *testing.T) {
 	}, []fixtureCredential{{Token: userToken, Principal: owner}}, owner)
 	fixtureMember(&cfg, worker)
 	client := gatewayv1.NewGatewayServiceClient(testConnection(t, startRole(t, Gateway, cfg)))
-	ctx, cancel := context.WithTimeout(outgoingCredential(t.Context(), userToken), 3*time.Second)
+	ctx, cancel := context.WithTimeout(rpcauth.Outgoing(t.Context(), userToken), 3*time.Second)
 	defer cancel()
 	registerApprovedCommandFixture(t, ctx, client, owner.Namespace, policy)
 	result, err := client.CallTool(ctx, &gatewayv1.CallToolRequest{Namespace: owner.Namespace, VirtualServerId: "tools", Alias: "increment", ArgumentsJson: []byte(`{"n":-1}`)})
@@ -274,11 +277,11 @@ func startApprovedCommandFixture(t *testing.T, worker identity.Actor, token, sec
 
 func (p *approvedCommandFixture) InvokeApprovedCommand(ctx context.Context, req *workspacev1.InvokeApprovedCommandRequest) (*workspacev1.InvokeApprovedCommandResponse, error) {
 	p.requests.Add(1)
-	worker, err := actorFrom(ctx)
+	worker, err := rpcauth.Actor(ctx)
 	if err != nil {
 		return nil, err
 	}
-	tokens := metadata.ValueFromIncomingContext(ctx, commandDelegationHeader)
+	tokens := metadata.ValueFromIncomingContext(ctx, grpctransport.WorkspaceCommandDelegationHeader)
 	if len(tokens) != 1 || req.GetCommandId() != externalCommandID || req.GetRevision() != externalCommandRevision {
 		return nil, status.Error(codes.PermissionDenied, "unapproved invocation")
 	}

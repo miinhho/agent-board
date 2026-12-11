@@ -18,13 +18,18 @@ import (
 
 	inboxv1 "github.com/miinhho/agent-board/gen/go/inbox/v1"
 	"github.com/miinhho/agent-board/internal/access"
-	"github.com/miinhho/agent-board/internal/access/accessrpc"
-	pairv1 "github.com/miinhho/agent-board/internal/access/accessrpc/executiondecisionv1"
+	accessstorage "github.com/miinhho/agent-board/internal/access/storage"
 	"github.com/miinhho/agent-board/internal/execution"
+	executionstorage "github.com/miinhho/agent-board/internal/execution/storage"
 	"github.com/miinhho/agent-board/internal/inbox"
+	inboxstorage "github.com/miinhho/agent-board/internal/inbox/storage"
 	"github.com/miinhho/agent-board/internal/platform/dbtest"
 	"github.com/miinhho/agent-board/internal/platform/identity"
+	"github.com/miinhho/agent-board/internal/platform/rpcauth"
 	"github.com/miinhho/agent-board/internal/platform/serverdb"
+	grpctransport "github.com/miinhho/agent-board/internal/transport/grpc"
+	"github.com/miinhho/agent-board/internal/transport/grpc/wire/decisionv1"
+	pairv1 "github.com/miinhho/agent-board/internal/transport/grpc/wire/executiondecisionv1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
@@ -172,16 +177,16 @@ func testManagedInboxChoosesExactTaskConsumerAcrossNamespaces(t *testing.T, driv
 	other := identity.Actor{Namespace: "red", Principal: addInboxAuthorityPrincipal(t, f.authority, f.admin, "other-owner", identity.User, "red", access.Member)}
 	f.assignOwner(blue, f.workerA.SubjectID, 0)
 	f.assignOwner(other, f.workerB.SubjectID, 0)
-	_, err = f.manual.Subscribe(outgoingCredential(f.ctx, f.tokenA), &inboxv1.SubscribeRequest{Namespace: "blue", Topic: "events", SubscriptionId: "events"})
+	_, err = f.manual.Subscribe(rpcauth.Outgoing(f.ctx, f.tokenA), &inboxv1.SubscribeRequest{Namespace: "blue", Topic: "events", SubscriptionId: "events"})
 	mustWork(t, err)
-	_, err = f.manual.Subscribe(outgoingCredential(f.ctx, f.tokenB), &inboxv1.SubscribeRequest{Namespace: "red", Topic: "events", SubscriptionId: "other"})
+	_, err = f.manual.Subscribe(rpcauth.Outgoing(f.ctx, f.tokenB), &inboxv1.SubscribeRequest{Namespace: "red", Topic: "events", SubscriptionId: "other"})
 	mustWork(t, err)
 	service, _, stop := f.openPoll(nil, nil, false)
 	blueTask := f.createTask(service, blue, "events")
 	otherTask := f.createTask(service, other, "other")
 	stop()
 	f.publish(managedSignal)
-	_, err = f.manual.Publish(outgoingCredential(f.ctx, f.userToken),
+	_, err = f.manual.Publish(rpcauth.Outgoing(f.ctx, f.userToken),
 		&inboxv1.PublishRequest{Namespace: "blue", Topic: "events", MessageId: "signal", Payload: []byte(managedSignal)})
 	mustWork(t, err)
 	_, err = f.authority.RemoveAssignment(f.ctx, f.admin, "remove-blue-owner", blue.Principal, "blue")
@@ -192,7 +197,7 @@ func testManagedInboxChoosesExactTaskConsumerAcrossNamespaces(t *testing.T, driv
 	service, reports, stop := f.openPoll(nil, func(ctx context.Context, method string, req, reply any, conn *grpc.ClientConn, invoke grpc.UnaryInvoker, opts ...grpc.CallOption) error {
 		if claim, ok := req.(*inboxv1.ClaimRequest); ok {
 			md, _ := metadata.FromOutgoingContext(ctx)
-			values := md.Get(expectedInboxWorkload)
+			values := md.Get(grpctransport.InboxExpectedWorkload)
 			want := f.workerA.SubjectID
 			if claim.GetSubscriptionId() == "other" {
 				want = f.workerB.SubjectID
@@ -265,10 +270,10 @@ func testManagedInboxExactReceiptSurvivesAckLossAndRestart(t *testing.T, driver 
 		t.Fatalf("unexpected redelivery lease: got %v from %v", fresh, old)
 	}
 	f.assertEffect(1, run)
-	_, err := f.manual.Ack(outgoingCredential(f.ctx, f.tokenA), &inboxv1.AckRequest{Namespace: "red", Lease: old})
+	_, err := f.manual.Ack(rpcauth.Outgoing(f.ctx, f.tokenA), &inboxv1.AckRequest{Namespace: "red", Lease: old})
 	assertInboxCode(t, err, codes.FailedPrecondition)
 	f.assertInboxState("acked", fresh)
-	next, err := f.manual.Claim(outgoingCredential(f.ctx, f.tokenA), &inboxv1.ClaimRequest{Namespace: "red", SubscriptionId: "events"})
+	next, err := f.manual.Claim(rpcauth.Outgoing(f.ctx, f.tokenA), &inboxv1.ClaimRequest{Namespace: "red", SubscriptionId: "events"})
 	mustWork(t, err)
 	if next.GetDelivery() != nil {
 		t.Fatal("lost second ACK response reopened the settled delivery")
@@ -351,7 +356,7 @@ type managedPollFixture struct {
 	driver                                        string
 	workerA, workerB                              identity.Principal
 	certs                                         inboxTLSFixture
-	decisions                                     *accessrpc.InboxAdmissionClient
+	decisions                                     *grpctransport.InboxAdmissionClient
 	pairAddr, inboxAddr, inboxPath, executionPath string
 	stopPair, stopInbox                           func()
 	manual                                        inboxv1.InboxServiceClient
@@ -372,7 +377,7 @@ func newManagedPollFixture(t *testing.T, driver string, leaseDuration time.Durat
 	f := &managedPollFixture{t: t, ctx: ctx, certs: inboxAuthorityTLS(t, dir), driver: driver,
 		inboxPath: inboxPath, executionPath: executionPath, leaseDuration: leaseDuration}
 	var err error
-	f.authority, err = access.OpenSQLite(ctx, filepath.Join(dir, "access.sqlite"))
+	f.authority, err = accessstorage.OpenSQLite(ctx, filepath.Join(dir, "access.sqlite"))
 	mustWork(t, err)
 	t.Cleanup(func() { mustWork(t, f.authority.Close()) })
 	f.admin = bootstrapInboxAuthority(t, f.authority)
@@ -393,18 +398,18 @@ func newManagedPollFixture(t *testing.T, driver string, leaseDuration time.Durat
 		return out.Bearer
 	}
 	f.userToken, f.tokenA, f.tokenB = issue(f.owner.Principal), issue(f.workerA), issue(f.workerB)
-	inboxDecision, err := accessrpc.NewInboxAdmissionServer(f.authority, f.certs.accessServer, f.certs.enrolled.Leaf)
+	inboxDecision, err := grpctransport.NewInboxAdmissionServer(f.authority, f.certs.accessServer, f.certs.enrolled.Leaf)
 	mustWork(t, err)
 	inboxDecisionAddr, _ := serveInboxGRPC(t, inboxDecision)
-	f.decisions, err = accessrpc.NewInboxAdmissionClient(inboxDecisionAddr, f.authority.AuthorityID(), &tls.Config{RootCAs: f.certs.roots, ServerName: "access.test", Certificates: []tls.Certificate{f.certs.enrolled}})
+	f.decisions, err = grpctransport.NewInboxAdmissionClient(inboxDecisionAddr, f.authority.AuthorityID(), &tls.Config{RootCAs: f.certs.roots, ServerName: "access.test", Certificates: []tls.Certificate{f.certs.enrolled}})
 	mustWork(t, err)
 	t.Cleanup(func() { mustWork(t, f.decisions.Close()) })
 	// This fixture leaf is not enrolled for the Inbox Access endpoint.
-	pairDecision, err := accessrpc.NewExecutionAdmissionServer(f.authority, f.certs.accessServer, f.certs.unenrolled.Leaf)
+	pairDecision, err := grpctransport.NewExecutionAdmissionServer(f.authority, f.certs.accessServer, f.certs.unenrolled.Leaf)
 	mustWork(t, err)
 	f.pairAddr, f.stopPair = serveInboxGRPC(t, pairDecision)
 	f.reopenInbox()
-	_, err = f.manual.Subscribe(outgoingCredential(ctx, f.tokenA), &inboxv1.SubscribeRequest{Namespace: "red", Topic: "events", SubscriptionId: "events"})
+	_, err = f.manual.Subscribe(rpcauth.Outgoing(ctx, f.tokenA), &inboxv1.SubscribeRequest{Namespace: "red", Topic: "events", SubscriptionId: "events"})
 	mustWork(t, err)
 	f.assign(f.workerA.SubjectID)
 	service, _, stop := f.openPoll(nil, nil, false)
@@ -415,7 +420,7 @@ func newManagedPollFixture(t *testing.T, driver string, leaseDuration time.Durat
 
 func (f *managedPollFixture) publish(payload string) {
 	f.t.Helper()
-	_, err := f.manual.Publish(outgoingCredential(f.ctx, f.userToken), &inboxv1.PublishRequest{Namespace: "red", Topic: "events", MessageId: "signal", Payload: []byte(payload)})
+	_, err := f.manual.Publish(rpcauth.Outgoing(f.ctx, f.userToken), &inboxv1.PublishRequest{Namespace: "red", Topic: "events", MessageId: "signal", Payload: []byte(payload)})
 	mustWork(f.t, err)
 }
 
@@ -430,12 +435,12 @@ func (f *managedPollFixture) reopenInbox() {
 	}
 	var err error
 	if f.driver == "" {
-		store, err = inbox.OpenSQLite(f.ctx, f.inboxPath)
+		store, err = inboxstorage.OpenSQLite(f.ctx, f.inboxPath)
 	} else {
-		store, err = inbox.OpenServerStore(f.ctx, f.driver, f.inboxPath)
+		store, err = inboxstorage.OpenServerStore(f.ctx, f.driver, f.inboxPath)
 	}
 	mustWork(f.t, err)
-	server, err := newSelectedInboxServer(f.certs.inboxServer, store, f.leaseDuration, f.authority.AuthorityID(), f.decisions)
+	server, _, err := grpctransport.NewInboxServer(f.certs.inboxServer, store, f.leaseDuration, f.authority.AuthorityID(), f.decisions)
 	mustWork(f.t, err)
 	var stop func()
 	f.inboxAddr, stop = serveInboxGRPC(f.t, server)
@@ -465,7 +470,7 @@ func (f *managedPollFixture) openPoll(pairHook, inboxHook grpc.UnaryClientInterc
 	reports := make(managedPollReports, 1)
 	store, err := f.openExecutionStore()
 	mustWork(f.t, err)
-	service, _, err := execution.NewManagedWorkloadAssignmentServices(f.ctx, store, execution.Config{
+	service, _, err := execution.NewManagedWorkloadAssignmentServices(store, execution.Config{
 		Runner: selectedFixtureRunner{}, PollInterval: time.Hour, DecodeSignal: decodeSignal, ManagedInboxFor: binding.bind,
 		Logger: slog.New(slog.NewTextHandler(reports, nil)),
 	}, f.operator, f.admitAssignment)
@@ -481,7 +486,11 @@ func (f *managedPollFixture) openPoll(pairHook, inboxHook grpc.UnaryClientInterc
 }
 
 func (f *managedPollFixture) binder(pair pairv1.ExecutionAdmissionClient, peer inboxv1.InboxServiceClient, wrong bool) managedExecutionInbox {
-	return managedExecutionInbox{authority: f.authority.AuthorityID(), access: pair, inbox: peer, bearer: func(_ context.Context, actor identity.Actor) (string, error) {
+	authority := f.authority.AuthorityID()
+	source := testExecutionPair{rpc: pair, authority: authority}
+	return managedExecutionInbox{authority: authority, access: source, consumer: func(actor identity.Actor, token string) execution.Inbox {
+		return grpctransport.NewInboxClient(peer, actor, token)
+	}, bearer: func(_ context.Context, actor identity.Actor) (string, error) {
 		if (actor.Namespace != "red" && actor.Namespace != "blue") || actor.Kind != identity.Workload {
 			return "", execution.ErrUnauthorized
 		}
@@ -497,6 +506,18 @@ func (f *managedPollFixture) binder(pair pairv1.ExecutionAdmissionClient, peer i
 			return "", execution.ErrUnauthorized
 		}
 	}}
+}
+
+type testExecutionPair struct {
+	rpc       pairv1.ExecutionAdmissionClient
+	authority string
+}
+
+func (p testExecutionPair) AdmitExecutionPair(ctx context.Context, token, namespace, owner, workload string) (access.ExecutionPairAdmission, error) {
+	ctx = metadata.NewOutgoingContext(ctx, metadata.Pairs(grpctransport.AuthorityIDHeader, p.authority, "authorization", "Bearer "+token))
+	result, err := p.rpc.AdmitPair(ctx, &decisionv1.AdmitPairRequest{Namespace: namespace, OwnerId: owner, ExpectedWorkloadId: workload})
+	return access.ExecutionPairAdmission{AuthorityID: result.GetAuthorityId(), Namespace: result.GetNamespace(),
+		OwnerID: result.GetOwnerId(), WorkloadID: result.GetWorkloadId()}, err
 }
 
 func (f *managedPollFixture) operator(_ context.Context, actor identity.Actor) (bool, error) {
@@ -535,12 +556,19 @@ func (f *managedPollFixture) assignOwner(owner identity.Actor, worker string, re
 	return receipt.Assignment.Revision
 }
 
-func (f *managedPollFixture) openExecutionStore() (*execution.WorkloadAssignmentStore, error) {
-	cutover := execution.WorkloadAssignmentCutover{}
+type pollFixtureDatabase struct{ driver, dsn string }
+
+func (db pollFixtureDatabase) Driver() string { return db.driver }
+
+func (db pollFixtureDatabase) Open(ctx context.Context) (*sql.DB, error) {
+	return serverdb.Open(ctx, db.driver, db.dsn)
+}
+
+func (f *managedPollFixture) openExecutionStore() (*executionstorage.WorkloadAssignmentStore, error) {
 	if f.driver == "" {
-		return execution.OpenSQLiteWithWorkloadAssignments(f.ctx, f.executionPath, cutover)
+		return executionstorage.OpenInstalledSQLite(f.ctx, f.executionPath)
 	}
-	return execution.OpenServerWithWorkloadAssignments(f.ctx, f.driver, f.executionPath, cutover)
+	return executionstorage.OpenInstalledServer(f.ctx, pollFixtureDatabase{f.driver, f.executionPath})
 }
 
 func (f *managedPollFixture) assertEffect(count int, expectedRun string) string {

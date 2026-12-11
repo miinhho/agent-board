@@ -1,6 +1,7 @@
 package app
 
 import (
+	"github.com/miinhho/agent-board/internal/platform/rpcauth"
 	"strings"
 	"testing"
 
@@ -24,7 +25,7 @@ func TestGatewayWorkspaceWithoutInboxOrExecution(t *testing.T) {
 		Execution: &executionSettings{InboxAddress: "ignore disabled config"},
 	}, []fixtureCredential{{Token: token, Principal: user}})
 	conn := testConnection(t, startRole(t, "gateway,workspace", settings))
-	ctx := outgoingCredential(t.Context(), token)
+	ctx := rpcauth.Outgoing(t.Context(), token)
 	_, err := gatewayv1.NewGatewayServiceClient(conn).ListCapabilities(ctx, &gatewayv1.ListCapabilitiesRequest{Namespace: user.Namespace})
 	mustWork(t, err)
 	_, err = workspacev1.NewWorkspaceServiceClient(conn).GetWorkspace(ctx, &workspacev1.GetWorkspaceRequest{Namespace: user.Namespace, WorkspaceId: "missing"})

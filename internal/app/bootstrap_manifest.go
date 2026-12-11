@@ -1,24 +1,16 @@
 package app
 
 import (
-	"bytes"
-	"crypto/tls"
-	"crypto/x509"
-	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/netip"
 	"net/url"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"time"
-	"unicode/utf8"
 
-	"github.com/miinhho/agent-board/internal/platform/vault"
+	"github.com/miinhho/agent-board/internal/app/config"
 )
 
 const (
@@ -31,22 +23,28 @@ var errBootstrapManifest = errors.New("invalid deployment manifest")
 
 type bootstrapManifest struct {
 	Version   uint     `json:"version"`
-	ScopeID   string   `json:"scope_id"`
 	Roles     []string `json:"roles"`
 	Listeners struct {
-		GRPC string            `json:"grpc"`
-		TLS  *bootstrapKeyPair `json:"tls"`
+		GRPC               string                     `json:"grpc"`
+		TLS                bootstrapKeyPair           `json:"tls"`
+		Inbox              *bootstrapTLSListener      `json:"inbox"`
+		Workspace          *bootstrapTLSListener      `json:"workspace"`
+		Execution          *bootstrapTLSListener      `json:"execution"`
+		Gateway            *bootstrapTLSListener      `json:"gateway"`
+		WorkspaceExecution *bootstrapDecisionManifest `json:"workspace_execution"`
 	} `json:"listeners"`
-	Access    bootstrapAccessManifest     `json:"access"`
-	Inbox     *bootstrapInboxManifest     `json:"inbox"`
-	Workspace *bootstrapWorkspaceManifest `json:"workspace"`
-	Telemetry *bootstrapOTLPManifest      `json:"telemetry"`
-	Secrets   bootstrapSecretSource       `json:"secrets"`
+	Access        bootstrapAccessManifest     `json:"access"`
+	Inbox         *bootstrapInboxManifest     `json:"inbox"`
+	Workspace     *bootstrapWorkspaceManifest `json:"workspace"`
+	Execution     *bootstrapExecutionManifest `json:"execution"`
+	Gateway       *bootstrapGatewayManifest   `json:"gateway"`
+	TrackedGrants *bootstrapGrants            `json:"tracked_grants"`
+	Telemetry     *bootstrapOTLPManifest      `json:"telemetry"`
 }
 
 type bootstrapKeyPair struct {
-	Cert   string    `json:"cert"`
-	KeyRef vault.Ref `json:"key_ref"`
+	Cert    string `json:"cert"`
+	KeyFile string `json:"key_file"`
 }
 
 type bootstrapSQLite struct {
@@ -55,81 +53,125 @@ type bootstrapSQLite struct {
 }
 
 func (s bootstrapSQLite) plan(dir string, role Role) (string, error) {
-	if s.Driver != "sqlite" || !validBootstrapPath(s.DataDir) {
+	if s.Driver != "sqlite" || !validBootstrapFilePath(s.DataDir) {
 		return "", fmt.Errorf("%w: %s.database requires SQLite and data_dir", errBootstrapManifest, role)
 	}
 	return filepath.Join(resolvePath(dir, s.DataDir), string(role)+".sqlite"), nil
 }
 
 type bootstrapInboxManifest struct {
-	Database      bootstrapSQLite `json:"database"`
-	LeaseDuration string          `json:"lease_duration"`
+	Database      bootstrapDatabase `json:"database"`
+	LeaseDuration string            `json:"lease_duration"`
 }
 
-func (m *bootstrapInboxManifest) plan(dir string) (string, time.Duration, error) {
-	database, err := m.Database.plan(dir, Inbox)
-	if err != nil {
-		return "", 0, err
-	}
+func (m *bootstrapInboxManifest) lease() (time.Duration, error) {
 	lease, err := parseConfiguredDuration(m.LeaseDuration, 30*time.Second)
 	if err != nil {
-		return "", 0, fmt.Errorf("%w: inbox.lease_duration", errBootstrapManifest)
+		return 0, fmt.Errorf("%w: inbox.lease_duration", errBootstrapManifest)
 	}
-	return database, lease, nil
-}
-
-type bootstrapSecretSource struct {
-	Source       string `json:"source"`
-	Path         string `json:"path"`
-	Unlock       string `json:"unlock"`
-	IdentityPath string `json:"identity_path"`
+	return lease, nil
 }
 
 type bootstrapPlan struct {
-	binding       vault.Binding
-	listen        string
-	listenerTLS   *bootstrapKeyPair
-	access        bootstrapAccessPlan
-	inboxDatabase string
-	inboxLease    time.Duration
-	workspace     *bootstrapWorkspacePlan
-	telemetry     *bootstrapOTLPPlan
-	secrets       bootstrapSecretSource
+	roles              []string
+	listener           bootstrapTLSListener
+	inboxListener      *bootstrapTLSListener
+	workspaceListener  *bootstrapTLSListener
+	executionListener  *bootstrapTLSListener
+	gatewayListener    *bootstrapTLSListener
+	workspaceExecution *bootstrapDecisionPlan
+	trackedGrants      *bootstrapGrants
+	execution          *bootstrapExecutionPlan
+	gateway            *bootstrapGatewayPlan
+	access             bootstrapAccessPlan
+	databases          map[Role]bootstrapDatabasePlan
+	inboxLease         time.Duration
+	workspace          *bootstrapWorkspacePlan
+	telemetry          *bootstrapOTLPPlan
 }
 
-// parseBootstrapManifest uses the already resolved directory of the opened
-// manifest. The resulting paths are locators, not proof of trusted custody.
 func parseBootstrapManifest(data []byte, dir string) (bootstrapPlan, error) {
 	if len(data) > maxManifestBytes || !filepath.IsAbs(dir) {
 		return bootstrapPlan{}, errBootstrapManifest
 	}
 	var m bootstrapManifest
-	if !decodeBootstrapJSON(data, &m) {
+	if !config.DecodeDeploymentJSON(data, &m) {
 		return bootstrapPlan{}, errBootstrapManifest
 	}
-	if m.Version != bootstrapVersion || !validBootstrapName(m.ScopeID) {
-		return bootstrapPlan{}, fmt.Errorf("%w: version or scope_id", errBootstrapManifest)
+	if m.Version != bootstrapVersion {
+		return bootstrapPlan{}, fmt.Errorf("%w: version", errBootstrapManifest)
 	}
 	if !m.selectedRoleSections() {
-		return bootstrapPlan{}, fmt.Errorf("%w: select Access, Inbox and/or Workspace without duplicates and supply only their role sections", errBootstrapManifest)
+		return bootstrapPlan{}, fmt.Errorf("%w: select Access, Inbox, Workspace, Execution and/or Gateway without duplicates and supply only their role sections", errBootstrapManifest)
 	}
-	if err := validateListen(m.Listeners.GRPC, m.Listeners.TLS != nil); err != nil {
-		return bootstrapPlan{}, fmt.Errorf("%w: listeners.grpc: %s", errBootstrapManifest, err)
+	listener := bootstrapTLSListener{GRPC: m.Listeners.GRPC, TLS: m.Listeners.TLS}
+	if !listener.plan(dir) {
+		return bootstrapPlan{}, fmt.Errorf("%w: listeners.grpc requires a valid address and TLS key pair", errBootstrapManifest)
 	}
-	if m.Listeners.TLS != nil && !m.Listeners.TLS.plan(dir, vault.TLSPrivateKey) {
-		return bootstrapPlan{}, fmt.Errorf("%w: listeners.tls", errBootstrapManifest)
-	}
-	access, err := m.Access.plan(dir, m.Roles, m.Listeners.TLS)
+	hasWorkspace := m.Workspace != nil
+	access, err := m.Access.plan(dir, m.Roles, listener.TLS.KeyFile, hasWorkspace)
 	if err != nil {
 		return bootstrapPlan{}, err
 	}
-	var inboxDatabase string
+	databases, err := m.databasePlans(dir)
+	if err != nil {
+		return bootstrapPlan{}, err
+	}
 	var lease time.Duration
 	if m.Inbox != nil {
-		inboxDatabase, lease, err = m.Inbox.plan(dir)
+		lease, err = m.Inbox.lease()
 		if err != nil {
 			return bootstrapPlan{}, err
 		}
+	}
+	localAccess := databases[bootstrapAccessRole].selected()
+	inboxExtra := m.Inbox != nil && localAccess
+	if extra := m.Listeners.Inbox; (extra != nil) != inboxExtra || extra != nil && !extra.plan(dir) {
+		return bootstrapPlan{}, fmt.Errorf("%w: joined Access and Inbox require listeners.inbox", errBootstrapManifest)
+	}
+	workspaceExtra := hasWorkspace && (localAccess || m.Inbox != nil)
+	if extra := m.Listeners.Workspace; (extra != nil) != workspaceExtra || extra != nil && !extra.plan(dir) {
+		return bootstrapPlan{}, fmt.Errorf("%w: joined managed Workspace requires listeners.workspace; standalone Workspace owns listeners.grpc", errBootstrapManifest)
+	}
+	executionExtra := m.Execution != nil && (localAccess || m.Inbox != nil || hasWorkspace)
+	if extra := m.Listeners.Execution; (extra != nil) != executionExtra || extra != nil && !extra.plan(dir) {
+		return bootstrapPlan{}, fmt.Errorf("%w: joined Execution requires listeners.execution; standalone Execution owns listeners.grpc", errBootstrapManifest)
+	}
+	workspaceExecution, err := m.Listeners.WorkspaceExecution.plan(dir, Execution)
+	if err != nil {
+		return bootstrapPlan{}, err
+	}
+	if workspaceExecution != nil && (!hasWorkspace || m.Execution != nil) {
+		return bootstrapPlan{}, fmt.Errorf("%w: tracked Workspace requires managed policy and exactly one local or split Execution path", errBootstrapManifest)
+	}
+	needsGrants := m.Execution != nil || workspaceExecution != nil
+	if needsGrants != (m.TrackedGrants != nil) || needsGrants && !m.TrackedGrants.plan(dir) {
+		return bootstrapPlan{}, fmt.Errorf("%w: tracked_grants require distinct run and stop key files", errBootstrapManifest)
+	}
+	var execution *bootstrapExecutionPlan
+	if m.Execution != nil {
+		execution, err = m.Execution.plan(dir, hasWorkspace, m.Inbox != nil)
+		if err != nil {
+			return bootstrapPlan{}, err
+		}
+	}
+	gatewayExtra := m.Gateway != nil && (localAccess || m.Inbox != nil || hasWorkspace || m.Execution != nil)
+	if extra := m.Listeners.Gateway; (extra != nil) != gatewayExtra || extra != nil && !extra.plan(dir) {
+		return bootstrapPlan{}, fmt.Errorf("%w: joined Gateway requires listeners.gateway; standalone Gateway owns listeners.grpc", errBootstrapManifest)
+	}
+	var gateway *bootstrapGatewayPlan
+	var gatewayHTTP *bootstrapTLSListener
+	if m.Gateway != nil {
+		gateway, err = m.Gateway.plan(dir)
+		if err != nil {
+			return bootstrapPlan{}, err
+		}
+		gatewayHTTP = gateway.http
+	}
+	if err := validateBootstrapListenerSet(&listener, m.Listeners.Inbox, m.Listeners.Workspace, m.Listeners.Execution, m.Listeners.Gateway, gatewayHTTP,
+		access.inboxDecision.tlsListener(), access.workspaceDecision.tlsListener(), access.executionDecision.tlsListener(),
+		access.gatewayDecision.tlsListener(), workspaceExecution.tlsListener()); err != nil {
+		return bootstrapPlan{}, err
 	}
 	var workspace *bootstrapWorkspacePlan
 	if m.Workspace != nil {
@@ -145,33 +187,27 @@ func parseBootstrapManifest(data []byte, dir string) (bootstrapPlan, error) {
 			return bootstrapPlan{}, err
 		}
 	}
-	if !m.Secrets.plan(dir) {
-		return bootstrapPlan{}, fmt.Errorf("%w: secrets requires one explicit source and valid unlock inputs", errBootstrapManifest)
-	}
 	return bootstrapPlan{
-		binding:       vault.Binding{ScopeID: m.ScopeID, Roles: m.Roles},
-		listen:        m.Listeners.GRPC,
-		listenerTLS:   m.Listeners.TLS,
-		access:        access,
-		inboxDatabase: inboxDatabase,
-		inboxLease:    lease,
-		workspace:     workspace,
-		telemetry:     telemetry,
-		secrets:       m.Secrets,
+		roles:              m.Roles,
+		listener:           listener,
+		inboxListener:      m.Listeners.Inbox,
+		workspaceListener:  m.Listeners.Workspace,
+		executionListener:  m.Listeners.Execution,
+		gatewayListener:    m.Listeners.Gateway,
+		gateway:            gateway,
+		workspaceExecution: workspaceExecution,
+		trackedGrants:      m.TrackedGrants,
+		execution:          execution,
+		access:             access,
+		databases:          databases,
+		inboxLease:         lease,
+		workspace:          workspace,
+		telemetry:          telemetry,
 	}, nil
 }
 
-func decodeBootstrapJSON[T any](data []byte, dst *T) bool {
-	if !utf8.Valid(data) || !bytes.HasPrefix(bytes.TrimSpace(data), []byte("{")) {
-		return false
-	}
-	keys := json.NewDecoder(bytes.NewReader(data))
-	keys.UseNumber()
-	return checkConfigKeys(keys, reflect.TypeFor[T](), true) == nil && json.Unmarshal(data, dst) == nil
-}
-
 func (m *bootstrapManifest) selectedRoleSections() bool {
-	var access, inbox, workspace bool
+	var access, inbox, workspace, execution, gateway bool
 	for _, role := range m.Roles {
 		switch Role(role) {
 		case bootstrapAccessRole:
@@ -189,11 +225,22 @@ func (m *bootstrapManifest) selectedRoleSections() bool {
 				return false
 			}
 			workspace = true
+		case Execution:
+			if execution {
+				return false
+			}
+			execution = true
+		case Gateway:
+			if gateway {
+				return false
+			}
+			gateway = true
 		default:
 			return false
 		}
 	}
-	return (access || inbox || workspace) && inbox == (m.Inbox != nil) && workspace == (m.Workspace != nil)
+	return (access || inbox || workspace || execution || gateway) && inbox == (m.Inbox != nil) &&
+		workspace == (m.Workspace != nil) && execution == (m.Execution != nil) && gateway == (m.Gateway != nil)
 }
 
 func validBootstrapName(name string) bool {
@@ -234,16 +281,12 @@ func bootstrapHTTPSOrigin(origin string) (string, bool) {
 	return host, validTCPAddress(net.JoinHostPort(host, port), false)
 }
 
-func (pair *bootstrapKeyPair) plan(dir string, typ vault.EntryType) bool {
-	if !validBootstrapFilePath(pair.Cert) || !validBootstrapRef(pair.KeyRef, typ) {
+func (pair *bootstrapKeyPair) plan(dir string) bool {
+	if !validBootstrapFilePath(pair.Cert) || !resolveBootstrapFile(dir, &pair.KeyFile) {
 		return false
 	}
 	pair.Cert = resolvePath(dir, pair.Cert)
 	return true
-}
-
-func validBootstrapRef(ref vault.Ref, typ vault.EntryType) bool {
-	return ref.Type == typ && validBootstrapHexID(string(ref.ID))
 }
 
 func validBootstrapHexID(id string) bool {
@@ -252,34 +295,18 @@ func validBootstrapHexID(id string) bool {
 	}) < 0
 }
 
-func (source *bootstrapSecretSource) plan(dir string) bool {
-	if !validBootstrapFilePath(source.Path) {
+func resolveBootstrapFile(dir string, path *string) bool {
+	if !validBootstrapFilePath(*path) {
 		return false
 	}
-	source.Path = resolvePath(dir, source.Path)
-	switch source.Source {
-	case "mounted":
-		return source.Unlock == "" && source.IdentityPath == ""
-	case "age":
-		switch source.Unlock {
-		case "passphrase":
-			return source.IdentityPath == ""
-		case "identity":
-			if validBootstrapFilePath(source.IdentityPath) {
-				source.IdentityPath = resolvePath(dir, source.IdentityPath)
-				return filepath.Clean(source.IdentityPath) != filepath.Clean(source.Path)
-			}
-		}
-	}
-	return false
+	*path = resolvePath(dir, *path)
+	return true
 }
 
 func validBootstrapFilePath(path string) bool {
 	if !validBootstrapPath(path) {
 		return false
 	}
-	// Check before resolving relative locators so a custody reader never
-	// receives a cleaned substitute for the selected file's raw path.
 	start := 0
 	for i := range len(path) {
 		if path[i] != '\\' && path[i] != '/' {
@@ -293,188 +320,4 @@ func validBootstrapFilePath(path string) bool {
 	}
 	part := path[start:]
 	return part != "" && part != "." && part != ".."
-}
-
-// The caller owns path custody, pins the selected handles and closes them.
-// Preflight reads only these inputs; it has no resource activation hooks.
-type bootstrapInputs struct {
-	source, identity       io.Reader
-	listenerCert, accessCA io.Reader
-	accessCerts            map[Role]io.Reader
-	providerCA             io.Reader
-	otlpCA, otlpClientCert io.Reader
-}
-
-type bootstrapReady struct {
-	listen, inboxDatabase string
-	inboxLease            time.Duration
-	listenerTLS           *tls.Config
-	access                bootstrapAccessReady
-	workspace             *bootstrapWorkspaceReady
-	telemetry             *bootstrapOTLPReady
-}
-
-// Format keeps the compiled private keys out of diagnostics.
-func (bootstrapReady) Format(out fmt.State, _ rune) {
-	_, _ = io.WriteString(out, "[redacted bootstrap settings]")
-}
-
-func (p bootstrapPlan) preflight(in bootstrapInputs, passphrase []byte) (bootstrapReady, error) {
-	if err := p.preflightAmbient(); err != nil {
-		return bootstrapReady{}, err
-	}
-	snapshot, err := p.readSnapshot(in, passphrase)
-	if err != nil {
-		return bootstrapReady{}, fmt.Errorf("secrets: %w", err)
-	}
-	return p.preflightSnapshot(in, snapshot)
-}
-
-func (p bootstrapPlan) preflightAmbient() error {
-	if p.telemetry != nil {
-		if err := p.telemetry.signals.rejectAmbient(); err != nil {
-			return fmt.Errorf("%w: %w", errBootstrapAmbient, err)
-		}
-	}
-	return nil
-}
-
-func (p bootstrapPlan) preflightSnapshot(in bootstrapInputs, snapshot *vault.Snapshot) (bootstrapReady, error) {
-	var serverTLS *tls.Config
-	if p.listenerTLS != nil {
-		cert, err := bootstrapCertificate(snapshot, *p.listenerTLS, in.listenerCert, x509.ExtKeyUsageServerAuth)
-		if err != nil {
-			return bootstrapReady{}, fmt.Errorf("listeners.tls: %w", err)
-		}
-		serverTLS = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
-	}
-	access, err := p.access.preflight(snapshot, p.binding.Roles, in, serverTLS)
-	if err != nil {
-		return bootstrapReady{}, err
-	}
-	var workspace *bootstrapWorkspaceReady
-	if p.workspace != nil {
-		workspace, err = p.workspace.preflight(snapshot, in.providerCA)
-		if err != nil {
-			return bootstrapReady{}, fmt.Errorf("workspace provider: %w", err)
-		}
-	}
-	var telemetry *bootstrapOTLPReady
-	if p.telemetry != nil {
-		telemetry, err = p.telemetry.preflight(snapshot, in.otlpCA, in.otlpClientCert)
-		if err != nil {
-			return bootstrapReady{}, fmt.Errorf("telemetry: %w", err)
-		}
-	}
-	return bootstrapReady{
-		listen: p.listen, inboxDatabase: p.inboxDatabase, inboxLease: p.inboxLease,
-		listenerTLS: serverTLS, access: access,
-		workspace: workspace,
-		telemetry: telemetry,
-	}, nil
-}
-
-func (p bootstrapPlan) readSnapshot(in bootstrapInputs, passphrase []byte) (*vault.Snapshot, error) {
-	if in.source != nil {
-		switch p.secrets.Source {
-		case "mounted":
-			if in.identity == nil && len(passphrase) == 0 {
-				return vault.ReadMounted(in.source, p.binding)
-			}
-		case "age":
-			switch p.secrets.Unlock {
-			case "passphrase":
-				if in.identity == nil {
-					return vault.ReadPassphrase(in.source, passphrase, p.binding)
-				}
-			case "identity":
-				if in.identity != nil && len(passphrase) == 0 {
-					return vault.ReadX25519(in.source, in.identity, p.binding)
-				}
-			}
-		}
-	}
-	return nil, vault.ErrRead
-}
-
-func readBootstrapCertificate(in io.Reader) ([]byte, error) {
-	if in != nil {
-		data, err := io.ReadAll(io.LimitReader(in, maxCertificateBytes+1))
-		if err == nil && len(data) > 0 && len(data) <= maxCertificateBytes {
-			return data, nil
-		}
-	}
-	return nil, errors.New("cannot read certificate input")
-}
-
-func bootstrapCertificate(snapshot *vault.Snapshot, pair bootstrapKeyPair, in io.Reader, usage x509.ExtKeyUsage) (tls.Certificate, error) {
-	key, err := snapshot.Resolve(pair.KeyRef)
-	if err != nil {
-		return tls.Certificate{}, err
-	}
-	defer clear(key)
-	return bootstrapCertificateWithKey(in, key, usage)
-}
-
-func bootstrapCertificateWithKey(in io.Reader, key []byte, usage x509.ExtKeyUsage) (tls.Certificate, error) {
-	certPEM, err := readBootstrapCertificate(in)
-	if err != nil {
-		return tls.Certificate{}, err
-	}
-	cert, err := tls.X509KeyPair(certPEM, key)
-	// GODEBUG=x509keypairleaf=0 leaves Leaf unset even for a valid pair.
-	if err == nil && cert.Leaf == nil {
-		cert.Leaf, err = x509.ParseCertificate(cert.Certificate[0])
-	}
-	if err != nil {
-		return tls.Certificate{}, errors.New("invalid certificate and private key pair")
-	}
-	for _, der := range cert.Certificate[1:] {
-		if _, err := x509.ParseCertificate(der); err != nil {
-			return tls.Certificate{}, errors.New("invalid certificate chain")
-		}
-	}
-	if len(cert.Leaf.ExtKeyUsage) == 0 && len(cert.Leaf.UnknownExtKeyUsage) == 0 {
-		return cert, nil
-	}
-	for _, permitted := range cert.Leaf.ExtKeyUsage {
-		if permitted == usage || permitted == x509.ExtKeyUsageAny {
-			return cert, nil
-		}
-	}
-	return tls.Certificate{}, errors.New("certificate does not permit its configured TLS use")
-}
-
-func bootstrapRoots(in io.Reader) (*x509.CertPool, error) {
-	data, err := readBootstrapCertificate(in)
-	if err != nil {
-		return nil, err
-	}
-	data = bytes.TrimSpace(data)
-	if len(data) == 0 {
-		return nil, errors.New("invalid certificate bundle")
-	}
-	roots := x509.NewCertPool()
-	for rest := data; len(rest) != 0; rest = bytes.TrimSpace(rest) {
-		if !bytes.HasPrefix(rest, []byte("-----BEGIN CERTIFICATE-----")) {
-			return nil, errors.New("invalid certificate bundle")
-		}
-		// Decode searches past malformed blocks. Limit it to this block so
-		// a later valid CA cannot hide a damaged one.
-		current, next := rest, []byte(nil)
-		if i := bytes.Index(rest, []byte("\n-----BEGIN ")); i >= 0 {
-			current, next = rest[:i+1], rest[i+1:]
-		}
-		block, trailing := pem.Decode(current)
-		if block == nil || block.Type != "CERTIFICATE" || len(block.Headers) != 0 || len(bytes.TrimSpace(trailing)) != 0 {
-			return nil, errors.New("invalid certificate bundle")
-		}
-		cert, err := x509.ParseCertificate(block.Bytes)
-		if err != nil || !cert.IsCA {
-			return nil, errors.New("invalid CA certificate")
-		}
-		roots.AddCert(cert)
-		rest = next
-	}
-	return roots, nil
 }

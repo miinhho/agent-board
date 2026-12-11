@@ -26,8 +26,8 @@ func (s *Service) Start(ctx context.Context) error {
 		if s.managedInbox != nil || s.config.InboxFor != nil {
 			consumers.Go(func() { s.inboxLoop(life) })
 		}
-		if stopper, ok := s.config.Runner.(ProgramStopper); ok {
-			consumers.Go(func() { s.commandStopLoop(life, stopper) })
+		if s.stopClaim != nil {
+			consumers.Go(func() { s.commandStopLoop(life) })
 		}
 		s.runLoop(life)
 		consumers.Wait()
@@ -106,7 +106,7 @@ func (s *Service) runLoop(ctx context.Context) {
 				break
 			}
 			id := input.Attempt.ID
-			deadline := input.localDeadline
+			deadline := input.LocalDeadline
 			if deadline.IsZero() {
 				deadline = input.Attempt.Deadline
 			}
@@ -160,17 +160,13 @@ func (s *Service) runLoop(ctx context.Context) {
 // Keep database due dates absolute in Store.NextWake, but arm process timers
 // using elapsed time from a local monotonic reading, not the host wall clock.
 func (s *Service) nextWake(ctx context.Context, canClaim bool, backoff WakeBackoff) (time.Time, time.Duration, error) {
-	if store, ok := s.store.(*sqlStore); ok && store.now == nil {
-		start := time.Now()
-		due, sampled, err := store.nextWake(ctx, s.config.MaxConcurrent, canClaim, backoff)
-		if due.IsZero() {
-			return due, 0, err
-		}
-		delay := due.Sub(sampled)
-		return start.Add(delay), delay - time.Since(start), err
+	start := time.Now()
+	due, sampled, err := s.store.NextWake(ctx, s.config.MaxConcurrent, canClaim, backoff)
+	if due.IsZero() {
+		return due, 0, err
 	}
-	due, err := s.store.NextWake(ctx, s.config.MaxConcurrent, canClaim, backoff)
-	return due, due.Sub(s.now()), err
+	delay := due.Sub(sampled)
+	return start.Add(delay), delay - time.Since(start), err
 }
 
 func (s *Service) runProgram(ctx context.Context, input AttemptInput) {
@@ -224,6 +220,5 @@ func (s *Service) finishProgram(ctx context.Context, in AttemptInput, outcome Ou
 }
 
 func (s *Service) claim(ctx context.Context) (ClaimedAttempt, error) {
-	_, tracked := s.config.Runner.(ProgramStopper)
-	return s.store.Claim(ctx, s.config.MaxConcurrent, tracked)
+	return s.store.Claim(ctx, s.config.MaxConcurrent, s.stopClaim != nil)
 }

@@ -20,7 +20,41 @@ type attemptProvider interface {
 
 const stopTimeout = 4 * time.Second
 
-func (s *Service) runAttempt(ctx context.Context, record Record, command Command) (RunResult, error) {
+// TrackedCommandNotSubmitted reports an admission refusal before reservation,
+// not a provider failure or evidence about an earlier submission.
+type TrackedCommandNotSubmitted struct{ cause error }
+
+func (e *TrackedCommandNotSubmitted) Error() string { return e.cause.Error() }
+func (e *TrackedCommandNotSubmitted) Unwrap() error { return e.cause }
+
+// RunTracked runs an exact attempt only while check admits it, both before
+// provider resolution and at the durable submission fence.
+func (s *PolicyService) RunTracked(ctx context.Context, actor identity.Actor, id string, command Command, check func(context.Context) error) (RunResult, error) {
+	if command.AttemptID == "" {
+		return RunResult{}, ErrInvalidArgument
+	}
+	record, err := s.commandTarget(ctx, actor, id, command)
+	if err != nil {
+		return RunResult{}, err
+	}
+	if _, ok := s.provider.(attemptProvider); !ok || check == nil {
+		return RunResult{}, &TrackedCommandNotSubmitted{cause: errors.New("gated tracked Workspace command is unavailable")}
+	}
+	ctx, cancel := context.WithDeadline(ctx, record.ExpiresAt)
+	defer cancel()
+	admit := func(ctx context.Context) error {
+		if err := check(ctx); err != nil {
+			return &TrackedCommandNotSubmitted{cause: err}
+		}
+		return nil
+	}
+	if err := admit(ctx); err != nil {
+		return RunResult{}, err
+	}
+	return s.runAttempt(ctx, record, command, admit)
+}
+
+func (s *Service) runAttempt(ctx context.Context, record Record, command Command, admit func(context.Context) error) (RunResult, error) {
 	id := command.AttemptID
 	// Workspace owns the foreground observation. If the RPC goes away before
 	// init, the provider may already have started the command. Keep its stream
@@ -43,7 +77,7 @@ func (s *Service) runAttempt(ctx context.Context, record Record, command Command
 		defer cancel()
 		stop := context.AfterFunc(s.lifetime, cancel)
 		defer stop()
-		result, err := s.observeCommand(stream, ctx, cancel, record, command)
+		result, err := s.observeCommand(stream, ctx, cancel, record, command, admit)
 		// The foreground exit is authoritative even when a stop-evidence write
 		// is slow or fails. Don't turn successful external effects into retries.
 		done <- outcome{result, err}
@@ -64,8 +98,13 @@ func (s *Service) runAttempt(ctx context.Context, record Record, command Command
 	}
 }
 
-func (s *Service) observeCommand(stream, caller context.Context, cancel context.CancelFunc, record Record, command Command) (RunResult, error) {
+func (s *Service) observeCommand(stream, caller context.Context, cancel context.CancelFunc, record Record, command Command, admit func(context.Context) error) (RunResult, error) {
 	beforeSubmit := func() error {
+		if admit != nil {
+			if err := admit(caller); err != nil {
+				return err
+			}
+		}
 		reserved, err := s.store.ReserveCommand(caller, record.ID, command.AttemptID)
 		if err != nil {
 			return err

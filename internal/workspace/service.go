@@ -52,8 +52,14 @@ type Store interface {
 	FindWorkspace(ctx context.Context, actor identity.Actor, id string) (Record, error)
 	ListWorkspaces(ctx context.Context, actor identity.Actor, after string, limit int) ([]Summary, string, error)
 	MarkDeleted(ctx context.Context, id string) error
+	// ReserveCommand permits submission only for the caller that inserts the
+	// reservation; a prior stop fence and a prior reservation both return false.
 	ReserveCommand(ctx context.Context, workspaceID, attemptID string) (bool, error)
+	// BindCommand saves the first handle and reports any stop requested while
+	// the handle was pending. Missing, already-bound, and exited rows are refused.
 	BindCommand(ctx context.Context, workspaceID, attemptID, handle string) (stopping bool, err error)
+	// StopCommand fences an unreserved attempt, or preserves the existing
+	// command's handle and exit evidence while retaining its stop request.
 	StopCommand(ctx context.Context, workspaceID, attemptID string) (handle string, exited bool, err error)
 	CommandExited(ctx context.Context, workspaceID, attemptID string) error
 }
@@ -122,7 +128,7 @@ type RunResult struct {
 type Service struct {
 	store         Store
 	provider      Provider
-	prepareCreate func(context.Context, identity.Actor, CreateRequest) (createReservation, error)
+	prepareCreate func(context.Context, identity.Actor, CreateRequest) (CreateReservation, error)
 	maxTTL        time.Duration
 	observerGate  sync.Mutex
 	observers     sync.WaitGroup
@@ -130,10 +136,12 @@ type Service struct {
 	stopObservers context.CancelFunc
 }
 
-type createReservation struct {
-	record Record
-	ttl    time.Duration
-	fresh  bool
+// CreateReservation is the persisted result of preparing a Workspace create.
+// Only a fresh reservation permits submitting the requested provider mutation.
+type CreateReservation struct {
+	Record Record
+	TTL    time.Duration
+	Fresh  bool
 }
 
 func NewService(store Store, provider Provider, cfg Config) (*Service, error) {
@@ -145,12 +153,12 @@ func NewService(store Store, provider Provider, cfg Config) (*Service, error) {
 	for _, image := range cfg.AllowedImages {
 		images[image] = struct{}{}
 	}
-	return newService(store, provider, cfg.MaxTTL, func(ctx context.Context, actor identity.Actor, req CreateRequest) (createReservation, error) {
+	return newService(store, provider, cfg.MaxTTL, func(ctx context.Context, actor identity.Actor, req CreateRequest) (CreateReservation, error) {
 		return prepareStaticCreate(ctx, store, actor, req, cfg, images)
 	}), nil
 }
 
-func newService(store Store, provider Provider, commandMaxTTL time.Duration, prepare func(context.Context, identity.Actor, CreateRequest) (createReservation, error)) *Service {
+func newService(store Store, provider Provider, commandMaxTTL time.Duration, prepare func(context.Context, identity.Actor, CreateRequest) (CreateReservation, error)) *Service {
 	life, stop := context.WithCancel(context.Background())
 	return &Service{store: store, provider: provider, prepareCreate: prepare, maxTTL: commandMaxTTL, lifetime: life, stopObservers: stop}
 }
@@ -174,13 +182,13 @@ func (s *Service) Create(ctx context.Context, actor identity.Actor, req CreateRe
 	if err != nil {
 		return Workspace{}, err
 	}
-	record := reservation.record
-	if !reservation.fresh {
+	record := reservation.Record
+	if !reservation.Fresh {
 		return s.replayCreate(ctx, record, req)
 	}
 
 	// Never resubmit an ambiguous create; the provider TTL bounds orphan lifetime.
-	runtime, err := s.provider.Create(ctx, record.ID, record.Image, reservation.ttl)
+	runtime, err := s.provider.Create(ctx, record.ID, record.Image, reservation.TTL)
 	if errors.Is(err, ErrCreateRejected) {
 		// Persist a known rejection even if the request was canceled after the reply.
 		releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -196,36 +204,36 @@ func (s *Service) Create(ctx context.Context, actor identity.Actor, req CreateRe
 	return s.bindCreate(ctx, record, runtime)
 }
 
-func prepareStaticCreate(ctx context.Context, store Store, actor identity.Actor, req CreateRequest, cfg Config, images map[string]struct{}) (createReservation, error) {
+func prepareStaticCreate(ctx context.Context, store Store, actor identity.Actor, req CreateRequest, cfg Config, images map[string]struct{}) (CreateReservation, error) {
 	record, err := store.FindOperation(ctx, actor, req.OperationID)
 	if err == nil {
-		return createReservation{record: record}, nil
+		return CreateReservation{Record: record}, nil
 	}
 	if !errors.Is(err, ErrNotFound) {
-		return createReservation{}, err
+		return CreateReservation{}, err
 	}
 	image, ttl, err := resolveCreate(req, cfg, func(image string) bool {
 		_, ok := images[image]
 		return ok
 	})
 	if err != nil {
-		return createReservation{}, err
+		return CreateReservation{}, err
 	}
 	record = Record{ID: rand.Text(), Owner: actor, Request: req, Image: image}
 	for {
 		reserved, err := store.Reserve(ctx, record)
 		if err != nil {
-			return createReservation{}, err
+			return CreateReservation{}, err
 		}
 		if reserved {
-			return createReservation{record: record, ttl: ttl, fresh: true}, nil
+			return CreateReservation{Record: record, TTL: ttl, Fresh: true}, nil
 		}
 		existing, err := store.FindOperation(ctx, actor, req.OperationID)
 		if errors.Is(err, ErrNotFound) {
 			// The competing create was rejected and released its reservation.
 			continue
 		}
-		return createReservation{record: existing}, err
+		return CreateReservation{Record: existing}, err
 	}
 }
 
@@ -320,7 +328,7 @@ func (s *Service) Run(ctx context.Context, actor identity.Actor, id string, comm
 	ctx, cancel := context.WithDeadline(ctx, record.ExpiresAt)
 	defer cancel()
 	if command.AttemptID != "" {
-		return s.runAttempt(ctx, record, command)
+		return s.runAttempt(ctx, record, command, nil)
 	}
 	return s.provider.Run(ctx, record.ProviderID, command)
 }

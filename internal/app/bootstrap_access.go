@@ -1,115 +1,234 @@
 package app
 
 import (
-	"crypto"
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
 	"net"
 	"slices"
-
-	"github.com/miinhho/agent-board/internal/platform/vault"
 )
 
-// This role belongs to the versioned bootstrap contract, not the legacy CLI.
 const bootstrapAccessRole Role = "access"
 
 type bootstrapAccessManifest struct {
-	AuthorityID string                    `json:"authority_id"`
-	Database    *bootstrapSQLite          `json:"database"`
-	Address     *string                   `json:"address"`
-	CA          *string                   `json:"ca"`
-	Clients     map[Role]bootstrapKeyPair `json:"clients"`
+	AuthorityID       string                     `json:"authority_id"`
+	Database          *bootstrapDatabase         `json:"database"`
+	Address           *string                    `json:"address"`
+	CA                *string                    `json:"ca"`
+	Clients           map[Role]bootstrapKeyPair  `json:"clients"`
+	InboxDecision     *bootstrapDecisionManifest `json:"inbox_decision"`
+	InboxServerCert   *string                    `json:"inbox_server_cert"`
+	WorkspaceDecision *bootstrapDecisionManifest `json:"workspace_decision"`
+	WorkspacePeer     *bootstrapPeerManifest     `json:"workspace_peer"`
+	ExecutionDecision *bootstrapDecisionManifest `json:"execution_decision"`
+	ExecutionPeer     *bootstrapPeerManifest     `json:"execution_peer"`
+	GatewayDecision   *bootstrapDecisionManifest `json:"gateway_decision"`
+	GatewayPeer       *bootstrapPeerManifest     `json:"gateway_peer"`
 }
 
 type bootstrapAccessPlan struct {
-	authorityID string
-	database    string
-	remote      *bootstrapAccessRemotePlan
+	authorityID                                                          string
+	remote                                                               *bootstrapAccessRemotePlan
+	inboxDecision, workspaceDecision, executionDecision, gatewayDecision *bootstrapDecisionPlan
 }
 
 type bootstrapAccessRemotePlan struct {
-	target, serverName, ca string
-	clients                map[Role]bootstrapKeyPair
+	target, serverName, ca                    string
+	inboxServerCert                           string
+	clients                                   map[Role]bootstrapKeyPair
+	workspacePeer, executionPeer, gatewayPeer *bootstrapAccessPeer
+}
+
+type bootstrapAccessPeer struct {
+	target, serverName, ca, serverCert string
 }
 
 type bootstrapAccessReady struct {
-	authorityID string
-	database    string
-	target      string
-	clients     map[Role]*tls.Config
+	authorityID                                                          string
+	target                                                               string
+	clients                                                              map[Role]*tls.Config
+	inboxDecision, workspaceDecision, executionDecision, gatewayDecision *bootstrapDecisionReady
+	workspaceTarget, executionTarget, gatewayTarget                      string
 }
 
-func (m bootstrapAccessManifest) plan(dir string, roles []string, listener *bootstrapKeyPair) (bootstrapAccessPlan, error) {
+func (m bootstrapAccessManifest) plan(dir string, roles []string, listenerKey string, hasWorkspace bool) (bootstrapAccessPlan, error) {
 	if !validBootstrapHexID(m.AuthorityID) {
 		return bootstrapAccessPlan{}, fmt.Errorf("%w: access.authority_id", errBootstrapManifest)
 	}
 	if slices.Contains(roles, string(bootstrapAccessRole)) {
-		if m.Database == nil || m.Address != nil || m.CA != nil || m.Clients != nil {
-			return bootstrapAccessPlan{}, fmt.Errorf("%w: selected Access requires a SQLite database and no split-client settings", errBootstrapManifest)
+		if m.Database == nil || m.Address != nil || m.CA != nil || m.Clients != nil || m.InboxServerCert != nil ||
+			m.WorkspacePeer != nil || m.ExecutionPeer != nil || m.GatewayPeer != nil {
+			return bootstrapAccessPlan{}, fmt.Errorf("%w: selected Access requires a database and no split-client settings", errBootstrapManifest)
 		}
-		database, err := m.Database.plan(dir, bootstrapAccessRole)
+		inboxDecision, err := m.InboxDecision.plan(dir, Inbox)
 		if err != nil {
 			return bootstrapAccessPlan{}, err
 		}
-		return bootstrapAccessPlan{authorityID: m.AuthorityID, database: database}, nil
+		workspaceDecision, err := m.WorkspaceDecision.plan(dir, Workspace)
+		if err != nil {
+			return bootstrapAccessPlan{}, err
+		}
+		executionDecision, err := m.ExecutionDecision.plan(dir, Execution)
+		if err != nil {
+			return bootstrapAccessPlan{}, err
+		}
+		gatewayDecision, err := m.GatewayDecision.plan(dir, Gateway)
+		if err != nil {
+			return bootstrapAccessPlan{}, err
+		}
+		return bootstrapAccessPlan{authorityID: m.AuthorityID, inboxDecision: inboxDecision,
+			workspaceDecision: workspaceDecision, executionDecision: executionDecision, gatewayDecision: gatewayDecision}, nil
 	}
-	if m.Address == nil || m.CA == nil {
-		return bootstrapAccessPlan{}, fmt.Errorf("%w: split Access requires an explicit address and CA", errBootstrapManifest)
+	needsShared := slices.Contains(roles, string(Inbox))
+	execution := slices.Contains(roles, string(Execution))
+	gateway := slices.Contains(roles, string(Gateway))
+	if needsShared != (m.Address != nil) || needsShared != (m.CA != nil) ||
+		hasWorkspace != (m.WorkspacePeer != nil) || execution != (m.ExecutionPeer != nil) ||
+		gateway != (m.GatewayPeer != nil) || m.Database != nil ||
+		m.InboxDecision != nil || m.WorkspaceDecision != nil || m.ExecutionDecision != nil || m.GatewayDecision != nil || len(m.Clients) != len(roles) {
+		return bootstrapAccessPlan{}, fmt.Errorf("%w: split Access requires only the selected role peers and one client key pair per role", errBootstrapManifest)
 	}
-	target, secure, err := peerTarget(*m.Address)
-	if m.Database != nil || err != nil || !secure || !validBootstrapFilePath(*m.CA) || len(m.Clients) != len(roles) {
-		return bootstrapAccessPlan{}, fmt.Errorf("%w: split Access requires a TLS address, CA and one client key pair per selected role", errBootstrapManifest)
+	remote := bootstrapAccessRemotePlan{clients: m.Clients}
+	if needsShared {
+		target, secure, err := peerTarget(*m.Address)
+		if err != nil || !secure || !validBootstrapFilePath(*m.CA) {
+			return bootstrapAccessPlan{}, fmt.Errorf("%w: split Access requires a TLS address and CA", errBootstrapManifest)
+		}
+		remote.target = target
+		remote.serverName, _, _ = net.SplitHostPort(target)
+		remote.ca = resolvePath(dir, *m.CA)
 	}
-	seen := make(map[vault.EntryID]bool, len(roles)+1)
-	if listener != nil {
-		seen[listener.KeyRef.ID] = true
+	peers := [...]struct {
+		role     Role
+		manifest *bootstrapPeerManifest
+		plan     **bootstrapAccessPeer
+	}{
+		{Workspace, m.WorkspacePeer, &remote.workspacePeer},
+		{Execution, m.ExecutionPeer, &remote.executionPeer},
+		{Gateway, m.GatewayPeer, &remote.gatewayPeer},
 	}
+	for i, peer := range peers {
+		if peer.manifest == nil {
+			continue
+		}
+		plan, err := peer.manifest.plan(dir)
+		if err != nil {
+			return bootstrapAccessPlan{}, fmt.Errorf("access.%s_peer: %w", peer.role, err)
+		}
+		clash := remote.target != "" && listenConflict(remote.target, plan.target)
+		for _, prior := range peers[:i] {
+			if other := *prior.plan; other != nil && listenConflict(other.target, plan.target) {
+				clash = true
+			}
+		}
+		if clash {
+			return bootstrapAccessPlan{}, fmt.Errorf("%w: access.%s_peer requires a distinct TLS address", errBootstrapManifest, peer.role)
+		}
+		*peer.plan = plan
+	}
+	if (m.InboxServerCert != nil) != needsShared {
+		return bootstrapAccessPlan{}, fmt.Errorf("%w: split Inbox requires access.inbox_server_cert", errBootstrapManifest)
+	}
+	if m.InboxServerCert != nil {
+		if !validBootstrapFilePath(*m.InboxServerCert) {
+			return bootstrapAccessPlan{}, fmt.Errorf("%w: access.inbox_server_cert requires a split Inbox role and exact certificate path", errBootstrapManifest)
+		}
+		remote.inboxServerCert = resolvePath(dir, *m.InboxServerCert)
+	}
+	seen := make(map[string]bool, len(roles)+1)
+	seen[listenerKey] = true
 	for _, name := range roles {
 		role := Role(name)
 		client := m.Clients[role]
-		if !client.plan(dir, vault.TLSPrivateKey) || seen[client.KeyRef.ID] {
+		if !client.plan(dir) || seen[client.KeyFile] {
 			return bootstrapAccessPlan{}, fmt.Errorf("%w: access.clients.%s requires a distinct client key pair", errBootstrapManifest, role)
 		}
-		seen[client.KeyRef.ID] = true
+		seen[client.KeyFile] = true
 		m.Clients[role] = client
 	}
-	host, _, _ := net.SplitHostPort(target)
-	return bootstrapAccessPlan{authorityID: m.AuthorityID, remote: &bootstrapAccessRemotePlan{
-		target: target, serverName: host, ca: resolvePath(dir, *m.CA), clients: m.Clients,
-	}}, nil
+	return bootstrapAccessPlan{authorityID: m.AuthorityID, remote: &remote}, nil
 }
 
-func (p bootstrapAccessPlan) preflight(snapshot *vault.Snapshot, roles []string, in bootstrapInputs, listener *tls.Config) (bootstrapAccessReady, error) {
-	ready := bootstrapAccessReady{authorityID: p.authorityID, database: p.database}
+func (p bootstrapAccessPlan) preflight(roles []string, keys *bootstrapTLSKeys) (bootstrapAccessReady, error) {
+	ready := bootstrapAccessReady{authorityID: p.authorityID}
 	if p.remote == nil {
+		decision, err := p.inboxDecision.preflight(keys)
+		if err != nil {
+			return bootstrapAccessReady{}, fmt.Errorf("access.inbox_decision: %w", err)
+		}
+		ready.inboxDecision = decision
+		workspaceDecision, err := p.workspaceDecision.preflight(keys)
+		if err != nil {
+			return bootstrapAccessReady{}, fmt.Errorf("access.workspace_decision: %w", err)
+		}
+		ready.workspaceDecision = workspaceDecision
+		ready.executionDecision, err = p.executionDecision.preflight(keys)
+		if err != nil {
+			return bootstrapAccessReady{}, fmt.Errorf("access.execution_decision: %w", err)
+		}
+		ready.gatewayDecision, err = p.gatewayDecision.preflight(keys)
+		if err != nil {
+			return bootstrapAccessReady{}, fmt.Errorf("access.gateway_decision: %w", err)
+		}
 		return ready, nil
 	}
-	roots, err := bootstrapRoots(in.accessCA)
-	if err != nil {
-		return bootstrapAccessReady{}, fmt.Errorf("access CA: %w", err)
+	var sharedRoots *x509.CertPool
+	if p.remote.target != "" {
+		var err error
+		sharedRoots, err = bootstrapRoots(p.remote.ca)
+		if err != nil {
+			return bootstrapAccessReady{}, fmt.Errorf("access CA: %w", err)
+		}
 	}
 	ready.target = p.remote.target
 	ready.clients = make(map[Role]*tls.Config, len(roles))
-	keys := make([]crypto.PublicKey, 0, len(roles)+1)
-	if listener != nil {
-		keys = append(keys, listener.Certificates[0].Leaf.PublicKey)
+	var verifyInboxServer func(tls.ConnectionState) error
+	if p.remote.inboxServerCert != "" {
+		leaf, err := bootstrapPeerLeaf(p.remote.inboxServerCert, sharedRoots, p.remote.serverName, x509.ExtKeyUsageServerAuth)
+		if err != nil {
+			return bootstrapAccessReady{}, fmt.Errorf("access.inbox_server_cert: %w", err)
+		}
+		if err := keys.add(leaf); err != nil {
+			return bootstrapAccessReady{}, fmt.Errorf("access.inbox_server_cert: %w", err)
+		}
+		verifyInboxServer = bootstrapVerifyPeerLeaf(leaf)
 	}
 	for _, name := range roles {
 		role := Role(name)
-		cert, err := bootstrapCertificate(snapshot, p.remote.clients[role], in.accessCerts[role], x509.ExtKeyUsageClientAuth)
+		cert, err := bootstrapCertificate(p.remote.clients[role], x509.ExtKeyUsageClientAuth)
 		if err != nil {
 			return bootstrapAccessReady{}, fmt.Errorf("access client TLS for %s: %w", role, err)
 		}
-		key, ok := cert.Leaf.PublicKey.(interface{ Equal(crypto.PublicKey) bool })
-		if !ok {
-			return bootstrapAccessReady{}, fmt.Errorf("access client TLS for %s: unsupported client identity key", role)
+		if err := keys.add(cert.Leaf); err != nil {
+			return bootstrapAccessReady{}, fmt.Errorf("access client TLS for %s: %w", role, err)
 		}
-		if slices.ContainsFunc(keys, key.Equal) {
-			return bootstrapAccessReady{}, fmt.Errorf("access client TLS for %s: client identity is reused", role)
+		config := &tls.Config{Certificates: []tls.Certificate{cert}, RootCAs: sharedRoots, ServerName: p.remote.serverName, MinVersion: tls.VersionTLS12}
+		switch {
+		case role == Inbox:
+			config.VerifyConnection = verifyInboxServer
+		case role == Workspace && p.remote.workspacePeer != nil:
+			config, err = p.remote.workspacePeer.preflight(keys)
+			if err != nil {
+				return bootstrapAccessReady{}, fmt.Errorf("access.workspace_peer: %w", err)
+			}
+			config.Certificates = []tls.Certificate{cert}
+			ready.workspaceTarget = p.remote.workspacePeer.target
+		case role == Execution:
+			config, err = p.remote.executionPeer.preflight(keys)
+			if err != nil {
+				return bootstrapAccessReady{}, fmt.Errorf("access.execution_peer: %w", err)
+			}
+			config.Certificates = []tls.Certificate{cert}
+			ready.executionTarget = p.remote.executionPeer.target
+		case role == Gateway:
+			config, err = p.remote.gatewayPeer.preflight(keys)
+			if err != nil {
+				return bootstrapAccessReady{}, fmt.Errorf("access.gateway_peer: %w", err)
+			}
+			config.Certificates = []tls.Certificate{cert}
+			ready.gatewayTarget = p.remote.gatewayPeer.target
 		}
-		keys = append(keys, key)
-		ready.clients[role] = &tls.Config{Certificates: []tls.Certificate{cert}, RootCAs: roots, ServerName: p.remote.serverName, MinVersion: tls.VersionTLS12}
+		ready.clients[role] = config
 	}
 	return ready, nil
 }

@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"github.com/miinhho/agent-board/internal/platform/otlphttp"
 	"io"
 	"net"
 	"net/http"
@@ -95,10 +96,7 @@ func TestBootstrapOTLPExporterRetryDecisions(t *testing.T) {
 				}
 				return dial(ctx, network, address)
 			}
-			client := &http.Client{Transport: bootstrapOTLPRoundTripper{
-				transport: transport, endpoint: endpoint, signal: bootstrapOTLPSignalNames[tc.signal],
-				headerName: "Authorization", headerValue: otlpFixtureHeader,
-			}}
+			client := &http.Client{Transport: otlphttp.Bind(transport, endpoint, bootstrapOTLPSignalNames[tc.signal], "Authorization", otlpFixtureHeader)}
 			// Use the same production HTTP transport with short fixture-only
 			// options. The pinned exporters make the retry decisions themselves.
 			const initial, maximum, elapsed = 5 * time.Millisecond, 10 * time.Millisecond, 3 * time.Second
@@ -197,7 +195,7 @@ func TestBootstrapOTLPForwardedRetryAfterIsCanonical(t *testing.T) {
 			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, endpoint, nil)
 			mustWork(t, err)
 			transport := collector.Client().Transport.(*http.Transport)
-			resp, err := (bootstrapOTLPRoundTripper{transport: transport, endpoint: endpoint, signal: "traces"}).RoundTrip(req)
+			resp, err := otlphttp.Bind(transport, endpoint, "traces", "", "").RoundTrip(req)
 			mustWork(t, err)
 			defer func() { _ = resp.Body.Close() }()
 			body, err := io.ReadAll(resp.Body)

@@ -11,6 +11,7 @@ import (
 	"github.com/miinhho/agent-board/internal/platform/dbtest"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/miinhho/agent-board/internal/workspace"
+	workspacestorage "github.com/miinhho/agent-board/internal/workspace/storage"
 )
 
 type durableStore interface {
@@ -36,9 +37,9 @@ func (f storeFixture) open(t *testing.T) durableStore {
 	var s durableStore
 	var err error
 	if f.driver == "sqlite" {
-		s, err = workspace.OpenSQLite(t.Context(), f.dsn)
+		s, err = workspacestorage.OpenSQLite(t.Context(), f.dsn)
 	} else {
-		s, err = workspace.OpenServerStore(t.Context(), f.driver, f.dsn)
+		s, err = workspacestorage.OpenServerStore(t.Context(), f.driver, f.dsn)
 	}
 	requireError(t, err, nil)
 	t.Cleanup(func() { closeWorkspace(t, s) })
@@ -61,7 +62,7 @@ func TestServerStoreConcurrentOpenAndProviderSelection(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
 			type result struct {
-				store    *workspace.ServerStore
+				store    *workspacestorage.ServerStore
 				provider string
 				err      error
 			}
@@ -70,7 +71,7 @@ func TestServerStoreConcurrentOpenAndProviderSelection(t *testing.T) {
 			for _, name := range []string{"opensandbox", "cubesandbox"} {
 				go func() {
 					<-start
-					store, err := workspace.OpenServerStore(ctx, driver, dsn)
+					store, err := workspacestorage.OpenServerStore(ctx, driver, dsn)
 					opened <- result{store, name, err}
 				}()
 			}
@@ -104,7 +105,7 @@ func TestServerStoreConcurrentOpenAndProviderSelection(t *testing.T) {
 			}
 			closeWorkspace(t, a.store)
 			closeWorkspace(t, b.store)
-			s, err := workspace.OpenServerStore(ctx, driver, dsn)
+			s, err := workspacestorage.OpenServerStore(ctx, driver, dsn)
 			requireError(t, err, nil)
 			t.Cleanup(func() { closeWorkspace(t, s) })
 			requireError(t, s.SetProvider(ctx, a.provider), nil)
@@ -205,6 +206,11 @@ func TestCommandStopBeforeHandle(t *testing.T) {
 			}
 			requireError(t, launcher.CommandExited(ctx, sibling.space, sibling.attempt), nil)
 		}
+		const fenced = "stop-before-launch"
+		handle, exited, err = stopper.StopCommand(ctx, "space-a", fenced)
+		if err != nil || handle != "" || !exited {
+			t.Fatalf("stop before reservation = %q, %t, %v", handle, exited, err)
+		}
 		closeWorkspace(t, launcher)
 		closeWorkspace(t, stopper)
 		reopened := db.open(t)
@@ -216,6 +222,16 @@ func TestCommandStopBeforeHandle(t *testing.T) {
 		handle, exited, err = reopened.StopCommand(ctx, "space-a", attempt)
 		if err != nil || handle != original || !exited {
 			t.Fatalf("confirmed stop = %q, %t, %v", handle, exited, err)
+		}
+		won, err := reopened.ReserveCommand(ctx, "space-a", fenced)
+		if err != nil || won {
+			t.Fatalf("restart lost the no-start fence: won=%t, err=%v", won, err)
+		}
+		_, err = reopened.BindCommand(ctx, "space-a", fenced, "impossible")
+		requireError(t, err, workspace.ErrNotFound)
+		handle, exited, err = reopened.StopCommand(ctx, "space-a", fenced)
+		if err != nil || handle != "" || !exited {
+			t.Fatalf("binding overwrote no-start evidence: %q, %t, %v", handle, exited, err)
 		}
 	})
 }

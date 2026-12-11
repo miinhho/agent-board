@@ -29,54 +29,95 @@ func (p PushPolicy) Validate() error {
 	return err
 }
 
-func (p PushPolicy) compile() (string, map[destinationKey]string, error) {
-	if err := gateway.ValidateA2AHTTPS(p.RelayURL); err != nil {
+func (p PushPolicy) compile() (string, map[PushScope]string, error) {
+	u, err := gateway.ParseA2AEndpoint(p.RelayURL)
+	if err != nil {
 		return "", nil, err
 	}
-	u, _ := url.Parse(p.RelayURL)
 	if u.Path == "" || len(p.Destinations) == 0 {
 		return "", nil, fmt.Errorf("%w: push requires a callback path and approved destinations", gateway.ErrInvalid)
 	}
-	approved := make(map[destinationKey]string, len(p.Destinations))
+	approved := make(map[PushScope]string, len(p.Destinations))
 	for _, d := range p.Destinations {
-		if !identity.ValidNamespace(d.Namespace) || gateway.ValidateID(d.Capability) != nil || gateway.ValidateA2AHTTPS(d.Upstream) != nil || gateway.ValidateA2AHTTPS(d.URL) != nil || d.URL == p.RelayURL || !safeHeaderToken(d.Bearer) {
+		if _, _, err := d.endpoints(p.RelayURL); err != nil || !safeHeaderToken(d.Bearer) {
 			return "", nil, fmt.Errorf("%w: invalid push destination policy", gateway.ErrInvalid)
 		}
-		k := destinationKey{d.Namespace, d.Capability, d.Upstream, d.URL}
-		if _, ok := approved[k]; ok {
+		if _, ok := approved[d.PushScope]; ok {
 			return "", nil, fmt.Errorf("%w: duplicate push destination", gateway.ErrInvalid)
 		}
-		approved[k] = d.Bearer
+		approved[d.PushScope] = d.Bearer
 	}
 	return u.Path, approved, nil
 }
 
-type PushDestination struct {
+// PushScope is the exact authorization tuple; normalized origins are only for TLS pinning.
+type PushScope struct {
 	Namespace  string `json:"namespace"`
 	Capability string `json:"capability"`
 	Upstream   string `json:"upstream"`
 	URL        string `json:"url"`
-	Bearer     string `json:"bearer"`
 }
-type destinationKey struct{ namespace, capability, upstream, url string }
+
+func (s PushScope) endpoints(relayURL string) (upstream, destination *url.URL, err error) {
+	if !identity.ValidNamespace(s.Namespace) || gateway.ValidateID(s.Capability) != nil || s.URL == relayURL {
+		return nil, nil, gateway.ErrInvalid
+	}
+	upstream, err = gateway.ParseA2AEndpoint(s.Upstream)
+	if err != nil {
+		return nil, nil, err
+	}
+	destination, err = gateway.ParseA2AEndpoint(s.URL)
+	return upstream, destination, err
+}
+
+type PushDestination struct {
+	PushScope
+	Bearer string `json:"bearer"`
+}
+
 type PushRelay struct {
-	service  *gateway.Service
-	client   *http.Client
-	relayURL string
-	path     string
-	approved map[destinationKey]string
-	admit    func(identity.Actor) bool
+	service   *gateway.Service
+	client    *http.Client
+	relayURL  string
+	path      string
+	approved  map[PushScope]string
+	check     func(context.Context, identity.Actor, gateway.PushCredentialRef) error
+	installed bool
 }
 
 func NewPushRelay(s *gateway.Service, policy PushPolicy, transport http.RoundTripper, admit func(identity.Actor) bool) (*PushRelay, error) {
 	if admit == nil {
 		return nil, fmt.Errorf("%w: push requires namespace admission", gateway.ErrInvalid)
 	}
+	return newPushRelay(s, policy, transport, func(_ context.Context, actor identity.Actor, _ gateway.PushCredentialRef) error {
+		if !admit(actor) {
+			return gateway.ErrForbidden
+		}
+		return nil
+	}, false)
+}
+
+// NewInstalledPushRelay requires live Access and a dedicated pinned transport.
+func NewInstalledPushRelay(s *gateway.Service, policy PushPolicy, transport *PushTransport, check func(context.Context, identity.Actor, gateway.PushCredentialRef) error) (*PushRelay, error) {
+	if transport == nil || check == nil {
+		return nil, fmt.Errorf("%w: installed push requires a transport and live Access", gateway.ErrInvalid)
+	}
+	return newPushRelay(s, policy, transport, check, true)
+}
+
+func newPushRelay(s *gateway.Service, policy PushPolicy, transport http.RoundTripper, check func(context.Context, identity.Actor, gateway.PushCredentialRef) error, installed bool) (*PushRelay, error) {
 	path, approved, err := policy.compile()
 	if err != nil {
 		return nil, err
 	}
-	return &PushRelay{s, upstreamhttp.NewClient(transport), policy.RelayURL, path, approved, admit}, nil
+	return &PushRelay{service: s, client: upstreamhttp.NewClient(transport), relayURL: policy.RelayURL, path: path, approved: approved, check: check, installed: installed}, nil
+}
+
+type pushCredentialKey struct{}
+
+// WithPushCredential attaches nonsecret creator metadata from HTTP admission.
+func WithPushCredential(ctx context.Context, ref gateway.PushCredentialRef) context.Context {
+	return context.WithValue(ctx, pushCredentialKey{}, ref)
 }
 
 func safeHeaderToken(s string) bool {
@@ -91,8 +132,8 @@ func safeHeaderToken(s string) bool {
 	return true
 }
 func (r *PushRelay) Path() string { return r.path }
-func (r *PushRelay) Handler(id string, resolve gateway.PrincipalResolver) (http.Handler, error) {
-	return newHandler(r.service, id, resolve, r.client.Transport, r)
+func (r *PushRelay) Handler(id string, resolve gateway.PrincipalResolver, upstream http.RoundTripper) (http.Handler, error) {
+	return newHandler(r.service, id, resolve, upstream, r)
 }
 
 func (h *messageEndpoint) pushTask(ctx context.Context, namespace string, id a2a.TaskID) (gateway.PushTask, error) {
@@ -106,10 +147,25 @@ func (h *messageEndpoint) pushTask(ctx context.Context, namespace string, id a2a
 	if h.push == nil {
 		return t, a2a.ErrPushNotificationNotSupported
 	}
+	if err := checkVerification(ctx, t.A2ATaskRoute); err != nil {
+		return t, err
+	}
 	return t, nil
 }
 func config(task a2a.TaskID, b gateway.PushBinding) *a2a.PushConfig {
 	return &a2a.PushConfig{TaskID: task, ID: b.ID, URL: b.Destination, Token: b.Token, Auth: &a2a.PushAuthInfo{Scheme: "Bearer"}}
+}
+
+func (h *messageEndpoint) pushFence(ctx context.Context, id a2a.TaskID, task gateway.PushTask) func(context.Context) error {
+	if fence := h.dispatchCheck(ctx, taskScope{id: id, route: task.A2ATaskRoute}); fence != nil {
+		return fence
+	}
+	return func(context.Context) error {
+		if h.push.installed {
+			return gateway.ErrAuthorityUnavailable
+		}
+		return nil
+	}
 }
 
 func (h *messageEndpoint) CreateTaskPushConfig(ctx context.Context, req *a2a.PushConfig) (*a2a.PushConfig, error) {
@@ -128,24 +184,48 @@ func (h *messageEndpoint) CreateTaskPushConfig(ctx context.Context, req *a2a.Pus
 	if !supported {
 		return nil, a2a.ErrPushNotificationNotSupported
 	}
-	if h.push.approved[destinationKey{p.Namespace, h.capabilityID, t.Endpoint, req.URL}] == "" || (req.ID != "" && gateway.ValidateID(req.ID) != nil) || (req.Token != "" && !safeHeaderToken(req.Token)) || req.Auth != nil && (!strings.EqualFold(req.Auth.Scheme, "Bearer") || req.Auth.Credentials != "") {
+	if h.push.approved[PushScope{p.Namespace, h.capabilityID, t.Endpoint, req.URL}] == "" || (req.ID != "" && gateway.ValidateID(req.ID) != nil) || (req.Token != "" && !safeHeaderToken(req.Token)) || req.Auth != nil && (!strings.EqualFold(req.Auth.Scheme, "Bearer") || req.Auth.Credentials != "") {
 		return nil, a2a.ErrInvalidParams
+	}
+	binding := gateway.PushBinding{ID: req.ID, Destination: req.URL, Token: req.Token}
+	if h.push.installed {
+		binding.Access, _ = ctx.Value(pushCredentialKey{}).(gateway.PushCredentialRef)
+		binding.RelayURL = h.push.relayURL
+		if !binding.Access.Bound() {
+			return nil, admissionUnavailable()
+		}
+	}
+	fence := h.pushFence(ctx, req.TaskID, t)
+	if err := fence(ctx); err != nil {
+		return nil, publicError(err)
 	}
 	upctx, cancel := context.WithTimeout(ctx, upstreamhttp.Timeout)
 	defer cancel()
 	deadline, _ := upctx.Deadline()
-	r, err := t.Reserve(upctx, gateway.PushBinding{ID: req.ID, Destination: req.URL, Token: req.Token}, deadline)
+	r, err := t.Reserve(upctx, binding, deadline)
 	if err != nil {
+		if errors.Is(err, gateway.ErrConflict) {
+			return nil, a2a.NewError(a2a.ErrUnsupportedOperation, "Push registration conflicts with an existing binding").
+				WithErrorInfoMeta(map[string]string{"agentBoardPush": "conflict"})
+		}
 		return nil, publicError(err)
 	}
 	if r.Credential == "" {
+		if err := fence(ctx); err != nil {
+			return nil, publicError(err)
+		}
 		return config(req.TaskID, r.PushBinding), nil
 	}
 	upstream := &a2a.PushConfig{TaskID: a2a.TaskID(t.UpstreamID), ID: r.RemoteID, URL: h.push.relayURL, Auth: &a2a.PushAuthInfo{Scheme: "Bearer", Credentials: r.Credential}}
 	var result *a2a.PushConfig
 	outcome := gateway.PushUncertain
+	var fenceErr error
+	beforeSend := func(ctx context.Context) error {
+		fenceErr = fence(ctx)
+		return fenceErr
+	}
 	lookup := func() (*a2a.PushConfig, error) {
-		return callUnary[a2a.PushConfig](upctx, h.upstream, t.Endpoint, "GetTaskPushNotificationConfig", &a2a.GetTaskPushConfigRequest{TaskID: upstream.TaskID, ID: r.RemoteID})
+		return callUnary[a2a.PushConfig](upctx, h.push.client, t.Endpoint, "GetTaskPushNotificationConfig", &a2a.GetTaskPushConfigRequest{TaskID: upstream.TaskID, ID: r.RemoteID}, beforeSend)
 	}
 	if r.Retry {
 		// The earlier Create may have succeeded before its acknowledgement was lost.
@@ -155,15 +235,15 @@ func (h *messageEndpoint) CreateTaskPushConfig(ctx context.Context, req *a2a.Pus
 		}
 	}
 	if result == nil && err == nil {
-		result, err = callUnary[a2a.PushConfig](upctx, h.upstream, t.Endpoint, "CreateTaskPushNotificationConfig", upstream)
-		if err != nil && r.Retry {
+		result, err = callUnary[a2a.PushConfig](upctx, h.push.client, t.Endpoint, "CreateTaskPushNotificationConfig", upstream, beforeSend)
+		if fenceErr == nil && err != nil && r.Retry {
 			// The first Create can commit after our Get returned not found.
 			// Even a duplicate-ID rejection cannot settle the original attempt.
 			result, err = lookup()
 			if err != nil {
 				err = a2a.ErrInternalError
 			}
-		} else if errors.Is(err, a2a.ErrInvalidParams) || errors.Is(err, a2a.ErrTaskNotFound) || errors.Is(err, a2a.ErrPushNotificationNotSupported) || errors.Is(err, a2a.ErrUnsupportedOperation) {
+		} else if fenceErr == nil && (errors.Is(err, a2a.ErrInvalidParams) || errors.Is(err, a2a.ErrTaskNotFound) || errors.Is(err, a2a.ErrPushNotificationNotSupported) || errors.Is(err, a2a.ErrUnsupportedOperation)) {
 			outcome = gateway.PushRejected
 		}
 	}
@@ -177,10 +257,17 @@ func (h *messageEndpoint) CreateTaskPushConfig(ctx context.Context, req *a2a.Pus
 	// known decision. Keep transport failures recoverable under the same ID.
 	settle, stop := context.WithTimeout(context.WithoutCancel(ctx), upstreamhttp.Timeout)
 	defer stop()
-	if settleErr := t.Settle(settle, r, outcome); settleErr != nil {
+	settleErr := t.Settle(settle, r, outcome)
+	if fenceErr != nil {
+		return nil, publicError(fenceErr)
+	}
+	if settleErr != nil {
 		return nil, publicError(settleErr)
 	}
 	if err != nil {
+		return nil, publicError(err)
+	}
+	if err := fence(ctx); err != nil {
 		return nil, publicError(err)
 	}
 	return config(req.TaskID, r.PushBinding), nil
@@ -197,6 +284,12 @@ func (h *messageEndpoint) GetTaskPushConfig(ctx context.Context, req *a2a.GetTas
 	if err != nil {
 		return nil, publicError(err)
 	}
+	if b.Access.Bound() != h.push.installed {
+		return nil, a2a.ErrTaskNotFound
+	}
+	if err := h.pushFence(ctx, req.TaskID, t)(ctx); err != nil {
+		return nil, publicError(err)
+	}
 	return config(req.TaskID, b), nil
 }
 func (h *messageEndpoint) ListTaskPushConfigs(ctx context.Context, req *a2a.ListTaskPushConfigRequest) (*a2a.ListTaskPushConfigResponse, error) {
@@ -211,7 +304,7 @@ func (h *messageEndpoint) ListTaskPushConfigs(ctx context.Context, req *a2a.List
 	if n == 0 {
 		n = 50
 	}
-	rows, err := t.Bindings(ctx, req.PageToken, n+1)
+	rows, err := t.Bindings(ctx, req.PageToken, n+1, h.push.installed)
 	if err != nil {
 		return nil, publicError(err)
 	}
@@ -222,6 +315,9 @@ func (h *messageEndpoint) ListTaskPushConfigs(ctx context.Context, req *a2a.List
 	}
 	for _, b := range rows {
 		out.Configs = append(out.Configs, config(req.TaskID, b))
+	}
+	if err := h.pushFence(ctx, req.TaskID, t)(ctx); err != nil {
+		return nil, publicError(err)
 	}
 	return out, nil
 }
@@ -237,7 +333,18 @@ func (h *messageEndpoint) DeleteTaskPushConfig(ctx context.Context, req *a2a.Del
 	if err != nil {
 		return publicError(err)
 	}
-	_, err = callUnary[struct{}](ctx, h.upstream, t.Endpoint, "DeleteTaskPushNotificationConfig", &a2a.DeleteTaskPushConfigRequest{TaskID: a2a.TaskID(t.UpstreamID), ID: b.RemoteID})
+	if b.Access.Bound() != h.push.installed {
+		return a2a.ErrTaskNotFound
+	}
+	var fenceErr error
+	fence := h.pushFence(ctx, req.TaskID, t)
+	_, err = callUnary[struct{}](ctx, h.push.client, t.Endpoint, "DeleteTaskPushNotificationConfig", &a2a.DeleteTaskPushConfigRequest{TaskID: a2a.TaskID(t.UpstreamID), ID: b.RemoteID}, func(ctx context.Context) error {
+		fenceErr = fence(ctx)
+		return fenceErr
+	})
+	if fenceErr != nil {
+		return publicError(fenceErr)
+	}
 	if err != nil && !errors.Is(err, a2a.ErrTaskNotFound) {
 		return publicError(err)
 	}
@@ -258,28 +365,37 @@ func (r *PushRelay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
-	authorize := func() (gateway.PushDelivery, string) {
+	resolve := func() (gateway.PushDelivery, bool) {
 		d, err := r.service.ResolvePushDelivery(req.Context(), auth)
-		if err != nil {
-			if errors.Is(err, gateway.ErrNotFound) {
-				w.WriteHeader(http.StatusUnauthorized)
-			} else {
-				w.WriteHeader(http.StatusServiceUnavailable)
-			}
-			return gateway.PushDelivery{}, ""
-		}
-		if !r.admit(d.Owner) {
+		switch {
+		case errors.Is(err, gateway.ErrNotFound), err == nil && (d.Access.Bound() != r.installed || r.installed && d.RelayURL != r.relayURL):
 			w.WriteHeader(http.StatusUnauthorized)
-			return gateway.PushDelivery{}, ""
+		case err != nil:
+			w.WriteHeader(http.StatusServiceUnavailable)
+		default:
+			return d, true
 		}
-		bearer := r.approved[destinationKey{d.Owner.Namespace, d.Capability, d.Endpoint, d.Destination}]
-		if bearer == "" {
-			w.WriteHeader(http.StatusForbidden)
-		}
-		return d, bearer
+		return gateway.PushDelivery{}, false
 	}
-	d, bearer := authorize()
+	admit := func(d gateway.PushDelivery) bool {
+		err := r.check(req.Context(), d.Owner, d.Access)
+		switch {
+		case err == nil:
+			return true
+		case errors.Is(err, gateway.ErrForbidden):
+			w.WriteHeader(http.StatusUnauthorized)
+		default:
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+		return false
+	}
+	d, ok := resolve()
+	if !ok || !admit(d) {
+		return
+	}
+	bearer := r.approved[PushScope{d.Owner.Namespace, d.Capability, d.Endpoint, d.Destination}]
 	if bearer == "" {
+		w.WriteHeader(http.StatusForbidden)
 		return
 	}
 	raw, err := boundedBody(req.Body)
@@ -318,7 +434,15 @@ func (r *PushRelay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	}
 	// Reading the body may outlive the registration or its owner's grant.
 	// A credential names one immutable binding; never use an earlier decision.
-	if _, bearer := authorize(); bearer == "" {
+	if !admit(d) {
+		return
+	}
+	current, ok := resolve()
+	if !ok {
+		return
+	}
+	if current != d {
+		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
 	resp, err := r.client.Do(out)

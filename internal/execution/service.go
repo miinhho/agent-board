@@ -47,43 +47,36 @@ type Store interface {
 	Claim(ctx context.Context, capacity int, commandTracked bool) (ClaimedAttempt, error)
 	CompleteAttempt(context.Context, AttemptInput, Outcome, error) (RunTrace, error)
 	ActiveAttempts(context.Context) (map[string]struct{}, error)
-	NextWake(ctx context.Context, capacity int, canClaim bool, backoff WakeBackoff) (time.Time, error)
+	// NextWake returns a deadline and the clock sample used to calculate it.
+	NextWake(ctx context.Context, capacity int, canClaim bool, backoff WakeBackoff) (due, sampled time.Time, err error)
 	Close() error
 }
 
 type Service struct {
 	store        Store
-	managedInbox *managedTaskStore
+	managedInbox ManagedInboxStore
+	stopClaim    func(context.Context, CommandStopClaim) (bool, error)
 	config       Config
-	now          func() time.Time
 	wake         chan struct{}
 	lifecycle    sync.Mutex
 	stop         context.CancelFunc
 	done         chan struct{}
 }
 
-// NewService binds the consumers to a store. Close this service after Stop
-// succeeds. Path is used only by Open, not by an injected store.
+// NewService binds the consumers to a store. Close it after Stop succeeds.
 func NewService(store Store, config Config) (*Service, error) {
-	if store == nil {
+	if store == nil || config.ManagedInboxFor != nil {
 		return nil, ErrInvalid
 	}
-	s, err := newService(config)
+	s, err := newService(config, false)
 	if err != nil {
 		return nil, err
 	}
 	s.store = store
-	if config.ManagedInboxFor != nil {
-		var ok bool
-		s.managedInbox, ok = store.(*managedTaskStore)
-		if !ok {
-			return nil, ErrInvalid
-		}
-	}
 	return s, nil
 }
 
-func newService(config Config) (*Service, error) {
+func newService(config Config, installed bool) (*Service, error) {
 	hasInbox := config.InboxFor != nil || config.ManagedInboxFor != nil
 	if config.Runner == nil || config.MaxConcurrent < 0 || config.PollInterval < 0 ||
 		hasInbox != (config.DecodeSignal != nil) || (config.InboxFor != nil && config.ManagedInboxFor != nil) {
@@ -98,7 +91,19 @@ func newService(config Config) (*Service, error) {
 	if config.Logger == nil {
 		config.Logger = slog.Default()
 	}
-	return &Service{config: config, now: time.Now, wake: make(chan struct{}, 1)}, nil
+	service := &Service{config: config, wake: make(chan struct{}, 1)}
+	if installed {
+		stopper, ok := config.Runner.(CommandClaimStopper)
+		if !ok {
+			return nil, ErrInvalid
+		}
+		service.stopClaim = stopper.StopClaim
+	} else if stopper, ok := config.Runner.(ProgramStopper); ok {
+		service.stopClaim = func(ctx context.Context, claim CommandStopClaim) (bool, error) {
+			return stopper.StopAttempt(ctx, claim.Owner, claim.WorkspaceID, claim.AttemptID)
+		}
+	}
+	return service, nil
 }
 
 func (s *Service) Close() error { return s.store.Close() }
@@ -138,7 +143,7 @@ func normalizeSpec(spec TaskSpec) (TaskSpec, error) {
 	if spec.Schedule.Kind == "" {
 		spec.Schedule.Kind = ScheduleManual
 	}
-	spec.Schedule.At = clockTime(spec.Schedule.At)
+	spec.Schedule.At = ClockTime(spec.Schedule.At)
 	if spec.Schedule.Cron != "" {
 		if spec.Schedule.Kind != ScheduleRecurring || !spec.Schedule.At.IsZero() || spec.Schedule.Every != 0 {
 			return TaskSpec{}, ErrInvalid
@@ -310,8 +315,7 @@ func (s *Service) CancelRun(ctx context.Context, actor identity.Actor, id string
 		return Run{}, err
 	}
 	s.nudge()
-	stopper, ok := s.config.Runner.(ProgramStopper)
-	if attemptID == "" || !ok {
+	if attemptID == "" || s.stopClaim == nil {
 		return run, nil
 	}
 	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), commandStopTimeout+2*time.Second)
@@ -323,8 +327,8 @@ func (s *Service) CancelRun(ctx context.Context, actor identity.Actor, id string
 	if claim.RunID == "" {
 		return run, nil
 	}
-	confirmed, err := s.performCommandStop(stopCtx, stopper, claim)
-	if err != nil && !errors.Is(err, errStaleCommandStop) {
+	confirmed, err := s.performCommandStop(stopCtx, claim)
+	if err != nil && !errors.Is(err, ErrStaleCommandStop) {
 		return Run{}, err
 	}
 	if confirmed {

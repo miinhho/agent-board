@@ -20,7 +20,7 @@ func TestManagedInboxAssignmentChangesBeforeSettlement(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	path := filepath.Join(t.TempDir(), "execution.sqlite")
-	writer, err := OpenSQLiteWithWorkloadAssignments(ctx, path, WorkloadAssignmentCutover{})
+	writer, err := OpenInstalledSQLite(ctx, path)
 	check(t, err)
 	defer func() { check(t, writer.Close()) }()
 	operator := func(_ context.Context, actor identity.Actor) (bool, error) { return actor == testOwner, nil }
@@ -63,9 +63,10 @@ func TestManagedInboxAssignmentChangesBeforeSettlement(t *testing.T) {
 	db.SetMaxOpenConns(1)
 	defer func() { check(t, db.Close()) }()
 	defer unblock()
-	pollStore := &WorkloadAssignmentStore{store: &sqlStore{queries: queries{conn: db}, db: db, now: time.Now}}
-	service, _, err := NewManagedWorkloadAssignmentServices(ctx, pollStore, Config{
-		Runner:       programFunc(func(context.Context, AttemptInput) (Outcome, error) { return Outcome{}, nil }),
+	pollStore, err := openInstalledSQLiteFixture(ctx, path, db)
+	check(t, err)
+	service, _, err := NewManagedWorkloadAssignmentServices(pollStore, Config{
+		Runner:       installedTestRunner{},
 		DecodeSignal: func(d Delivery) (Signal, error) { return Signal{Payload: d.Payload}, nil },
 		ManagedInboxFor: func(_ context.Context, binding InboxBinding, worker string) (ManagedInboxConsumer, error) {
 			binds++
@@ -91,7 +92,7 @@ func TestManagedInboxAssignmentChangesBeforeSettlement(t *testing.T) {
 		t.Fatal("poll never reached the receipt commit boundary")
 	}
 	var runID string
-	check(t, writer.store.QueryRowContext(ctx, `SELECT run_id FROM execution_receipts WHERE task_id = ? AND message_id = ?`,
+	check(t, writer.store.db.QueryRowContext(ctx, `SELECT run_id FROM execution_receipts WHERE task_id = ? AND message_id = ?`,
 		task.ID, delivery.MessageID).Scan(&runID))
 	if runID == "" || acks != 0 {
 		t.Fatal("receipt must be durable and settlement not yet invoked")

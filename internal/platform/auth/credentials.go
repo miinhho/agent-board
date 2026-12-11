@@ -57,10 +57,19 @@ func NewCredentials(entries []Credential) (*Credentials, error) {
 // ErrUnauthenticated never reveals whether a presented credential was known.
 var ErrUnauthenticated = errors.New("invalid or missing bearer credential")
 
+// ParseBearer extracts a credential without deciding whether it is accepted.
+func ParseBearer(header string) (string, error) {
+	scheme, token, found := strings.Cut(header, " ")
+	if !found || !strings.EqualFold(scheme, "bearer") || token == "" {
+		return "", ErrUnauthenticated
+	}
+	return token, nil
+}
+
 func (c *Credentials) Authenticate(header string) (identity.Principal, error) {
-	scheme, raw, found := strings.Cut(header, " ")
-	if !found || !strings.EqualFold(scheme, "bearer") || raw == "" {
-		return identity.Principal{}, ErrUnauthenticated
+	raw, err := ParseBearer(header)
+	if err != nil {
+		return identity.Principal{}, err
 	}
 	principal, ok := c.principals[sha256.Sum256([]byte(raw))]
 	if !ok {

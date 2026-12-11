@@ -21,8 +21,10 @@ import (
 	accessv1 "github.com/miinhho/agent-board/gen/go/access/v1"
 	gatewayv1 "github.com/miinhho/agent-board/gen/go/gateway/v1"
 	"github.com/miinhho/agent-board/internal/access"
-	"github.com/miinhho/agent-board/internal/access/accessrpc"
+	accessstorage "github.com/miinhho/agent-board/internal/access/storage"
 	"github.com/miinhho/agent-board/internal/platform/identity"
+	"github.com/miinhho/agent-board/internal/platform/rpcauth"
+	grpctransport "github.com/miinhho/agent-board/internal/transport/grpc"
 	"go.uber.org/fx"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -40,12 +42,12 @@ func TestGatewayConfiguredGrantAdapters(t *testing.T) {
 			decision := &gatewayAdmission{
 				authority: authority.AuthorityID(), source: authority,
 				caller: func(ctx context.Context, bearer string) (*accessv1.GetCallerResponse, error) {
-					return accessrpc.ReadCaller(ctx, authority, bearer)
+					return grpctransport.ReadAccessCaller(ctx, authority, bearer)
 				},
 			}
 			var stopAccess func()
 			if mode == "split" {
-				address, cert, _, stop := startGatewayAdmissionReceiver(t, authority)
+				address, _, cert, _, stop := startGatewayAdmissionReceiver(t, authority)
 				remote := dialGatewayAdmission(t, address, authority.AuthorityID(), cert)
 				decision.source, decision.caller, stopAccess = remote, remote.GetCaller, stop
 			}
@@ -59,8 +61,8 @@ func TestGatewayConfiguredGrantAdapters(t *testing.T) {
 			provider.StartTLS()
 			t.Cleanup(provider.Close)
 			gatewayA := startConfiguredGrantGateway(t, ctx, operator, member, decision)
-			operatorCall := outgoingCredential(ctx, operatorBearer)
-			memberCall := outgoingCredential(ctx, memberBearer)
+			operatorCall := rpcauth.Outgoing(ctx, operatorBearer)
+			memberCall := rpcauth.Outgoing(ctx, memberBearer)
 			seedConfiguredGrantGateway(t, operatorCall, gatewayA.rpc, provider.URL, "a", member.SubjectID)
 
 			read := func(call context.Context, req *gatewayv1.ReadConfiguredGrantContextRequest, want codes.Code) *gatewayv1.ReadConfiguredGrantContextResponse {
@@ -171,7 +173,7 @@ func TestGatewayConfiguredGrantAdapters(t *testing.T) {
 
 func configuredGrantTestAuthority(t *testing.T, ctx context.Context) (*access.Store, string, identity.Principal, identity.Principal, string, string) {
 	t.Helper()
-	store, err := access.OpenSQLite(ctx, filepath.Join(t.TempDir(), "access.sqlite"))
+	store, err := accessstorage.OpenSQLite(ctx, filepath.Join(t.TempDir(), "access.sqlite"))
 	mustWork(t, err)
 	t.Cleanup(func() { mustWork(t, store.Close()) })
 	admin := identity.Principal{Kind: identity.User, SubjectID: "access-admin"}
@@ -266,6 +268,11 @@ func grantFixtureRoute(path, capability, size, token string) url.Values {
 		query.Set("pageToken", token)
 	}
 	return query
+}
+
+type a2aConfiguredGrantPage struct {
+	Path, Permission, NextPageToken string
+	Principals                      []struct{ SubjectID string }
 }
 
 func (g configuredGrantTestGateway) grant(t *testing.T, ctx context.Context, bearer string, query url.Values, want int, reason string) a2aConfiguredGrantPage {

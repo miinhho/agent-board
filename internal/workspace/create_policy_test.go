@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"path/filepath"
 	"reflect"
 	"sync"
 	"sync/atomic"
@@ -14,15 +13,16 @@ import (
 
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/miinhho/agent-board/internal/workspace"
+	workspacestorage "github.com/miinhho/agent-board/internal/workspace/storage"
 )
 
 var policyOperator = identity.Actor{Namespace: "west", Principal: identity.Principal{Kind: identity.User, SubjectID: "operator"}}
 
-func TestManagedCreatePolicyUpgradeAndRestart(t *testing.T) {
-	runWorkspaceStores(t, testManagedCreatePolicyUpgradeAndRestart)
+func TestManagedCreatePolicyRestart(t *testing.T) {
+	runWorkspaceStores(t, testManagedCreatePolicyRestart)
 }
 
-func testManagedCreatePolicyUpgradeAndRestart(t *testing.T, db storeFixture) {
+func testManagedCreatePolicyRestart(t *testing.T, db storeFixture) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	oldExpiry := time.Now().UTC().Add(time.Minute)
@@ -47,35 +47,17 @@ func testManagedCreatePolicyUpgradeAndRestart(t *testing.T, db storeFixture) {
 		writeSandbox(t, w, http.StatusOK, "Running", oldExpiry)
 	})
 	provider := newProvider(t, mux)
-	legacyStore := db.open(t)
-	requireError(t, legacyStore.SetProvider(ctx, "opensandbox"), nil)
-	legacy, err := workspace.NewService(legacyStore, provider, policy)
-	requireError(t, err, nil)
 	oldReq := workspace.CreateRequest{OperationID: "existing", Image: "ubuntu:test", TTL: time.Minute}
-	old, err := legacy.Create(ctx, owner, oldReq)
-	requireError(t, err, nil)
-	legacy.StopObservers()
-	closeWorkspace(t, legacyStore)
-
 	limits := managedPolicyLimits()
 	store, svc := db.policyService(t, ctx, provider, limits)
-	if err := store.SetProvider(ctx, "different-provider"); err == nil {
-		t.Fatal("upgrade let a different provider take over the legacy binding")
-	}
+	requireError(t, store.SetProvider(ctx, "opensandbox"), nil)
 	initial, err := svc.GetCreatePolicy(ctx, policyOperator)
 	requireError(t, err, nil)
 	if initial.Revision != 0 {
-		t.Fatalf("upgrade invented a creation policy: %+v", initial)
+		t.Fatalf("fresh store has a creation policy: %+v", initial)
 	}
 	_, err = svc.Create(ctx, owner, workspace.CreateRequest{OperationID: "missing-policy", Image: oldReq.Image, TTL: oldReq.TTL})
 	requireError(t, err, workspace.ErrCreatePolicyUnavailable)
-	replayed, err := svc.Create(ctx, owner, oldReq)
-	requireError(t, err, nil)
-	if replayed != old {
-		t.Fatalf("legacy binding changed during upgrade: got %+v, before %+v", replayed, old)
-	}
-	assertRecordedExpiry(t, ctx, svc, old.ID, oldExpiry)
-
 	setInitial := policyMutation("init", 0, ubuntuPolicy())
 	wrongNamespace, workload := policyOperator, policyOperator
 	wrongNamespace.Namespace = "east"
@@ -98,6 +80,8 @@ func testManagedCreatePolicyUpgradeAndRestart(t *testing.T, db storeFixture) {
 	if receipt.Namespace != owner.Namespace || receipt.ExpectedRevision != 0 || receipt.Policy.Revision != 1 {
 		t.Fatalf("invalid initial policy receipt: %+v", receipt)
 	}
+	old, err := svc.Create(ctx, owner, oldReq)
+	requireError(t, err, nil)
 	_, err = svc.SetCreatePolicy(ctx, policyOperator, policyMutation("init", 0, debianPolicy()))
 	requireError(t, err, workspace.ErrCreatePolicyRequest)
 	_, err = svc.SetCreatePolicy(ctx, policyOperator, policyMutation("stale", 0, debianPolicy()))
@@ -117,6 +101,9 @@ func testManagedCreatePolicyUpgradeAndRestart(t *testing.T, db storeFixture) {
 	limits.ApprovedImages = []string{"debian:test"}
 	reopened, replacement := db.policyService(t, ctx, provider, limits)
 	defer closeManagedPolicy(t, reopened, replacement)
+	if err := reopened.SetProvider(ctx, "different-provider"); err == nil {
+		t.Fatal("restart lost the provider binding")
+	}
 	current, err := replacement.GetCreatePolicy(ctx, policyOperator)
 	requireError(t, err, nil)
 	if !reflect.DeepEqual(current, edit.Policy) || current.Revision != 2 {
@@ -128,7 +115,7 @@ func testManagedCreatePolicyUpgradeAndRestart(t *testing.T, db storeFixture) {
 	if !reflect.DeepEqual(recovered, receipt) {
 		t.Fatalf("recovered the wrong mutation: %+v", recovered)
 	}
-	replayed, err = replacement.Create(ctx, owner, oldReq)
+	replayed, err := replacement.Create(ctx, owner, oldReq)
 	requireError(t, err, nil)
 	if replayed != old {
 		t.Fatalf("edit changed the old binding or expiry: %+v", replayed)
@@ -137,7 +124,7 @@ func testManagedCreatePolicyUpgradeAndRestart(t *testing.T, db storeFixture) {
 	_, err = replacement.Create(ctx, owner, workspace.CreateRequest{OperationID: "after-restart"})
 	requireError(t, err, nil)
 	if posts.Load() != 3 {
-		t.Fatalf("provider POSTs = %d, want legacy create and two new reservations", posts.Load())
+		t.Fatalf("provider POSTs = %d, want one per new reservation", posts.Load())
 	}
 
 	// A deployment can tighten its bounds without turning an existing policy
@@ -248,122 +235,6 @@ func testManagedCreatePolicyEditDuringProviderCreate(t *testing.T, db storeFixtu
 	}
 }
 
-func TestManagedCreatePolicyReplayWaitsForReservationGate(t *testing.T) {
-	ctx := testContext(t)
-	path := filepath.Join(t.TempDir(), "workspace.sqlite")
-	expiry := time.Now().UTC().Add(time.Minute)
-	var posts, finds atomic.Int32
-	var reference atomic.Pointer[string]
-	mux := http.NewServeMux()
-	mux.HandleFunc("POST "+lifecycleURL, func(w http.ResponseWriter, r *http.Request) {
-		if posts.Add(1) != 1 {
-			t.Error("replay attempted a second provider POST")
-			http.Error(w, "unexpected POST", http.StatusInternalServerError)
-			return
-		}
-		id := readCreate(t, r, "ubuntu:test", 60)
-		reference.Store(&id)
-		http.Error(w, "response lost", http.StatusBadGateway)
-	})
-	mux.HandleFunc("GET "+lifecycleURL, func(w http.ResponseWriter, r *http.Request) {
-		finds.Add(1)
-		checkControl(t, r)
-		filter, err := url.ParseQuery(r.URL.Query().Get("metadata"))
-		id := reference.Load()
-		if err != nil || id == nil || filter.Get(metadataKey) != *id {
-			t.Errorf("reconciliation did not use the original reference: %q", filter.Get(metadataKey))
-			http.Error(w, "wrong reference", http.StatusBadRequest)
-			return
-		}
-		writeJSON(t, w, http.StatusOK, map[string]any{"items": []map[string]any{{
-			"id": providerID, "status": map[string]string{"state": "Running"}, "expiresAt": expiry,
-			"metadata": map[string]string{metadataKey: *id},
-		}}})
-	})
-	provider := newProvider(t, mux)
-	store, editor := (storeFixture{"sqlite", path}).policyService(t, ctx, provider, managedPolicyLimits())
-	defer closeManagedPolicy(t, store, editor)
-	_, err := editor.SetCreatePolicy(ctx, policyOperator, policyMutation("initial", 0, ubuntuPolicy()))
-	requireError(t, err, nil)
-
-	winnerAtCommit, allowCommit := make(chan struct{}), make(chan struct{})
-	replayAtBegin, allowBegin := make(chan struct{}), make(chan struct{})
-	releaseCommit := sync.OnceFunc(func() { close(allowCommit) })
-	releaseBegin := sync.OnceFunc(func() { close(allowBegin) })
-	defer releaseCommit()
-	defer releaseBegin()
-	winnerStore := workspace.OpenSQLitePolicyAtGateForTest(t, path, nil, func() {
-		close(winnerAtCommit)
-		select {
-		case <-allowCommit:
-		case <-ctx.Done():
-		}
-	})
-	replayStore := workspace.OpenSQLitePolicyAtGateForTest(t, path, func() {
-		close(replayAtBegin)
-		select {
-		case <-allowBegin:
-		case <-ctx.Done():
-		}
-	}, nil)
-	winner := newManagedPolicy(t, winnerStore, provider, managedPolicyLimits())
-	replayer := newManagedPolicy(t, replayStore, provider, managedPolicyLimits())
-	defer winner.StopObservers()
-	defer replayer.StopObservers()
-	req := workspace.CreateRequest{OperationID: "contended", Image: "ubuntu:test", TTL: time.Minute}
-	winnerReply := make(chan error, 1)
-	go func() {
-		_, err := winner.Create(ctx, owner, req)
-		winnerReply <- err
-	}()
-	select {
-	case <-winnerAtCommit:
-	case <-ctx.Done():
-		t.Fatal("winner did not reach reservation commit")
-	}
-	type reply struct {
-		space workspace.Workspace
-		err   error
-	}
-	replayReply := make(chan reply, 1)
-	go func() {
-		space, err := replayer.Create(ctx, owner, req)
-		replayReply <- reply{space, err}
-	}()
-	select {
-	case <-replayAtBegin:
-	case result := <-replayReply:
-		t.Fatalf("replay completed before entering its transaction: %+v", result)
-	case <-ctx.Done():
-		t.Fatal("replay did not reach reservation gate")
-	}
-	// An unlocked read by the contender could only have cached a miss.
-	_, err = store.FindOperation(ctx, owner, req.OperationID)
-	requireError(t, err, workspace.ErrNotFound)
-	releaseCommit()
-	select {
-	case err := <-winnerReply:
-		requireError(t, err, workspace.ErrCreateUnknown)
-	case <-ctx.Done():
-		t.Fatal("winning create did not return after commit")
-	}
-	_, err = editor.SetCreatePolicy(ctx, policyOperator, policyMutation("remove-old-image", 1, debianPolicy()))
-	requireError(t, err, nil)
-	releaseBegin()
-	select {
-	case got := <-replayReply:
-		requireError(t, got.err, nil)
-		if id := reference.Load(); id == nil || got.space.ID != *id || got.space.Image != req.Image || !got.space.ExpiresAt.Equal(expiry) {
-			t.Fatalf("replay returned the wrong original binding: %+v", got.space)
-		}
-	case <-ctx.Done():
-		t.Fatal("replay did not complete after the edit")
-	}
-	if posts.Load() != 1 || finds.Load() != 1 {
-		t.Fatalf("provider POSTs = %d, Finds = %d; want one of each", posts.Load(), finds.Load())
-	}
-}
-
 func assertRecordedExpiry(t *testing.T, ctx context.Context, svc *workspace.PolicyService, id string, expiry time.Time) {
 	t.Helper()
 	bindings, _, err := svc.List(ctx, owner, "", 100)
@@ -426,38 +297,27 @@ func policyMutation(id string, revision int64, cfg workspace.Config) workspace.S
 
 func (f storeFixture) policyService(t *testing.T, ctx context.Context, provider workspace.Provider, limits workspace.CreatePolicyLimits) (durableStore, *workspace.PolicyService) {
 	t.Helper()
-	var store durableStore
+	var store interface {
+		durableStore
+		workspace.PolicyStore
+	}
 	var err error
 	if f.driver == "sqlite" {
-		store, err = workspace.OpenSQLiteWithCreatePolicy(ctx, f.dsn)
+		store, err = workspacestorage.OpenSQLiteWithCreatePolicy(ctx, f.dsn)
 	} else {
-		store, err = workspace.OpenServerStoreWithCreatePolicy(ctx, f.driver, f.dsn)
+		store, err = workspacestorage.OpenServerStoreWithCreatePolicy(ctx, f.driver, f.dsn)
 	}
 	requireError(t, err, nil)
 	t.Cleanup(func() { closeWorkspace(t, store) })
-	return store, newManagedPolicy(t, store, provider, limits)
-}
-
-func newManagedPolicy(t *testing.T, store durableStore, provider workspace.Provider, limits workspace.CreatePolicyLimits) *workspace.PolicyService {
-	t.Helper()
 	operator := func(_ context.Context, actor identity.Actor) (bool, error) {
 		return actor == policyOperator, nil
 	}
-	var svc *workspace.PolicyService
-	var err error
-	switch store := store.(type) {
-	case *workspace.PolicySQLiteStore:
-		svc, err = workspace.NewPolicyService(store, provider, limits, operator)
-	case *workspace.PolicyServerStore:
-		svc, err = workspace.NewPolicyService(store, provider, limits, operator)
-	default:
-		t.Fatalf("unexpected managed store: %T", store)
-	}
+	svc, err := workspace.NewPolicyService(store, provider, limits, operator)
 	if err != nil {
 		closeWorkspace(t, store)
 		t.Fatal(err)
 	}
-	return svc
+	return store, svc
 }
 
 func closeManagedPolicy(t *testing.T, store durableStore, svc *workspace.PolicyService) {

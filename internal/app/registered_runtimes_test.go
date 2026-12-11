@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"github.com/miinhho/agent-board/internal/platform/rpcauth"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -72,8 +73,8 @@ func TestGatewayRuntimeScopedService(t *testing.T) {
 	settings := fixtureAdmission(serviceSettings{DataDir: t.TempDir(), Gateway: cfg},
 		[]fixtureCredential{{Token: userToken, Principal: owner}, {Token: otherToken, Principal: other}}, owner, otherNamespace)
 	client := gatewayv1.NewGatewayServiceClient(testConnection(t, startRole(t, Gateway, settings)))
-	ctx := outgoingCredential(t.Context(), userToken)
-	otherCtx := outgoingCredential(t.Context(), otherToken)
+	ctx := rpcauth.Outgoing(t.Context(), userToken)
+	otherCtx := rpcauth.Outgoing(t.Context(), otherToken)
 	register := func(namespace, name string, r registeredRuntimeSettings) {
 		t.Helper()
 		_, err := client.PutCapability(ctx, &gatewayv1.PutCapabilityRequest{Namespace: namespace, Capability: &gatewayv1.Capability{Id: name, Revision: "v1", Permission: "read.catalog", InputSchemaJson: r.Policy.InputSchema, OutputSchemaJson: r.Policy.OutputSchema, Command: &gatewayv1.CommandTarget{Id: r.Policy.ID, Revision: r.Policy.Revision}}})

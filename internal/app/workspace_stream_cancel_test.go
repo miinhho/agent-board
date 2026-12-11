@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"github.com/miinhho/agent-board/internal/platform/rpcauth"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -67,7 +68,7 @@ func TestCancelRunCancelsWorkspaceProviderStream(t *testing.T) {
 			execution := executionv1.NewExecutionServiceClient(executionConn)
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
-			ownerCtx := outgoingCredential(ctx, ownerToken)
+			ownerCtx := rpcauth.Outgoing(ctx, ownerToken)
 			created, err := space.CreateWorkspace(ownerCtx, &workspacev1.CreateWorkspaceRequest{Namespace: owner.Namespace, OperationId: "stream-workspace"})
 			mustWork(t, err)
 			task, err := execution.CreateTask(ownerCtx, &executionv1.CreateTaskRequest{Namespace: owner.Namespace, OperationId: "stream-task", Spec: &executionv1.TaskSpec{

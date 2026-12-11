@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"github.com/miinhho/agent-board/internal/platform/rpcauth"
 	"io"
 	"slices"
 	"strings"
@@ -59,10 +60,10 @@ func TestRunHistoryDefaultSDKAcrossRestart(t *testing.T) {
 		defer close(release)
 		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 		defer cancel()
-		user := outgoingCredential(ctx, ownerToken)
+		user := rpcauth.Outgoing(ctx, ownerToken)
 		exec := executionv1.NewExecutionServiceClient(conn)
 		inbox := inboxv1.NewInboxServiceClient(conn)
-		_, err := inbox.Subscribe(outgoingCredential(ctx, workerToken), &inboxv1.SubscribeRequest{Namespace: owner.Namespace, Topic: "wake", SubscriptionId: "sub"})
+		_, err := inbox.Subscribe(rpcauth.Outgoing(ctx, workerToken), &inboxv1.SubscribeRequest{Namespace: owner.Namespace, Topic: "wake", SubscriptionId: "sub"})
 		mustWork(t, err)
 		ws, err := workspacev1.NewWorkspaceServiceClient(conn).CreateWorkspace(user, &workspacev1.CreateWorkspaceRequest{Namespace: owner.Namespace, OperationId: "workspace"})
 		mustWork(t, err)
@@ -118,7 +119,7 @@ func TestRunHistoryDefaultSDKAcrossRestart(t *testing.T) {
 		exec := executionv1.NewExecutionServiceClient(conn)
 		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 		defer cancel()
-		user := outgoingCredential(ctx, ownerToken)
+		user := rpcauth.Outgoing(ctx, ownerToken)
 		watchCtx, stopWatch := context.WithCancel(ctx)
 		defer stopWatch()
 		watch, err := healthpb.NewHealthClient(conn).Watch(watchCtx, &healthpb.HealthCheckRequest{})
@@ -132,7 +133,7 @@ func TestRunHistoryDefaultSDKAcrossRestart(t *testing.T) {
 
 		// Don't send a request: the transport must reject unauthorized streams
 		// before the generated handler even tries to receive its input.
-		for _, denied := range []context.Context{ctx, outgoingCredential(ctx, strings.Repeat("x", 32))} {
+		for _, denied := range []context.Context{ctx, rpcauth.Outgoing(ctx, strings.Repeat("x", 32))} {
 			stream, err := conn.NewStream(denied, &grpc.StreamDesc{ServerStreams: true}, executionv1.ExecutionService_ReadRun_FullMethodName)
 			mustWork(t, err)
 			if err := stream.RecvMsg(new(executionv1.ReadRunResponse)); status.Code(err) != codes.Unauthenticated {
@@ -212,7 +213,7 @@ func TestRunHistoryDefaultSDKAcrossRestart(t *testing.T) {
 				t.Fatalf("invalid page %v: %v", invalid, err)
 			}
 		}
-		other := outgoingCredential(ctx, otherToken)
+		other := rpcauth.Outgoing(ctx, otherToken)
 		_, err = exec.ListRunIds(other, &executionv1.ListRunIdsRequest{Namespace: owner.Namespace, TaskId: taskID})
 		if status.Code(err) != codes.NotFound {
 			t.Fatalf("another owner's history: %v", err)

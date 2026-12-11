@@ -18,6 +18,8 @@ import (
 	"github.com/miinhho/agent-board/internal/inbox"
 	"github.com/miinhho/agent-board/internal/platform/dbtest"
 	"github.com/miinhho/agent-board/internal/platform/identity"
+	"github.com/miinhho/agent-board/internal/platform/rpcauth"
+	grpctransport "github.com/miinhho/agent-board/internal/transport/grpc"
 	"go.uber.org/fx"
 )
 
@@ -42,7 +44,7 @@ func TestSelectedDatabaseFailsClosed(t *testing.T) {
 // The gate observes ACK RPCs and optionally drops them before they reach the
 // real Inbox store. Claims and all other RPCs use the normal implementation.
 type ackGate struct {
-	*inboxRPC
+	*grpctransport.InboxServer
 	loseNamespace string
 	beforeAck     func(context.Context, *inboxv1.Lease)
 	ack           chan *inboxv1.Lease
@@ -57,7 +59,7 @@ func (g *ackGate) Ack(ctx context.Context, req *inboxv1.AckRequest) (*inboxv1.Ac
 	var reply *inboxv1.AckResponse
 	var err error
 	if !lose {
-		reply, err = g.inboxRPC.Ack(ctx, req)
+		reply, err = g.InboxServer.Ack(ctx, req)
 		if err != nil {
 			return nil, err
 		}
@@ -79,7 +81,7 @@ func serveAckGate(t *testing.T, cfg serviceSettings, svc *inbox.Service, loseNam
 	settings, err := resolveSettings(Config{Role: Inbox, Listen: "127.0.0.1:0", ConfigFile: writeTestSettings(t, cfg)})
 	mustWork(t, err)
 	server := configuredGRPC(settings.tlsConfig, settings.credentials, settings.identity)
-	gate := &ackGate{inboxRPC: &inboxRPC{svc: svc}, loseNamespace: loseNamespace, beforeAck: beforeAck, ack: make(chan *inboxv1.Lease, 1)}
+	gate := &ackGate{InboxServer: grpctransport.NewConfiguredInbox(svc), loseNamespace: loseNamespace, beforeAck: beforeAck, ack: make(chan *inboxv1.Lease, 1)}
 	inboxv1.RegisterInboxServiceServer(server, gate)
 	var lc net.ListenConfig
 	listener, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
@@ -176,7 +178,7 @@ func testDatabaseRestart(t *testing.T, driver string) {
 		c := startDatabaseClients(t, f.settings, owner.Namespace, nil)
 		ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 		defer cancel()
-		user, consumer := outgoingCredential(ctx, f.owner.Token), outgoingCredential(ctx, f.worker.Token)
+		user, consumer := rpcauth.Outgoing(ctx, f.owner.Token), rpcauth.Outgoing(ctx, f.worker.Token)
 		_, err := c.gateway.PutUpstream(user, &gatewayv1.PutUpstreamRequest{Namespace: owner.Namespace, Upstream: &gatewayv1.Upstream{Id: "provider", Endpoint: provider.URL, Protocol: gatewayv1.Protocol_PROTOCOL_MCP}})
 		mustWork(t, err)
 		space, err := c.workspace.CreateWorkspace(user, &workspacev1.CreateWorkspaceRequest{Namespace: owner.Namespace, OperationId: "create"})
@@ -216,7 +218,7 @@ func testDatabaseRestart(t *testing.T, driver string) {
 		c := startDatabaseClients(t, f.settings, "", nil)
 		ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 		defer cancel()
-		user := outgoingCredential(ctx, f.owner.Token)
+		user := rpcauth.Outgoing(ctx, f.owner.Token)
 		lease := c.awaitAck(t, ctx)
 		if firstLease.GetDeliveryId() != lease.GetDeliveryId() || firstLease.GetToken() == lease.GetToken() {
 			t.Fatal("restart did not settle the original delivery under a new lease")

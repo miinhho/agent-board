@@ -16,6 +16,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/miinhho/agent-board/internal/platform/rpcauth"
+	grpctransport "github.com/miinhho/agent-board/internal/transport/grpc"
+
 	executionv1 "github.com/miinhho/agent-board/gen/go/execution/v1"
 	inboxv1 "github.com/miinhho/agent-board/gen/go/inbox/v1"
 	workspacev1 "github.com/miinhho/agent-board/gen/go/workspace/v1"
@@ -92,7 +95,7 @@ func TestExecutionWaitpointAcrossBindings(t *testing.T) {
 			defer close(release)
 			ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
 			defer cancel()
-			ownerCtx, consumerCtx := outgoingCredential(ctx, userToken), outgoingCredential(ctx, workerToken)
+			ownerCtx, consumerCtx := rpcauth.Outgoing(ctx, userToken), rpcauth.Outgoing(ctx, workerToken)
 			inbox, workspace := inboxv1.NewInboxServiceClient(inboxConn), workspacev1.NewWorkspaceServiceClient(spaceConn)
 			execution := executionv1.NewExecutionServiceClient(execConn)
 			if tc.remoteInbox {
@@ -196,7 +199,7 @@ func checkInvalidWorkspaceDelegation(t *testing.T, workerCtx context.Context, wo
 	token, err := delegation.Issue(owner, worker.SubjectID, workspaceID+"-other", time.Now())
 	mustWork(t, err)
 	priorCalls := providerCalls.Load()
-	_, err = workspace.RunCommand(metadata.AppendToOutgoingContext(workerCtx, delegationHeader, token), &workspacev1.RunCommandRequest{
+	_, err = workspace.RunCommand(metadata.AppendToOutgoingContext(workerCtx, grpctransport.WorkspaceDelegationHeader, token), &workspacev1.RunCommandRequest{
 		Namespace:   owner.Namespace,
 		WorkspaceId: workspaceID,
 		Argv:        []string{"unauthorized-probe"},
@@ -212,12 +215,12 @@ func checkInboxWorkloadMismatch(t *testing.T, publisherCtx context.Context, clie
 	const subscription = "other-work-sub"
 	const message = "other-work-message"
 	// This credential owns the probe subscription, so domain authorization alone would let all three calls through.
-	_, err := client.Subscribe(outgoingCredential(publisherCtx, token), &inboxv1.SubscribeRequest{Namespace: actual.Namespace, Topic: "other-work", SubscriptionId: subscription})
+	_, err := client.Subscribe(rpcauth.Outgoing(publisherCtx, token), &inboxv1.SubscribeRequest{Namespace: actual.Namespace, Topic: "other-work", SubscriptionId: subscription})
 	mustWork(t, err)
 	_, err = client.Publish(publisherCtx, &inboxv1.PublishRequest{Namespace: actual.Namespace, Topic: "other-work", MessageId: message})
 	mustWork(t, err)
-	mismatch := remoteInbox{client: client, token: token, expected: expected}
-	match := remoteInbox{client: client, token: token, expected: actual}
+	mismatch := grpctransport.NewInboxClient(client, expected, token)
+	match := grpctransport.NewInboxClient(client, actual, token)
 	const diagnostic = "Inbox workload credential mismatch"
 	if _, _, err := mismatch.Claim(publisherCtx, subscription); status.Code(err) != codes.PermissionDenied || status.Convert(err).Message() != diagnostic {
 		t.Fatalf("claim with mismatched workload: %v; want PermissionDenied: %s", err, diagnostic)

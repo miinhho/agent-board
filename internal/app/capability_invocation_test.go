@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/miinhho/agent-board/internal/platform/rpcauth"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -31,7 +32,7 @@ func TestCapabilityInvocationIndependentOfPublication(t *testing.T) {
 		DataDir: t.TempDir(), Gateway: &gatewaySettings{HTTPListen: "127.0.0.1:0", MCP: map[string]mcpRoute{"/mcp": {Namespace: operator.Namespace, VirtualServerID: "catalog"}}},
 	}, []fixtureCredential{{Token: token, Principal: operator}, {Token: otherToken, Principal: other}}, operator)
 	client := gatewayv1.NewGatewayServiceClient(testConnection(t, startRole(t, Gateway, cfg, fx.Populate(&web))))
-	rpc := outgoingCredential(ctx, token)
+	rpc := rpcauth.Outgoing(ctx, token)
 	var requests atomic.Int32
 	var invalidOutput atomic.Bool
 	provider := mcp.NewServer(&mcp.Implementation{Name: "provider"}, nil)
@@ -132,7 +133,7 @@ func TestCapabilityInvocationIndependentOfPublication(t *testing.T) {
 			t.Fatal("denial contacted provider")
 		}
 	}
-	deniedBoth(outgoingCredential(ctx, otherToken), ungranted)
+	deniedBoth(rpcauth.Outgoing(ctx, otherToken), ungranted)
 	publish(false)
 	before := requests.Load()
 	deniedAlias(session)
