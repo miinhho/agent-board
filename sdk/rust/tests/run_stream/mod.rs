@@ -9,10 +9,10 @@ use std::{
 };
 
 use agent_board_sdk::{
-    AgentBoard, ConnectionOptions, RunPart, TlsOptions, WaitOptions,
+    AgentBoard, AgentBoardOptions, ConnectionOptions, Credential, RunPart, TlsOptions, WaitOptions,
     execution::v1::{
         GetRunRequest, GetRunResponse, ListRunIdsRequest, ListRunIdsResponse, ReadRunRequest,
-        ReadRunResponse, Run, RunPart as WirePart,
+        ReadRunResponse, Run, RunPart as WirePart, SaveCheckpointRequest, SaveCheckpointResponse,
     },
 };
 use futures_util::{Stream, TryStreamExt, stream};
@@ -70,6 +70,11 @@ impl Service<http::Request<Body>> for ExecutionPeer {
                         .unary(peer, request)
                         .await
                 }
+                "/execution.v1.ExecutionService/SaveCheckpoint" => {
+                    Grpc::new(tonic_prost::ProstCodec::default())
+                        .unary(SaveCheckpoint, request)
+                        .await
+                }
                 _ => {
                     peer.unexpected_calls.fetch_add(1, Ordering::Relaxed);
                     Status::unimplemented("unknown RPC").into_http()
@@ -118,6 +123,66 @@ impl UnaryService<ListRunIdsRequest> for ExecutionPeer {
         self.id_requests.as_ref().unwrap().send(request).unwrap();
         std::future::ready(result.map(Response::new))
     }
+}
+
+struct SaveCheckpoint;
+
+impl UnaryService<SaveCheckpointRequest> for SaveCheckpoint {
+    type Response = SaveCheckpointResponse;
+    type Future = std::future::Ready<Result<Response<SaveCheckpointResponse>, Status>>;
+
+    fn call(&mut self, request: Request<SaveCheckpointRequest>) -> Self::Future {
+        let result = match request
+            .metadata()
+            .get("authorization")
+            .map(|value| value.as_bytes())
+        {
+            Some(b"Bearer owner-token") => Ok(Response::new(SaveCheckpointResponse {})),
+            Some(b"Bearer workload-token") => Err(Status::permission_denied("Run owner required")),
+            other => panic!("unexpected checkpoint authorization: {other:?}"),
+        };
+        let request = request.into_inner();
+        assert_eq!(request.namespace, "checkpoint-namespace");
+        assert_eq!(request.run_id, "active-run");
+        assert_eq!(request.attempt_id, "active-attempt");
+        assert_eq!(request.checkpoint, super::PAYLOAD);
+        std::future::ready(result)
+    }
+}
+
+#[tokio::test]
+async fn worker_checkpoint_uses_execution_owner_credential_and_active_ids() {
+    let socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut defaults = ConnectionOptions::new(
+        format!("http://{}", socket.local_addr().unwrap()),
+        "workload-token",
+    );
+    defaults.tls = TlsOptions::Plaintext;
+    let mut owner_options = AgentBoardOptions::from(defaults.clone());
+    owner_options.execution.credential = Some(Credential::Bearer("owner-token".into()));
+    let server = tokio::spawn(
+        Server::builder()
+            .add_service(ExecutionPeer::default())
+            .serve_with_incoming(TcpListenerStream::new(socket)),
+    );
+
+    let owner = AgentBoard::new("checkpoint-namespace", owner_options).unwrap();
+    let workload = AgentBoard::new("checkpoint-namespace", defaults).unwrap();
+    let owner_worker = owner.execution().worker("active-run", "active-attempt");
+    owner_worker
+        .checkpoint(super::PAYLOAD.to_vec())
+        .await
+        .unwrap();
+
+    let workload_worker = workload.execution().worker("active-run", "active-attempt");
+    let error = workload_worker
+        .checkpoint(super::PAYLOAD.to_vec())
+        .await
+        .unwrap_err();
+    let status = error.status().unwrap();
+    assert_eq!(status.code(), Code::PermissionDenied);
+    assert_eq!(status.message(), "Run owner required");
+    server.abort();
 }
 
 struct NotifyOnDrop(Option<oneshot::Sender<()>>);

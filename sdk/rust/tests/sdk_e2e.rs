@@ -78,6 +78,33 @@ async fn inbox() -> Check {
         Some(Code::FailedPrecondition)
     );
 
+    let rejected_message = "rust-reject";
+    let reason = "payload cannot be processed";
+    publisher
+        .publish(topic, rejected_message, payload.clone())
+        .await?;
+    let rejected_lease = consumer
+        .claim(subscription)
+        .await?
+        .expect("delivery to reject");
+    assert_eq!(rejected_lease.message_id, rejected_message);
+    let rejected_id = rejected_lease.delivery_id();
+    rejected_lease.reject(reason).await?;
+    let rejected = publisher.get_delivery(subscription, rejected_id).await?;
+    assert_eq!(rejected.delivery.delivery_id, rejected_id);
+    assert_eq!(rejected.delivery.message_id, rejected_message);
+    assert_eq!(rejected.delivery.state, "rejected");
+    assert_eq!(rejected.rejection_reason, reason);
+    assert!(!rejected.rejection_reason_omitted);
+
+    let first = publisher.list_deliveries(subscription, None, 1).await?;
+    assert_eq!(first.deliveries, [acked.delivery]);
+    let cursor = first.next_after_delivery_id.as_deref();
+    assert_eq!(cursor, Some(id));
+    let second = publisher.list_deliveries(subscription, cursor, 1).await?;
+    assert_eq!(second.deliveries, [rejected.delivery]);
+    assert_eq!(second.next_after_delivery_id, None);
+
     let disposable = connect("SDK_WORKLOAD_TOKEN")?;
     let live_message = "rust-close-live-lease";
     publisher.publish(topic, live_message, payload).await?;

@@ -57,6 +57,48 @@ func TestListAttemptsPreservesAdmissionReasons(t *testing.T) {
 	}
 }
 
+type checkpointPeer struct {
+	execution.UnimplementedExecutionServiceServer
+	want *execution.SaveCheckpointRequest
+}
+
+func (p checkpointPeer) SaveCheckpoint(ctx context.Context, req *execution.SaveCheckpointRequest) (*execution.SaveCheckpointResponse, error) {
+	if !proto.Equal(req, p.want) {
+		return nil, status.Errorf(codes.InvalidArgument, "checkpoint request = %v, want %v", req, p.want)
+	}
+	auth := metadata.ValueFromIncomingContext(ctx, "authorization")
+	if len(auth) == 1 {
+		switch auth[0] {
+		case "Bearer owner":
+			return &execution.SaveCheckpointResponse{}, nil
+		case "Bearer workload":
+			return nil, status.Error(codes.PermissionDenied, "checkpoint requires the attempt owner")
+		}
+	}
+	return nil, status.Error(codes.Unauthenticated, "expected the explicit Worker credential")
+}
+
+func TestWorkerCheckpointWireUsesOwnerOverrideAndActiveAttempt(t *testing.T) {
+	const namespace, runID, attemptID = "test", "run-7", "active-attempt-2"
+	checkpoint := []byte{0, 0xfe, 0x80, 'A'}
+	server := grpc.NewServer()
+	execution.RegisterExecutionServiceServer(server, checkpointPeer{want: &execution.SaveCheckpointRequest{
+		Namespace: namespace, RunId: runID, AttemptId: attemptID, Checkpoint: checkpoint,
+	}})
+	app := newBoard(t, agentboard.Config{Namespace: namespace, Execution: localRole(servePeer(t, server))})
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	owner := app.Execution.Worker("owner", runID, attemptID)
+	if err := owner.Checkpoint(ctx, checkpoint); err != nil {
+		t.Fatalf("owner checkpoint: %v", err)
+	}
+	workload := app.Execution.Worker("workload", runID, attemptID)
+	if err := workload.Checkpoint(ctx, checkpoint); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("workload checkpoint: expected PermissionDenied, got %v", err)
+	}
+}
+
 type overflowingRun struct {
 	execution.UnimplementedExecutionServiceServer
 	input   []byte
@@ -384,11 +426,11 @@ func TestSplitEndpointOverrideAndCloseLeaveDeliveryUnsettled(t *testing.T) {
 	}
 }
 
-type managedTargetsPeer struct {
+type gatewayInventoryPeer struct {
 	gateway.UnimplementedGatewayServiceServer
 }
 
-func (managedTargetsPeer) ListManagedMcpTargets(_ context.Context, req *gateway.ListManagedMcpTargetsRequest) (*gateway.ListManagedMcpTargetsResponse, error) {
+func (gatewayInventoryPeer) ListManagedMcpTargets(_ context.Context, req *gateway.ListManagedMcpTargetsRequest) (*gateway.ListManagedMcpTargetsResponse, error) {
 	switch req.GetNamespace() {
 	case "operator":
 		return &gateway.ListManagedMcpTargetsResponse{Targets: []*gateway.ManagedMcpTarget{
@@ -408,9 +450,38 @@ func (managedTargetsPeer) ListManagedMcpTargets(_ context.Context, req *gateway.
 	}
 }
 
+func (gatewayInventoryPeer) ListVirtualServers(_ context.Context, req *gateway.ListVirtualServersRequest) (*gateway.ListVirtualServersResponse, error) {
+	if req.GetNamespace() != "operator" {
+		return nil, status.Error(codes.InvalidArgument, "unexpected namespace")
+	}
+	return &gateway.ListVirtualServersResponse{Ids: []string{"visible"}}, nil
+}
+
+func (gatewayInventoryPeer) ListManagedVirtualServers(_ context.Context, req *gateway.ListManagedVirtualServersRequest) (*gateway.ListManagedVirtualServersResponse, error) {
+	if req.GetNamespace() != "operator" {
+		return nil, status.Error(codes.InvalidArgument, "unexpected namespace")
+	}
+	return &gateway.ListManagedVirtualServersResponse{Ids: []string{"ungranted", "visible"}}, nil
+}
+
+func TestGatewayDiscoveryAndManagedInventoryUseDistinctWireCalls(t *testing.T) {
+	server := grpc.NewServer()
+	gateway.RegisterGatewayServiceServer(server, gatewayInventoryPeer{})
+	app := newBoard(t, agentboard.Config{Namespace: "operator", Gateway: localRole(servePeer(t, server))})
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	servers := app.Gateway.Admin.VirtualServers
+	if got, err := servers.List(ctx); err != nil || !slices.Equal(got, []string{"visible"}) {
+		t.Fatalf("caller discovery: expected only the visible server, got %v, %v", got, err)
+	}
+	if got, err := servers.ListManaged(ctx); err != nil || !slices.Equal(got, []string{"ungranted", "visible"}) {
+		t.Fatalf("managed inventory: expected both configured servers, got %v, %v", got, err)
+	}
+}
+
 func TestListManagedMcpTargets(t *testing.T) {
 	server := grpc.NewServer()
-	gateway.RegisterGatewayServiceServer(server, managedTargetsPeer{})
+	gateway.RegisterGatewayServiceServer(server, gatewayInventoryPeer{})
 	target := servePeer(t, server)
 	for _, tc := range []struct {
 		namespace string

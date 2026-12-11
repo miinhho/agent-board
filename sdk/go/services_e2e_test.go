@@ -62,6 +62,7 @@ func TestInboxService(t *testing.T) {
 		detail.Delivery.State != string(agentboard.DeliveryAcked) {
 		t.Fatalf("inspect acked delivery %q: got %+v, %v", delivery.ID, detail, err)
 	}
+	acked := detail.Delivery
 	if err := delivery.Ack(ctx); status.Code(err) != codes.FailedPrecondition {
 		t.Fatalf("repeat ack: expected FailedPrecondition, got %v", err)
 	}
@@ -86,6 +87,15 @@ func TestInboxService(t *testing.T) {
 	if err != nil || detail.Delivery.DeliveryID != lease.ID || detail.Delivery.MessageID != closeMessage ||
 		detail.Delivery.State != string(agentboard.DeliveryPending) {
 		t.Fatalf("inspect delivery after closing claimant: got %+v, %v", detail, err)
+	}
+
+	first, err := operator.ListDeliveries(ctx, sub, "", 1)
+	if err != nil || len(first.Deliveries) != 1 || first.Deliveries[0] != acked || first.NextAfterDeliveryID != acked.DeliveryID {
+		t.Fatalf("first delivery page: want acked delivery %q and its cursor, got %+v, %v", acked.DeliveryID, first, err)
+	}
+	next, err := operator.ListDeliveries(ctx, sub, first.NextAfterDeliveryID, 1)
+	if err != nil || len(next.Deliveries) != 1 || next.Deliveries[0] != detail.Delivery || next.NextAfterDeliveryID != "" {
+		t.Fatalf("continued delivery page: want pending delivery %q and no cursor, got %+v, %v", lease.ID, next, err)
 	}
 	assertEmpty(worker)
 }
