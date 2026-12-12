@@ -322,15 +322,15 @@ func (s *Service) CancelRun(ctx context.Context, actor identity.Actor, id string
 	if attemptID == "" || s.stopClaim == nil {
 		return run, nil
 	}
-	// Give the caller's exact stop a chance to settle before waking the queue.
-	defer s.nudgeCommandStop()
 	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), commandStopTimeout+2*time.Second)
 	defer cancel()
 	claim, err := s.store.ClaimCommandStop(stopCtx, run.ID, attemptID)
 	if err != nil {
+		s.nudgeCommandStop()
 		return Run{}, err
 	}
 	if claim.RunID == "" {
+		s.nudgeCommandStop()
 		return run, nil
 	}
 	confirmed, err := s.performCommandStop(stopCtx, claim)

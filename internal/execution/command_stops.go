@@ -9,8 +9,9 @@ import (
 )
 
 const (
-	commandStopTimeout = 5 * time.Second
-	commandStopPoll    = 100 * time.Millisecond
+	commandStopTimeout       = 5 * time.Second
+	commandStopPoll          = 100 * time.Millisecond
+	commandStopClockResample = 500 * time.Millisecond
 )
 
 var ErrStaleCommandStop = errors.New("command stop lease is no longer current")
@@ -35,6 +36,10 @@ func (s *Service) nudgeCommandStop() {
 func (s *Service) commandStopLoop(ctx context.Context) {
 	var timer *time.Timer
 	for ctx.Err() == nil {
+		select {
+		case <-s.stopWake:
+		default:
+		}
 		observed := time.Now()
 		due, sampled, err := s.store.NextCommandStop(ctx)
 		var until time.Time
@@ -54,7 +59,11 @@ func (s *Service) commandStopLoop(ctx context.Context) {
 				until = observed.Add(due.Sub(sampled))
 			}
 			if !s.config.ExclusiveDispatch {
-				until = firstDispatchTime(until, observed.Add(commandStopPoll))
+				until = firstDispatchTime(until, time.Now().Add(commandStopPoll))
+			} else if !until.IsZero() {
+				// A stored deadline uses wall time; the process timer does not.
+				// Resample a known deadline, without probing an empty queue.
+				until = firstDispatchTime(until, time.Now().Add(commandStopClockResample))
 			}
 		}
 		if err != nil && ctx.Err() == nil {
@@ -108,6 +117,9 @@ func (s *Service) performCommandStop(ctx context.Context, claim CommandStopClaim
 	settle, done := context.WithTimeout(ctx, time.Second)
 	defer done()
 	err = s.store.SettleCommandStop(settle, claim, confirmed)
+	// The queue must see a committed cooldown or a remaining lease even if
+	// a foreground stop's span processor is slow.
+	s.nudgeCommandStop()
 	switch {
 	case err != nil:
 		finishAttemptSpan(span, "agent_board.command_stop.outcome", "settlement_failed", true)
