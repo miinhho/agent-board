@@ -29,7 +29,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Test the Go test-report verifier
+      - name: Test the CI report verifiers
         run: python3 -m unittest discover -s scripts/tests
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
@@ -59,8 +59,8 @@ jobs:
         run: bash scripts/generate-transport-wire.sh check
       - name: Check that go.mod and go.sum are tidy
         run: make tidy-check
-      - name: Enforce storage boundaries and generated query freshness
-        run: make storage-boundary sqlc-check
+      - name: Check generated query freshness
+        run: make sqlc-check
       - name: Check Go formatting and lint
         run: make lint
       - name: Build the database fixture runner
@@ -100,3 +100,5 @@ jobs:
           path: ${{ runner.temp }}/rapid-histories
           if-no-files-found: error
           retention-days: 7
+      - name: Enforce Go package boundaries
+        run: make arch-lint
