@@ -23,6 +23,10 @@ type Config struct {
 	APIKey            string
 	AllowLoopbackHTTP bool
 	TLS               *TLSConfig
+
+	// Enable only when every execd endpoint emits all foreground output before
+	// its native explicit zero exit event.
+	ApprovedCommandOutputCompleteOnExit bool
 }
 
 // TLSConfig selects explicit HTTPS trust for the lifecycle and direct execd clients.
@@ -60,8 +64,9 @@ func (cfg Config) parseBaseURL() (*url.URL, error) {
 }
 
 type Provider struct {
-	connection sdk.ConnectionConfig
-	lifecycle  *sdk.LifecycleClient
+	connection                   sdk.ConnectionConfig
+	lifecycle                    *sdk.LifecycleClient
+	approvedOutputCompleteOnExit bool
 }
 
 var _ workspace.Provider = (*Provider)(nil)
@@ -86,7 +91,7 @@ func New(cfg Config) (*Provider, error) {
 	// Resolve a fresh endpoint and its credentials for each command operation.
 	lifecycle := sdk.NewLifecycleClientWithCache(strings.TrimRight(base.String(), "/")+"/"+sdk.APIVersion,
 		cfg.APIKey, nil, sdk.WithHTTPClient(lifecycleClient), sdk.WithTimeout(sdk.DefaultRequestTimeout))
-	return &Provider{connection: connection, lifecycle: lifecycle}, nil
+	return &Provider{connection: connection, lifecycle: lifecycle, approvedOutputCompleteOnExit: cfg.ApprovedCommandOutputCompleteOnExit}, nil
 }
 
 func (p *Provider) Create(ctx context.Context, reference, image string, ttl time.Duration) (workspace.Runtime, error) {

@@ -20,11 +20,12 @@ type bootstrapWorkspaceManifest struct {
 		MaxTTL         string   `json:"max_ttl"`
 	} `json:"create_limits"`
 	Provider struct {
-		Name       string `json:"name"`
-		Origin     string `json:"origin"`
-		CA         string `json:"ca"`
-		ExecdCA    string `json:"execd_ca"`
-		APIKeyFile string `json:"api_key_file"`
+		Name                                string `json:"name"`
+		Origin                              string `json:"origin"`
+		CA                                  string `json:"ca"`
+		ExecdCA                             string `json:"execd_ca"`
+		APIKeyFile                          string `json:"api_key_file"`
+		ApprovedCommandOutputCompleteOnExit bool   `json:"approved_command_output_complete_on_exit"`
 	} `json:"provider"`
 	Commands []config.WorkspaceCommandSettings `json:"commands"`
 
@@ -109,6 +110,7 @@ func (m *bootstrapWorkspaceManifest) prepareProvider() (opensandbox.Config, erro
 	}
 	return opensandbox.Config{
 		URL: provider.Origin, APIKey: credential.APIKey,
-		TLS: &opensandbox.TLSConfig{LifecycleRootCAs: roots, LifecycleServerName: m.providerHost, ExecdRootCAs: execdRoots},
+		TLS:                                 &opensandbox.TLSConfig{LifecycleRootCAs: roots, LifecycleServerName: m.providerHost, ExecdRootCAs: execdRoots},
+		ApprovedCommandOutputCompleteOnExit: provider.ApprovedCommandOutputCompleteOnExit,
 	}, nil
 }

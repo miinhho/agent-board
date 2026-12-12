@@ -296,6 +296,17 @@ and delete the environment. If you need to confirm an actual sandbox stopped, us
 its ID to check the container or pod in the provider; an accepted delete
 request does not establish process exit.
 
+Approved commands normally read their output through stream closure. Set
+`workspace.provider.approved_command_output_complete_on_exit` to `true` only
+after verifying that every execd endpoint the provider can advertise sends
+all foreground stdout and stderr before its native JSON completion event
+with an explicit zero exit code. For example, the
+[reviewed OpenSandbox revision](https://github.com/alibaba/OpenSandbox/blob/8408f65fbee36f6ffc04f04569ecb8cb3164983f/components/execd/pkg/runtime/command.go#L333-L348)
+joins both output readers before reporting successful foreground completion;
+keep legacy SSE compatibility disabled. Verify the deployed execd image and
+repeat the check before an upgrade or mixed-version rollout. The option
+does not change ordinary Workspace commands or skip sandbox deletion.
+
 Workspace binds its database to the exact configured provider origin. Keep
 the origin unchanged when rotating trust or credentials, and ensure the new
 credential can still access the same sandboxes. Do not repoint DNS or a proxy

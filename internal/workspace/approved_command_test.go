@@ -2,6 +2,7 @@ package workspace_test
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -20,6 +21,7 @@ import (
 	"github.com/miinhho/agent-board/internal/platform/command"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/miinhho/agent-board/internal/workspace"
+	"github.com/miinhho/agent-board/internal/workspace/opensandbox"
 )
 
 var approvedDefinition = workspace.ApprovedCommandDefinition{
@@ -172,6 +174,12 @@ func TestApprovedCommandReturnsNoPartialResultAndRequestsDeletion(t *testing.T) 
 		{"provider deadline", approvedEvents(`{"type":"error","error":{"ename":"CommandTimeout","exit_code":-1}}`), workspace.ErrCommandDeadline},
 		{"invalid stdout", approvedEvents(`{"type":"stdout","text":"not JSON"}`, `{"type":"execution_complete","exit_code":0}`), workspace.ErrInvalidCommandOutput},
 		{"not stdout", approvedEvents(`{"type":"result","text":"{}"}`, `{"type":"execution_complete","exit_code":0}`), workspace.ErrInvalidCommandOutput},
+		{"late native output without opt-in", func(t *testing.T, w http.ResponseWriter) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, "{\"type\":\"stdout\",\"text\":\"{}\"}\n\n{\"type\":\"execution_complete\",\"exit_code\":0}\n\n")
+			w.(http.Flusher).Flush()
+			_, _ = io.WriteString(w, "{\"type\":\"stdout\",\"text\":\"late\"}\n\n")
+		}, workspace.ErrInvalidCommandOutput},
 		{"missing terminal event", approvedEvents(), workspace.ErrInvalidCommandOutput},
 		{"unproven exit", approvedEvents(`{"type":"execution_complete"}`), workspace.ErrInvalidCommandOutput},
 		{"decoded output limit", approvedEvents(fmt.Sprintf(`{"type":"stderr","text":%q}`, strings.Repeat("x", 128)), `{"type":"execution_complete","exit_code":0}`), workspace.ErrCommandOutputOverflow},
@@ -220,6 +228,76 @@ func TestApprovedCommandReturnsNoPartialResultAndRequestsDeletion(t *testing.T) 
 	}
 }
 
+func TestApprovedCommandNativeCompletionRejectsInvalidOutput(t *testing.T) {
+	const complete = `{"type":"execution_complete","exit_code":0}`
+	const stdout = `{"type":"stdout","text":"{}"}`
+	for _, tc := range []struct {
+		name, body, framing string
+		want                error
+	}{
+		{"missing exit code", stdout + "\n" + `{"type":"execution_complete"}` + "\n", "", workspace.ErrInvalidCommandOutput},
+		{"nonzero exit", stdout + "\n" + `{"type":"execution_complete","exit_code":7}` + "\n", "", workspace.ErrCommandNonzeroExit},
+		{"incomplete JSON", `{"type":"stdout","text":"{"}` + "\n" + complete + "\n", "", workspace.ErrInvalidCommandOutput},
+		{"mixed framing", stdout + "\n\ndata: not-json\n" + complete + "\n\n", "", workspace.ErrInvalidCommandOutput},
+		{"aborted chunked response with buffered terminal", stdout + "\n\n" + complete, "aborted-chunk", workspace.ErrCommandUnavailable},
+		{"truncated fixed-length response after terminal", stdout + "\n\n" + complete + "\n\n", "truncated-length", workspace.ErrCommandUnavailable},
+		{"truncated compressed stream after terminal", stdout + "\n\n" + complete + "\n\n", "truncated-gzip", workspace.ErrCommandUnavailable},
+		{"compressed stream with late output", stdout + "\n\n" + complete + "\n\n" + stdout + "\n\n", "gzip", workspace.ErrInvalidCommandOutput},
+		{"decoded output overflow", fmt.Sprintf(`{"type":"stderr","text":%q}`, strings.Repeat("x", 129)) + "\n" + complete + "\n", "", workspace.ErrCommandOutputOverflow},
+		{"native frame overflow", fmt.Sprintf(`{"type":"ping","text":%q}`, strings.Repeat("x", 8192)) + "\n" + stdout + "\n" + complete + "\n", "", workspace.ErrCommandOutputOverflow},
+		{"native stream overflow", strings.Repeat(fmt.Sprintf(`{"type":"ping","text":%q}`, strings.Repeat("x", 1024))+"\n", 96) + stdout + "\n" + complete + "\n", "", workspace.ErrCommandOutputOverflow},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mux := http.NewServeMux()
+			mux.HandleFunc("POST "+lifecycleURL, func(w http.ResponseWriter, r *http.Request) {
+				readCreate(t, r, approvedDefinition.Image, 60)
+				writeSandbox(t, w, http.StatusCreated, "Running", time.Now().Add(time.Minute))
+			})
+			approvedExecdFixture(t, mux, providerID, func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				switch tc.framing {
+				case "truncated-length":
+					w.Header().Set("Content-Length", "1000")
+				case "gzip", "truncated-gzip":
+					w.Header().Set("Content-Encoding", "gzip")
+					compressed := gzip.NewWriter(w)
+					if _, err := io.WriteString(compressed, tc.body); err != nil {
+						t.Errorf("write compressed events: %v", err)
+					}
+					if tc.framing == "truncated-gzip" {
+						if err := compressed.Flush(); err != nil {
+							t.Errorf("flush compressed events: %v", err)
+						}
+					} else if err := compressed.Close(); err != nil {
+						t.Errorf("close compressed events: %v", err)
+					}
+					w.(http.Flusher).Flush()
+					return
+				}
+				_, _ = io.WriteString(w, tc.body)
+				w.(http.Flusher).Flush()
+				if tc.framing == "aborted-chunk" {
+					panic(http.ErrAbortHandler)
+				}
+			})
+			var deletes atomic.Int32
+			mux.HandleFunc("DELETE "+lifecycleURL+"/"+providerID, func(w http.ResponseWriter, r *http.Request) {
+				checkControl(t, r)
+				deletes.Add(1)
+				w.WriteHeader(http.StatusNoContent)
+			})
+			provider := fixtureProvider(t, mux, opensandbox.Config{ApprovedCommandOutputCompleteOnExit: true})
+			service, err := workspace.NewService(nil, provider, policy)
+			requireError(t, err, nil)
+			got, err := service.RunApprovedCommand(testContext(t), owner, approvedDefinition, json.RawMessage(approvedInput))
+			requireError(t, err, tc.want)
+			if got != nil || deletes.Load() != 1 {
+				t.Fatalf("failed command returned %q, sent %d deletion requests", got, deletes.Load())
+			}
+		})
+	}
+}
+
 func TestApprovedCommandCancellationRequestsDeletion(t *testing.T) {
 	ctx, cancel := context.WithCancel(testContext(t))
 	defer cancel()
@@ -230,7 +308,8 @@ func TestApprovedCommandCancellationRequestsDeletion(t *testing.T) {
 	})
 	approvedExecdFixture(t, mux, providerID, func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
-		writeEvent(t, w, `{"type":"stdout","text":"{}"}`)
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "{\"type\":\"stdout\",\"text\":\"{}\"}\n\n")
 		w.(http.Flusher).Flush()
 		cancel()
 		<-r.Context().Done()
@@ -241,7 +320,8 @@ func TestApprovedCommandCancellationRequestsDeletion(t *testing.T) {
 		deletes.Add(1)
 		w.WriteHeader(http.StatusNoContent)
 	})
-	service, err := workspace.NewService(nil, newProvider(t, mux), policy)
+	provider := fixtureProvider(t, mux, opensandbox.Config{ApprovedCommandOutputCompleteOnExit: true})
+	service, err := workspace.NewService(nil, provider, policy)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -280,12 +360,14 @@ func TestApprovedCommandReportsLifecycleOutcomeWithoutConfirmingRuntimeExit(t *t
 				writeSandbox(t, w, http.StatusCreated, "Running", time.Now().Add(time.Minute))
 			})
 			approvedExecdFixture(t, mux, providerID, func(w http.ResponseWriter, _ *http.Request) {
-				approvedEvents(`{"type":"execution_complete","exit_code":0}`)(t, w)
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, "{\"type\":\"stdout\",\"text\":\"{}\"}\n\n{\"type\":\"execution_complete\",\"exit_code\":0}\n\n")
 			})
 			mux.HandleFunc("DELETE "+lifecycleURL+"/"+providerID, func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(tc.status)
 			})
-			service, err := workspace.NewService(nil, newProvider(t, mux), policy)
+			provider := fixtureProvider(t, mux, opensandbox.Config{ApprovedCommandOutputCompleteOnExit: true})
+			service, err := workspace.NewService(nil, provider, policy)
 			requireError(t, err, nil)
 			result, err := service.RunApprovedCommand(testContext(t), owner, approvedDefinition, json.RawMessage(approvedInput))
 			requireError(t, err, tc.wantErr)

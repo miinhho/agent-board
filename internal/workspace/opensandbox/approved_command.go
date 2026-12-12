@@ -18,6 +18,8 @@ import (
 
 var _ workspace.ApprovedCommandProvider = (*Provider)(nil)
 
+var errApprovedOutputComplete = errors.New("OpenSandbox reported complete approved command output")
+
 func (p *Provider) RunApproved(ctx context.Context, providerID string, argv []string, maxOutputBytes int) ([]byte, error) {
 	transport := &commandTransport{
 		base: p.connection.HTTPClient.Transport,
@@ -25,6 +27,10 @@ func (p *Provider) RunApproved(ctx context.Context, providerID string, argv []st
 		// delimiters as well, but cap the entire stream including ignored events.
 		frameLimit:  6*maxOutputBytes + 1024,
 		streamLimit: 16*maxOutputBytes + 64*1024,
+	}
+	canStopAtExit := p.approvedOutputCompleteOnExit
+	if canStopAtExit {
+		transport.canStopAtExit = &canStopAtExit
 	}
 	client, err := p.approvedExecd(ctx, providerID, transport)
 	if err != nil {
@@ -36,13 +42,24 @@ func (p *Provider) RunApproved(ctx context.Context, providerID string, argv []st
 		request.Timeout = max(1, time.Until(deadline).Milliseconds())
 	}
 	capture := commandCapture{remaining: maxOutputBytes}
-	err = client.RunCommand(ctx, request, capture.event)
+	err = client.RunCommand(ctx, request, func(event sdk.StreamEvent) error {
+		if err := capture.event(event); err != nil {
+			return err
+		}
+		if canStopAtExit && capture.complete && capture.outcome == nil {
+			return errApprovedOutputComplete
+		}
+		return nil
+	})
 	if transport.overflow {
 		// In particular, the SDK may dispatch a pending event before reporting
 		// scanner failure, or make a body-read error part of an HTTP API error.
 		return nil, workspace.ErrCommandOutputOverflow
 	}
-	if err != nil {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err != nil && !errors.Is(err, errApprovedOutputComplete) {
 		return nil, err
 	}
 	if !capture.complete {
@@ -235,10 +252,11 @@ func (c *commandCapture) output(text string, stdout bool) error {
 var errCommandResponseLimit = errors.New("OpenSandbox command response exceeds its byte limit")
 
 type commandTransport struct {
-	base        http.RoundTripper
-	frameLimit  int
-	streamLimit int
-	overflow    bool
+	base          http.RoundTripper
+	frameLimit    int
+	streamLimit   int
+	overflow      bool
+	canStopAtExit *bool
 }
 
 func (t *commandTransport) RoundTrip(request *http.Request) (*http.Response, error) {
@@ -250,6 +268,14 @@ func (t *commandTransport) RoundTrip(request *http.Request) (*http.Response, err
 			if response.StatusCode < http.StatusBadRequest {
 				body.remaining = t.streamLimit
 				body.frameLimit = t.frameLimit
+				if t.canStopAtExit != nil {
+					// Verify declared lengths and compression trailers through EOF.
+					if response.ContentLength < 0 && !response.Uncompressed {
+						body.canStopAtExit = t.canStopAtExit
+					} else {
+						*t.canStopAtExit = false
+					}
+				}
 			}
 			body.overflow = &t.overflow
 		}
@@ -260,15 +286,16 @@ func (t *commandTransport) RoundTrip(request *http.Request) (*http.Response, err
 
 type commandBody struct {
 	io.ReadCloser
-	remaining  int
-	frameLimit int
-	overflow   *bool
-	frameBytes int
-	lineText   bool
-	rawLine    bool
-	cr         bool
-	endAfterCR bool
-	failed     bool
+	remaining     int
+	frameLimit    int
+	overflow      *bool
+	canStopAtExit *bool
+	frameBytes    int
+	lineText      bool
+	rawLine       bool
+	cr            bool
+	endAfterCR    bool
+	failed        bool
 }
 
 func (b *commandBody) Read(p []byte) (int, error) {
@@ -279,6 +306,10 @@ func (b *commandBody) Read(p []byte) (int, error) {
 		p = p[:min(len(p), b.remaining+1)]
 	}
 	n, err := b.ReadCloser.Read(p)
+	// The SDK can dispatch buffered terminal data before reporting a read error.
+	if b.canStopAtExit != nil && err != nil && err != io.EOF {
+		*b.canStopAtExit = false
+	}
 	if (b.remaining < 0 || n <= b.remaining) && b.withinFrame(p[:n]) {
 		if b.remaining >= 0 {
 			b.remaining -= n
@@ -315,6 +346,11 @@ func (b *commandBody) withinFrame(p []byte) bool {
 		}
 		if b.frameBytes == 0 {
 			b.rawLine = ch == '{' // The SDK also supports raw JSON per line.
+		}
+		// Raw JSON callbacks can overtake pending data: lines in the SDK.
+		// Only the native raw-line prefix can authorize an early return.
+		if b.canStopAtExit != nil && !b.lineText && ch != '{' && ch != '\r' && ch != '\n' {
+			*b.canStopAtExit = false
 		}
 		b.frameBytes++
 		if b.frameBytes > b.frameLimit {
