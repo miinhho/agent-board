@@ -17,24 +17,8 @@ type assembly struct {
 	programs runtimePrograms
 }
 
-func roleGraph(roles []Role, modules map[Role]fx.Option, programs runtimePrograms, base ...fx.Option) fx.Option {
-	resources := &buildResources{}
-	if len(programs) != 0 {
-		resources.pending = append(resources.pending, programs.close)
-	}
-	base = append(base, fx.Supply(resources), fx.ErrorHook(resources),
-		fx.Invoke(func(lc fx.Lifecycle) {
-			if len(programs) != 0 {
-				lc.Append(fx.Hook{OnStop: programs.close})
-			}
-			resources.useLifecycle(lc)
-		}))
-	return fx.Options(assembleRoles(roles, modules, base)...)
-}
-
 type RoleResources struct {
 	fx.In
-	Lifecycle fx.Lifecycle
 	Resources *buildResources
 	Telemetry *telemetry
 }

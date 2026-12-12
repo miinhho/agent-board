@@ -14,7 +14,6 @@ import (
 	"github.com/miinhho/agent-board/internal/app/config/manifest"
 	grpctransport "github.com/miinhho/agent-board/internal/transport/grpc"
 	"github.com/miinhho/agent-board/internal/workspace"
-	"go.uber.org/fx"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
@@ -142,59 +141,49 @@ func (s *manifestSockets) close() {
 	}
 }
 
-type manifestLifecycle struct {
-	fx.In
-	Lifecycle fx.Lifecycle
-	Execution *executionProcess  `optional:"true"`
-	Workspace *workspace.Service `optional:"true"`
+type manifestServers struct {
+	sockets       *manifestSockets
+	execution     *executionProcess
+	stopObservers func()
+	failures      chan error
+	running       sync.WaitGroup
 }
 
-func (s *manifestSockets) register(lc fx.Lifecycle, execution *executionProcess, stopObservers func(), failures chan<- error) {
-	var running sync.WaitGroup
-	var workers fx.Hook
-	if execution != nil {
-		workers = execution.workers
-	}
-	stop := func(ctx context.Context, workersStarted bool) error {
-		s.stopRole(Gateway)
-		s.stopRole(Execution)
-		var err error
-		if workersStarted && workers.OnStop != nil {
-			err = workers.OnStop(ctx)
+func (s *manifestServers) start(ctx context.Context) error {
+	for _, entry := range s.sockets {
+		if entry.listener == nil {
+			continue
 		}
-		s.stopRole(Workspace)
-		if stopObservers != nil {
-			stopObservers()
-		}
-		s.stopRole(Inbox)
-		s.stopRole(config.Access)
-		running.Wait()
-		return err
-	}
-	lc.Append(fx.Hook{
-		OnStart: func(ctx context.Context) error {
-			for _, entry := range s {
-				if entry.listener == nil {
-					continue
-				}
-				running.Go(func() {
-					if err := entry.receiver.Serve(entry.listener); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
-						select {
-						case failures <- err:
-						default:
-						}
-					}
-				})
-			}
-			if workers.OnStart != nil {
-				if err := workers.OnStart(ctx); err != nil {
-					return errors.Join(err, stop(context.Background(), false))
+		s.running.Go(func() {
+			if err := entry.receiver.Serve(entry.listener); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
+				select {
+				case s.failures <- err:
+				default:
 				}
 			}
-			return nil
-		},
-		OnStop: func(ctx context.Context) error { return stop(ctx, true) },
-	})
+		})
+	}
+	if s.execution != nil && s.execution.start != nil {
+		return s.execution.start(ctx)
+	}
+	return nil
+}
+
+func (s *manifestServers) drain() error {
+	s.sockets.stopRole(Gateway)
+	s.sockets.stopRole(Execution)
+	var err error
+	if s.execution != nil && s.execution.stop != nil {
+		err = s.execution.stop(context.Background())
+	}
+	s.sockets.stopRole(Workspace)
+	if s.stopObservers != nil {
+		s.stopObservers()
+	}
+	s.sockets.stopRole(Inbox)
+	s.sockets.stopRole(config.Access)
+	s.running.Wait()
+	return err
 }
 
 // Keep dependencies available until each dependent has actually joined.
