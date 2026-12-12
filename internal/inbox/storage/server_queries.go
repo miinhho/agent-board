@@ -74,6 +74,14 @@ func (q serverQueries) lockSubscription(ctx context.Context, p postgresgen.LockS
 	return postgresgen.LockSubscriptionRow(row), err
 }
 
+func (q serverQueries) probeClaim(ctx context.Context, p postgresgen.ProbeClaimParams) (postgresgen.ProbeClaimRow, error) {
+	if q.postgres != nil {
+		return q.postgres.ProbeClaim(ctx, p)
+	}
+	row, err := q.mysql.ProbeClaim(ctx, mysqlgen.ProbeClaimParams(p))
+	return postgresgen.ProbeClaimRow{WorkloadID: row.WorkloadID, Eligible: row.Eligible != 0}, err
+}
+
 func (q serverQueries) now(ctx context.Context) (time.Time, error) {
 	var micros int64
 	var err error

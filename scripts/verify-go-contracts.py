@@ -85,6 +85,7 @@ COMMON = {
     "gateway/a2ahttp": ["TestOpaqueLookupKeys/{}"],
     "inbox/storage": [
         "TestInboxStorageContract/{}/routing",
+        "TestInboxStorageContract/{}/claim_without_lock",
         "TestInboxStorageContract/{}/competing",
         "TestInboxStorageContract/{}/reopen",
         "TestInboxStorageContract/{}/rollback",

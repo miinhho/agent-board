@@ -37,8 +37,9 @@ type Config struct {
 	Tracer        trace.Tracer
 	ObserveSignal func(ctx context.Context, runID, outcome string, linked bool)
 
-	// ExclusiveDispatch disables idle peer probes. Set it only while holding
-	// the writer guard for this store across the worker's entire lifetime.
+	// ExclusiveDispatch disables idle dispatch probes and enables installed Inbox
+	// binding snapshots. Set it only while holding the Execution SQLite writer
+	// guard across the worker's entire lifetime.
 	ExclusiveDispatch bool
 
 	// ManagedInboxFor binds the exact durable consumer on a managed Task store.

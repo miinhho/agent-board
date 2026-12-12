@@ -36,6 +36,16 @@ WHERE namespace = (SELECT id FROM inbox_namespaces WHERE namespace_key = sqlc.ar
 -- Elapsed UTC seconds stay unambiguous even when session wall time repeats.
 SELECT CAST(UNIX_TIMESTAMP() * 1000000 + MICROSECOND(CURRENT_TIMESTAMP(6)) AS SIGNED) AS micros;
 
+-- name: ProbeClaim :one
+SELECT s.workload_id, CAST(CASE WHEN s.workload_id = sqlc.arg(workload_id) THEN EXISTS (
+    SELECT 1 FROM inbox_deliveries d WHERE d.subscription_id = s.id AND d.state = 'pending'
+      AND (d.expires_seconds IS NULL OR d.expires_seconds < CAST(UNIX_TIMESTAMP() AS SIGNED)
+        OR (d.expires_seconds = CAST(UNIX_TIMESTAMP() AS SIGNED) AND d.expires_nanos <= MICROSECOND(CURRENT_TIMESTAMP(6)) * 1000))
+) ELSE 0 END AS SIGNED) AS eligible
+FROM inbox_subscriptions s JOIN inbox_namespaces n ON n.id = s.namespace
+WHERE n.namespace_key = sqlc.arg(namespace_key) AND n.namespace_id = sqlc.arg(namespace_id)
+  AND s.name_key = sqlc.arg(name_key) AND s.name = sqlc.arg(name);
+
 -- name: Claim :one
 SELECT d.id, m.message_id, m.publisher_id, m.publisher_kind, m.payload, m.traceparent
 FROM inbox_deliveries d JOIN inbox_messages m ON m.seq = d.message_seq

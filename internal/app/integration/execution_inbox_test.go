@@ -28,6 +28,7 @@ import (
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/miinhho/agent-board/internal/platform/rpcauth"
 	"github.com/miinhho/agent-board/internal/platform/serverdb"
+	"github.com/miinhho/agent-board/internal/platform/sqlitestate"
 	grpctransport "github.com/miinhho/agent-board/internal/transport/grpc"
 	"github.com/miinhho/agent-board/internal/transport/grpc/wire/decisionv1"
 	pairv1 "github.com/miinhho/agent-board/internal/transport/grpc/wire/executiondecisionv1"
@@ -230,6 +231,88 @@ func testManagedInboxChoosesExactTaskConsumerAcrossNamespaces(t *testing.T, driv
 	f.assertEffectFor(blueTask, 0, "")
 }
 
+func TestGuardedManagedInboxRefreshDoesNotStarveNewBinding(t *testing.T) {
+	f := newManagedPollFixture(t, "", time.Minute, func(f *managedPollFixture) {
+		f.executionPath = filepath.Join(filepath.Dir(f.executionPath), "execution", "execution.sqlite")
+		guard, err := sqlitestate.Hold(f.executionPath)
+		mustWork(t, err)
+		t.Cleanup(func() { mustWork(t, guard.Close()) })
+	})
+	subscribe := func(name string) {
+		t.Helper()
+		_, err := f.manual.Subscribe(rpcauth.Outgoing(f.ctx, f.tokenA), &inboxv1.SubscribeRequest{
+			Namespace: f.owner.Namespace, Topic: "events", SubscriptionId: name,
+		})
+		mustWork(t, err)
+	}
+	for _, name := range []string{"old-1", "old-2", "old-3", "old-4", "fresh"} {
+		subscribe(name)
+	}
+	f.publish(managedSignal)
+
+	type heldClaim struct {
+		release chan struct{}
+		done    <-chan struct{}
+	}
+	started := make(chan heldClaim, 4)
+	acked := make(chan *inboxv1.Lease, 1)
+	var held atomic.Int32
+	service, _, stop := f.openPoll(nil, func(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoke grpc.UnaryInvoker, opts ...grpc.CallOption) error {
+		if err := invoke(ctx, method, req, reply, cc, opts...); err != nil {
+			return err
+		}
+		switch request := req.(type) {
+		case *inboxv1.ClaimRequest:
+			if request.GetSubscriptionId() != "fresh" && reply.(*inboxv1.ClaimResponse).GetDelivery() != nil && held.Add(1) <= 4 {
+				release := make(chan struct{})
+				started <- heldClaim{release, ctx.Done()}
+				select {
+				case <-release:
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
+		case *inboxv1.AckRequest:
+			if request.GetLease().GetSubscriptionId() == "fresh" {
+				acked <- request.GetLease()
+			}
+		}
+		return nil
+	}, false, func(cfg *execution.Config) { cfg.ExclusiveDispatch = true })
+	defer stop()
+	create := func(name string) execution.Task {
+		t.Helper()
+		task, err := service.CreateTask(f.ctx, f.owner, name, execution.TaskSpec{
+			WorkspaceID: "workspace", Argv: []string{"unused"}, Schedule: execution.Schedule{Kind: execution.ScheduleEvent},
+			SignalSubscriptionID: name, SignalPublisher: f.owner.Principal,
+		})
+		mustWork(t, err)
+		return task
+	}
+	for _, name := range []string{"old-1", "old-2", "old-3", "old-4"} {
+		create(name)
+	}
+	mustWork(t, service.Start(f.ctx))
+	slow := apptest.Await(t, f.ctx, started)
+	var others [3]heldClaim
+	for i := range others {
+		others[i] = apptest.Await(t, f.ctx, started)
+	}
+	fresh := create("fresh")
+	for _, claim := range others {
+		close(claim.release)
+	}
+	lease := apptest.Await(t, f.ctx, acked)
+	select {
+	case <-slow.done:
+		t.Fatal("new binding did not settle while the slow claim was still held")
+	default:
+	}
+	f.assertEffectFor(fresh, 1, "")
+	f.assertInboxState("acked", lease)
+	close(slow.release)
+}
+
 func TestManagedInboxExactReceiptSurvivesAckLossAndRestart(t *testing.T) {
 	testManagedInboxExactReceiptSurvivesAckLossAndRestart(t, "")
 }
@@ -354,7 +437,7 @@ type managedPollFixture struct {
 	revision                                      execution.AssignmentRevision
 }
 
-func newManagedPollFixture(t *testing.T, driver string, leaseDuration time.Duration) *managedPollFixture {
+func newManagedPollFixture(t *testing.T, driver string, leaseDuration time.Duration, opts ...func(*managedPollFixture)) *managedPollFixture {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	t.Cleanup(cancel)
@@ -365,6 +448,9 @@ func newManagedPollFixture(t *testing.T, driver string, leaseDuration time.Durat
 	}
 	f := &managedPollFixture{t: t, ctx: ctx, certs: inboxAuthorityTLS(t), driver: driver,
 		inboxPath: inboxPath, executionPath: executionPath, leaseDuration: leaseDuration}
+	for _, opt := range opts {
+		opt(f)
+	}
 	var err error
 	f.authority, err = accessstorage.OpenSQLite(ctx, filepath.Join(dir, "access.sqlite"))
 	mustWork(t, err)
@@ -451,7 +537,7 @@ func (f *managedPollFixture) dial(addr, name string, certs []tls.Certificate, ho
 	return conn
 }
 
-func (f *managedPollFixture) openPoll(pairHook, inboxHook grpc.UnaryClientInterceptor, wrongBearer bool) (*execution.Service, <-chan string, func()) {
+func (f *managedPollFixture) openPoll(pairHook, inboxHook grpc.UnaryClientInterceptor, wrongBearer bool, opts ...func(*execution.Config)) (*execution.Service, <-chan string, func()) {
 	f.t.Helper()
 	pair := pairv1.NewExecutionAdmissionClient(f.dial(f.pairAddr, "access.test", []tls.Certificate{f.certs.unenrolled}, pairHook))
 	peer := inboxv1.NewInboxServiceClient(f.dial(f.inboxAddr, "inbox.test", nil, inboxHook))
@@ -459,10 +545,14 @@ func (f *managedPollFixture) openPoll(pairHook, inboxHook grpc.UnaryClientInterc
 	reports := make(managedPollReports, 1)
 	store, err := f.openExecutionStore()
 	mustWork(f.t, err)
-	service, _, err := execution.NewManagedWorkloadAssignmentServices(store, execution.Config{
+	cfg := execution.Config{
 		Runner: selectedFixtureRunner{}, PollInterval: time.Hour, DecodeSignal: execution.DecodeInboxSignal, ManagedInboxFor: binding,
 		Logger: slog.New(slog.NewTextHandler(reports, nil)),
-	}, f.operator, f.admitAssignment)
+	}
+	for _, opt := range opts {
+		opt(&cfg)
+	}
+	service, _, err := execution.NewManagedWorkloadAssignmentServices(store, cfg, f.operator, f.admitAssignment)
 	mustWork(f.t, err)
 	stop := sync.OnceFunc(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -632,7 +722,11 @@ WHERE n.namespace_id = ? AND s.name = ? AND m.message_id = ?`
 	var id, state string
 	var token sql.NullString
 	var seconds, nanos sql.NullInt64
-	mustWork(f.t, f.query(db, query, f.value("red"), f.value("events"), f.value("signal")).Scan(&id, &state, &token, &seconds, &nanos))
+	subscription := "events"
+	if lease != nil {
+		subscription = lease.GetSubscriptionId()
+	}
+	mustWork(f.t, f.query(db, query, f.value("red"), f.value(subscription), f.value("signal")).Scan(&id, &state, &token, &seconds, &nanos))
 	if state != want || (lease != nil && id != lease.GetDeliveryId()) {
 		f.t.Fatalf("unexpected delivery or state: %s/%s; want state %s for exact delivery", id, state, want)
 	}

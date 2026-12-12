@@ -84,7 +84,7 @@ func (s *SQLiteStore) Subscribe(ctx context.Context, actor identity.Actor, req i
 	if inserted != 0 {
 		return nil
 	}
-	sub, err := s.ownedSubscription(ctx, actor, req.SubscriptionID)
+	sub, err := ownedSQLiteSubscription(ctx, s.sqlite, actor, req.SubscriptionID)
 	if err != nil {
 		return err
 	}
@@ -94,9 +94,8 @@ func (s *SQLiteStore) Subscribe(ctx context.Context, actor identity.Actor, req i
 	return nil
 }
 
-// A subscription's owner, topic, and key are immutable after registration.
-func (s *SQLiteStore) ownedSubscription(ctx context.Context, actor identity.Actor, name string) (sqlitegen.FindSubscriptionRow, error) {
-	sub, err := s.sqlite.FindSubscription(ctx, sqlitegen.FindSubscriptionParams{Namespace: actor.Namespace, Name: name})
+func ownedSQLiteSubscription(ctx context.Context, q *sqlitegen.Queries, actor identity.Actor, name string) (sqlitegen.FindSubscriptionRow, error) {
+	sub, err := q.FindSubscription(ctx, sqlitegen.FindSubscriptionParams{Namespace: actor.Namespace, Name: name})
 	if errors.Is(err, sql.ErrNoRows) {
 		return sub, inbox.ErrNotFound
 	}
@@ -110,18 +109,33 @@ func (s *SQLiteStore) ownedSubscription(ctx context.Context, actor identity.Acto
 }
 
 func (s *SQLiteStore) Claim(ctx context.Context, actor identity.Actor, name string, duration time.Duration) (inbox.Delivery, bool, error) {
-	sub, err := s.ownedSubscription(ctx, actor, name)
-	if err != nil {
-		return inbox.Delivery{}, false, err
+	probeTime := s.now()
+	probe, err := s.sqlite.ProbeClaim(ctx, sqlitegen.ProbeClaimParams{
+		WorkloadID: actor.SubjectID, Namespace: actor.Namespace, Name: name,
+		NowSeconds: probeTime.Unix(), NowNanos: int64(probeTime.Nanosecond()),
+	})
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return inbox.Delivery{}, false, inbox.ErrNotFound
+	case err != nil:
+		return inbox.Delivery{}, false, fmt.Errorf("probe inbox claim: %w", err)
+	case probe.WorkloadID != actor.SubjectID:
+		return inbox.Delivery{}, false, inbox.ErrPermissionDenied
+	case probe.Eligible == 0:
+		return inbox.Delivery{}, false, nil
 	}
+
+	// A positive probe is advisory; reauthorize and select under the write lock.
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return inbox.Delivery{}, false, fmt.Errorf("begin inbox claim: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := s.sqlite.WithTx(tx)
-
-	// The SQLite pool acquires the write lock in BeginTx, before sampling time.
+	sub, err := ownedSQLiteSubscription(ctx, q, actor, name)
+	if err != nil {
+		return inbox.Delivery{}, false, err
+	}
 	now := s.now()
 	row, err := q.Claim(ctx, sqlitegen.ClaimParams{Subscription: sub.ID, NowSeconds: now.Unix(), NowNanos: int64(now.Nanosecond())})
 	if errors.Is(err, sql.ErrNoRows) {
@@ -156,7 +170,7 @@ func (s *SQLiteStore) settle(ctx context.Context, actor identity.Actor, lease in
 	if lease.Namespace != actor.Namespace {
 		return inbox.ErrPermissionDenied
 	}
-	sub, err := s.ownedSubscription(ctx, actor, lease.SubscriptionID)
+	sub, err := ownedSQLiteSubscription(ctx, s.sqlite, actor, lease.SubscriptionID)
 	if err != nil {
 		return err
 	}

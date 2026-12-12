@@ -146,6 +146,7 @@ type taskReservation struct {
 	key      string
 	raw      []byte
 	calendar cron.Schedule
+	inserted bool
 }
 
 func prepareTaskReservation(actor identity.Actor, key string, spec execution.TaskSpec) (taskReservation, error) {
@@ -161,7 +162,7 @@ func prepareTaskReservation(actor identity.Actor, key string, spec execution.Tas
 	if err != nil {
 		return taskReservation{}, err
 	}
-	return taskReservation{execution.Task{Owner: actor, Spec: spec}, key, raw, calendar}, nil
+	return taskReservation{task: execution.Task{Owner: actor, Spec: spec}, key: key, raw: raw, calendar: calendar}, nil
 }
 
 func (s *sqlStore) CreateTask(ctx context.Context, actor identity.Actor, key string, spec execution.TaskSpec, origin execution.RunOrigin) (execution.Task, error) {
@@ -210,6 +211,7 @@ func (s *sqlStore) reserveTask(ctx context.Context, tx queries, reservation *tas
 		}
 		return err
 	}
+	reservation.inserted = true
 	if reservation.calendar != nil && next == 0 {
 		return execution.ErrInvalid
 	}
