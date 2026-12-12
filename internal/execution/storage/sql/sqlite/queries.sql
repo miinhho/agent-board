@@ -231,6 +231,13 @@ SELECT r.id, r.task_id, t.namespace, t.owner, r.status, r.created_at, r.ready_at
 -- name: TaskByID :one
 SELECT id, namespace, owner, spec, created_at, initial_run_id FROM execution_tasks WHERE id = ?;
 
+-- name: NextCommandStop :one
+SELECT MIN(CASE WHEN COALESCE(d.lease_until, 0) > COALESCE(d.retry_at, 0)
+	THEN d.lease_until ELSE COALESCE(d.retry_at, 0) END)
+	FROM execution_command_stops cs
+	LEFT JOIN execution_command_stop_dispatch d ON d.run_id = cs.run_id
+	WHERE cs.state = 'pending';
+
 -- name: HasStopDue :one
 SELECT 1 FROM execution_command_stops cs
 	LEFT JOIN execution_command_stop_dispatch d ON d.run_id = cs.run_id

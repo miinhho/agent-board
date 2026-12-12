@@ -145,7 +145,9 @@ func (s *Service) runLoop(ctx context.Context) {
 		reconcile := dispatchDue(wake.Reconcile, wake.Sampled) && ctx.Err() == nil
 		if reconcile {
 			maintained = true
-			if err := s.store.Reconcile(ctx, retry.reconcile.through); err != nil && ctx.Err() == nil {
+			if err := s.store.Reconcile(ctx, retry.reconcile.through); err == nil {
+				s.nudgeCommandStop()
+			} else if ctx.Err() == nil {
 				retry.reconcile = dispatchRetryAt{until: time.Now().Add(probe), through: wake.Sampled}
 				s.config.Logger.Error("reconcile execution", "error", err)
 			}

@@ -3,11 +3,117 @@ package execution
 import (
 	"context"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/miinhho/agent-board/internal/platform/identity"
+	"github.com/miinhho/agent-board/internal/platform/sqlitestate"
 )
+
+type stopWakeProbe struct {
+	Store
+	reads atomic.Int64
+}
+
+func (s *stopWakeProbe) NextCommandStop(ctx context.Context) (time.Time, time.Time, error) {
+	s.reads.Add(1)
+	return s.Store.NextCommandStop(ctx)
+}
+
+func TestGuardedCommandStopWaitsForRetryDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		path := filepath.Join(t.TempDir(), "state", "installed.sqlite")
+		guard, err := sqlitestate.Hold(path)
+		check(t, err)
+		t.Cleanup(func() { check(t, guard.Close()) })
+		store, err := OpenInstalledSQLite(ctx, path)
+		check(t, err)
+		t.Cleanup(func() { check(t, store.Close()) })
+		store.store.setClock(time.Now)
+		type stopCall struct {
+			claim CommandStopClaim
+			at    time.Time
+		}
+		calls := make(chan stopCall, 2)
+		attempts := 0
+		runner := installedTestRunner{stop: func(claim CommandStopClaim) (bool, error) {
+			attempts++
+			calls <- stopCall{claim, time.Now()}
+			return attempts == 2, nil
+		}}
+		s, assignments := installedServices(t, store, Config{Runner: runner, ExclusiveDispatch: true}, nil)
+		t.Cleanup(func() { check(t, s.Stop(context.Background())) })
+		setInstalledTestAssignment(t, assignments, "assign", "worker-a", 0)
+		task := makeTask(t, s, "manual", spec())
+		run := makeRun(t, s, task, "run", nil)
+		in := claimRun(t, s, run.ID)
+		probe := &stopWakeProbe{Store: s.store}
+		s.store = probe
+		check(t, s.Start(ctx))
+		synctest.Wait()
+		reads := probe.reads.Load()
+		time.Sleep(950 * time.Millisecond)
+		synctest.Wait()
+		if probe.reads.Load() != reads {
+			t.Fatal("idle guarded worker polled the stop queue")
+		}
+
+		canceled, err := s.CancelRun(ctx, testOwner, run.ID)
+		check(t, err)
+		if canceled.Status != RunCanceled || canceled.CommandStop != "pending" {
+			t.Fatalf("unconfirmed stop: %+v", canceled)
+		}
+		first := <-calls
+		assertInstalledStopClaim(t, first.claim, in)
+		synctest.Wait()
+		reads = probe.reads.Load()
+		time.Sleep(999 * time.Millisecond)
+		synctest.Wait()
+		if len(calls) != 0 || probe.reads.Load() != reads {
+			t.Fatal("guarded worker checked a stop before the persisted retry")
+		}
+		time.Sleep(time.Millisecond)
+		synctest.Wait()
+		select {
+		case got := <-calls:
+			assertInstalledStopClaim(t, got.claim, in)
+			if got.claim.Token == first.claim.Token || got.at.Sub(first.at) != time.Second {
+				t.Fatalf("retry used the old lease or wrong deadline: %v", got.at.Sub(first.at))
+			}
+		default:
+			t.Fatal("persisted retry did not wake the worker")
+		}
+		if got := readRun(t, s, run.ID); got.Status != RunCanceled || got.CommandStop != "confirmed" {
+			t.Fatalf("confirmation changed the Run outcome: %+v", got)
+		}
+	})
+}
+
+func TestTimedOutCommandStopCannotConfirm(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := testOpen(t, "")
+		s.stopClaim = func(ctx context.Context, _ CommandStopClaim) (bool, error) {
+			<-ctx.Done()
+			return true, nil
+		}
+		ctx := t.Context()
+		task := makeTask(t, s, "manual", spec())
+		run := makeRun(t, s, task, "run", nil)
+		in := claimRun(t, s, run.ID)
+		_, _, err := s.store.CancelRun(ctx, testOwner, run.ID)
+		check(t, err)
+		claim, err := s.store.ClaimCommandStop(ctx, run.ID, in.Attempt.ID)
+		check(t, err)
+		confirmed, err := s.performCommandStop(ctx, claim)
+		check(t, err)
+		if got := readRun(t, s, run.ID); confirmed || got.Status != RunCanceled || got.CommandStop != "pending" {
+			t.Fatalf("timed-out stop was confirmed: %+v", got)
+		}
+	})
+}
 
 type stoppingRunner struct {
 	programFunc

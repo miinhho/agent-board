@@ -31,6 +31,11 @@ func testInstalledTrackedStopsAcrossRestart(t *testing.T, open installedOpen) {
 		if peer.Token != "" {
 			t.Fatal("runner received a claim before the stop lease committed")
 		}
+		due, sampled, err := store.store.NextCommandStop(ctx)
+		check(t, err)
+		if !due.After(sampled) {
+			t.Fatalf("leased stop still appears due: deadline=%v sampled=%v", due, sampled)
+		}
 		foreground = append(foreground, claim)
 		return len(foreground) == 1, nil
 	}}
@@ -61,8 +66,13 @@ func testInstalledTrackedStopsAcrossRestart(t *testing.T, open installedOpen) {
 	store, err = open(ctx)
 	check(t, err)
 	defer func() { check(t, store.Close()) }()
-	now = now.Add(2 * time.Second)
 	store.store.setClock(func() time.Time { return now })
+	due, sampled, err := store.store.NextCommandStop(ctx)
+	check(t, err)
+	if !sampled.Equal(now) || !due.Equal(now.Add(time.Second)) {
+		t.Fatalf("reopen lost pending cooldown: deadline=%v sampled=%v", due, sampled)
+	}
+	now = due
 	background := make(chan CommandStopClaim, 2)
 	s, _ = installedServices(t, store, Config{Runner: installedTestRunner{stop: func(claim CommandStopClaim) (bool, error) {
 		background <- claim

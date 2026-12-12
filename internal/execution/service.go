@@ -39,6 +39,7 @@ type Store interface {
 	// the pending attempt ID. Replaying it returns that same target.
 	CancelRun(ctx context.Context, actor identity.Actor, id string) (run Run, stopAttemptID string, err error)
 	ClaimCommandStop(ctx context.Context, runID, attemptID string) (CommandStopClaim, error)
+	NextCommandStop(ctx context.Context) (due, sampled time.Time, err error)
 	SettleCommandStop(ctx context.Context, claim CommandStopClaim, confirmed bool) error
 	CommitSignal(context.Context, Task, string, Signal, RunOrigin) (SignalCommit, error)
 	InboxBindings(context.Context) ([]InboxBinding, error)
@@ -57,6 +58,7 @@ type Service struct {
 	stopClaim    func(context.Context, CommandStopClaim) (bool, error)
 	config       Config
 	wake         chan struct{}
+	stopWake     chan struct{}
 	lifecycle    sync.Mutex
 	stop         context.CancelFunc
 	done         chan struct{}
@@ -101,6 +103,9 @@ func newService(config Config, installed bool) (*Service, error) {
 		service.stopClaim = func(ctx context.Context, claim CommandStopClaim) (bool, error) {
 			return stopper.StopAttempt(ctx, claim.Owner, claim.WorkspaceID, claim.AttemptID)
 		}
+	}
+	if service.stopClaim != nil {
+		service.stopWake = make(chan struct{}, 1)
 	}
 	return service, nil
 }
@@ -317,6 +322,8 @@ func (s *Service) CancelRun(ctx context.Context, actor identity.Actor, id string
 	if attemptID == "" || s.stopClaim == nil {
 		return run, nil
 	}
+	// Give the caller's exact stop a chance to settle before waking the queue.
+	defer s.nudgeCommandStop()
 	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), commandStopTimeout+2*time.Second)
 	defer cancel()
 	claim, err := s.store.ClaimCommandStop(stopCtx, run.ID, attemptID)
