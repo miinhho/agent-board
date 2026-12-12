@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-sql-driver/mysql"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/miinhho/agent-board/internal/inbox"
 	"github.com/miinhho/agent-board/internal/inbox/storage/internal/mysqlgen"
@@ -23,6 +24,15 @@ func TestInboxServerClaimPlans(t *testing.T) {
 		t.Run(driver, func(t *testing.T) {
 			ctx := t.Context()
 			dsn := dbtest.DSN(t, driver)
+			if driver == "mysql" {
+				cfg, err := mysql.ParseDSN(dsn)
+				requireInboxError(t, err, nil)
+				if cfg.Params == nil {
+					cfg.Params = make(map[string]string, 1)
+				}
+				cfg.Params["group_concat_max_len"] = "4"
+				dsn = cfg.FormatDSN()
+			}
 			store, err := OpenServerStore(ctx, driver, dsn)
 			requireInboxError(t, err, nil)
 			defer func() { _ = store.Close() }()

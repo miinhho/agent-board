@@ -53,10 +53,6 @@ func initializeServerSchema(ctx context.Context, driver string, db *sql.DB) erro
 }
 
 func ensureServerClaimIndexes(ctx context.Context, conn schemainit.Conn, driver string) error {
-	const mysqlCatalog = `SELECT COUNT(*), COALESCE(GROUP_CONCAT(
-		IF(IS_VISIBLE = 'YES' AND INDEX_TYPE = 'BTREE' AND COLLATION = 'A' AND NON_UNIQUE = 1 AND SUB_PART IS NULL,
-			COALESCE(COLUMN_NAME, '?'), '?') ORDER BY SEQ_IN_INDEX), '')
-		FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = 'inbox_deliveries' AND index_name = ?`
 	const postgresCatalog = `SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_indexes
 		WHERE schemaname = pg_catalog.current_schema() AND tablename = 'inbox_deliveries' AND indexname = $1)`
 	indexes := [...]struct {
@@ -82,14 +78,10 @@ func ensureServerClaimIndexes(ctx context.Context, conn schemainit.Conn, driver 
 				return err
 			}
 		} else {
-			var count int
-			var columns string
-			if err := conn.QueryRowContext(ctx, mysqlCatalog, index.name).Scan(&count, &columns); err != nil {
+			var err error
+			exists, err = mysqlClaimIndexExists(ctx, conn, index.name, strings.Split(keys[1:len(keys)-1], ", "))
+			if err != nil {
 				return err
-			}
-			exists = count != 0
-			if exists && columns != strings.ReplaceAll(keys[1:len(keys)-1], " ", "") {
-				return fmt.Errorf("inbox MySQL index %s does not match the current schema: %w", index.name, schemainit.ErrIncompatible)
 			}
 		}
 		if !exists {
@@ -99,6 +91,41 @@ func ensureServerClaimIndexes(ctx context.Context, conn schemainit.Conn, driver 
 		}
 	}
 	return nil
+}
+
+func mysqlClaimIndexExists(ctx context.Context, conn schemainit.Conn, name string, keys []string) (bool, error) {
+	const catalog = `SELECT COALESCE(COLUMN_NAME, ''), COALESCE(
+		IS_VISIBLE = 'YES' AND INDEX_TYPE = 'BTREE' AND COLLATION = 'A' AND NON_UNIQUE = 1 AND SUB_PART IS NULL, FALSE)
+		FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = 'inbox_deliveries'
+		AND index_name = ? ORDER BY SEQ_IN_INDEX`
+	rows, err := conn.QueryContext(ctx, catalog, name)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = rows.Close() }()
+	var count int
+	for rows.Next() {
+		var column string
+		var usable bool
+		if err := rows.Scan(&column, &usable); err != nil {
+			return false, err
+		}
+		if !usable || count >= len(keys) || column != keys[count] {
+			return false, incompatibleMySQLClaimIndex(name)
+		}
+		count++
+	}
+	if err := rows.Err(); err != nil {
+		return false, err
+	}
+	if count != 0 && count != len(keys) {
+		return false, incompatibleMySQLClaimIndex(name)
+	}
+	return count != 0, nil
+}
+
+func incompatibleMySQLClaimIndex(name string) error {
+	return fmt.Errorf("inbox MySQL index %s does not match the current schema: %w", name, schemainit.ErrIncompatible)
 }
 
 func validateSQLite(ctx context.Context, conn schemainit.Conn) error {
