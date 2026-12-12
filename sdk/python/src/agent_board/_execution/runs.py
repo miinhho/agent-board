@@ -357,19 +357,23 @@ class Runs:
             duration = deadline - time.monotonic()
             if duration <= 0:
                 raise TimeoutError(f"timed out waiting for Run {run_id}")
+            return duration
+
+        def rpc_timeout() -> float:
+            duration = remaining()
             role_timeout = self._role.timeout
             return duration if role_timeout is None else min(duration, role_timeout)
 
         while True:
             try:
-                run = self._get(run_id, remaining())
+                run = self._get(run_id, rpc_timeout())
             except grpc.RpcError as error:
                 if (
                     not isinstance(error, grpc.Call)
                     or error.code() != grpc.StatusCode.RESOURCE_EXHAUSTED
                 ):
                     raise
-                run = self._full(run_id, remaining(), max_bytes)
+                run = self._full(run_id, rpc_timeout(), max_bytes)
             if run.terminal:
                 return run
             time.sleep(min(poll_interval, remaining()))
