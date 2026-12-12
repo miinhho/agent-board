@@ -3,10 +3,11 @@ package storage
 import (
 	"context"
 	"database/sql"
-	"github.com/miinhho/agent-board/internal/execution"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/miinhho/agent-board/internal/execution"
 )
 
 func lockServerRow(t *testing.T, s *sqlStore, tx *sql.Tx, table, id string) {
@@ -23,7 +24,7 @@ func serverDelayedSignal(t *testing.T, f *serverFixture, parked bool) {
 	check(t, err)
 	run, err := holder.StartRun(ctx, testOwner, task.ID, "wait", nil, nil)
 	check(t, err)
-	attempt, err := holder.Claim(ctx, 1, false)
+	attempt, err := holder.Claim(ctx, 1, false, time.Time{})
 	check(t, err)
 	check(t, holder.PrepareWait(ctx, testOwner, run.ID, attempt.Attempt.ID, "key"))
 	expires := attempt.Attempt.Deadline
@@ -82,10 +83,11 @@ func serverDelayedSignal(t *testing.T, f *serverFixture, parked bool) {
 
 func checkLockedWake(t *testing.T, f *serverFixture) {
 	t.Helper()
-	next, _, err := f.stores[1].NextWake(t.Context(), 1, true, execution.WakeBackoff{})
+	wake, err := f.stores[1].DiscoverDispatch(t.Context(), 1, true, execution.WakeBackoff{})
 	check(t, err)
-	if !next.After(f.clock) || next.Sub(f.clock) > 100*time.Millisecond {
-		t.Fatalf("all overdue work locked at %s: wake %s must be bounded and in the future", f.clock, next)
+	retry := f.clock.Add(lockedWorkRetry)
+	if !wake.LockedUntil.Equal(retry) || !wake.Next().Equal(retry) {
+		t.Fatalf("all overdue work locked at %s: discovery = %+v; want retry %s", f.clock, wake, retry)
 	}
 }
 
@@ -98,7 +100,7 @@ func serverLockedMaintenance(t *testing.T, f *serverFixture) {
 	check(t, err)
 	run, err := holder.StartRun(ctx, testOwner, task.ID, "lease", nil, nil)
 	check(t, err)
-	a, err := holder.Claim(ctx, 1, false)
+	a, err := holder.Claim(ctx, 1, false, time.Time{})
 	check(t, err)
 	tx, err := holder.db.BeginTx(ctx, nil)
 	check(t, err)
@@ -107,39 +109,99 @@ func serverLockedMaintenance(t *testing.T, f *serverFixture) {
 	lockServerRow(t, holder, tx, "execution_runs", run.ID)
 	for _, now := range []time.Time{a.Attempt.Deadline, run.Deadline} {
 		f.clock = now
-		check(t, worker.ScheduleOccurrences(ctx, nil))
-		check(t, worker.Reconcile(ctx))
+		check(t, worker.ScheduleOccurrences(ctx, nil, time.Time{}))
+		check(t, worker.Reconcile(ctx, time.Time{}))
 		checkLockedWake(t, f)
 	}
 	check(t, tx.Rollback())
-	check(t, worker.ScheduleOccurrences(ctx, nil))
-	check(t, worker.Reconcile(ctx))
+	check(t, worker.ScheduleOccurrences(ctx, nil, time.Time{}))
+	check(t, worker.Reconcile(ctx, time.Time{}))
 	expired, err := worker.GetRun(ctx, testOwner, run.ID)
 	check(t, err)
 	if expired.Status != execution.RunDeadlineExceeded {
 		t.Fatalf("unlocked run not expired: %+v", expired)
 	}
-	due, err := worker.Claim(ctx, 1, false)
+	due, err := worker.Claim(ctx, 1, false, time.Time{})
 	check(t, err)
 	if due.Run.TaskID != task.ID || !due.Run.ReadyAt.Equal(f.clock) {
 		t.Fatalf("unlocked occurrence not claimed: %+v", due)
 	}
 }
 
-type observedClaims struct {
+type observedDispatch struct {
 	execution.Store
-	misses chan time.Time
+	discoveries chan execution.DispatchWake
+	claims      atomic.Int32
 }
 
-func (s observedClaims) Claim(ctx context.Context, capacity int, tracked bool) (execution.ClaimedAttempt, error) {
-	a, err := s.Store.Claim(ctx, capacity, tracked)
-	if err == nil && a.Attempt.ID == "" {
+func (s *observedDispatch) DiscoverDispatch(ctx context.Context, capacity int, canClaim bool, backoff execution.WakeBackoff) (execution.DispatchWake, error) {
+	wake, err := s.Store.DiscoverDispatch(ctx, capacity, canClaim, backoff)
+	if err == nil {
 		select {
-		case s.misses <- time.Now():
+		case s.discoveries <- wake:
 		default:
 		}
 	}
-	return a, err
+	return wake, err
+}
+
+func (s *observedDispatch) Claim(ctx context.Context, capacity int, tracked bool, after time.Time) (execution.ClaimedAttempt, error) {
+	s.claims.Add(1)
+	return s.Store.Claim(ctx, capacity, tracked, after)
+}
+
+func waitForDispatch(t *testing.T, ctx context.Context, store *observedDispatch) execution.DispatchWake {
+	t.Helper()
+	select {
+	case wake := <-store.discoveries:
+		return wake
+	case <-ctx.Done():
+		t.Fatal("worker did not discover dispatch")
+		return execution.DispatchWake{}
+	}
+}
+
+func serverIdleCapacityLock(t *testing.T, f *serverFixture) {
+	for _, future := range []bool{false, true} {
+		name := "empty"
+		if future {
+			name = "future"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			holder := f.stores[0].(*sqlStore)
+			want := execution.DispatchWake{Sampled: f.clock}
+			if future {
+				req := spec()
+				req.Schedule = execution.Schedule{Kind: execution.ScheduleOnce, At: f.clock.Add(time.Second)}
+				task, err := holder.CreateTask(ctx, testOwner, "future-window", req, nil)
+				check(t, err)
+				run, err := holder.GetRun(ctx, testOwner, task.InitialRunID)
+				check(t, err)
+				want.Claim, want.Reconcile = run.ReadyAt, run.Deadline
+			}
+
+			tx, err := holder.db.BeginTx(ctx, nil)
+			check(t, err)
+			defer func() { _ = tx.Rollback() }()
+			var capacityRow int
+			check(t, tx.QueryRowContext(ctx, `SELECT id FROM execution_capacity WHERE id=1 FOR UPDATE`).Scan(&capacityRow))
+			store := &observedDispatch{Store: f.stores[1], discoveries: make(chan execution.DispatchWake, 3)}
+			service, err := execution.NewService(store, execution.Config{Runner: installedTestRunner{}})
+			check(t, err)
+			check(t, service.Start(ctx))
+			defer func() { check(t, service.Stop(ctx)) }()
+			for range 3 {
+				if got := waitForDispatch(t, ctx, store); got != want {
+					t.Fatalf("discovery with capacity locked = %+v; want %+v", got, want)
+				}
+			}
+			if claims := store.claims.Load(); claims != 0 {
+				t.Fatalf("idle worker attempted %d claims while capacity was locked", claims)
+			}
+		})
+	}
 }
 
 func serverIdleLockedWorker(t *testing.T, f *serverFixture) {
@@ -155,7 +217,7 @@ func serverIdleLockedWorker(t *testing.T, f *serverFixture) {
 	check(t, err)
 	defer func() { _ = tx.Rollback() }()
 	lockServerRow(t, holder, tx, "execution_runs", run.ID)
-	store := observedClaims{Store: f.stores[1], misses: make(chan time.Time, 3)}
+	store := &observedDispatch{Store: f.stores[1], discoveries: make(chan execution.DispatchWake, 3)}
 	starts := make(chan execution.Run, 1)
 	service, err := execution.NewService(store, execution.Config{PollInterval: time.Hour, Runner: programFunc(func(_ context.Context, in execution.AttemptInput) (execution.Outcome, error) {
 		starts <- in.Run
@@ -166,21 +228,22 @@ func serverIdleLockedWorker(t *testing.T, f *serverFixture) {
 	defer func() { check(t, service.Stop(t.Context())) }()
 	var first time.Time
 	for i := range 3 {
-		select {
-		case stamp := <-store.misses:
-			if i == 0 {
-				first = stamp
-			}
-			if i == 2 && stamp.Sub(first) < lockedWorkRetry {
-				t.Fatalf("three idle maintenance passes in %v", stamp.Sub(first))
-			}
-		case <-ctx.Done():
-			t.Fatal("worker did not retry locked work")
+		wake := waitForDispatch(t, ctx, store)
+		if !wake.Claim.IsZero() || wake.LockedUntil.Sub(wake.Sampled) < lockedWorkRetry {
+			t.Fatalf("locked Run advertised as claimable or missing retry: %+v", wake)
+		}
+		if i == 0 {
+			first = wake.Sampled
+		}
+		if i == 2 && wake.Sampled.Sub(first) < lockedWorkRetry {
+			t.Fatalf("three locked discoveries in %v", wake.Sampled.Sub(first))
 		}
 	}
+	if claims := store.claims.Load(); claims != 0 {
+		t.Fatalf("worker attempted %d claims for the locked Run", claims)
+	}
 	check(t, tx.Rollback())
-	// No local nudge, new dispatch, or periodic poll: the worker must resume
-	// the original Run when its bounded contention timer expires.
+	// Releasing the lock makes the original Run claimable without a new commit or cue.
 	select {
 	case got := <-starts:
 		if got.ID != run.ID {

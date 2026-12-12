@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestSQLiteDispatchContract(t *testing.T) {
@@ -49,7 +50,7 @@ func checkConcurrentDispatch(t *testing.T, open func() (Store, error)) {
 	}
 	concurrently(func(i int, s *Service) error {
 		var err error
-		claims[i], err = s.claim(t.Context())
+		claims[i], err = s.claim(t.Context(), time.Time{})
 		return err
 	})
 	history, err := services[0].ListAttempts(t.Context(), task.Owner, runs[0].ID)

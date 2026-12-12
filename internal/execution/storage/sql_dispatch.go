@@ -49,56 +49,98 @@ func (s *sqlStore) collectActiveAttempts(ctx context.Context, stmt string, args 
 	return rows.Err()
 }
 
-func (s *sqlStore) NextWake(ctx context.Context, capacity int, canClaim bool, backoff execution.WakeBackoff) (time.Time, time.Time, error) {
+const (
+	scheduleWake = iota
+	claimWake
+	deadlineWake
+	leaseWake
+	dispatchKinds
+)
+
+type dispatchTimes [dispatchKinds]sql.NullInt64
+
+func readDispatchTimes(row *sql.Row) (dispatchTimes, error) {
+	var times dispatchTimes
+	err := row.Scan(&times[scheduleWake], &times[claimWake], &times[deadlineWake], &times[leaseWake])
+	return times, err
+}
+
+func (s *sqlStore) DiscoverDispatch(ctx context.Context, capacity int, canClaim bool, backoff execution.WakeBackoff) (execution.DispatchWake, error) {
 	sampled, err := s.currentTime(ctx, s.queries)
 	if err != nil {
-		return time.Time{}, time.Time{}, err
+		return execution.DispatchWake{}, err
 	}
 	now := micros(sampled)
-	// Successful passes may leave a bounded backlog ready to run now.
-	// Only suppress overdue wakes for a failed pass, not its future wakes
-	// or work from the other passes.
-	after := func(failed bool) int64 {
-		if failed {
-			return now
+	visible := func(scheduleAfter, claimAfter, expiryAfter int64, includeClaim bool) (dispatchTimes, error) {
+		return readDispatchTimes(s.one(ctx, qVisibleWake, scheduleAfter, includeClaim, now, capacity,
+			claimAfter, expiryAfter, expiryAfter))
+	}
+	schedule, claim, reconcile := dispatchCutoff(backoff.Schedule), dispatchCutoff(backoff.Claim), dispatchCutoff(backoff.Reconcile)
+	times, err := visible(schedule, claim, reconcile, canClaim)
+	if err != nil {
+		return execution.DispatchWake{}, err
+	}
+
+	wake := execution.DispatchWake{Sampled: sampled}
+	if s.driver != "" {
+		var due [dispatchKinds]bool
+		for kind, at := range times {
+			due[kind] = at.Valid && at.Int64 <= now
 		}
-		return math.MinInt64
+		if due != [dispatchKinds]bool{} {
+			// Probe only due branches. A peer can release a future row before its timer fires.
+			available, err := readDispatchTimes(s.one(ctx, qAvailableWake,
+				due[scheduleWake], now, schedule, due[claimWake], now, capacity, now, claim,
+				due[deadlineWake], now, reconcile, due[leaseWake], now, reconcile))
+			if err != nil {
+				return execution.DispatchWake{}, err
+			}
+			var locked [dispatchKinds]bool
+			for kind, at := range available {
+				if due[kind] {
+					times[kind] = at
+					locked[kind] = !at.Valid
+				}
+			}
+			if locked != [dispatchKinds]bool{} {
+				// Skipped due rows must not hide a shorter future timer in their branch.
+				future, err := visible(now, now, now, locked[claimWake])
+				if err != nil {
+					return execution.DispatchWake{}, err
+				}
+				for kind, skipped := range locked {
+					if skipped {
+						times[kind] = future[kind]
+					}
+				}
+				latest, err := s.currentTime(ctx, s.queries)
+				if err != nil {
+					return execution.DispatchWake{}, err
+				}
+				wake.LockedUntil = latest.Add(lockedWorkRetry)
+			}
+		}
 	}
-	find := func(query engineStatement, scheduleAfter, claimAfter, expiryAfter, through int64) (sql.NullInt64, error) {
-		var due sql.NullInt64
-		err := s.one(ctx, query, scheduleAfter, through, now, capacity, claimAfter, through,
-			canClaim, expiryAfter, through, expiryAfter, through).Scan(&due)
-		return due, err
+	expiry, lease := times[deadlineWake], times[leaseWake]
+	if lease.Valid && (!expiry.Valid || lease.Int64 < expiry.Int64) {
+		expiry = lease
 	}
-	schedule, claim, expiry := after(backoff.Schedule), after(backoff.Claim), after(backoff.Reconcile)
-	due, err := find(qVisibleWake, schedule, claim, expiry, math.MaxInt64)
-	if err != nil || s.driver == "" || !due.Valid || due.Int64 > now {
-		return instant(due.Int64), sampled, err
-	}
-	// Only currently eligible work has to be lockable. A peer holding a future
-	// timer now can release it before its due time.
-	due, err = find(qAvailableWake, schedule, claim, expiry, now)
-	if err != nil || due.Valid {
-		return instant(due.Int64), sampled, err
-	}
-	due, err = find(qVisibleWake, now, now, now, math.MaxInt64)
-	if err != nil {
-		return time.Time{}, sampled, err
-	}
-	latest, err := s.currentTime(ctx, s.queries)
-	if err != nil {
-		return time.Time{}, sampled, err
-	}
-	retry := latest.Add(lockedWorkRetry)
-	if !due.Valid || due.Int64 > micros(retry) {
-		return retry, sampled, nil
-	}
-	return instant(due.Int64), sampled, nil
+	wake.Schedule = instant(times[scheduleWake].Int64)
+	wake.Claim = instant(times[claimWake].Int64)
+	wake.Reconcile = instant(expiry.Int64)
+	return wake, nil
 }
 
 const lockedWorkRetry = 50 * time.Millisecond
 
-func (s *sqlStore) Claim(ctx context.Context, capacity int, commandTracked bool) (execution.ClaimedAttempt, error) {
+func dispatchCutoff(after time.Time) int64 {
+	if after.IsZero() {
+		return math.MinInt64
+	}
+	return micros(after)
+}
+
+func (s *sqlStore) Claim(ctx context.Context, capacity int, commandTracked bool, after time.Time) (execution.ClaimedAttempt, error) {
 	var input execution.ClaimedAttempt
 	err := s.write(ctx, func(tx queries) error {
 		// Only claims increase active leases. Serialize that capacity decision across workers.
@@ -113,7 +155,7 @@ func (s *sqlStore) Claim(ctx context.Context, capacity int, commandTracked bool)
 			return err
 		}
 		r, err := scanRun(tx.one(ctx, qClaimRunnableRun,
-			micros(now), capacity, micros(now)))
+			micros(now), capacity, micros(now), dispatchCutoff(after)))
 		if errors.Is(err, execution.ErrNotFound) {
 			return nil
 		}
@@ -166,13 +208,14 @@ func (s *sqlStore) Claim(ctx context.Context, capacity int, commandTracked bool)
 	return input, err
 }
 
-func (s *sqlStore) Reconcile(ctx context.Context) error {
+func (s *sqlStore) Reconcile(ctx context.Context, after time.Time) error {
+	cutoff := dispatchCutoff(after)
 	return s.write(ctx, func(tx queries) error {
 		now, err := s.currentTime(ctx, tx)
 		if err != nil {
 			return err
 		}
-		runs, err := overdueRuns(ctx, tx, micros(now))
+		runs, err := overdueRuns(ctx, tx, micros(now), cutoff)
 		if err != nil {
 			return err
 		}
@@ -183,15 +226,15 @@ func (s *sqlStore) Reconcile(ctx context.Context) error {
 			}
 		}
 		for _, r := range runs {
+			deadlineDue := micros(r.Deadline) > cutoff && !now.Before(r.Deadline)
+			leaseDue := r.Status == execution.RunRunning && micros(r.attemptEnds) > cutoff && !now.Before(r.attemptEnds)
+			if !deadlineDue && !leaseDue {
+				continue
+			}
 			if !now.Before(r.Deadline) {
 				if err := expireRun(ctx, tx, r, now); err != nil {
 					return err
 				}
-				continue
-			}
-			// The Run was overdue when selected, but the clock may have moved
-			// back before either deadline by the time the locks were acquired.
-			if r.Status != execution.RunRunning || now.Before(r.attemptEnds) {
 				continue
 			}
 			const reason = string(execution.AttemptLeaseExpired)
@@ -210,8 +253,8 @@ func (s *sqlStore) Reconcile(ctx context.Context) error {
 	})
 }
 
-func overdueRuns(ctx context.Context, tx queries, now int64) ([]storedRun, error) {
-	rows, err := tx.many(ctx, qClaimOverdueRuns, now, now)
+func overdueRuns(ctx context.Context, tx queries, now, cutoff int64) ([]storedRun, error) {
+	rows, err := tx.many(ctx, qClaimOverdueRuns, now, cutoff, now, cutoff)
 	if err != nil {
 		return nil, err
 	}
@@ -227,16 +270,17 @@ func overdueRuns(ctx context.Context, tx queries, now int64) ([]storedRun, error
 	return runs, rows.Err()
 }
 
-func (s *sqlStore) ScheduleOccurrences(ctx context.Context, origin execution.RunOrigin) error {
+func (s *sqlStore) ScheduleOccurrences(ctx context.Context, origin execution.RunOrigin, after time.Time) error {
+	cutoff := dispatchCutoff(after)
 	if s.installed && s.driver != "" {
-		return s.scheduleInstalledServerOccurrences(ctx, origin)
+		return s.scheduleInstalledServerOccurrences(ctx, origin, cutoff)
 	}
 	return s.write(ctx, func(tx queries) error {
 		now, err := s.currentTime(ctx, tx)
 		if err != nil {
 			return err
 		}
-		rows, err := tx.many(ctx, qLockTaskOccurrences, micros(now))
+		rows, err := tx.many(ctx, qLockTaskOccurrences, micros(now), cutoff)
 		if err != nil {
 			return err
 		}
@@ -269,12 +313,14 @@ func (s *sqlStore) ScheduleOccurrences(ctx context.Context, origin execution.Run
 	})
 }
 
-func (s *sqlStore) scheduleInstalledServerOccurrences(ctx context.Context, origin execution.RunOrigin) error {
+func (s *sqlStore) scheduleInstalledServerOccurrences(ctx context.Context, origin execution.RunOrigin, cutoff int64) error {
 	now, err := s.currentTime(ctx, s.queries)
 	if err != nil {
 		return err
 	}
-	rows, err := s.many(ctx, qTaskOccurrenceCandidates, micros(now))
+	// The autocommit probe skips locked rows before applying the batch limit.
+	// Closing the result releases its locks before taking any namespace lock.
+	rows, err := s.many(ctx, qTaskOccurrenceCandidates, micros(now), cutoff)
 	if err != nil {
 		return err
 	}

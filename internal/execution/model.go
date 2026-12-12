@@ -36,6 +36,11 @@ type Config struct {
 	Logger        *slog.Logger
 	Tracer        trace.Tracer
 	ObserveSignal func(ctx context.Context, runID, outcome string, linked bool)
+
+	// ExclusiveDispatch disables idle peer probes. Set it only while holding
+	// the writer guard for this store across the worker's entire lifetime.
+	ExclusiveDispatch bool
+
 	// ManagedInboxFor binds the exact durable consumer on a managed Task store.
 	// It cannot be combined with the legacy owner-only InboxFor.
 	ManagedInboxFor func(context.Context, InboxBinding, string) (ManagedInboxConsumer, error)

@@ -86,7 +86,7 @@ func TestInstalledSQLitePinsAllRunOrigins(t *testing.T) {
 	incompatibleSpec := signalSpec()
 	incompatibleSpec.Schedule = Schedule{Kind: ScheduleRecurring, At: now.Add(9 * time.Second), Every: 10 * time.Second}
 	incompatible := makeTask(t, s, "incompatible", incompatibleSpec)
-	check(t, s.scheduleOccurrences(ctx))
+	check(t, s.scheduleOccurrences(ctx, time.Time{}))
 	boundSpec := signalSpec()
 	boundSpec.SignalSubscriptionID = "event-a"
 	boundSpec.Schedule.Kind = ScheduleEvent
@@ -147,7 +147,7 @@ func TestInstalledSQLitePinsAllRunOrigins(t *testing.T) {
 	}
 	now = now.Add(time.Second)
 	for range len(want) {
-		claim, err := s.claim(ctx)
+		claim, err := s.claim(ctx, time.Time{})
 		check(t, err)
 		expected := want[claim.Run.ID]
 		if expected == "" || claim.WorkloadID != expected {
@@ -163,13 +163,13 @@ func TestInstalledSQLitePinsAllRunOrigins(t *testing.T) {
 	_, err = store.store.db.ExecContext(ctx, `CREATE TRIGGER reject_run_pin BEFORE INSERT ON execution_run_workloads
 		BEGIN SELECT RAISE(ABORT, 'pin write failed'); END`)
 	check(t, err)
-	if err := s.scheduleOccurrences(ctx); err == nil {
+	if err := s.scheduleOccurrences(ctx, time.Time{}); err == nil {
 		t.Fatal("scheduler swallowed a storage failure as an inadmissible occurrence")
 	}
 	_, err = store.store.db.ExecContext(ctx, `DROP TRIGGER reject_run_pin`)
 	check(t, err)
-	check(t, s.scheduleOccurrences(ctx))
-	scheduled, err := s.claim(ctx)
+	check(t, s.scheduleOccurrences(ctx, time.Time{}))
+	scheduled, err := s.claim(ctx, time.Time{})
 	check(t, err)
 	if scheduled.Run.TaskID != recurring.ID || scheduled.WorkloadID != "worker-b" {
 		t.Fatalf("healthy recurrence did not launch under B: %+v", scheduled)
@@ -181,15 +181,15 @@ func TestInstalledSQLitePinsAllRunOrigins(t *testing.T) {
 		t.Fatalf("incompatible occurrence created a Run: %+v", badRuns)
 	}
 	setInstalledTestAssignment(t, assignments, "restore-a", "worker-a", 2)
-	check(t, s.scheduleOccurrences(ctx))
-	claim, err := s.claim(ctx)
+	check(t, s.scheduleOccurrences(ctx, time.Time{}))
+	claim, err := s.claim(ctx, time.Time{})
 	check(t, err)
 	if claim.Attempt.ID != "" {
 		t.Fatal("the skipped occurrence was resurrected instead of advancing its cadence")
 	}
 	now = now.Add(9 * time.Second)
-	check(t, s.scheduleOccurrences(ctx))
-	claim, err = s.claim(ctx)
+	check(t, s.scheduleOccurrences(ctx, time.Time{}))
+	claim, err = s.claim(ctx, time.Time{})
 	check(t, err)
 	if claim.Run.TaskID != incompatible.ID || claim.WorkloadID != "worker-a" || !claim.Run.ReadyAt.Equal(now) {
 		t.Fatalf("restored recurrence did not use its original next slot: %+v", claim)

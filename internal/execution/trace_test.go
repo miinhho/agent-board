@@ -126,9 +126,9 @@ func TestRunTraceOriginForScheduledAndEventStarts(t *testing.T) {
 	_, err = s.CreateTask(ctx, testOwner, "periodic", periodic)
 	check(t, err)
 	*now = now.Add(time.Second)
-	check(t, s.scheduleOccurrences(ctx))
+	check(t, s.scheduleOccurrences(ctx, time.Time{}))
 	*now = now.Add(time.Second)
-	check(t, s.scheduleOccurrences(ctx))
+	check(t, s.scheduleOccurrences(ctx, time.Time{}))
 	eventSpec := signalSpec()
 	eventSpec.Schedule.Kind = ScheduleEvent
 	task := makeTask(t, s, "event", eventSpec)

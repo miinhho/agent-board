@@ -130,7 +130,7 @@ func fixedClock(s *Service) *time.Time {
 
 func claimRun(t *testing.T, s *Service, runID string) AttemptInput {
 	t.Helper()
-	in, err := s.claim(t.Context())
+	in, err := s.claim(t.Context(), time.Time{})
 	check(t, err)
 	if in.Run.ID != runID || in.Attempt.ID == "" {
 		t.Fatalf("claim = %+v; want Run %q", in, runID)
@@ -181,7 +181,7 @@ func TestOnceAndRecurringSurviveReopen(t *testing.T) {
 	periodic := spec()
 	periodic.Schedule = Schedule{Kind: ScheduleRecurring, At: base.Add(2 * time.Second), Every: 2 * time.Second}
 	periodicTask := makeTask(t, s, "periodic", periodic)
-	check(t, s.scheduleOccurrences(t.Context()))
+	check(t, s.scheduleOccurrences(t.Context(), time.Time{}))
 	before, err := s.ListRuns(t.Context(), testOwner, periodicTask.ID)
 	check(t, err)
 	if len(before) != 0 {
@@ -189,7 +189,7 @@ func TestOnceAndRecurringSurviveReopen(t *testing.T) {
 	}
 	*now = base.Add(2 * time.Second)
 	for range 2 {
-		check(t, s.scheduleOccurrences(t.Context()))
+		check(t, s.scheduleOccurrences(t.Context(), time.Time{}))
 	}
 	check(t, s.Close())
 
@@ -197,7 +197,7 @@ func TestOnceAndRecurringSurviveReopen(t *testing.T) {
 	now = fixedClock(s)
 	for _, offset := range []time.Duration{7, 7, 8, 8} {
 		*now = base.Add(offset * time.Second)
-		check(t, s.scheduleOccurrences(t.Context()))
+		check(t, s.scheduleOccurrences(t.Context(), time.Time{}))
 	}
 	runs, err := s.ListRuns(t.Context(), testOwner, periodicTask.ID)
 	check(t, err)
@@ -237,7 +237,7 @@ func TestPreparedWaitCheckpointAndStaleResults(t *testing.T) {
 	s = testOpen(t, path)
 	now := fixedClock(s)
 	*now = a.Attempt.Deadline
-	check(t, s.store.Reconcile(t.Context()))
+	check(t, s.store.Reconcile(t.Context(), time.Time{}))
 	replacement := claimRun(t, s, r.ID)
 	if replacement.Attempt.Number != 2 || replacement.Run.Failures != 1 || string(replacement.Run.Checkpoint) != key || len(replacement.Run.Signal) != 0 {
 		t.Fatalf("incorrect replacement before parking: %+v", replacement)
@@ -372,9 +372,10 @@ func TestExecutionWakeUsesStoreClock(t *testing.T) {
 	request := spec()
 	request.Schedule = Schedule{Kind: ScheduleOnce, At: now.Add(time.Minute)}
 	makeTask(t, s, "future-clock", request)
-	_, delay, err := s.nextWake(t.Context(), true, WakeBackoff{})
+	observed := time.Now()
+	wake, err := s.store.DiscoverDispatch(t.Context(), s.config.MaxConcurrent, true, WakeBackoff{})
 	check(t, err)
-	if delay < 59*time.Second || delay > time.Minute {
-		t.Fatalf("wake delay with skewed store clock = %s, want near 1m", delay)
+	if delay := wake.localTimer(observed).Sub(observed); delay != time.Minute {
+		t.Fatalf("wake delay with skewed store clock = %s, want 1m", delay)
 	}
 }

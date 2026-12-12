@@ -6,6 +6,7 @@ import (
 	"errors"
 	"github.com/miinhho/agent-board/internal/execution"
 	"maps"
+	"strconv"
 	"testing"
 	"time"
 
@@ -38,6 +39,7 @@ func TestInstalledServer(t *testing.T) {
 			t.Run("refuses_unknown", func(t *testing.T) { testInstalledServerRefusesUnknown(t, driver) })
 			t.Run("refuses_mixed_markers", func(t *testing.T) { testInstalledServerRefusesMixedMarkers(t, driver) })
 			t.Run("refuses_missing_pin", func(t *testing.T) { testInstalledServerMissingPin(t, driver) })
+			t.Run("locked_occurrence_prefix", func(t *testing.T) { testInstalledLockedOccurrencePrefix(t, driver) })
 			if driver == "mysql" {
 				const capacity = `CREATE TABLE execution_capacity (id INTEGER PRIMARY KEY CHECK (id = 1)) ENGINE=`
 				t.Run("interrupt_before_phase", func(t *testing.T) { testInstalledMySQLInterruptedDDL(t, false) })
@@ -52,6 +54,51 @@ func TestInstalledServer(t *testing.T) {
 				})
 			}
 		})
+	}
+}
+
+func testInstalledLockedOccurrencePrefix(t *testing.T, driver string) {
+	_, open := installedServerFixture(t, driver)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	connect := func() *WorkloadAssignmentStore {
+		store, err := open(ctx)
+		check(t, err)
+		t.Cleanup(storeCleanup(t, store))
+		return store
+	}
+	holder, worker := connect(), connect()
+	now := time.Date(2030, 1, 7, 9, 0, 0, 0, time.UTC)
+	holder.now, worker.now = func() time.Time { return now }, func() time.Time { return now }
+	service, assignments := installedServices(t, holder, execution.Config{}, nil)
+	setInstalledTestAssignment(t, assignments, "seed", "worker-a", 0)
+
+	req := spec()
+	req.Schedule = execution.Schedule{Kind: execution.ScheduleRecurring, At: now.Add(time.Second), Every: time.Minute}
+	var prefix [32]execution.Task
+	for i := range prefix {
+		prefix[i] = makeTask(t, service, "prefix-"+strconv.Itoa(i), req)
+	}
+	req.Schedule.At = req.Schedule.At.Add(time.Microsecond)
+	last := makeTask(t, service, "last", req)
+	now = req.Schedule.At
+
+	tx, err := holder.db.BeginTx(ctx, nil)
+	check(t, err)
+	defer func() { _ = tx.Rollback() }()
+	for _, task := range prefix {
+		lockServerRow(t, holder.sqlStore, tx, "execution_tasks", task.ID)
+	}
+	wake, err := worker.DiscoverDispatch(ctx, 1, true, execution.WakeBackoff{})
+	check(t, err)
+	if !wake.Schedule.Equal(now) {
+		t.Fatalf("lock-aware discovery did not expose the 33rd Task: %+v", wake)
+	}
+	check(t, worker.ScheduleOccurrences(ctx, nil, time.Time{}))
+	runs, err := worker.ListRuns(ctx, testOwner, last.ID)
+	check(t, err)
+	if len(runs) != 1 || !runs[0].ReadyAt.Equal(now) {
+		t.Fatalf("locked prefix starved the 33rd Task: %+v", runs)
 	}
 }
 

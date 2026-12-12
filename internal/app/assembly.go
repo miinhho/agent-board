@@ -15,6 +15,8 @@ type assembly struct {
 	sockets  *manifestSockets
 	open     context.Context
 	programs runtimePrograms
+	// exclusiveDispatch requires the Execution SQLite guard held by serveManifest.
+	exclusiveDispatch bool
 }
 
 type RoleResources struct {

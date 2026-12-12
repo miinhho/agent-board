@@ -20,14 +20,14 @@ func TestCalendarRecurrenceCoalescesAcrossReopen(t *testing.T) {
 	if replay := makeTask(t, s, "calendar", request); replay.ID != task.ID {
 		t.Fatalf("normalized retry returned another Task: %s, want %s", replay.ID, task.ID)
 	}
-	check(t, s.scheduleOccurrences(t.Context()))
+	check(t, s.scheduleOccurrences(t.Context(), time.Time{}))
 	runs, err := s.ListRuns(t.Context(), testOwner, task.ID)
 	check(t, err)
 	if len(runs) != 0 {
 		t.Fatalf("cron fired at its exact creation minute: %+v", runs)
 	}
 	*now = first.AddDate(0, 0, 7)
-	check(t, s.scheduleOccurrences(t.Context()))
+	check(t, s.scheduleOccurrences(t.Context(), time.Time{}))
 	check(t, s.Close())
 
 	s = testOpen(t, path)
@@ -37,10 +37,10 @@ func TestCalendarRecurrenceCoalescesAcrossReopen(t *testing.T) {
 		last = last.AddDate(0, 0, 1)
 	}
 	*now = last.Add(2 * time.Minute)
-	check(t, s.scheduleOccurrences(t.Context()))
-	check(t, s.scheduleOccurrences(t.Context()))
+	check(t, s.scheduleOccurrences(t.Context(), time.Time{}))
+	check(t, s.scheduleOccurrences(t.Context(), time.Time{}))
 	*now = last.AddDate(0, 0, 7)
-	check(t, s.scheduleOccurrences(t.Context()))
+	check(t, s.scheduleOccurrences(t.Context(), time.Time{}))
 	runs, err = s.ListRuns(t.Context(), testOwner, task.ID)
 	check(t, err)
 	want := []time.Time{first.AddDate(0, 0, 7), last, *now}
@@ -64,11 +64,11 @@ func TestCalendarRecurrenceCrossesCenturyLeapGap(t *testing.T) {
 	request.Schedule = Schedule{Kind: ScheduleRecurring, Cron: "0 0 29 2 *"}
 	task := makeTask(t, s, "leap", request)
 	*now = time.Date(2103, 3, 1, 0, 0, 0, 0, time.UTC)
-	check(t, s.scheduleOccurrences(t.Context()))
+	check(t, s.scheduleOccurrences(t.Context(), time.Time{}))
 	*now = time.Date(2104, 2, 28, 23, 59, 59, 0, time.UTC)
-	check(t, s.scheduleOccurrences(t.Context()))
+	check(t, s.scheduleOccurrences(t.Context(), time.Time{}))
 	*now = now.Add(time.Second)
-	check(t, s.scheduleOccurrences(t.Context()))
+	check(t, s.scheduleOccurrences(t.Context(), time.Time{}))
 	runs, err := s.ListRuns(t.Context(), testOwner, task.ID)
 	check(t, err)
 	latestMissed := time.Date(2096, 2, 29, 0, 0, 0, 0, time.UTC)
@@ -86,7 +86,7 @@ func TestCalendarExhaustionPreservesTaskReplay(t *testing.T) {
 	request.Schedule = Schedule{Kind: ScheduleRecurring, Cron: "* * * * *"}
 	task := makeTask(t, s, "last", request)
 	*now = now.Add(time.Minute)
-	check(t, s.scheduleOccurrences(t.Context()))
+	check(t, s.scheduleOccurrences(t.Context(), time.Time{}))
 	runs, err := s.ListRuns(t.Context(), testOwner, task.ID)
 	check(t, err)
 	if len(runs) != 1 || !runs[0].ReadyAt.Equal(*now) || !runs[0].Deadline.Equal(now.Add(30*time.Second)) {

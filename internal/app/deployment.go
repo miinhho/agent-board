@@ -81,6 +81,7 @@ func serveManifest(ctx context.Context, ready manifest.Ready, options ...fx.Opti
 		return err
 	}
 
+	exclusiveDispatch := false
 	for _, role := range ready.Roles {
 		path := ready.Databases[role].SQLite
 		if path == "" {
@@ -91,10 +92,16 @@ func serveManifest(ctx context.Context, ready manifest.Ready, options ...fx.Opti
 			return errors.Join(errBootstrapState, err)
 		}
 		directories.own(namespace.Close)
+		if role == Execution {
+			exclusiveDispatch = true
+		}
 	}
 
 	servers := manifestServers{sockets: &sockets, failures: make(chan error, 1)}
-	graph := assembly{plan: ready.Deployment, managed: &ready.ManagedServices, sockets: &sockets, open: openCtx, programs: programs}
+	graph := assembly{
+		plan: ready.Deployment, managed: &ready.ManagedServices, sockets: &sockets, open: openCtx,
+		programs: programs, exclusiveDispatch: exclusiveDispatch,
+	}
 	application := fx.New(graph.installedOptions(ready.Telemetry, &resources, &servers), fx.Options(options...))
 	if err := application.Err(); err != nil {
 		return err

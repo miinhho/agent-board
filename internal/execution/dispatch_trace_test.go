@@ -12,15 +12,16 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-// The first read observes an empty queue. Hold it until the submission commits;
-// suppress later timer discoveries so only a pending cue can start the Run.
+// Hold the empty snapshot until the submission commits. The exclusive worker
+// can only read again if the submission left a pending cue.
 type emptyDispatchWake struct {
 	Store
 	read  chan struct{}
 	sleep <-chan struct{}
 }
 
-func (s *emptyDispatchWake) NextWake(ctx context.Context, _ int, _ bool, _ WakeBackoff) (time.Time, time.Time, error) {
+func (s *emptyDispatchWake) DiscoverDispatch(ctx context.Context, capacity int, canClaim bool, backoff WakeBackoff) (DispatchWake, error) {
+	wake, err := s.Store.DiscoverDispatch(ctx, capacity, canClaim, backoff)
 	if s.read != nil {
 		close(s.read)
 		s.read = nil
@@ -29,7 +30,7 @@ func (s *emptyDispatchWake) NextWake(ctx context.Context, _ int, _ bool, _ WakeB
 		case <-ctx.Done():
 		}
 	}
-	return time.Time{}, time.Time{}, ctx.Err()
+	return wake, err
 }
 
 func blockedDispatchSpan(t *testing.T, name string) (trace.Tracer, <-chan struct{}, func()) {
@@ -71,7 +72,7 @@ func TestCommittedSubmissionWakesDispatcherBeforeOriginEnds(t *testing.T) {
 				return Outcome{}, nil
 			})
 			configure := func(cfg *Config) {
-				cfg.Tracer, cfg.PollInterval = tracer, time.Hour
+				cfg.Tracer, cfg.ExclusiveDispatch = tracer, true
 				cfg.Runner = installedTestRunner{programFunc: runner}
 			}
 			var s *Service

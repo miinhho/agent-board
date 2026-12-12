@@ -162,14 +162,14 @@ func TestPendingCommandStopDispatchesOnRestart(t *testing.T) {
 			now := fixedClock(s)
 			task := makeTask(t, s, "target", spec())
 			run := makeRun(t, s, task, "run", nil)
-			claimed, err := s.store.Claim(ctx, 2, true)
+			claimed, err := s.store.Claim(ctx, 2, true, time.Time{})
 			check(t, err)
 			if claimed.Run.ID != run.ID {
 				t.Fatalf("unrelated launch claim: %+v", claimed)
 			}
 			if deadline {
 				*now = run.Deadline
-				check(t, s.store.Reconcile(ctx))
+				check(t, s.store.Reconcile(ctx, time.Time{}))
 			} else {
 				_, _, err := s.store.CancelRun(ctx, testOwner, run.ID)
 				check(t, err)
@@ -180,7 +180,7 @@ func TestPendingCommandStopDispatchesOnRestart(t *testing.T) {
 			otherSpec := spec()
 			otherSpec.WorkspaceID = "other-workspace"
 			other := makeRun(t, s, makeTask(t, s, "unrelated", otherSpec), "run", nil)
-			otherInput, err := s.store.Claim(ctx, 2, true)
+			otherInput, err := s.store.Claim(ctx, 2, true, time.Time{})
 			check(t, err)
 			if otherInput.Run.ID != other.ID {
 				t.Fatalf("unrelated Run could not access freed capacity: %+v", otherInput)
@@ -235,7 +235,7 @@ func TestCommandStopLeaseAndCooldownSurviveRestart(t *testing.T) {
 	makePending := func(key string) (Run, ClaimedAttempt) {
 		t.Helper()
 		run := makeRun(t, s, task, key, nil)
-		attempt, err := s.store.Claim(ctx, 1, true)
+		attempt, err := s.store.Claim(ctx, 1, true, time.Time{})
 		check(t, err)
 		if attempt.Run.ID != run.ID {
 			t.Fatalf("claimed %+v, wanted %q", attempt, run.ID)

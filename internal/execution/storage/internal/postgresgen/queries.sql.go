@@ -39,49 +39,63 @@ func (q *Queries) ActiveAttempts(ctx context.Context, id []byte) ([][]byte, erro
 }
 
 const AvailableWake = `-- name: AvailableWake :one
-SELECT min(wake_at) AS wake_at FROM (
- SELECT (SELECT next_at FROM execution_tasks WHERE next_at <> 0 AND next_at > $1 AND next_at <= $2 ORDER BY next_at LIMIT 1 FOR UPDATE SKIP LOCKED) AS wake_at
- UNION ALL
- SELECT (SELECT r.ready_at FROM execution_runs r WHERE r.status = 'queued' AND r.deadline > r.ready_at AND r.deadline > $3
-	AND (SELECT count(*) FROM execution_runs active WHERE active.status = 'running') < $4 AND r.ready_at > $5 AND r.ready_at <= $6 ORDER BY r.ready_at LIMIT 1 FOR UPDATE SKIP LOCKED) WHERE $7
- UNION ALL
- SELECT (SELECT expiry.deadline FROM execution_runs expiry WHERE expiry.status IN ('queued', 'running', 'waiting') AND expiry.deadline > $8 AND expiry.deadline <= $9 ORDER BY expiry.deadline LIMIT 1 FOR UPDATE SKIP LOCKED)
- UNION ALL
- SELECT (SELECT leased.attempt_ends FROM execution_runs leased WHERE leased.status = 'running' AND leased.attempt_ends > $10 AND leased.attempt_ends <= $11 ORDER BY leased.attempt_ends LIMIT 1 FOR UPDATE SKIP LOCKED)
- ) wakes
+SELECT
+ CASE WHEN $1::boolean THEN (SELECT next_at FROM execution_tasks WHERE next_at <> 0 AND next_at <= $2 AND next_at > $3 ORDER BY next_at LIMIT 1 FOR UPDATE SKIP LOCKED) END AS schedule_at,
+ CASE WHEN $4::boolean THEN (SELECT r.ready_at FROM execution_runs r WHERE r.status = 'queued' AND r.deadline > r.ready_at AND r.deadline > $5
+	AND (SELECT count(*) FROM execution_runs active WHERE active.status = 'running') < $6 AND r.ready_at <= $7 AND r.ready_at > $8 ORDER BY r.ready_at LIMIT 1 FOR UPDATE SKIP LOCKED) END AS claim_at,
+ CASE WHEN $9::boolean THEN (SELECT expiry.deadline FROM execution_runs expiry WHERE expiry.status IN ('queued', 'running', 'waiting') AND expiry.deadline <= $10 AND expiry.deadline > $11 ORDER BY expiry.deadline LIMIT 1 FOR UPDATE SKIP LOCKED) END AS deadline_at,
+ CASE WHEN $12::boolean THEN (SELECT leased.attempt_ends FROM execution_runs leased WHERE leased.status = 'running' AND leased.attempt_ends <= $13 AND leased.attempt_ends > $14 ORDER BY leased.attempt_ends LIMIT 1 FOR UPDATE SKIP LOCKED) END AS lease_at
 `
 
 type AvailableWakeParams struct {
+	Column1       bool
 	NextAt        int64
 	NextAt_2      int64
+	Column4       bool
 	Deadline      int64
 	Status        string
 	ReadyAt       int64
 	ReadyAt_2     int64
-	Column7       interface{}
+	Column9       bool
 	Deadline_2    int64
 	Deadline_3    int64
+	Column12      bool
 	AttemptEnds   int64
 	AttemptEnds_2 int64
 }
 
-func (q *Queries) AvailableWake(ctx context.Context, arg AvailableWakeParams) (interface{}, error) {
+type AvailableWakeRow struct {
+	ScheduleAt interface{}
+	ClaimAt    interface{}
+	DeadlineAt interface{}
+	LeaseAt    interface{}
+}
+
+func (q *Queries) AvailableWake(ctx context.Context, arg AvailableWakeParams) (AvailableWakeRow, error) {
 	row := q.db.QueryRowContext(ctx, AvailableWake,
+		arg.Column1,
 		arg.NextAt,
 		arg.NextAt_2,
+		arg.Column4,
 		arg.Deadline,
 		arg.Status,
 		arg.ReadyAt,
 		arg.ReadyAt_2,
-		arg.Column7,
+		arg.Column9,
 		arg.Deadline_2,
 		arg.Deadline_3,
+		arg.Column12,
 		arg.AttemptEnds,
 		arg.AttemptEnds_2,
 	)
-	var wake_at interface{}
-	err := row.Scan(&wake_at)
-	return wake_at, err
+	var i AvailableWakeRow
+	err := row.Scan(
+		&i.ScheduleAt,
+		&i.ClaimAt,
+		&i.DeadlineAt,
+		&i.LeaseAt,
+	)
+	return i, err
 }
 
 const BufferWake = `-- name: BufferWake :exec
@@ -172,14 +186,16 @@ func (q *Queries) ClaimExactStop(ctx context.Context, arg ClaimExactStopParams) 
 const ClaimOverdueRuns = `-- name: ClaimOverdueRuns :many
 SELECT r.id, r.task_id, t.namespace, t.owner, r.status, r.created_at, r.ready_at, r.deadline, r.finished_at,
   r.active_attempt, r.attempt_count, r.failures, r.wait_key, r.input, r.checkpoint, r."signal", r.exit_code, r.error, r.attempt_ends, r.trace_context, COALESCE(cs.state, '')
-  FROM execution_runs r JOIN execution_tasks t ON t.id = r.task_id LEFT JOIN execution_command_stops cs ON cs.run_id = r.id WHERE (r.status IN ('queued', 'running', 'waiting') AND r.deadline <= $1)
-		OR (r.status = 'running' AND r.attempt_ends <= $2)
+  FROM execution_runs r JOIN execution_tasks t ON t.id = r.task_id LEFT JOIN execution_command_stops cs ON cs.run_id = r.id WHERE (r.status IN ('queued', 'running', 'waiting') AND r.deadline <= $1 AND r.deadline > $2)
+		OR (r.status = 'running' AND r.attempt_ends <= $3 AND r.attempt_ends > $4)
 		ORDER BY r.deadline, r.id LIMIT 32 FOR UPDATE OF r SKIP LOCKED
 `
 
 type ClaimOverdueRunsParams struct {
-	Deadline    int64
-	AttemptEnds int64
+	Deadline      int64
+	Deadline_2    int64
+	AttemptEnds   int64
+	AttemptEnds_2 int64
 }
 
 type ClaimOverdueRunsRow struct {
@@ -207,7 +223,12 @@ type ClaimOverdueRunsRow struct {
 }
 
 func (q *Queries) ClaimOverdueRuns(ctx context.Context, arg ClaimOverdueRunsParams) ([]ClaimOverdueRunsRow, error) {
-	rows, err := q.db.QueryContext(ctx, ClaimOverdueRuns, arg.Deadline, arg.AttemptEnds)
+	rows, err := q.db.QueryContext(ctx, ClaimOverdueRuns,
+		arg.Deadline,
+		arg.Deadline_2,
+		arg.AttemptEnds,
+		arg.AttemptEnds_2,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -255,13 +276,14 @@ const ClaimRunnableRun = `-- name: ClaimRunnableRun :one
 SELECT r.id, r.task_id, t.namespace, t.owner, r.status, r.created_at, r.ready_at, r.deadline, r.finished_at,
   r.active_attempt, r.attempt_count, r.failures, r.wait_key, r.input, r.checkpoint, r."signal", r.exit_code, r.error, r.attempt_ends, r.trace_context, COALESCE(cs.state, '')
   FROM execution_runs r JOIN execution_tasks t ON t.id = r.task_id LEFT JOIN execution_command_stops cs ON cs.run_id = r.id WHERE r.status = 'queued' AND r.deadline > r.ready_at AND r.deadline > $1
-	AND (SELECT count(*) FROM execution_runs active WHERE active.status = 'running') < $2 AND r.ready_at <= $3 ORDER BY r.ready_at, r.id LIMIT 1 FOR UPDATE OF r SKIP LOCKED
+	AND (SELECT count(*) FROM execution_runs active WHERE active.status = 'running') < $2 AND r.ready_at <= $3 AND r.ready_at > $4 ORDER BY r.ready_at, r.id LIMIT 1 FOR UPDATE OF r SKIP LOCKED
 `
 
 type ClaimRunnableRunParams struct {
-	Deadline int64
-	Status   string
-	ReadyAt  int64
+	Deadline  int64
+	Status    string
+	ReadyAt   int64
+	ReadyAt_2 int64
 }
 
 type ClaimRunnableRunRow struct {
@@ -289,7 +311,12 @@ type ClaimRunnableRunRow struct {
 }
 
 func (q *Queries) ClaimRunnableRun(ctx context.Context, arg ClaimRunnableRunParams) (ClaimRunnableRunRow, error) {
-	row := q.db.QueryRowContext(ctx, ClaimRunnableRun, arg.Deadline, arg.Status, arg.ReadyAt)
+	row := q.db.QueryRowContext(ctx, ClaimRunnableRun,
+		arg.Deadline,
+		arg.Status,
+		arg.ReadyAt,
+		arg.ReadyAt_2,
+	)
 	var i ClaimRunnableRunRow
 	err := row.Scan(
 		&i.ID,
@@ -1396,16 +1423,21 @@ func (q *Queries) LockTaskOccurrence(ctx context.Context, arg LockTaskOccurrence
 }
 
 const LockTaskOccurrences = `-- name: LockTaskOccurrences :many
-SELECT id, next_at FROM execution_tasks WHERE next_at <> 0 AND next_at <= $1 ORDER BY next_at, id LIMIT 32 FOR UPDATE SKIP LOCKED
+SELECT id, next_at FROM execution_tasks WHERE next_at <> 0 AND next_at <= $1 AND next_at > $2 ORDER BY next_at, id LIMIT 32 FOR UPDATE SKIP LOCKED
 `
+
+type LockTaskOccurrencesParams struct {
+	NextAt   int64
+	NextAt_2 int64
+}
 
 type LockTaskOccurrencesRow struct {
 	ID     []byte
 	NextAt int64
 }
 
-func (q *Queries) LockTaskOccurrences(ctx context.Context, nextAt int64) ([]LockTaskOccurrencesRow, error) {
-	rows, err := q.db.QueryContext(ctx, LockTaskOccurrences, nextAt)
+func (q *Queries) LockTaskOccurrences(ctx context.Context, arg LockTaskOccurrencesParams) ([]LockTaskOccurrencesRow, error) {
+	rows, err := q.db.QueryContext(ctx, LockTaskOccurrences, arg.NextAt, arg.NextAt_2)
 	if err != nil {
 		return nil, err
 	}
@@ -2278,8 +2310,13 @@ func (q *Queries) TaskInboxConsumer(ctx context.Context, arg TaskInboxConsumerPa
 }
 
 const TaskOccurrenceCandidates = `-- name: TaskOccurrenceCandidates :many
-SELECT id, namespace, next_at FROM execution_tasks WHERE next_at <> 0 AND next_at <= $1 ORDER BY next_at, id LIMIT 32
+SELECT id, namespace, next_at FROM execution_tasks WHERE next_at <> 0 AND next_at <= $1 AND next_at > $2 ORDER BY next_at, id LIMIT 32 FOR UPDATE SKIP LOCKED
 `
+
+type TaskOccurrenceCandidatesParams struct {
+	NextAt   int64
+	NextAt_2 int64
+}
 
 type TaskOccurrenceCandidatesRow struct {
 	ID        []byte
@@ -2287,8 +2324,8 @@ type TaskOccurrenceCandidatesRow struct {
 	NextAt    int64
 }
 
-func (q *Queries) TaskOccurrenceCandidates(ctx context.Context, nextAt int64) ([]TaskOccurrenceCandidatesRow, error) {
-	rows, err := q.db.QueryContext(ctx, TaskOccurrenceCandidates, nextAt)
+func (q *Queries) TaskOccurrenceCandidates(ctx context.Context, arg TaskOccurrenceCandidatesParams) ([]TaskOccurrenceCandidatesRow, error) {
+	rows, err := q.db.QueryContext(ctx, TaskOccurrenceCandidates, arg.NextAt, arg.NextAt_2)
 	if err != nil {
 		return nil, err
 	}
@@ -2508,49 +2545,49 @@ func (q *Queries) VerifyInstalledServerData(ctx context.Context, version int32) 
 }
 
 const VisibleWake = `-- name: VisibleWake :one
-SELECT min(wake_at) AS wake_at FROM (
- SELECT (SELECT next_at FROM execution_tasks WHERE next_at <> 0 AND next_at > $1 AND next_at <= $2 ORDER BY next_at LIMIT 1) AS wake_at
- UNION ALL
- SELECT (SELECT r.ready_at FROM execution_runs r WHERE r.status = 'queued' AND r.deadline > r.ready_at AND r.deadline > $3
-	AND (SELECT count(*) FROM execution_runs active WHERE active.status = 'running') < $4 AND r.ready_at > $5 AND r.ready_at <= $6 ORDER BY r.ready_at LIMIT 1) WHERE $7
- UNION ALL
- SELECT (SELECT expiry.deadline FROM execution_runs expiry WHERE expiry.status IN ('queued', 'running', 'waiting') AND expiry.deadline > $8 AND expiry.deadline <= $9 ORDER BY expiry.deadline LIMIT 1)
- UNION ALL
- SELECT (SELECT leased.attempt_ends FROM execution_runs leased WHERE leased.status = 'running' AND leased.attempt_ends > $10 AND leased.attempt_ends <= $11 ORDER BY leased.attempt_ends LIMIT 1)
- ) wakes
+SELECT
+ (SELECT next_at FROM execution_tasks WHERE next_at <> 0 AND next_at > $1 ORDER BY next_at LIMIT 1) AS schedule_at,
+ CASE WHEN $2::boolean THEN (SELECT r.ready_at FROM execution_runs r WHERE r.status = 'queued' AND r.deadline > r.ready_at AND r.deadline > $3
+	AND (SELECT count(*) FROM execution_runs active WHERE active.status = 'running') < $4 AND r.ready_at > $5 ORDER BY r.ready_at LIMIT 1) END AS claim_at,
+ (SELECT expiry.deadline FROM execution_runs expiry WHERE expiry.status IN ('queued', 'running', 'waiting') AND expiry.deadline > $6 ORDER BY expiry.deadline LIMIT 1) AS deadline_at,
+ (SELECT leased.attempt_ends FROM execution_runs leased WHERE leased.status = 'running' AND leased.attempt_ends > $7 ORDER BY leased.attempt_ends LIMIT 1) AS lease_at
 `
 
 type VisibleWakeParams struct {
-	NextAt        int64
-	NextAt_2      int64
-	Deadline      int64
-	Status        string
-	ReadyAt       int64
-	ReadyAt_2     int64
-	Column7       interface{}
-	Deadline_2    int64
-	Deadline_3    int64
-	AttemptEnds   int64
-	AttemptEnds_2 int64
+	NextAt      int64
+	Column2     bool
+	Deadline    int64
+	Status      string
+	ReadyAt     int64
+	Deadline_2  int64
+	AttemptEnds int64
 }
 
-func (q *Queries) VisibleWake(ctx context.Context, arg VisibleWakeParams) (interface{}, error) {
+type VisibleWakeRow struct {
+	ScheduleAt int64
+	ClaimAt    interface{}
+	DeadlineAt int64
+	LeaseAt    int64
+}
+
+func (q *Queries) VisibleWake(ctx context.Context, arg VisibleWakeParams) (VisibleWakeRow, error) {
 	row := q.db.QueryRowContext(ctx, VisibleWake,
 		arg.NextAt,
-		arg.NextAt_2,
+		arg.Column2,
 		arg.Deadline,
 		arg.Status,
 		arg.ReadyAt,
-		arg.ReadyAt_2,
-		arg.Column7,
 		arg.Deadline_2,
-		arg.Deadline_3,
 		arg.AttemptEnds,
-		arg.AttemptEnds_2,
 	)
-	var wake_at interface{}
-	err := row.Scan(&wake_at)
-	return wake_at, err
+	var i VisibleWakeRow
+	err := row.Scan(
+		&i.ScheduleAt,
+		&i.ClaimAt,
+		&i.DeadlineAt,
+		&i.LeaseAt,
+	)
+	return i, err
 }
 
 const WaitPreparation = `-- name: WaitPreparation :one

@@ -100,7 +100,7 @@ func fixedClock(s *serviceFixture) *time.Time {
 
 func claimRun(t *testing.T, s *serviceFixture, runID string) execution.AttemptInput {
 	t.Helper()
-	in, err := s.store.Claim(t.Context(), s.capacity, s.tracked)
+	in, err := s.store.Claim(t.Context(), s.capacity, s.tracked, time.Time{})
 	check(t, err)
 	if in.Run.ID != runID || in.Attempt.ID == "" {
 		t.Fatalf("claim = %+v; want Run %q", in, runID)

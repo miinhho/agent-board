@@ -89,7 +89,7 @@ func testInstalledServerFences(t *testing.T, driver string) {
 					result <- err
 				}()
 			case "recurring":
-				go func() { result <- s.scheduleOccurrences(ctx) }()
+				go func() { result <- s.scheduleOccurrences(ctx, time.Time{}) }()
 			case "inbox":
 				close(continueCommit)
 			}
@@ -135,7 +135,7 @@ func testInstalledServerFences(t *testing.T, driver string) {
 			}
 			check(t, <-result)
 			if source == "recurring" {
-				check(t, s.scheduleOccurrences(ctx)) // Rechecking the same moment cannot create another Run.
+				check(t, s.scheduleOccurrences(ctx, time.Time{})) // Rechecking the same moment cannot create another Run.
 			}
 			runs, err := s.ListRuns(ctx, testOwner, task.ID)
 			check(t, err)

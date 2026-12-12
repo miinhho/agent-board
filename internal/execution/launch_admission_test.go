@@ -64,7 +64,7 @@ func TestLaunchAdmissionDefersOnlyExactActiveAttempt(t *testing.T) {
 	otherRun := makeRun(t, s, otherTask, "run", nil)
 	healthy := claimRun(t, s, otherRun.ID)
 	check(t, s.finishProgram(ctx, healthy, Outcome{}, nil))
-	in, err := s.claim(ctx)
+	in, err := s.claim(ctx, time.Time{})
 	check(t, err)
 	if in.Attempt.ID != "" {
 		t.Fatalf("blocked run became runnable before its cooldown: %+v", in)
@@ -121,7 +121,7 @@ func TestLaunchAdmissionDeferralDoesNotExtendRunDeadline(t *testing.T) {
 	in := claimRun(t, s, run.ID)
 	check(t, s.finishProgram(ctx, in, Outcome{}, notSubmitted(in, AttemptAdmissionDenied)))
 	*now = run.Deadline
-	check(t, s.store.Reconcile(ctx))
+	check(t, s.store.Reconcile(ctx, time.Time{}))
 	if got := readRun(t, s, run.ID); got.Status != RunDeadlineExceeded || got.Failures != 0 || got.AttemptCount != 1 || !got.ReadyAt.Equal(run.Deadline) {
 		t.Fatalf("admission block changed the deadline outcome: %+v", got)
 	}

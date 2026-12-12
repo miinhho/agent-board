@@ -221,7 +221,7 @@ func TestExecutionModelReclaimsBufferedWait(t *testing.T) {
 		rt.Log("expire the first lease and reclaim its unparked correlation")
 		m.now = modelAttemptLimit
 		m.reconcile()
-		checkModelError(rt, s.store.Reconcile(ctx), nil)
+		checkModelError(rt, s.store.Reconcile(ctx, time.Time{}), nil)
 		m.now += delay
 		m.claim(rt, s, task)
 		replacement := r.lastAttempt().input.Attempt.ID
@@ -307,14 +307,14 @@ func (m *executionOracle) apply(t *rapid.T, s *Service, task Task, step int, act
 	case "advance":
 		m.now += rapid.IntRange(1, 7).Draw(t, "seconds")
 		m.reconcile()
-		checkModelError(t, s.store.Reconcile(ctx), nil)
+		checkModelError(t, s.store.Reconcile(ctx, time.Time{}), nil)
 	case "expire lease":
 		m.now = r.lastAttempt().deadline
 		// A lease must fence writes at its deadline, even before a poll
 		// updates the stored status or lets a retry claim the Run.
 		m.rejectAttempt(t, s, task, r, r.lastAttempt())
 		m.reconcile()
-		checkModelError(t, s.store.Reconcile(ctx), nil)
+		checkModelError(t, s.store.Reconcile(ctx, time.Time{}), nil)
 	case "replay start":
 		got, err := s.StartRun(ctx, testOwner, task.ID, r.key, []byte(r.input))
 		checkModelError(t, err, nil)
@@ -401,7 +401,7 @@ func (m *executionOracle) claim(t *rapid.T, s *Service, task Task) {
 			next = i
 		}
 	}
-	got, err := s.claim(t.Context())
+	got, err := s.claim(t.Context(), time.Time{})
 	checkModelError(t, err, nil)
 	if next == -1 || active == modelCapacity {
 		if got.Attempt.ID != "" || got.Run.ID != "" {
