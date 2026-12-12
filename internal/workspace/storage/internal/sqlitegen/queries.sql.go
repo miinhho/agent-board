@@ -449,8 +449,7 @@ func (q *Queries) SeedProvider(ctx context.Context, name string) error {
 }
 
 const setProvider = `-- name: SetProvider :exec
-INSERT INTO workspace_provider (id, name) VALUES (1, ?1)
-ON CONFLICT (id) DO UPDATE SET name = excluded.name
+UPDATE workspace_provider SET name = ?1 WHERE id = 1
 `
 
 func (q *Queries) SetProvider(ctx context.Context, name string) error {

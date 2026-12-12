@@ -159,6 +159,9 @@ func (s *baseStore) PinProviderOrigin(ctx context.Context, kind, origin string) 
 	return s.write(ctx, func(q queries) error {
 		switch {
 		case q.sqlite != nil:
+			if err := q.sqlite.SeedProvider(ctx, ""); err != nil {
+				return err
+			}
 			return pinProviderOrigin(ctx, kind, pin, q.sqlite.ReadProvider, q.sqlite.SetProvider, q.sqlite.CountFirstWorkspace)
 		case q.mysql != nil:
 			return pinProviderOrigin(ctx, kind, pin, q.mysql.LockProvider, q.mysql.SetProvider, q.mysql.CountFirstWorkspace)
@@ -171,7 +174,7 @@ func (s *baseStore) PinProviderOrigin(ctx context.Context, kind, origin string) 
 func pinProviderOrigin(ctx context.Context, kind, pin string, read func(context.Context) (string, error), write func(context.Context, string) error, count func(context.Context) (int64, error)) error {
 	current, err := read(ctx)
 	switch {
-	case err != nil && !errors.Is(err, sql.ErrNoRows):
+	case err != nil:
 		return err
 	case current == pin:
 		return nil

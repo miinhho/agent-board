@@ -2,6 +2,7 @@ package workspace_test
 
 import (
 	"context"
+	"database/sql"
 	"io"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/miinhho/agent-board/internal/platform/dbtest"
 	"github.com/miinhho/agent-board/internal/platform/identity"
+	"github.com/miinhho/agent-board/internal/platform/serverdb"
 	"github.com/miinhho/agent-board/internal/workspace"
 	workspacestorage "github.com/miinhho/agent-board/internal/workspace/storage"
 )
@@ -151,6 +153,28 @@ func TestProviderOriginPin(t *testing.T) {
 			t.Fatal("a kind-only restart accepted a pinned store")
 		}
 	})
+}
+
+func TestProviderOriginRefusesMissingServerSlot(t *testing.T) {
+	for _, driver := range []string{"mysql", "postgres"} {
+		t.Run(driver, func(t *testing.T) {
+			ctx := t.Context()
+			dsn := dbtest.DSN(t, driver)
+			store, err := workspacestorage.OpenServerStoreWithCreatePolicy(ctx, driver, dsn)
+			requireError(t, err, nil)
+			closeWorkspace(t, store)
+			pool, err := serverdb.Open(ctx, driver, dsn)
+			requireError(t, err, nil)
+			_, err = pool.ExecContext(ctx, "DELETE FROM workspace_provider WHERE slot = 1")
+			closeWorkspace(t, pool)
+			requireError(t, err, nil)
+
+			reopened, err := workspacestorage.OpenServerStoreWithCreatePolicy(ctx, driver, dsn)
+			requireError(t, err, nil)
+			t.Cleanup(func() { closeWorkspace(t, reopened) })
+			requireError(t, reopened.PinProviderOrigin(ctx, "opensandbox", "https://sandbox-a.example"), sql.ErrNoRows)
+		})
+	}
 }
 
 func TestProviderOriginRefusesPopulatedLegacyStore(t *testing.T) {

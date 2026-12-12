@@ -38,8 +38,7 @@ INSERT INTO workspace_provider (id, name) VALUES (1, sqlc.arg(name)) ON CONFLICT
 SELECT name FROM workspace_provider WHERE id = 1;
 
 -- name: SetProvider :exec
-INSERT INTO workspace_provider (id, name) VALUES (1, sqlc.arg(name))
-ON CONFLICT (id) DO UPDATE SET name = excluded.name;
+UPDATE workspace_provider SET name = sqlc.arg(name) WHERE id = 1;
 
 -- name: CountFirstWorkspace :one
 SELECT count(*) FROM (SELECT 1 FROM workspaces LIMIT 1) AS first_workspace;

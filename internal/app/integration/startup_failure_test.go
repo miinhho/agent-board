@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/url"
 	"os"
@@ -24,6 +25,7 @@ import (
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/miinhho/agent-board/internal/platform/rpcauth"
 	"github.com/miinhho/agent-board/internal/platform/serverdb"
+	"github.com/miinhho/agent-board/internal/workspace"
 	workspacestorage "github.com/miinhho/agent-board/internal/workspace/storage"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
@@ -165,6 +167,12 @@ func TestLockedPostgresDatabaseFailsRoleStartupAndAllowsRetry(t *testing.T) {
 			} else {
 				_, err := workspacev1.NewWorkspaceServiceClient(conn).ListWorkspaces(user, &workspacev1.ListWorkspacesRequest{Namespace: namespace}, grpc.WaitForReady(true))
 				mustWork(t, err)
+				store, err := workspacestorage.OpenServerStoreWithCreatePolicy(ctx, "postgres", dsn)
+				mustWork(t, err)
+				defer func() { mustWork(t, store.Close()) }()
+				if err := store.PinProviderOrigin(ctx, config.WorkspaceProviderName, "https://127.0.0.1:2"); !errors.Is(err, workspace.ErrProviderMismatch) {
+					t.Fatalf("retry did not durably pin its Workspace origin: %v", err)
+				}
 			}
 		})
 	}
