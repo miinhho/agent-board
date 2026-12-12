@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync"
 	"unicode"
 
 	"github.com/miinhho/agent-board/internal/platform/identity"
@@ -137,7 +136,7 @@ type Service struct {
 	isOperator     OperatorPolicy
 	directStore    DirectStore
 	approveCommand CommandApproval
-	schemas        sync.Map // immutable registered schema text -> compiled schema
+	schemas        schemaCache
 }
 
 func NewService(store Store, isOperator OperatorPolicy) *Service {
