@@ -2,6 +2,7 @@ package workspace_test
 
 import (
 	"context"
+	"database/sql"
 	"io"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/miinhho/agent-board/internal/platform/dbtest"
 	"github.com/miinhho/agent-board/internal/platform/identity"
+	"github.com/miinhho/agent-board/internal/platform/serverdb"
 	"github.com/miinhho/agent-board/internal/workspace"
 	workspacestorage "github.com/miinhho/agent-board/internal/workspace/storage"
 )
@@ -17,6 +19,7 @@ import (
 type durableStore interface {
 	workspace.Store
 	SetProvider(context.Context, string) error
+	PinProviderOrigin(context.Context, string, string) error
 	io.Closer
 }
 
@@ -114,6 +117,92 @@ func TestServerStoreConcurrentOpenAndProviderSelection(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestProviderOriginPin(t *testing.T) {
+	runWorkspaceStores(t, func(t *testing.T, db storeFixture) {
+		ctx := t.Context()
+		a, b := db.open(t), db.open(t)
+		requireError(t, a.SetProvider(ctx, "opensandbox"), nil)
+		const originA, originB = "https://sandbox-a.example", "https://sandbox-b.example"
+		type outcome struct {
+			origin string
+			err    error
+		}
+		start, results := make(chan struct{}), make(chan outcome, 2)
+		for origin, store := range map[string]durableStore{originA: a, originB: b} {
+			go func() {
+				<-start
+				results <- outcome{origin, store.PinProviderOrigin(ctx, "opensandbox", origin)}
+			}()
+		}
+		close(start)
+		winner, refused := <-results, <-results
+		if winner.err != nil {
+			winner, refused = refused, winner
+		}
+		requireError(t, winner.err, nil)
+		requireError(t, refused.err, workspace.ErrProviderMismatch)
+		closeWorkspace(t, a)
+		closeWorkspace(t, b)
+
+		reopened := db.open(t)
+		requireError(t, reopened.PinProviderOrigin(ctx, "opensandbox", winner.origin), nil)
+		requireError(t, reopened.PinProviderOrigin(ctx, "opensandbox", refused.origin), workspace.ErrProviderMismatch)
+		if err := reopened.SetProvider(ctx, "opensandbox"); err == nil {
+			t.Fatal("a kind-only restart accepted a pinned store")
+		}
+	})
+}
+
+func TestProviderOriginRefusesMissingServerSlot(t *testing.T) {
+	for _, driver := range []string{"mysql", "postgres"} {
+		t.Run(driver, func(t *testing.T) {
+			ctx := t.Context()
+			dsn := dbtest.DSN(t, driver)
+			store, err := workspacestorage.OpenServerStoreWithCreatePolicy(ctx, driver, dsn)
+			requireError(t, err, nil)
+			closeWorkspace(t, store)
+			pool, err := serverdb.Open(ctx, driver, dsn)
+			requireError(t, err, nil)
+			_, err = pool.ExecContext(ctx, "DELETE FROM workspace_provider WHERE slot = 1")
+			closeWorkspace(t, pool)
+			requireError(t, err, nil)
+
+			reopened, err := workspacestorage.OpenServerStoreWithCreatePolicy(ctx, driver, dsn)
+			requireError(t, err, nil)
+			t.Cleanup(func() { closeWorkspace(t, reopened) })
+			requireError(t, reopened.PinProviderOrigin(ctx, "opensandbox", "https://sandbox-a.example"), sql.ErrNoRows)
+		})
+	}
+}
+
+func TestProviderOriginRefusesPopulatedLegacyStore(t *testing.T) {
+	runWorkspaceStores(t, func(t *testing.T, db storeFixture) {
+		ctx := t.Context()
+		store := db.open(t)
+		requireError(t, store.SetProvider(ctx, "opensandbox"), nil)
+		reserved, err := store.Reserve(ctx, workspace.Record{
+			ID: "legacy", Owner: owner, Request: workspace.CreateRequest{
+				OperationID: "legacy", Image: policy.DefaultImage, TTL: policy.DefaultTTL,
+			}, Image: policy.DefaultImage,
+		})
+		requireError(t, err, nil)
+		if !reserved {
+			t.Fatal("legacy operation was not reserved")
+		}
+		const origin = "https://sandbox-a.example"
+		requireError(t, store.PinProviderOrigin(ctx, "opensandbox", origin), workspace.ErrProviderUnpinned)
+		_, err = store.Bind(ctx, "legacy", workspace.Runtime{ID: "old", ExpiresAt: time.Now().Add(time.Minute)})
+		requireError(t, err, nil)
+		requireError(t, store.PinProviderOrigin(ctx, "opensandbox", origin), workspace.ErrProviderUnpinned)
+		requireError(t, store.MarkDeleted(ctx, "legacy"), nil)
+		closeWorkspace(t, store)
+
+		reopened := db.open(t)
+		requireError(t, reopened.PinProviderOrigin(ctx, "opensandbox", origin), workspace.ErrProviderUnpinned)
+		requireError(t, reopened.SetProvider(ctx, "opensandbox"), nil)
+	})
 }
 
 func TestWorkspaceOpaqueBindings(t *testing.T) {

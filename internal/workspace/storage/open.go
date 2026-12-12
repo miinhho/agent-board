@@ -2,8 +2,10 @@ package storage
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	_ "embed"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"strings"
@@ -147,6 +149,47 @@ func (s *baseStore) SetProvider(ctx context.Context, provider string) error {
 		}
 		return selectProvider(ctx, provider, q.postgres.LockProvider, q.postgres.SetProvider)
 	})
+}
+
+// PinProviderOrigin ties installed state to the configured lifecycle origin,
+// not its credentials. The versioned value fits the existing provider slot.
+func (s *baseStore) PinProviderOrigin(ctx context.Context, kind, origin string) error {
+	digest := sha256.Sum256([]byte(origin))
+	pin := kind + ":v1:" + base64.RawURLEncoding.EncodeToString(digest[:])
+	return s.write(ctx, func(q queries) error {
+		switch {
+		case q.sqlite != nil:
+			if err := q.sqlite.SeedProvider(ctx, ""); err != nil {
+				return err
+			}
+			return pinProviderOrigin(ctx, kind, pin, q.sqlite.ReadProvider, q.sqlite.SetProvider, q.sqlite.CountFirstWorkspace)
+		case q.mysql != nil:
+			return pinProviderOrigin(ctx, kind, pin, q.mysql.LockProvider, q.mysql.SetProvider, q.mysql.CountFirstWorkspace)
+		default:
+			return pinProviderOrigin(ctx, kind, pin, q.postgres.LockProvider, q.postgres.SetProvider, q.postgres.CountFirstWorkspace)
+		}
+	})
+}
+
+func pinProviderOrigin(ctx context.Context, kind, pin string, read func(context.Context) (string, error), write func(context.Context, string) error, count func(context.Context) (int64, error)) error {
+	current, err := read(ctx)
+	switch {
+	case err != nil:
+		return err
+	case current == pin:
+		return nil
+	case current != "" && current != kind:
+		return workspace.ErrProviderMismatch
+	}
+	// A pending reservation or tombstone still belongs to the old deployment.
+	rows, err := count(ctx)
+	if err != nil {
+		return err
+	}
+	if rows != 0 {
+		return workspace.ErrProviderUnpinned
+	}
+	return write(ctx, pin)
 }
 
 func selectProvider(ctx context.Context, provider string, read func(context.Context) (string, error), write func(context.Context, string) error) error {

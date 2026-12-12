@@ -32,7 +32,7 @@ func openGatewayStore(ctx context.Context, db config.Database) (gatewayStore, er
 type workspaceStore interface {
 	workspace.Store
 	io.Closer
-	SetProvider(context.Context, string) error
+	PinProviderOrigin(context.Context, string, string) error
 }
 
 type inboxStore interface {

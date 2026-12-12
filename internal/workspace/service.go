@@ -14,12 +14,14 @@ import (
 )
 
 var (
-	ErrUnauthorized    = errors.New("workspace requires an authenticated end user")
-	ErrNotFound        = errors.New("workspace not found")
-	ErrInvalidArgument = errors.New("invalid workspace argument")
-	ErrCreateConflict  = errors.New("workspace create operation ID already used with different arguments")
-	ErrCreateRejected  = errors.New("workspace provider rejected creation without creating a sandbox")
-	ErrCreateUnknown   = errors.New("workspace creation outcome unknown; reuse the same operation ID to check")
+	ErrUnauthorized     = errors.New("workspace requires an authenticated end user")
+	ErrNotFound         = errors.New("workspace not found")
+	ErrInvalidArgument  = errors.New("invalid workspace argument")
+	ErrCreateConflict   = errors.New("workspace create operation ID already used with different arguments")
+	ErrCreateRejected   = errors.New("workspace provider rejected creation without creating a sandbox")
+	ErrCreateUnknown    = errors.New("workspace creation outcome unknown; reuse the same operation ID to check")
+	ErrProviderMismatch = errors.New("workspace database belongs to a different provider")
+	ErrProviderUnpinned = errors.New("populated workspace database has no recorded provider origin")
 )
 
 // Provider resolves and operates on an external sandbox. Create must set a

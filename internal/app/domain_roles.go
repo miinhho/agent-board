@@ -56,7 +56,7 @@ func buildWorkspace(ctx context.Context, db config.Database, providerConfig open
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("open Workspace database: %w", err)
 	}
-	if err := store.SetProvider(ctx, config.WorkspaceProviderName); err != nil {
+	if err := store.PinProviderOrigin(ctx, config.WorkspaceProviderName, providerConfig.URL); err != nil {
 		return nil, nil, nil, errors.Join(fmt.Errorf("pin Workspace provider: %w", err), store.Close())
 	}
 	managed, err := workspace.NewPolicyService(store, provider, limits, func(ctx context.Context, actor identity.Actor) (bool, error) {

@@ -62,6 +62,17 @@ func (q *Queries) CommandExited(ctx context.Context, arg CommandExitedParams) er
 	return err
 }
 
+const countFirstWorkspace = `-- name: CountFirstWorkspace :one
+SELECT count(*) FROM (SELECT 1 FROM workspaces LIMIT 1) AS first_workspace
+`
+
+func (q *Queries) CountFirstWorkspace(ctx context.Context) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countFirstWorkspace)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const ensurePolicyNamespace = `-- name: EnsurePolicyNamespace :exec
 INSERT INTO workspace_create_policies (namespace) VALUES (?1) ON CONFLICT (namespace) DO NOTHING
 `
@@ -434,6 +445,15 @@ INSERT INTO workspace_provider (id, name) VALUES (1, ?1) ON CONFLICT (id) DO NOT
 
 func (q *Queries) SeedProvider(ctx context.Context, name string) error {
 	_, err := q.db.ExecContext(ctx, seedProvider, name)
+	return err
+}
+
+const setProvider = `-- name: SetProvider :exec
+UPDATE workspace_provider SET name = ?1 WHERE id = 1
+`
+
+func (q *Queries) SetProvider(ctx context.Context, name string) error {
+	_, err := q.db.ExecContext(ctx, setProvider, name)
 	return err
 }
 
