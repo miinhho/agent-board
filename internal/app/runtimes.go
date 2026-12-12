@@ -7,7 +7,6 @@ import (
 
 	"github.com/miinhho/agent-board/internal/app/config"
 	"github.com/miinhho/agent-board/internal/gateway"
-	"github.com/miinhho/agent-board/internal/platform/command"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/miinhho/agent-board/internal/toolruntime"
 	"github.com/miinhho/agent-board/internal/workspace"
@@ -86,12 +85,6 @@ func (c LocalWorkspaceCommands) Invoke(ctx context.Context, actor identity.Actor
 	switch {
 	case errors.Is(err, workspace.ErrNotFound):
 		return nil, gateway.ErrNotFound
-	case errors.Is(err, command.ErrInvalidCommandInput):
-		return nil, gateway.ErrInvalid
-	case errors.Is(err, context.Canceled):
-		return nil, context.Canceled
-	case errors.Is(err, workspace.ErrCommandDeadline):
-		return nil, context.DeadlineExceeded
 	case errors.Is(err, workspace.ErrCommandNonzeroExit):
 		return nil, gateway.ErrCommandExit
 	case errors.Is(err, workspace.ErrCommandOutputOverflow):
