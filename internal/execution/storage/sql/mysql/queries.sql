@@ -93,7 +93,8 @@ INSERT INTO execution_installed_format (id, phase) VALUES (1, 'ready');
 INSERT INTO execution_capacity (id) VALUES (1);
 
 -- name: ActiveAttempts :many
-SELECT active_attempt FROM execution_runs WHERE status = 'running';
+SELECT a.id FROM execution_attempts a JOIN execution_runs r ON r.id = a.run_id
+WHERE a.id IN (?) AND r.status = 'running' AND r.active_attempt = a.id;
 
 -- name: LockCapacity :one
 SELECT id FROM execution_capacity WHERE id=1 FOR UPDATE;

@@ -198,7 +198,11 @@ func (s *Service) runProgram(ctx context.Context, input AttemptInput) RunTrace {
 }
 
 func (s *Service) cancelRevoked(ctx context.Context, cancels map[string]context.CancelFunc) error {
-	active, err := s.store.ActiveAttempts(ctx)
+	ids := make([]string, 0, len(cancels))
+	for id := range cancels {
+		ids = append(ids, id)
+	}
+	active, err := s.store.ActiveAttempts(ctx, ids)
 	if err != nil {
 		return err
 	}

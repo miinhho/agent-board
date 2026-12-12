@@ -155,7 +155,7 @@ func (s *sqlStore) runPageParents(ctx context.Context, actor identity.Actor, run
 			args = append(args, s.value(run.TaskID))
 		}
 	}
-	rows, err := s.conn.QueryContext(ctx, expandTaskIDs(s.statement(qTaskSummaryParents), s.driver, len(seen)), args...)
+	rows, err := s.conn.QueryContext(ctx, expandIDList(s.statement(qTaskSummaryParents), s.driver, 3, len(seen)), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -178,20 +178,20 @@ func cursorError(err error) error {
 	return err
 }
 
-// The page bounds this list to MaxDiscoveryPage. Expand the single generated
-// placeholder, not SQL text or values supplied by the caller.
-func expandTaskIDs(statement, driver string, count int) string {
+// Expand a bounded list's generated placeholder, never interpolate ID values.
+func expandIDList(statement, driver string, first, count int) string {
 	if count == 1 {
 		return statement
 	}
 	if driver != "postgres" {
 		return strings.Replace(statement, "IN (?)", "IN (?"+strings.Repeat(", ?", count-1)+")", 1)
 	}
+	marker := "$" + strconv.Itoa(first)
 	var parameters strings.Builder
-	parameters.WriteString("$3")
-	for i := 4; i <= count+2; i++ {
+	parameters.WriteString(marker)
+	for i := first + 1; i < first+count; i++ {
 		parameters.WriteString(", $")
 		parameters.WriteString(strconv.Itoa(i))
 	}
-	return strings.Replace(statement, "IN ($3)", "IN ("+parameters.String()+")", 1)
+	return strings.Replace(statement, "IN ("+marker+")", "IN ("+parameters.String()+")", 1)
 }

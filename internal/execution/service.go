@@ -46,7 +46,7 @@ type Store interface {
 	Reconcile(context.Context) error
 	Claim(ctx context.Context, capacity int, commandTracked bool) (ClaimedAttempt, error)
 	CompleteAttempt(context.Context, AttemptInput, Outcome, error) (RunTrace, error)
-	ActiveAttempts(context.Context) (map[string]struct{}, error)
+	ActiveAttempts(ctx context.Context, attemptIDs []string) (map[string]struct{}, error)
 	// NextWake returns a deadline and the clock sample used to calculate it.
 	NextWake(ctx context.Context, capacity int, canClaim bool, backoff WakeBackoff) (due, sampled time.Time, err error)
 	Close() error

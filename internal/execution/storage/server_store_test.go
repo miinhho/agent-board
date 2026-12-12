@@ -255,7 +255,7 @@ func serverLeaseRecovery(t *testing.T, f *serverFixture) {
 	if (claims[0].Attempt.ID == "") == (claims[1].Attempt.ID == "") || a.Run.ID != eventID || a.TraceContext != parent {
 		t.Fatalf("capacity or trace mismatch: %+v", claims)
 	}
-	active, err := stores[1].ActiveAttempts(ctx)
+	active, err := stores[1].ActiveAttempts(ctx, []string{a.Attempt.ID})
 	check(t, err)
 	if _, ok := active[a.Attempt.ID]; len(active) != 1 || !ok {
 		t.Fatalf("active leases: %+v", active)

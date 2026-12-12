@@ -76,7 +76,8 @@ SELECT EXISTS (SELECT 1 FROM execution_runs r
 		WHERE w.workload_id IS NULL OR w.workload_id = ?);
 
 -- name: ActiveAttempts :many
-SELECT active_attempt FROM execution_runs WHERE status = 'running';
+SELECT a.id FROM execution_attempts a JOIN execution_runs r ON r.id = a.run_id
+WHERE a.id IN (?) AND r.status = 'running' AND r.active_attempt = a.id;
 
 -- name: InsertAttempt :exec
 INSERT INTO execution_attempts (id, run_id, number, status, started_at, deadline, command_tracked) VALUES (?, ?, ?, ?, ?, ?, ?);

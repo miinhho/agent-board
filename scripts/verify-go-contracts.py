@@ -62,6 +62,7 @@ COMMON = {
     ],
     "execution": [
         "TestNamespaceWakeIsolation/{}",
+        "TestPeerReconciliationRevokesOnlyOldLocalAttempt/{}",
         "TestExecutionRefusesLegacyServerSchema/{}",
         "TestManagedTaskSelectionSurvivesServerRestart/{}",
         "TestInstalledServerTrackedStopsUseExactClaimAcrossRestart/{}",

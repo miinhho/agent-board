@@ -11,22 +11,23 @@ import (
 )
 
 const ActiveAttempts = `-- name: ActiveAttempts :many
-SELECT active_attempt FROM execution_runs WHERE status = 'running'
+SELECT a.id FROM execution_attempts a JOIN execution_runs r ON r.id = a.run_id
+WHERE a.id IN ($1) AND r.status = 'running' AND r.active_attempt = a.id
 `
 
-func (q *Queries) ActiveAttempts(ctx context.Context) ([][]byte, error) {
-	rows, err := q.db.QueryContext(ctx, ActiveAttempts)
+func (q *Queries) ActiveAttempts(ctx context.Context, id []byte) ([][]byte, error) {
+	rows, err := q.db.QueryContext(ctx, ActiveAttempts, id)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var items [][]byte
 	for rows.Next() {
-		var active_attempt []byte
-		if err := rows.Scan(&active_attempt); err != nil {
+		var id []byte
+		if err := rows.Scan(&id); err != nil {
 			return nil, err
 		}
-		items = append(items, active_attempt)
+		items = append(items, id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
