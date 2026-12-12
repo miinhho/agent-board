@@ -36,23 +36,48 @@ WHERE n.namespace_key = sqlc.arg(namespace_key) AND n.namespace_id = sqlc.arg(na
 SELECT (extract(epoch FROM clock_timestamp()) * 1000000)::bigint AS micros;
 
 -- name: ProbeClaim :one
+-- The ordered expiry seek avoids a scan when the planner cannot estimate the volatile clock.
 WITH clock AS (SELECT extract(epoch FROM clock_timestamp()) AS epoch)
-SELECT s.workload_id, CASE WHEN s.workload_id = sqlc.arg(workload_id) THEN EXISTS (
-    SELECT 1 FROM inbox_deliveries d CROSS JOIN clock
-    WHERE d.subscription_id = s.id AND d.state = 'pending'
-      AND (d.expires_seconds IS NULL OR (d.expires_seconds, d.expires_nanos) <=
-          (floor(clock.epoch)::bigint, ((clock.epoch - floor(clock.epoch)) * 1000000000)::integer))
-) ELSE false END AS eligible
+SELECT s.workload_id, CASE WHEN s.workload_id = sqlc.arg(workload_id) THEN
+    EXISTS (
+        SELECT 1 FROM inbox_deliveries d
+        WHERE d.subscription_id = s.id AND d.state = 'pending' AND d.expires_seconds IS NULL
+    ) OR (
+        SELECT 1 FROM inbox_deliveries d
+        WHERE d.subscription_id = s.id AND d.state = 'pending' AND d.expires_seconds IS NOT NULL
+          AND (d.expires_seconds, d.expires_nanos) <=
+              ((SELECT floor(epoch)::bigint FROM clock), (SELECT ((epoch - floor(epoch)) * 1000000000)::integer FROM clock))
+        ORDER BY d.expires_seconds, d.expires_nanos LIMIT 1
+    ) IS NOT NULL
+ELSE false END AS eligible
 FROM inbox_subscriptions s JOIN inbox_namespaces n ON n.id = s.namespace
 WHERE n.namespace_key = sqlc.arg(namespace_key) AND n.namespace_id = sqlc.arg(namespace_id)
   AND s.name_key = sqlc.arg(name_key) AND s.name = sqlc.arg(name);
 
 -- name: Claim :one
+-- Visit the expiry range in index order, then take the least publication sequence.
+-- A bare MIN on deliveries can be rewritten into a scan in message order.
 SELECT d.id, m.message_id, m.publisher_id, m.publisher_kind, m.payload, m.traceparent
-FROM inbox_deliveries d JOIN inbox_messages m ON m.seq = d.message_seq
-WHERE d.subscription_id = sqlc.arg(subscription_id) AND d.state = 'pending'
-  AND (d.expires_seconds IS NULL OR (d.expires_seconds, d.expires_nanos) <= (sqlc.arg(now_seconds)::bigint, sqlc.arg(now_nanos)::integer))
-ORDER BY d.message_seq LIMIT 1;
+FROM (
+    SELECT candidates.message_seq FROM (
+        (SELECT ready.message_seq FROM inbox_deliveries ready
+         WHERE ready.subscription_id = sqlc.arg(subscription_id) AND ready.state = 'pending'
+           AND ready.expires_seconds IS NULL
+         ORDER BY ready.message_seq LIMIT 1)
+        UNION ALL
+        SELECT MIN(eligible.message_seq) AS message_seq FROM (
+            SELECT expired.message_seq FROM inbox_deliveries expired
+            WHERE expired.subscription_id = sqlc.arg(subscription_id) AND expired.state = 'pending'
+              AND expired.expires_seconds IS NOT NULL
+              AND (expired.expires_seconds, expired.expires_nanos) <= (sqlc.arg(now_seconds)::bigint, sqlc.arg(now_nanos)::integer)
+            ORDER BY expired.expires_seconds, expired.expires_nanos
+        ) AS eligible
+    ) AS candidates
+    WHERE candidates.message_seq IS NOT NULL
+    ORDER BY candidates.message_seq LIMIT 1
+) AS chosen
+JOIN inbox_deliveries d ON d.subscription_id = sqlc.arg(subscription_id) AND d.message_seq = chosen.message_seq
+JOIN inbox_messages m ON m.seq = chosen.message_seq;
 
 -- name: WriteLease :exec
 UPDATE inbox_deliveries SET token = sqlc.arg(token), expires_seconds = sqlc.arg(expires_seconds), expires_nanos = sqlc.arg(expires_nanos) WHERE id = sqlc.arg(id);

@@ -30,10 +30,13 @@ func initializeServerSchema(ctx context.Context, driver string, db *sql.DB) erro
 	return schemainit.InitInstalledServer(ctx, db, driver, "inbox", "inbox", postgresInitLock,
 		func(conn schemainit.Conn, current bool) error {
 			reopening = current
-			if current {
-				return validate(ctx, conn)
+			if !current {
+				return nil
 			}
-			return nil
+			if err := validate(ctx, conn); err != nil {
+				return err
+			}
+			return ensureServerClaimIndexes(ctx, conn, driver)
 		}, func(conn schemainit.Conn) error {
 			if reopening {
 				return nil
@@ -45,8 +48,84 @@ func initializeServerSchema(ctx context.Context, driver string, db *sql.DB) erro
 					}
 				}
 			}
-			return nil
+			return ensureServerClaimIndexes(ctx, conn, driver)
 		})
+}
+
+func ensureServerClaimIndexes(ctx context.Context, conn schemainit.Conn, driver string) error {
+	const postgresCatalog = `SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_indexes
+		WHERE schemaname = pg_catalog.current_schema() AND tablename = 'inbox_deliveries' AND indexname = $1)`
+	indexes := [...]struct {
+		name, mysql, postgres string
+	}{
+		{
+			name:     "inbox_claim_unleased",
+			mysql:    `(subscription_id, state, expires_seconds, message_seq)`,
+			postgres: `(subscription_id, message_seq) WHERE state = 'pending' AND expires_seconds IS NULL`,
+		},
+		{
+			name:     "inbox_claim_expired",
+			mysql:    `(subscription_id, state, expires_seconds, expires_nanos, message_seq)`,
+			postgres: `(subscription_id, expires_seconds, expires_nanos, message_seq) WHERE state = 'pending' AND expires_seconds IS NOT NULL`,
+		},
+	}
+	for _, index := range indexes {
+		keys := index.mysql
+		var exists bool
+		if driver == "postgres" {
+			keys = index.postgres
+			if err := conn.QueryRowContext(ctx, postgresCatalog, index.name).Scan(&exists); err != nil {
+				return err
+			}
+		} else {
+			var err error
+			exists, err = mysqlClaimIndexExists(ctx, conn, index.name, strings.Split(keys[1:len(keys)-1], ", "))
+			if err != nil {
+				return err
+			}
+		}
+		if !exists {
+			if _, err := conn.ExecContext(ctx, "CREATE INDEX "+index.name+" ON inbox_deliveries "+keys); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func mysqlClaimIndexExists(ctx context.Context, conn schemainit.Conn, name string, keys []string) (bool, error) {
+	const catalog = `SELECT COALESCE(COLUMN_NAME, ''), COALESCE(
+		IS_VISIBLE = 'YES' AND INDEX_TYPE = 'BTREE' AND COLLATION = 'A' AND NON_UNIQUE = 1 AND SUB_PART IS NULL, FALSE)
+		FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = 'inbox_deliveries'
+		AND index_name = ? ORDER BY SEQ_IN_INDEX`
+	rows, err := conn.QueryContext(ctx, catalog, name)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = rows.Close() }()
+	var count int
+	for rows.Next() {
+		var column string
+		var usable bool
+		if err := rows.Scan(&column, &usable); err != nil {
+			return false, err
+		}
+		if !usable || count >= len(keys) || column != keys[count] {
+			return false, incompatibleMySQLClaimIndex(name)
+		}
+		count++
+	}
+	if err := rows.Err(); err != nil {
+		return false, err
+	}
+	if count != 0 && count != len(keys) {
+		return false, incompatibleMySQLClaimIndex(name)
+	}
+	return count != 0, nil
+}
+
+func incompatibleMySQLClaimIndex(name string) error {
+	return fmt.Errorf("inbox MySQL index %s does not match the current schema: %w", name, schemainit.ErrIncompatible)
 }
 
 func validateSQLite(ctx context.Context, conn schemainit.Conn) error {

@@ -24,22 +24,38 @@ ON CONFLICT (namespace, name) DO NOTHING;
 SELECT id, topic, workload_id FROM inbox_subscriptions WHERE namespace = ? AND name = ?;
 
 -- name: ProbeClaim :one
-SELECT s.workload_id, CAST(CASE WHEN s.workload_id = sqlc.arg(workload_id) THEN EXISTS (
-    SELECT 1 FROM inbox_deliveries AS d WHERE d.subscription = s.id AND d.state = 'pending'
-        AND (d.expires_seconds IS NULL OR (d.expires_seconds, d.expires_nanos) <=
-            (CAST(sqlc.arg(now_seconds) AS INTEGER), CAST(sqlc.arg(now_nanos) AS INTEGER)))
-) ELSE 0 END AS INTEGER) AS eligible
+SELECT s.workload_id, CAST(CASE
+    WHEN s.workload_id <> sqlc.arg(workload_id) THEN 0
+    WHEN EXISTS (SELECT 1 FROM inbox_deliveries AS d INDEXED BY inbox_claim_unleased
+        WHERE d.subscription = s.id AND d.state = 'pending' AND d.expires_seconds IS NULL) THEN 1
+    WHEN EXISTS (SELECT 1 FROM inbox_deliveries AS d INDEXED BY inbox_claim_expired
+        WHERE d.subscription = s.id AND d.state = 'pending' AND d.expires_seconds IS NOT NULL
+          AND (d.expires_seconds, d.expires_nanos) <=
+              (sqlc.arg(now_seconds), sqlc.arg(now_nanos))) THEN 1
+    ELSE 0 END AS INTEGER) AS eligible
 FROM inbox_subscriptions AS s WHERE s.namespace = sqlc.arg(namespace) AND s.name = sqlc.arg(name);
 
 -- name: Claim :one
-SELECT d.id, m.message_id, m.publisher_id, m.publisher_kind, m.payload,
+WITH unleased AS (
+    SELECT d.id, d.message FROM inbox_deliveries AS d INDEXED BY inbox_claim_unleased
+    WHERE d.subscription = sqlc.arg(subscription) AND d.state = 'pending' AND d.expires_seconds IS NULL
+    ORDER BY d.message LIMIT 1
+), expired AS (
+    SELECT d.id, d.message FROM inbox_deliveries AS d INDEXED BY inbox_claim_expired
+    WHERE d.subscription = sqlc.arg(subscription) AND d.state = 'pending' AND d.expires_seconds IS NOT NULL
+      AND (d.expires_seconds, d.expires_nanos) <=
+          (sqlc.arg(now_seconds), sqlc.arg(now_nanos))
+    ORDER BY d.message LIMIT 1
+), winner AS (
+    SELECT id, message FROM unleased
+    UNION ALL
+    SELECT id, message FROM expired
+    ORDER BY message LIMIT 1
+)
+SELECT w.id, m.message_id, m.publisher_id, m.publisher_kind, m.payload,
        CAST(COALESCE(p.traceparent, '') AS TEXT) AS traceparent
-FROM inbox_deliveries AS d JOIN inbox_messages AS m ON m.sequence = d.message
-LEFT JOIN inbox_publisher_traces AS p ON p.message = m.sequence
-WHERE d.subscription = sqlc.arg(subscription) AND d.state = 'pending'
-    AND (d.expires_seconds IS NULL OR (d.expires_seconds, d.expires_nanos) <=
-        (CAST(sqlc.arg(now_seconds) AS INTEGER), CAST(sqlc.arg(now_nanos) AS INTEGER)))
-ORDER BY d.message LIMIT 1;
+FROM winner AS w CROSS JOIN inbox_messages AS m ON m.sequence = w.message
+LEFT JOIN inbox_publisher_traces AS p ON p.message = m.sequence;
 
 -- name: WriteLease :exec
 UPDATE inbox_deliveries SET token = ?, expires_seconds = ?, expires_nanos = ? WHERE id = ?;

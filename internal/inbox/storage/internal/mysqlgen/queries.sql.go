@@ -12,11 +12,24 @@ import (
 
 const claim = `-- name: Claim :one
 SELECT d.id, m.message_id, m.publisher_id, m.publisher_kind, m.payload, m.traceparent
-FROM inbox_deliveries d JOIN inbox_messages m ON m.seq = d.message_seq
-WHERE d.subscription_id = ? AND d.state = 'pending'
-  AND (d.expires_seconds IS NULL OR d.expires_seconds < CAST(? AS SIGNED)
-    OR (d.expires_seconds = CAST(? AS SIGNED) AND d.expires_nanos <= CAST(? AS SIGNED)))
-ORDER BY d.message_seq LIMIT 1
+FROM (
+    SELECT candidates.message_seq FROM (
+        (SELECT ready.message_seq FROM inbox_deliveries ready FORCE INDEX (inbox_claim_unleased)
+         WHERE ready.subscription_id = ? AND ready.state = 'pending'
+           AND ready.expires_seconds IS NULL
+         ORDER BY ready.message_seq LIMIT 1)
+        UNION ALL
+        SELECT MIN(expired.message_seq) AS message_seq FROM inbox_deliveries expired FORCE INDEX (inbox_claim_expired)
+        WHERE expired.subscription_id = ? AND expired.state = 'pending'
+          AND (expired.expires_seconds < CAST(? AS SIGNED)
+            OR (expired.expires_seconds = CAST(? AS SIGNED)
+              AND expired.expires_nanos <= CAST(? AS SIGNED)))
+    ) AS candidates
+    WHERE candidates.message_seq IS NOT NULL
+    ORDER BY candidates.message_seq LIMIT 1
+) AS chosen
+JOIN inbox_deliveries d ON d.subscription_id = ? AND d.message_seq = chosen.message_seq
+JOIN inbox_messages m ON m.seq = chosen.message_seq
 `
 
 type ClaimParams struct {
@@ -35,12 +48,15 @@ type ClaimRow struct {
 	Traceparent   string
 }
 
+// Keep expiry selection off the message-order index, which can scan a live prefix.
 func (q *Queries) Claim(ctx context.Context, arg ClaimParams) (ClaimRow, error) {
 	row := q.db.QueryRowContext(ctx, claim,
+		arg.SubscriptionID,
 		arg.SubscriptionID,
 		arg.NowSeconds,
 		arg.NowSeconds_2,
 		arg.NowNanos,
+		arg.SubscriptionID,
 	)
 	var i ClaimRow
 	err := row.Scan(
@@ -350,11 +366,17 @@ func (q *Queries) MatchMessage(ctx context.Context, arg MatchMessageParams) (int
 }
 
 const probeClaim = `-- name: ProbeClaim :one
-SELECT s.workload_id, CAST(CASE WHEN s.workload_id = ? THEN EXISTS (
-    SELECT 1 FROM inbox_deliveries d WHERE d.subscription_id = s.id AND d.state = 'pending'
-      AND (d.expires_seconds IS NULL OR d.expires_seconds < CAST(UNIX_TIMESTAMP() AS SIGNED)
-        OR (d.expires_seconds = CAST(UNIX_TIMESTAMP() AS SIGNED) AND d.expires_nanos <= MICROSECOND(CURRENT_TIMESTAMP(6)) * 1000))
-) ELSE 0 END AS SIGNED) AS eligible
+SELECT s.workload_id, CAST(CASE WHEN s.workload_id = ? THEN
+    EXISTS (
+        SELECT 1 FROM inbox_deliveries d FORCE INDEX (inbox_claim_unleased)
+        WHERE d.subscription_id = s.id AND d.state = 'pending' AND d.expires_seconds IS NULL
+    ) OR EXISTS (
+        SELECT 1 FROM inbox_deliveries d FORCE INDEX (inbox_claim_expired)
+        WHERE d.subscription_id = s.id AND d.state = 'pending'
+          AND (d.expires_seconds < CAST(UNIX_TIMESTAMP() AS SIGNED)
+            OR (d.expires_seconds = CAST(UNIX_TIMESTAMP() AS SIGNED) AND d.expires_nanos <= MICROSECOND(CURRENT_TIMESTAMP(6)) * 1000))
+    )
+ELSE 0 END AS SIGNED) AS eligible
 FROM inbox_subscriptions s JOIN inbox_namespaces n ON n.id = s.namespace
 WHERE n.namespace_key = ? AND n.namespace_id = ?
   AND s.name_key = ? AND s.name = ?

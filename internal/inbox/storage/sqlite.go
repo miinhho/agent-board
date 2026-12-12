@@ -3,8 +3,10 @@ package storage
 import (
 	"context"
 	"database/sql"
+	_ "embed"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/miinhho/agent-board/internal/inbox"
@@ -21,15 +23,77 @@ type SQLiteStore struct {
 
 var _ inbox.Store = (*SQLiteStore)(nil)
 
+//go:embed sql/sqlite/claim_indexes.sql
+var sqliteClaimIndexes string
+
 func OpenSQLite(ctx context.Context, path string) (*SQLiteStore, error) {
 	if path == "" || path == ":memory:" {
 		return nil, inbox.ErrInvalidArgument
 	}
-	db, err := schemainit.OpenValidatedSQLite(ctx, path, "inbox", sqliteSchema, validateSQLite)
+	db, err := schemainit.OpenValidatedSQLite(ctx, path, "inbox", sqliteSchema+"\n"+sqliteClaimIndexes, validateSQLite)
 	if err != nil {
 		return nil, fmt.Errorf("initialize inbox database: %w", err)
 	}
+	if err := ensureSQLiteClaimIndexes(ctx, db); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("install inbox claim indexes: %w", err)
+	}
 	return &SQLiteStore{db: db, now: time.Now, inspection: inspection{sqlite: sqlitegen.New(db)}}, nil
+}
+
+func ensureSQLiteClaimIndexes(ctx context.Context, db *sql.DB) error {
+	if ready, err := validateSQLiteClaimIndexes(ctx, db); err != nil || ready {
+		return err
+	}
+
+	// Install both indexes atomically on an already validated database.
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, sqliteClaimIndexes); err != nil {
+		return err
+	}
+	if ready, err := validateSQLiteClaimIndexes(ctx, tx); err != nil || !ready {
+		if err != nil {
+			return err
+		}
+		return schemainit.ErrIncompatible
+	}
+	return tx.Commit()
+}
+
+func validateSQLiteClaimIndexes(ctx context.Context, conn schemainit.Conn) (bool, error) {
+	const catalog = `SELECT name, sql FROM main.sqlite_schema WHERE type = 'index'
+		AND name COLLATE NOCASE IN ('inbox_claim_unleased', 'inbox_claim_expired')`
+	rows, err := conn.QueryContext(ctx, catalog)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = rows.Close() }()
+	normalize := func(sql string) string { return strings.Join(strings.Fields(sql), " ") }
+	var count int
+	for rows.Next() {
+		var name, definition string
+		if err := rows.Scan(&name, &definition); err != nil {
+			return false, err
+		}
+		// SQLite strips IF NOT EXISTS when it stores the definition.
+		prefix := "CREATE INDEX IF NOT EXISTS " + name + " "
+		valid := false
+		for statement := range strings.SplitSeq(sqliteClaimIndexes, ";") {
+			if suffix, ok := strings.CutPrefix(strings.TrimSpace(statement), prefix); ok {
+				valid = normalize(definition) == normalize("CREATE INDEX "+name+" "+suffix)
+				break
+			}
+		}
+		if !valid {
+			return false, fmt.Errorf("inbox SQLite index %s does not match the current schema: %w", name, schemainit.ErrIncompatible)
+		}
+		count++
+	}
+	return count == 2, rows.Err()
 }
 
 func (s *SQLiteStore) Close() error { return s.db.Close() }
@@ -110,9 +174,10 @@ func ownedSQLiteSubscription(ctx context.Context, q *sqlitegen.Queries, actor id
 
 func (s *SQLiteStore) Claim(ctx context.Context, actor identity.Actor, name string, duration time.Duration) (inbox.Delivery, bool, error) {
 	probeTime := s.now()
+	// Bare tuple parameters let SQLite seek through both expiry columns.
 	probe, err := s.sqlite.ProbeClaim(ctx, sqlitegen.ProbeClaimParams{
 		WorkloadID: actor.SubjectID, Namespace: actor.Namespace, Name: name,
-		NowSeconds: probeTime.Unix(), NowNanos: int64(probeTime.Nanosecond()),
+		NowSeconds: leaseSeconds(probeTime), NowNanos: sql.NullInt64{Int64: int64(probeTime.Nanosecond()), Valid: true},
 	})
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
@@ -137,7 +202,10 @@ func (s *SQLiteStore) Claim(ctx context.Context, actor identity.Actor, name stri
 		return inbox.Delivery{}, false, err
 	}
 	now := s.now()
-	row, err := q.Claim(ctx, sqlitegen.ClaimParams{Subscription: sub.ID, NowSeconds: now.Unix(), NowNanos: int64(now.Nanosecond())})
+	row, err := q.Claim(ctx, sqlitegen.ClaimParams{
+		Subscription: sub.ID, NowSeconds: leaseSeconds(now),
+		NowNanos: sql.NullInt64{Int64: int64(now.Nanosecond()), Valid: true},
+	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return inbox.Delivery{}, false, nil
 	}

@@ -86,6 +86,7 @@ COMMON = {
     "inbox/storage": [
         "TestInboxStorageContract/{}/routing",
         "TestInboxStorageContract/{}/claim_without_lock",
+        "TestInboxServerClaimPlans/{}",
         "TestInboxStorageContract/{}/competing",
         "TestInboxStorageContract/{}/reopen",
         "TestInboxStorageContract/{}/rollback",
