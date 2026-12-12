@@ -57,6 +57,17 @@ func (q *Queries) CommandExited(ctx context.Context, arg CommandExitedParams) er
 	return err
 }
 
+const countFirstWorkspace = `-- name: CountFirstWorkspace :one
+SELECT count(*) FROM (SELECT 1 FROM workspaces LIMIT 1) AS first_workspace
+`
+
+func (q *Queries) CountFirstWorkspace(ctx context.Context) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countFirstWorkspace)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const ensurePolicyNamespace = `-- name: EnsurePolicyNamespace :exec
 INSERT INTO workspace_create_policies (namespace) VALUES (?) ON DUPLICATE KEY UPDATE namespace = workspace_create_policies.namespace
 `

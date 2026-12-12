@@ -165,11 +165,6 @@ func TestLockedPostgresDatabaseFailsRoleStartupAndAllowsRetry(t *testing.T) {
 			} else {
 				_, err := workspacev1.NewWorkspaceServiceClient(conn).ListWorkspaces(user, &workspacev1.ListWorkspacesRequest{Namespace: namespace}, grpc.WaitForReady(true))
 				mustWork(t, err)
-				var provider string
-				mustWork(t, db.QueryRowContext(ctx, `SELECT name FROM workspace_provider WHERE slot = 1`).Scan(&provider))
-				if provider != config.WorkspaceProviderName {
-					t.Fatalf("Workspace pinned provider %q after retry, want %s", provider, config.WorkspaceProviderName)
-				}
 			}
 		})
 	}

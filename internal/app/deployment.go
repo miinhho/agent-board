@@ -8,6 +8,7 @@ import (
 	"github.com/miinhho/agent-board/internal/access"
 	"github.com/miinhho/agent-board/internal/app/config/manifest"
 	"github.com/miinhho/agent-board/internal/platform/sqlitestate"
+	"github.com/miinhho/agent-board/internal/workspace"
 	"go.uber.org/fx"
 )
 
@@ -46,6 +47,10 @@ func StartManifest(ctx context.Context, path string) string {
 		return "enrollment-required"
 	case errors.Is(err, errBootstrapState):
 		return "state-unavailable"
+	case errors.Is(err, workspace.ErrProviderMismatch):
+		return "workspace-provider-mismatch"
+	case errors.Is(err, workspace.ErrProviderUnpinned):
+		return "workspace-provider-unpinned"
 	default:
 		return "startup-resource"
 	}

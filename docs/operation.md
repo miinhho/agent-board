@@ -296,6 +296,23 @@ and delete the environment. If you need to confirm an actual sandbox stopped, us
 its ID to check the container or pod in the provider; an accepted delete
 request does not establish process exit.
 
+Workspace binds its database to the exact configured provider origin. Keep
+the origin unchanged when rotating trust or credentials, and ensure the new
+credential can still access the same sandboxes. Do not repoint DNS or a proxy
+at that origin to a different provider deployment: the origin is a configured
+address, not a provider-issued deployment ID.
+
+Before upgrading a kind-only installation, stop all old Workspace writers;
+this is not a rolling upgrade. An empty database can be pinned at startup.
+`workspace-provider-unpinned` means a database has bindings but no recorded
+origin; startup cannot establish their ownership. Preserve the original
+database and reconcile its sandboxes against the original provider before
+cutover. Use a separate database for the new deployment, also required when
+startup reports `workspace-provider-mismatch`. Do not edit the provider pin
+to make an origin change pass. After a pin is written, older binaries that
+check only the provider kind cannot reopen the database; plan rollback
+before upgrade.
+
 ## Replace a SQLite writer
 
 Route each namespace consistently to the same state for each role, including

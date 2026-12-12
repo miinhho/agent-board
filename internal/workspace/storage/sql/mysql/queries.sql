@@ -38,6 +38,9 @@ SELECT name FROM workspace_provider WHERE slot = 1 FOR UPDATE;
 -- name: SetProvider :exec
 UPDATE workspace_provider SET name = sqlc.arg(name) WHERE slot = 1;
 
+-- name: CountFirstWorkspace :one
+SELECT count(*) FROM (SELECT 1 FROM workspaces LIMIT 1) AS first_workspace;
+
 -- name: ReserveCommand :execrows
 INSERT INTO workspace_attempt_commands (workspace_id, attempt_key, handle)
 VALUES (sqlc.arg(workspace_id), sqlc.arg(attempt_key), '');

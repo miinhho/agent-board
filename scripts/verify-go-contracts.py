@@ -97,6 +97,8 @@ COMMON = {
         "TestAttemptCommandFenceAndHandleSurviveRestart/{}",
         "TestApprovedCommandExactResultAndPrivateFreshSandbox/{}",
         "TestServerStoreConcurrentOpenAndProviderSelection/{}",
+        "TestProviderOriginPin/{}",
+        "TestProviderOriginRefusesPopulatedLegacyStore/{}",
         "TestWorkspaceOpaqueBindings/{}",
         "TestWorkspaceNamespaceIsolation/{}",
         "TestWorkspaceDiscovery/{}",
