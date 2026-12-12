@@ -30,10 +30,13 @@ func initializeServerSchema(ctx context.Context, driver string, db *sql.DB) erro
 	return schemainit.InitInstalledServer(ctx, db, driver, "inbox", "inbox", postgresInitLock,
 		func(conn schemainit.Conn, current bool) error {
 			reopening = current
-			if current {
-				return validate(ctx, conn)
+			if !current {
+				return nil
 			}
-			return nil
+			if err := validate(ctx, conn); err != nil {
+				return err
+			}
+			return ensureServerClaimIndexes(ctx, conn, driver)
 		}, func(conn schemainit.Conn) error {
 			if reopening {
 				return nil
@@ -45,8 +48,45 @@ func initializeServerSchema(ctx context.Context, driver string, db *sql.DB) erro
 					}
 				}
 			}
-			return nil
+			return ensureServerClaimIndexes(ctx, conn, driver)
 		})
+}
+
+func ensureServerClaimIndexes(ctx context.Context, conn schemainit.Conn, driver string) error {
+	const mysqlCatalog = `SELECT EXISTS (SELECT 1 FROM information_schema.statistics
+		WHERE table_schema = DATABASE() AND table_name = 'inbox_deliveries' AND index_name = ?)`
+	const postgresCatalog = `SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_indexes
+		WHERE schemaname = pg_catalog.current_schema() AND tablename = 'inbox_deliveries' AND indexname = $1)`
+	indexes := [...]struct {
+		name, mysql, postgres string
+	}{
+		{
+			name:     "inbox_claim_unleased",
+			mysql:    `(subscription_id, state, expires_seconds, message_seq)`,
+			postgres: `(subscription_id, message_seq) WHERE state = 'pending' AND expires_seconds IS NULL`,
+		},
+		{
+			name:     "inbox_claim_expired",
+			mysql:    `(subscription_id, state, expires_seconds, expires_nanos, message_seq)`,
+			postgres: `(subscription_id, expires_seconds, expires_nanos, message_seq) WHERE state = 'pending' AND expires_seconds IS NOT NULL`,
+		},
+	}
+	for _, index := range indexes {
+		catalog, keys := mysqlCatalog, index.mysql
+		if driver == "postgres" {
+			catalog, keys = postgresCatalog, index.postgres
+		}
+		var exists bool
+		if err := conn.QueryRowContext(ctx, catalog, index.name).Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
+			if _, err := conn.ExecContext(ctx, "CREATE INDEX "+index.name+" ON inbox_deliveries "+keys); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func validateSQLite(ctx context.Context, conn schemainit.Conn) error {

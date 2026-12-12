@@ -11,20 +11,32 @@ import (
 )
 
 const claim = `-- name: Claim :one
-SELECT d.id, m.message_id, m.publisher_id, m.publisher_kind, m.payload,
+WITH unleased AS (
+    SELECT d.id, d.message FROM inbox_deliveries AS d INDEXED BY inbox_claim_unleased
+    WHERE d.subscription = ?1 AND d.state = 'pending' AND d.expires_seconds IS NULL
+    ORDER BY d.message LIMIT 1
+), expired AS (
+    SELECT d.id, d.message FROM inbox_deliveries AS d INDEXED BY inbox_claim_expired
+    WHERE d.subscription = ?1 AND d.state = 'pending' AND d.expires_seconds IS NOT NULL
+      AND (d.expires_seconds, d.expires_nanos) <=
+          (?2, ?3)
+    ORDER BY d.message LIMIT 1
+), winner AS (
+    SELECT id, message FROM unleased
+    UNION ALL
+    SELECT id, message FROM expired
+    ORDER BY message LIMIT 1
+)
+SELECT w.id, m.message_id, m.publisher_id, m.publisher_kind, m.payload,
        CAST(COALESCE(p.traceparent, '') AS TEXT) AS traceparent
-FROM inbox_deliveries AS d JOIN inbox_messages AS m ON m.sequence = d.message
+FROM winner AS w CROSS JOIN inbox_messages AS m ON m.sequence = w.message
 LEFT JOIN inbox_publisher_traces AS p ON p.message = m.sequence
-WHERE d.subscription = ?1 AND d.state = 'pending'
-    AND (d.expires_seconds IS NULL OR (d.expires_seconds, d.expires_nanos) <=
-        (CAST(?2 AS INTEGER), CAST(?3 AS INTEGER)))
-ORDER BY d.message LIMIT 1
 `
 
 type ClaimParams struct {
 	Subscription int64
-	NowSeconds   int64
-	NowNanos     int64
+	NowSeconds   sql.NullInt64
+	NowNanos     sql.NullInt64
 }
 
 type ClaimRow struct {
@@ -248,18 +260,22 @@ func (q *Queries) MatchMessage(ctx context.Context, arg MatchMessageParams) (int
 }
 
 const probeClaim = `-- name: ProbeClaim :one
-SELECT s.workload_id, CAST(CASE WHEN s.workload_id = ?1 THEN EXISTS (
-    SELECT 1 FROM inbox_deliveries AS d WHERE d.subscription = s.id AND d.state = 'pending'
-        AND (d.expires_seconds IS NULL OR (d.expires_seconds, d.expires_nanos) <=
-            (CAST(?2 AS INTEGER), CAST(?3 AS INTEGER)))
-) ELSE 0 END AS INTEGER) AS eligible
+SELECT s.workload_id, CAST(CASE
+    WHEN s.workload_id <> ?1 THEN 0
+    WHEN EXISTS (SELECT 1 FROM inbox_deliveries AS d INDEXED BY inbox_claim_unleased
+        WHERE d.subscription = s.id AND d.state = 'pending' AND d.expires_seconds IS NULL) THEN 1
+    WHEN EXISTS (SELECT 1 FROM inbox_deliveries AS d INDEXED BY inbox_claim_expired
+        WHERE d.subscription = s.id AND d.state = 'pending' AND d.expires_seconds IS NOT NULL
+          AND (d.expires_seconds, d.expires_nanos) <=
+              (?2, ?3)) THEN 1
+    ELSE 0 END AS INTEGER) AS eligible
 FROM inbox_subscriptions AS s WHERE s.namespace = ?4 AND s.name = ?5
 `
 
 type ProbeClaimParams struct {
 	WorkloadID string
-	NowSeconds int64
-	NowNanos   int64
+	NowSeconds sql.NullInt64
+	NowNanos   sql.NullInt64
 	Namespace  string
 	Name       string
 }

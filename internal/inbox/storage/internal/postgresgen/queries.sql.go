@@ -12,10 +12,26 @@ import (
 
 const claim = `-- name: Claim :one
 SELECT d.id, m.message_id, m.publisher_id, m.publisher_kind, m.payload, m.traceparent
-FROM inbox_deliveries d JOIN inbox_messages m ON m.seq = d.message_seq
-WHERE d.subscription_id = $1 AND d.state = 'pending'
-  AND (d.expires_seconds IS NULL OR (d.expires_seconds, d.expires_nanos) <= ($2::bigint, $3::integer))
-ORDER BY d.message_seq LIMIT 1
+FROM (
+    SELECT candidates.message_seq FROM (
+        (SELECT ready.message_seq FROM inbox_deliveries ready
+         WHERE ready.subscription_id = $1 AND ready.state = 'pending'
+           AND ready.expires_seconds IS NULL
+         ORDER BY ready.message_seq LIMIT 1)
+        UNION ALL
+        SELECT MIN(eligible.message_seq) AS message_seq FROM (
+            SELECT expired.message_seq FROM inbox_deliveries expired
+            WHERE expired.subscription_id = $1 AND expired.state = 'pending'
+              AND expired.expires_seconds IS NOT NULL
+              AND (expired.expires_seconds, expired.expires_nanos) <= ($2::bigint, $3::integer)
+            ORDER BY expired.expires_seconds, expired.expires_nanos
+        ) AS eligible
+    ) AS candidates
+    WHERE candidates.message_seq IS NOT NULL
+    ORDER BY candidates.message_seq LIMIT 1
+) AS chosen
+JOIN inbox_deliveries d ON d.subscription_id = $1 AND d.message_seq = chosen.message_seq
+JOIN inbox_messages m ON m.seq = chosen.message_seq
 `
 
 type ClaimParams struct {
@@ -33,6 +49,8 @@ type ClaimRow struct {
 	Traceparent   string
 }
 
+// Visit the expiry range in index order, then take the least publication sequence.
+// A bare MIN on deliveries can be rewritten into a scan in message order.
 func (q *Queries) Claim(ctx context.Context, arg ClaimParams) (ClaimRow, error) {
 	row := q.db.QueryRowContext(ctx, claim, arg.SubscriptionID, arg.NowSeconds, arg.NowNanos)
 	var i ClaimRow
@@ -341,12 +359,18 @@ func (q *Queries) MatchMessage(ctx context.Context, arg MatchMessageParams) (int
 
 const probeClaim = `-- name: ProbeClaim :one
 WITH clock AS (SELECT extract(epoch FROM clock_timestamp()) AS epoch)
-SELECT s.workload_id, CASE WHEN s.workload_id = $1 THEN EXISTS (
-    SELECT 1 FROM inbox_deliveries d CROSS JOIN clock
-    WHERE d.subscription_id = s.id AND d.state = 'pending'
-      AND (d.expires_seconds IS NULL OR (d.expires_seconds, d.expires_nanos) <=
-          (floor(clock.epoch)::bigint, ((clock.epoch - floor(clock.epoch)) * 1000000000)::integer))
-) ELSE false END AS eligible
+SELECT s.workload_id, CASE WHEN s.workload_id = $1 THEN
+    EXISTS (
+        SELECT 1 FROM inbox_deliveries d
+        WHERE d.subscription_id = s.id AND d.state = 'pending' AND d.expires_seconds IS NULL
+    ) OR (
+        SELECT 1 FROM inbox_deliveries d
+        WHERE d.subscription_id = s.id AND d.state = 'pending' AND d.expires_seconds IS NOT NULL
+          AND (d.expires_seconds, d.expires_nanos) <=
+              ((SELECT floor(epoch)::bigint FROM clock), (SELECT ((epoch - floor(epoch)) * 1000000000)::integer FROM clock))
+        ORDER BY d.expires_seconds, d.expires_nanos LIMIT 1
+    ) IS NOT NULL
+ELSE false END AS eligible
 FROM inbox_subscriptions s JOIN inbox_namespaces n ON n.id = s.namespace
 WHERE n.namespace_key = $2 AND n.namespace_id = $3
   AND s.name_key = $4 AND s.name = $5
@@ -365,6 +389,7 @@ type ProbeClaimRow struct {
 	Eligible   bool
 }
 
+// The ordered expiry seek avoids a scan when the planner cannot estimate the volatile clock.
 func (q *Queries) ProbeClaim(ctx context.Context, arg ProbeClaimParams) (ProbeClaimRow, error) {
 	row := q.db.QueryRowContext(ctx, probeClaim,
 		arg.WorkloadID,
