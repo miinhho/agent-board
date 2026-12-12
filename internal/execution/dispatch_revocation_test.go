@@ -113,6 +113,11 @@ func TestPeerReconciliationRevokesOnlyOldLocalAttempt(t *testing.T) {
 			if len(active) != 0 {
 				t.Fatalf("empty lookup returned live peer attempts: %v", active)
 			}
+			active, err = peer.store.ActiveAttempts(ctx, []string{replacement.input.Attempt.ID})
+			check(t, err)
+			if _, ok := active[replacement.input.Attempt.ID]; !ok || len(active) != 1 {
+				t.Fatalf("lookup for only the replacement returned %v", active)
+			}
 			ids = make([]string, 257)
 			ids[0] = replacement.input.Attempt.ID
 			for i := 1; i < len(ids)-1; i++ {
