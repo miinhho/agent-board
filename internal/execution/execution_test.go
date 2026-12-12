@@ -96,6 +96,11 @@ func (s *Service) acceptSignal(ctx context.Context, task Task, delivery Delivery
 	return accepted.RunID, nil
 }
 
+func (s *Service) finishProgram(ctx context.Context, in AttemptInput, outcome Outcome, runErr error) error {
+	_, err := s.store.CompleteAttempt(ctx, in, outcome, runErr)
+	return err
+}
+
 func makeTask(t *testing.T, s *Service, key string, spec TaskSpec) Task {
 	t.Helper()
 	task, err := s.CreateTask(t.Context(), testOwner, key, spec)

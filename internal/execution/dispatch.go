@@ -114,12 +114,14 @@ func (s *Service) runLoop(ctx context.Context) {
 			cancels[id] = cancel
 			inFlight++
 			workers.Go(func() {
-				defer cancel()
-				s.runProgram(s.runTraceParent(attemptCtx, input.TraceContext), input.AttemptInput)
+				parked := s.runProgram(s.runTraceParent(attemptCtx, input.TraceContext), input.AttemptInput)
+				cancel()
+				// Release the runner slot before observation; Stop still joins this goroutine.
 				select {
 				case finished <- id:
 				case <-ctx.Done():
 				}
+				s.observeRunTransition("execution.run.park", parked)
 			})
 		}
 		var scheduled time.Time
@@ -169,9 +171,9 @@ func (s *Service) nextWake(ctx context.Context, canClaim bool, backoff WakeBacko
 	return start.Add(delay), delay - time.Since(start), err
 }
 
-func (s *Service) runProgram(ctx context.Context, input AttemptInput) {
+func (s *Service) runProgram(ctx context.Context, input AttemptInput) RunTrace {
 	if ctx.Err() != nil {
-		return
+		return RunTrace{}
 	}
 	owner, runID, attemptID := input.Run.Owner, input.Run.ID, input.Attempt.ID
 	input.SaveCheckpoint = func(ctx context.Context, payload []byte) error {
@@ -183,11 +185,16 @@ func (s *Service) runProgram(ctx context.Context, input AttemptInput) {
 	result, runErr := s.config.Runner.Run(ctx, input)
 	if ctx.Err() != nil {
 		// A canceled call is not evidence that the external program exited.
-		return
+		return RunTrace{}
 	}
-	if err := s.finishProgram(ctx, input, result, runErr); err != nil && !errors.Is(err, ErrStaleAttempt) && ctx.Err() == nil {
-		s.config.Logger.Error("finish execution attempt", "run", runID, "attempt", attemptID, "error", err)
+	parked, err := s.store.CompleteAttempt(ctx, input, result, runErr)
+	if err != nil {
+		if !errors.Is(err, ErrStaleAttempt) && ctx.Err() == nil {
+			s.config.Logger.Error("finish execution attempt", "run", runID, "attempt", attemptID, "error", err)
+		}
+		return RunTrace{}
 	}
+	return parked
 }
 
 func (s *Service) cancelRevoked(ctx context.Context, cancels map[string]context.CancelFunc) error {
@@ -208,14 +215,6 @@ func (s *Service) scheduleOccurrences(ctx context.Context) error {
 	var origins runOrigins
 	err := s.store.ScheduleOccurrences(ctx, s.captureOrigins(ctx, &origins))
 	origins.finish(err)
-	return err
-}
-
-func (s *Service) finishProgram(ctx context.Context, in AttemptInput, outcome Outcome, runErr error) error {
-	parked, err := s.store.CompleteAttempt(ctx, in, outcome, runErr)
-	if err == nil {
-		s.observeRunTransition("execution.run.park", parked)
-	}
 	return err
 }
 

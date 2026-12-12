@@ -194,10 +194,10 @@ func (s *Service) CreateTask(ctx context.Context, actor identity.Actor, key stri
 	}
 	var origins runOrigins
 	out, err := s.store.CreateTask(ctx, actor, key, spec, s.captureOrigins(ctx, &origins))
-	origins.finish(err)
 	if err == nil && (spec.Schedule.Kind == ScheduleRecurring || out.InitialRunID != "") {
 		s.nudge()
 	}
+	origins.finish(err)
 	return out, err
 }
 
@@ -260,10 +260,10 @@ func (s *Service) StartRun(ctx context.Context, actor identity.Actor, taskID, ke
 	}
 	var origins runOrigins
 	out, err := s.store.StartRun(ctx, actor, taskID, key, input, s.captureOrigins(ctx, &origins))
-	origins.finish(err)
 	if err == nil {
 		s.nudge()
 	}
+	origins.finish(err)
 	return out, err
 }
 
