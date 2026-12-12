@@ -59,8 +59,10 @@ jobs:
         run: bash scripts/generate-transport-wire.sh check
       - name: Check that go.mod and go.sum are tidy
         run: make tidy-check
-      - name: Enforce Go package boundaries and generated query freshness
-        run: make arch-lint sqlc-check
+      - name: Check generated query freshness
+        run: make sqlc-check
+      - name: Enforce Go package boundaries
+        run: make arch-lint
       - name: Check Go formatting and lint
         run: make lint
       - name: Build the database fixture runner

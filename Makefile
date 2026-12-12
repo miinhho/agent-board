@@ -1,5 +1,4 @@
 GO ?= go
-PYTHON ?= python3
 PKG ?= ./internal/...
 RUN ?= .
 BENCH ?= .
@@ -37,7 +36,7 @@ sqlc-check:
 	bash scripts/check-sqlc.sh "$(GO)" "$(SQLC_VERSION)"
 
 arch-lint:
-	$(PYTHON) scripts/check-architecture.py "$(GO)" run github.com/fe3dback/go-arch-lint@$(ARCH_LINT_VERSION) check --json
+	$(GO) run github.com/fe3dback/go-arch-lint@$(ARCH_LINT_VERSION) check
 
 test-db:
 	bash scripts/test-databases.sh
