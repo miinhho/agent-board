@@ -21,7 +21,7 @@ components:
   gateway-protocol: {in: [internal/gateway/a2ahttp, internal/gateway/mcphttp, internal/gateway/internal/ingress]}
   inbox-client: {in: internal/execution/inboxclient}
   workspace-provider: {in: internal/workspace/opensandbox}
-  foundation: {in: [internal/platform/auth, internal/platform/identity, internal/platform/directhttp, internal/platform/tracecontext]}
+  foundation: {in: [internal/platform/auth, internal/platform/command, internal/platform/identity, internal/platform/directhttp, internal/platform/tracecontext]}
   database: {in: [internal/platform/schemainit, internal/platform/serverdb, internal/platform/sqlitestate]}
   transport-platform: {in: [internal/platform/otlphttp, internal/platform/rpcauth, internal/platform/rpcwire]}
   wire: {in: gen/go/**}

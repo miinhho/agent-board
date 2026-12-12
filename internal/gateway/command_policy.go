@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 
+	"github.com/miinhho/agent-board/internal/platform/command"
 	"github.com/miinhho/agent-board/internal/platform/identity"
-	"github.com/miinhho/agent-board/internal/workspace"
 	jsonschema "github.com/santhosh-tekuri/jsonschema/v6"
 )
 
@@ -41,9 +41,9 @@ func (p *CommandPolicy) Permits(actor identity.Actor) bool {
 }
 
 func (p *CommandPolicy) InputAllowed(raw json.RawMessage) bool {
-	return workspace.ValidateApprovedCommandInput(raw, MaxCommandInput) == nil && MatchesObject(p.input, raw)
+	return command.ValidateObject(raw, MaxCommandInput) == nil && MatchesObject(p.input, raw)
 }
 
 func (p *CommandPolicy) OutputAllowed(raw json.RawMessage) bool {
-	return workspace.ValidateApprovedCommandInput(raw, MaxCommandOutput) == nil && MatchesObject(p.output, raw)
+	return command.ValidateObject(raw, MaxCommandOutput) == nil && MatchesObject(p.output, raw)
 }

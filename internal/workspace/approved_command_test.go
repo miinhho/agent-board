@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/miinhho/agent-board/internal/platform/command"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/miinhho/agent-board/internal/workspace"
 )
@@ -145,7 +146,7 @@ func TestApprovedCommandRejectsInvalidInputBeforeOpenSandbox(t *testing.T) {
 	ctx := testContext(t)
 	for _, invalid := range []string{"", `null`, `[]`, `{} {}`, `{"broken":}`, `{"nested":{"flag":false,"f\u006cag":true}}`, `{"value":"` + strings.Repeat("a", 128) + `"}`} {
 		got, err := service.RunApprovedCommand(ctx, owner, approvedDefinition, json.RawMessage(invalid))
-		requireError(t, err, workspace.ErrInvalidCommandInput)
+		requireError(t, err, command.ErrInvalidCommandInput)
 		if got != nil {
 			t.Fatalf("invalid input returned %q", got)
 		}

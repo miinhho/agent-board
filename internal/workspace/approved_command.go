@@ -1,7 +1,6 @@
 package workspace
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -16,11 +15,11 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/miinhho/agent-board/internal/platform/command"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 )
 
 var (
-	ErrInvalidCommandInput   = errors.New("invalid approved command input")
 	ErrCommandOutputOverflow = errors.New("approved command output exceeds its limit")
 	ErrCommandNonzeroExit    = errors.New("approved command exited with a nonzero status")
 	ErrCommandDeadline       = errors.New("approved command deadline exceeded")
@@ -62,55 +61,6 @@ func (d ApprovedCommandDefinition) Validate() error {
 		return fmt.Errorf("%w: approved command timeout must be positive and at most %v", ErrInvalidArgument, approvedTimeoutMax)
 	}
 	return nil
-}
-
-// ValidateApprovedCommandInput checks the raw JSON before a backend call. Reject
-// duplicate keys so a schema validator and the program cannot choose different
-// values for the same field when the input is forwarded unchanged.
-func ValidateApprovedCommandInput(input json.RawMessage, maxBytes int) error {
-	if len(input) > maxBytes {
-		return fmt.Errorf("%w: input exceeds its byte limit", ErrInvalidCommandInput)
-	}
-	object := bytes.TrimLeft(input, " \t\r\n")
-	if len(object) == 0 || object[0] != '{' || !utf8.Valid(input) {
-		return fmt.Errorf("%w: expected one JSON object", ErrInvalidCommandInput)
-	}
-	decoder := json.NewDecoder(bytes.NewReader(object))
-	decoder.UseNumber()
-	if _, err := decoder.Token(); err != nil || !uniqueJSONContainer(decoder, '{') ||
-		len(bytes.TrimLeft(object[decoder.InputOffset():], " \t\r\n")) != 0 {
-		return fmt.Errorf("%w: expected one JSON object with unique keys", ErrInvalidCommandInput)
-	}
-	return nil
-}
-
-func uniqueJSONContainer(decoder *json.Decoder, open json.Delim) bool {
-	var names map[string]struct{}
-	for decoder.More() {
-		if open == '{' {
-			token, err := decoder.Token()
-			name, ok := token.(string)
-			if err != nil || !ok {
-				return false
-			}
-			if _, duplicate := names[name]; duplicate {
-				return false
-			}
-			if names == nil {
-				names = make(map[string]struct{})
-			}
-			names[name] = struct{}{}
-		}
-		token, err := decoder.Token()
-		if err != nil {
-			return false
-		}
-		if child, ok := token.(json.Delim); ok && !uniqueJSONContainer(decoder, child) {
-			return false
-		}
-	}
-	end, err := decoder.Token()
-	return err == nil && (open == '{' && end == json.Delim('}') || open == '[' && end == json.Delim(']'))
 }
 
 // ApprovedCommandProvider is the optional bounded output capability of the
@@ -157,18 +107,18 @@ func (r *ApprovedCommands) ImageDigest(id, revision string) (string, bool) {
 }
 
 func (r *ApprovedCommands) Invoke(ctx context.Context, caller identity.Actor, id, revision string, input json.RawMessage) (json.RawMessage, error) {
-	command, ok := r.commands[ApprovedCommandTarget{ID: id, Revision: revision}]
+	installed, ok := r.commands[ApprovedCommandTarget{ID: id, Revision: revision}]
 	if !ok {
 		return nil, ErrNotFound
 	}
-	if !command.Policy.Permits(caller) {
+	if !installed.Policy.Permits(caller) {
 		return nil, ErrNotFound
 	}
-	if !command.Policy.InputAllowed(input) {
-		return nil, ErrInvalidCommandInput
+	if !installed.Policy.InputAllowed(input) {
+		return nil, command.ErrInvalidCommandInput
 	}
-	result, err := r.service.RunApprovedCommand(ctx, caller, command.Definition, input)
-	if err == nil && !command.Policy.OutputAllowed(result) {
+	result, err := r.service.RunApprovedCommand(ctx, caller, installed.Definition, input)
+	if err == nil && !installed.Policy.OutputAllowed(result) {
 		return nil, ErrInvalidCommandOutput
 	}
 	return result, err
@@ -183,7 +133,7 @@ func (s *Service) RunApprovedCommand(ctx context.Context, caller identity.Actor,
 	if err := definition.Validate(); err != nil {
 		return nil, err
 	}
-	if err := ValidateApprovedCommandInput(input, definition.MaxInputBytes); err != nil {
+	if err := command.ValidateObject(input, definition.MaxInputBytes); err != nil {
 		return nil, err
 	}
 	provider, ok := s.provider.(ApprovedCommandProvider)

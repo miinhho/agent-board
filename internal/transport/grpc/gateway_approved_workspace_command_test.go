@@ -14,6 +14,7 @@ import (
 	"time"
 
 	gatewayv1 "github.com/miinhho/agent-board/gen/go/gateway/v1"
+	"github.com/miinhho/agent-board/internal/app"
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/miinhho/agent-board/internal/platform/rpcauth"
@@ -125,7 +126,7 @@ func TestWorkspaceApprovedCommandLocal(t *testing.T) {
 		},
 	})
 	router := gateway.NewCommandRouter(1, true)
-	router.BindApprovedWorkspace(commands, map[gateway.CommandApprovalKey]struct{}{{Namespace: owner.Namespace, Binding: binding}: {}},
+	router.BindApprovedWorkspace(app.LocalWorkspaceCommands{ApprovedCommands: commands}, map[gateway.CommandApprovalKey]struct{}{{Namespace: owner.Namespace, Binding: binding}: {}},
 		func(target gateway.CommandTarget) *gateway.CommandPolicy { return policy })
 	client, _ := approvedRuntimeGateway(t, router)
 	ctx := approvedRuntimeActorContext(t.Context(), owner, true)
