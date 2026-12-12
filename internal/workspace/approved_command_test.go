@@ -2,6 +2,7 @@ package workspace_test
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -231,19 +232,20 @@ func TestApprovedCommandNativeCompletionRejectsInvalidOutput(t *testing.T) {
 	const complete = `{"type":"execution_complete","exit_code":0}`
 	const stdout = `{"type":"stdout","text":"{}"}`
 	for _, tc := range []struct {
-		name, body string
-		truncated  bool
-		want       error
+		name, body, framing string
+		want                error
 	}{
-		{"missing exit code", stdout + "\n" + `{"type":"execution_complete"}` + "\n", false, workspace.ErrInvalidCommandOutput},
-		{"nonzero exit", stdout + "\n" + `{"type":"execution_complete","exit_code":7}` + "\n", false, workspace.ErrCommandNonzeroExit},
-		{"incomplete JSON", `{"type":"stdout","text":"{"}` + "\n" + complete + "\n", false, workspace.ErrInvalidCommandOutput},
-		{"mixed framing", stdout + "\n\ndata: not-json\n" + complete + "\n\n", false, workspace.ErrInvalidCommandOutput},
-		{"truncated response with unterminated line", stdout + "\n\n" + complete, true, workspace.ErrCommandUnavailable},
-		{"truncated response after terminal event", stdout + "\n\n" + complete + "\n\n", true, workspace.ErrCommandUnavailable},
-		{"decoded output overflow", fmt.Sprintf(`{"type":"stderr","text":%q}`, strings.Repeat("x", 129)) + "\n" + complete + "\n", false, workspace.ErrCommandOutputOverflow},
-		{"native frame overflow", fmt.Sprintf(`{"type":"ping","text":%q}`, strings.Repeat("x", 8192)) + "\n" + stdout + "\n" + complete + "\n", false, workspace.ErrCommandOutputOverflow},
-		{"native stream overflow", strings.Repeat(fmt.Sprintf(`{"type":"ping","text":%q}`, strings.Repeat("x", 1024))+"\n", 96) + stdout + "\n" + complete + "\n", false, workspace.ErrCommandOutputOverflow},
+		{"missing exit code", stdout + "\n" + `{"type":"execution_complete"}` + "\n", "", workspace.ErrInvalidCommandOutput},
+		{"nonzero exit", stdout + "\n" + `{"type":"execution_complete","exit_code":7}` + "\n", "", workspace.ErrCommandNonzeroExit},
+		{"incomplete JSON", `{"type":"stdout","text":"{"}` + "\n" + complete + "\n", "", workspace.ErrInvalidCommandOutput},
+		{"mixed framing", stdout + "\n\ndata: not-json\n" + complete + "\n\n", "", workspace.ErrInvalidCommandOutput},
+		{"aborted chunked response with buffered terminal", stdout + "\n\n" + complete, "aborted-chunk", workspace.ErrCommandUnavailable},
+		{"truncated fixed-length response after terminal", stdout + "\n\n" + complete + "\n\n", "truncated-length", workspace.ErrCommandUnavailable},
+		{"truncated compressed stream after terminal", stdout + "\n\n" + complete + "\n\n", "truncated-gzip", workspace.ErrCommandUnavailable},
+		{"compressed stream with late output", stdout + "\n\n" + complete + "\n\n" + stdout + "\n\n", "gzip", workspace.ErrInvalidCommandOutput},
+		{"decoded output overflow", fmt.Sprintf(`{"type":"stderr","text":%q}`, strings.Repeat("x", 129)) + "\n" + complete + "\n", "", workspace.ErrCommandOutputOverflow},
+		{"native frame overflow", fmt.Sprintf(`{"type":"ping","text":%q}`, strings.Repeat("x", 8192)) + "\n" + stdout + "\n" + complete + "\n", "", workspace.ErrCommandOutputOverflow},
+		{"native stream overflow", strings.Repeat(fmt.Sprintf(`{"type":"ping","text":%q}`, strings.Repeat("x", 1024))+"\n", 96) + stdout + "\n" + complete + "\n", "", workspace.ErrCommandOutputOverflow},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			mux := http.NewServeMux()
@@ -253,10 +255,30 @@ func TestApprovedCommandNativeCompletionRejectsInvalidOutput(t *testing.T) {
 			})
 			approvedExecdFixture(t, mux, providerID, func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Content-Type", "text/event-stream")
-				if tc.truncated {
+				switch tc.framing {
+				case "truncated-length":
 					w.Header().Set("Content-Length", "1000")
+				case "gzip", "truncated-gzip":
+					w.Header().Set("Content-Encoding", "gzip")
+					compressed := gzip.NewWriter(w)
+					if _, err := io.WriteString(compressed, tc.body); err != nil {
+						t.Errorf("write compressed events: %v", err)
+					}
+					if tc.framing == "truncated-gzip" {
+						if err := compressed.Flush(); err != nil {
+							t.Errorf("flush compressed events: %v", err)
+						}
+					} else if err := compressed.Close(); err != nil {
+						t.Errorf("close compressed events: %v", err)
+					}
+					w.(http.Flusher).Flush()
+					return
 				}
 				_, _ = io.WriteString(w, tc.body)
+				w.(http.Flusher).Flush()
+				if tc.framing == "aborted-chunk" {
+					panic(http.ErrAbortHandler)
+				}
 			})
 			var deletes atomic.Int32
 			mux.HandleFunc("DELETE "+lifecycleURL+"/"+providerID, func(w http.ResponseWriter, r *http.Request) {
