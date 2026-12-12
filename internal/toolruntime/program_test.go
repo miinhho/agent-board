@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/miinhho/agent-board/internal/platform/command"
 	"github.com/miinhho/agent-board/internal/platform/identity"
-	"github.com/miinhho/agent-board/internal/workspace"
 	"github.com/tetratelabs/wazero/experimental"
 )
 
@@ -90,7 +90,7 @@ func TestPinnedModuleInstanceLifecycle(t *testing.T) {
 	if out, err := p.Invoke(ctx, other, actor, input); out != nil || !errors.Is(err, ErrDenied) {
 		t.Fatalf("invalid revision executed: %s %v", out, err)
 	}
-	if out, err := p.Invoke(ctx, b, actor, []byte("[]")); out != nil || !errors.Is(err, workspace.ErrInvalidCommandInput) {
+	if out, err := p.Invoke(ctx, b, actor, []byte("[]")); out != nil || !errors.Is(err, command.ErrInvalidCommandInput) {
 		t.Fatalf("invalid input accepted: %s %v", out, err)
 	}
 	if closed.Load() != 0 {
@@ -102,7 +102,7 @@ func TestPinnedModuleInstanceLifecycle(t *testing.T) {
 			t.Fatalf("pinned handler/state isolation: %s, %v", out, err)
 		}
 	}
-	if out, err := bad.Invoke(ctx, badBinding, actor, input); out != nil || !errors.Is(err, workspace.ErrInvalidCommandOutput) {
+	if out, err := bad.Invoke(ctx, badBinding, actor, input); out != nil || !errors.Is(err, command.ErrInvalidCommandOutput) {
 		t.Fatalf("invalid result: %s %v", out, err)
 	}
 	if out, err := spin.Invoke(ctx, spinBinding, actor, input); out != nil || !errors.Is(err, context.DeadlineExceeded) {

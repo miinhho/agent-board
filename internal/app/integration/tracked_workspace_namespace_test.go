@@ -12,10 +12,10 @@ import (
 	workspacev1 "github.com/miinhho/agent-board/gen/go/workspace/v1"
 	"github.com/miinhho/agent-board/internal/access"
 	"github.com/miinhho/agent-board/internal/platform/auth"
+	"github.com/miinhho/agent-board/internal/platform/command"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/miinhho/agent-board/internal/platform/rpcauth"
 	grpctransport "github.com/miinhho/agent-board/internal/transport/grpc"
-	"github.com/miinhho/agent-board/internal/workspace"
 	"google.golang.org/grpc/codes"
 )
 
@@ -69,12 +69,12 @@ func TestTrackedWorkspaceDelegationBindsNamespace(t *testing.T) {
 	other.Namespace = "red"
 	grant, err := workflow.grants.IssueRun(other, worker.SubjectID, target.Workspace, target.Attempt, time.Now())
 	mustWork(t, err)
-	launch := workspace.TrackedLaunch{Target: target, Grant: grant, Bearer: workloadBearer, Argv: []string{"checked-command"}}
+	launch := command.TrackedLaunch{Target: target, Grant: grant, Bearer: workloadBearer, Argv: []string{"checked-command"}}
 	_, err = client.Launch(ctx, launch)
 	assertInstalledRPCCode(t, err, codes.PermissionDenied)
 	stop, err := workflow.grants.IssueStop(other, worker.SubjectID, target.Workspace, target.Attempt, time.Now())
 	mustWork(t, err)
-	_, err = client.Stop(ctx, workspace.TrackedStop{Target: target, Grant: stop})
+	_, err = client.Stop(ctx, command.TrackedStop{Target: target, Grant: stop})
 	assertInstalledRPCCode(t, err, codes.PermissionDenied)
 	if providerCalls.Load() != 0 {
 		t.Fatal("wrong-namespace grant reached the provider")

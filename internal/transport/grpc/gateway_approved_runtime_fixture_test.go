@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/miinhho/agent-board/internal/app"
 	"github.com/miinhho/agent-board/internal/app/config"
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/gateway/mcphttp"
@@ -42,7 +43,7 @@ func activateApprovedRuntimeFixture(t *testing.T, items []config.RegisteredRunti
 		if observe != nil {
 			program.SetInvocationObserver(observe)
 		}
-		router.BindRuntime(spec.CommandPolicy, program)
+		app.BindRegisteredRuntime(router, spec.CommandPolicy, program)
 	}
 	return router
 }

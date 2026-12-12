@@ -6,9 +6,8 @@ import (
 	"errors"
 	"time"
 
+	"github.com/miinhho/agent-board/internal/platform/command"
 	"github.com/miinhho/agent-board/internal/platform/identity"
-	"github.com/miinhho/agent-board/internal/toolruntime"
-	"github.com/miinhho/agent-board/internal/workspace"
 )
 
 // These outcomes let backends report a tool failure without exposing their
@@ -59,29 +58,31 @@ func NewCommandRouter(capacity int, requireLiveDispatch bool) *CommandRouter {
 	return &CommandRouter{routes: make(map[CommandTarget]*commandRoute, capacity), requireLiveDispatch: requireLiveDispatch}
 }
 
-func (r *CommandRouter) BindRuntime(policy *CommandPolicy, program *toolruntime.Program) {
-	pin := program.Binding()
-	target := CommandTarget{ID: pin.CommandID, Revision: pin.CommandRevision}
-	bound := CommandBinding{Target: target, CapabilityID: pin.CapabilityID, CapabilityRevision: pin.CapabilityRevision}
-	mode, digest := program.RuntimePin()
-	r.routes[target] = &commandRoute{
+type RegisteredRuntime struct {
+	Approval             CommandApprovalKey
+	Mode, ArtifactSHA256 string
+	Permits              func(identity.Actor) bool
+	Invoke               func(context.Context, identity.Actor, json.RawMessage) (json.RawMessage, error)
+}
+
+func (r *CommandRouter) BindRuntime(policy *CommandPolicy, runtime RegisteredRuntime) {
+	r.routes[runtime.Approval.Binding.Target] = &commandRoute{
 		CommandPolicy: policy,
-		deployment:    CommandDeployment{Kind: WASMCommandDeployment, Runtime: mode, ArtifactSHA256: digest},
+		deployment:    CommandDeployment{Kind: WASMCommandDeployment, Runtime: runtime.Mode, ArtifactSHA256: runtime.ArtifactSHA256},
 		match: func(namespace string, binding CommandBinding) bool {
-			return namespace == pin.Namespace && binding == bound
+			return (CommandApprovalKey{Namespace: namespace, Binding: binding}) == runtime.Approval
 		},
-		admit: func(actor identity.Actor) bool { return program.Permits(pin, actor) },
-		dispatch: func(ctx context.Context, actor identity.Actor, input json.RawMessage) (json.RawMessage, error) {
-			return program.Invoke(ctx, pin, actor, input)
-		},
+		admit:    runtime.Permits,
+		dispatch: runtime.Invoke,
 	}
 }
 
-func (r *CommandRouter) BindWorkspace(policy *CommandPolicy, commands *workspace.ApprovedCommands, workloads CommandWorkloads) {
-	r.bindWorkspace(policy, commands, nil, workloads.permits)
+type ApprovedWorkspaceCommands interface {
+	ImageDigest(id, revision string) (string, bool)
+	Invoke(context.Context, identity.Actor, string, string, json.RawMessage) (json.RawMessage, error)
 }
 
-func (r *CommandRouter) BindApprovedWorkspace(commands *workspace.ApprovedCommands, approvals map[CommandApprovalKey]struct{}, policyFor func(CommandTarget) *CommandPolicy) {
+func (r *CommandRouter) BindApprovedWorkspace(commands ApprovedWorkspaceCommands, approvals map[CommandApprovalKey]struct{}, policyFor func(CommandTarget) *CommandPolicy) {
 	match := func(namespace string, binding CommandBinding) bool {
 		_, ok := approvals[CommandApprovalKey{Namespace: namespace, Binding: binding}]
 		return ok
@@ -92,12 +93,12 @@ func (r *CommandRouter) BindApprovedWorkspace(commands *workspace.ApprovedComman
 			continue
 		}
 		if policy := policyFor(target); policy != nil {
-			r.bindWorkspace(policy, commands, match, nil)
+			r.bindWorkspace(policy, commands, match)
 		}
 	}
 }
 
-func (r *CommandRouter) bindWorkspace(policy *CommandPolicy, commands *workspace.ApprovedCommands, match func(string, CommandBinding) bool, admit func(identity.Actor) bool) {
+func (r *CommandRouter) bindWorkspace(policy *CommandPolicy, commands ApprovedWorkspaceCommands, match func(string, CommandBinding) bool) {
 	target := policy.Target
 	digest, ok := commands.ImageDigest(target.ID, target.Revision)
 	if !ok {
@@ -107,7 +108,6 @@ func (r *CommandRouter) bindWorkspace(policy *CommandPolicy, commands *workspace
 		CommandPolicy: policy,
 		deployment:    CommandDeployment{Kind: LocalWorkspaceCommandDeployment, WorkspaceImageDigest: digest},
 		match:         match,
-		admit:         admit,
 		dispatch: func(ctx context.Context, actor identity.Actor, input json.RawMessage) (json.RawMessage, error) {
 			return commands.Invoke(ctx, actor, target.ID, target.Revision, input)
 		},
@@ -202,19 +202,19 @@ func (r *CommandRouter) Invoke(ctx context.Context, actor identity.Actor, bindin
 func commandToolFailure(err error) (*InvocationResult, error) {
 	var message string
 	switch {
-	case errors.Is(err, ErrNotFound), errors.Is(err, workspace.ErrNotFound), errors.Is(err, toolruntime.ErrDenied):
+	case errors.Is(err, ErrNotFound):
 		return nil, ErrNotFound
-	case errors.Is(err, ErrInvalid), errors.Is(err, workspace.ErrInvalidCommandInput):
+	case errors.Is(err, ErrInvalid), errors.Is(err, command.ErrInvalidCommandInput):
 		return nil, ErrInvalid
 	case errors.Is(err, context.Canceled):
 		return nil, context.Canceled
-	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, workspace.ErrCommandDeadline):
+	case errors.Is(err, context.DeadlineExceeded):
 		message = "approved command exceeded its deadline"
-	case errors.Is(err, ErrCommandExit), errors.Is(err, workspace.ErrCommandNonzeroExit):
+	case errors.Is(err, ErrCommandExit), errors.Is(err, command.ErrCommandNonzeroExit):
 		message = ErrCommandExit.Error()
-	case errors.Is(err, ErrCommandOverflow), errors.Is(err, workspace.ErrCommandOutputOverflow):
+	case errors.Is(err, ErrCommandOverflow), errors.Is(err, command.ErrCommandOutputOverflow):
 		message = ErrCommandOverflow.Error()
-	case errors.Is(err, ErrCommandOutput), errors.Is(err, workspace.ErrInvalidCommandOutput):
+	case errors.Is(err, ErrCommandOutput), errors.Is(err, command.ErrInvalidCommandOutput):
 		message = ErrCommandOutput.Error()
 	default:
 		message = "approved command unavailable"

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	gatewayv1 "github.com/miinhho/agent-board/gen/go/gateway/v1"
+	"github.com/miinhho/agent-board/internal/app"
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/miinhho/agent-board/internal/platform/rpcauth"
@@ -125,7 +126,7 @@ func TestWorkspaceApprovedCommandLocal(t *testing.T) {
 		},
 	})
 	router := gateway.NewCommandRouter(1, true)
-	router.BindApprovedWorkspace(commands, map[gateway.CommandApprovalKey]struct{}{{Namespace: owner.Namespace, Binding: binding}: {}},
+	router.BindApprovedWorkspace(app.LocalWorkspaceCommands{ApprovedCommands: commands}, map[gateway.CommandApprovalKey]struct{}{{Namespace: owner.Namespace, Binding: binding}: {}},
 		func(target gateway.CommandTarget) *gateway.CommandPolicy { return policy })
 	client, _ := approvedRuntimeGateway(t, router)
 	ctx := approvedRuntimeActorContext(t.Context(), owner, true)
@@ -173,6 +174,7 @@ func TestWorkspaceApprovedCommandLocal(t *testing.T) {
 	var result struct {
 		IsError           bool
 		StructuredContent json.RawMessage
+		Content           []struct{ Text string }
 	}
 	mustWork(t, json.Unmarshal(response.GetResultJson(), &result))
 	if result.IsError || string(result.StructuredContent) != output || creates.Load() != 1 || deletes.Load() != 1 {
@@ -183,7 +185,9 @@ func TestWorkspaceApprovedCommandLocal(t *testing.T) {
 	mustWork(t, err)
 	result.StructuredContent = nil
 	mustWork(t, json.Unmarshal(response.GetResultJson(), &result))
-	if !result.IsError || result.StructuredContent != nil || creates.Load() != 2 || deletes.Load() != 2 {
+	if !result.IsError || result.StructuredContent != nil ||
+		len(result.Content) != 1 || result.Content[0].Text != "approved command returned invalid output" ||
+		creates.Load() != 2 || deletes.Load() != 2 {
 		t.Fatalf("out-of-schema result was exposed or deletion was not requested: %s", response.GetResultJson())
 	}
 	_, err = client.SetGrant(ctx, &gatewayv1.SetGrantRequest{Namespace: owner.Namespace, Grant: grant})

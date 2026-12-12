@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/miinhho/agent-board/internal/platform/command"
 	"github.com/miinhho/agent-board/internal/platform/identity"
-	"github.com/miinhho/agent-board/internal/workspace"
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/api"
 	"github.com/tetratelabs/wazero/imports/wasi_snapshot_preview1"
@@ -181,7 +181,7 @@ type boundedOutput struct {
 func (w *boundedOutput) Write(b []byte) (int, error) {
 	if len(b) > w.limit-w.Len() {
 		w.overflow = true
-		return 0, workspace.ErrCommandOutputOverflow
+		return 0, command.ErrCommandOutputOverflow
 	}
 	return w.Buffer.Write(b)
 }
@@ -193,7 +193,7 @@ func (p *Program) Invoke(ctx context.Context, binding Binding, actor identity.Ac
 	if !p.Permits(binding, actor) {
 		return nil, ErrDenied
 	}
-	if err := workspace.ValidateApprovedCommandInput(input, p.maxInput); err != nil {
+	if err := command.ValidateObject(input, p.maxInput); err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, p.timeout)
@@ -236,12 +236,12 @@ func (p *Program) Invoke(ctx context.Context, binding Binding, actor identity.Ac
 	case scoped.failure != nil:
 		return nil, scoped.failure
 	case out.overflow:
-		return nil, workspace.ErrCommandOutputOverflow
+		return nil, command.ErrCommandOutputOverflow
 	case err != nil:
 		return nil, runError(ctx, err)
 	}
-	if workspace.ValidateApprovedCommandInput(result, p.maxOutput) != nil {
-		return nil, workspace.ErrInvalidCommandOutput
+	if command.ValidateObject(result, p.maxOutput) != nil {
+		return nil, command.ErrInvalidCommandOutput
 	}
 	if scoped.reflectsCredential(result) {
 		return nil, ErrDenied
@@ -255,7 +255,7 @@ func (p *Program) callHandler(ctx context.Context, m api.Module, input []byte) (
 		return nil, err
 	}
 	if !m.Memory().Write(uint32(ptr[0]), input) {
-		return nil, workspace.ErrInvalidCommandOutput
+		return nil, command.ErrInvalidCommandOutput
 	}
 	result, err := m.ExportedFunction(p.handler).Call(ctx, ptr[0], uint64(len(input)))
 	if err != nil {
@@ -264,11 +264,11 @@ func (p *Program) callHandler(ctx context.Context, m api.Module, input []byte) (
 	value := result[0]
 	size := uint32(value)
 	if size > uint32(p.maxOutput) {
-		return nil, workspace.ErrCommandOutputOverflow
+		return nil, command.ErrCommandOutputOverflow
 	}
 	b, ok := m.Memory().Read(uint32(value>>32), size)
 	if !ok {
-		return nil, workspace.ErrInvalidCommandOutput
+		return nil, command.ErrInvalidCommandOutput
 	}
 	return bytes.Clone(b), nil
 }
@@ -276,9 +276,9 @@ func runError(ctx context.Context, err error) error {
 	switch {
 	case ctx.Err() != nil:
 		return ctx.Err()
-	case errors.Is(err, workspace.ErrCommandOutputOverflow), errors.Is(err, workspace.ErrInvalidCommandOutput):
+	case errors.Is(err, command.ErrCommandOutputOverflow), errors.Is(err, command.ErrInvalidCommandOutput):
 		return err
 	default:
-		return fmt.Errorf("%w: WebAssembly execution failed", workspace.ErrCommandNonzeroExit)
+		return fmt.Errorf("%w: WebAssembly execution failed", command.ErrCommandNonzeroExit)
 	}
 }

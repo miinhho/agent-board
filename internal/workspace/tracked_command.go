@@ -7,6 +7,7 @@ import (
 
 	"github.com/miinhho/agent-board/internal/access"
 	"github.com/miinhho/agent-board/internal/platform/auth"
+	"github.com/miinhho/agent-board/internal/platform/command"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 )
 
@@ -41,41 +42,13 @@ func NewTrackedCommands(service *PolicyService, grants *auth.TrackedGrant, autho
 	}}
 }
 
-type TrackedLaunch struct {
-	Target auth.TrackedTarget
-	Grant  string
-	Bearer string
-	Argv   []string
-	Env    map[string]string
-}
-
-type TrackedStop struct {
-	Target auth.TrackedTarget
-	Grant  string
-}
-
-type LaunchRefusal uint8
-
-const (
-	LaunchAllowed LaunchRefusal = iota
-	LaunchDenied
-	LaunchUnavailable
-)
-
-// TrackedLaunchResult distinguishes a known refusal before reservation from
-// errors that tell the caller nothing about whether the provider ran.
-type TrackedLaunchResult struct {
-	RunResult
-	Refusal LaunchRefusal
-}
-
-func (c *TrackedCommands) Launch(ctx context.Context, launch TrackedLaunch) (TrackedLaunchResult, error) {
+func (c *TrackedCommands) Launch(ctx context.Context, launch command.TrackedLaunch) (command.TrackedLaunchResult, error) {
 	owner, workload, err := c.Grants.VerifyRun(launch.Grant, launch.Target, time.Now())
 	if err != nil {
-		return TrackedLaunchResult{}, err
+		return command.TrackedLaunchResult{}, err
 	}
 	if launch.Bearer == "" {
-		return TrackedLaunchResult{}, ErrUnauthorized
+		return command.TrackedLaunchResult{}, ErrUnauthorized
 	}
 	result, err := c.Service.RunTracked(ctx, owner, launch.Target.Workspace, Command{
 		AttemptID: launch.Target.Attempt, Argv: launch.Argv, Env: launch.Env,
@@ -86,17 +59,17 @@ func (c *TrackedCommands) Launch(ctx context.Context, launch TrackedLaunch) (Tra
 	if errors.As(err, &refused) {
 		switch {
 		case errors.Is(refused, ErrTrackedAdmissionDenied):
-			return TrackedLaunchResult{Refusal: LaunchDenied}, nil
+			return command.TrackedLaunchResult{Refusal: command.LaunchDenied}, nil
 		case errors.Is(refused, ErrTrackedAdmissionUnavailable):
-			return TrackedLaunchResult{Refusal: LaunchUnavailable}, nil
+			return command.TrackedLaunchResult{Refusal: command.LaunchUnavailable}, nil
 		default:
-			return TrackedLaunchResult{}, ErrTrackedAdmissionUnavailable
+			return command.TrackedLaunchResult{}, ErrTrackedAdmissionUnavailable
 		}
 	}
-	return TrackedLaunchResult{RunResult: result}, err
+	return command.TrackedLaunchResult{ExitCode: result.ExitCode}, err
 }
 
-func (c *TrackedCommands) Stop(ctx context.Context, stop TrackedStop) (bool, error) {
+func (c *TrackedCommands) Stop(ctx context.Context, stop command.TrackedStop) (bool, error) {
 	owner, err := c.Grants.VerifyStop(stop.Grant, stop.Target, time.Now())
 	if err != nil {
 		return false, err

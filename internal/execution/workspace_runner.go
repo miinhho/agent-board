@@ -6,15 +6,15 @@ import (
 	"time"
 
 	"github.com/miinhho/agent-board/internal/platform/auth"
+	"github.com/miinhho/agent-board/internal/platform/command"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/miinhho/agent-board/internal/platform/tracecontext"
-	"github.com/miinhho/agent-board/internal/workspace"
 	"go.opentelemetry.io/otel/trace"
 )
 
 type TrackedWorkspace interface {
-	Launch(context.Context, workspace.TrackedLaunch) (workspace.TrackedLaunchResult, error)
-	Stop(context.Context, workspace.TrackedStop) (bool, error)
+	Launch(context.Context, command.TrackedLaunch) (command.TrackedLaunchResult, error)
+	Stop(context.Context, command.TrackedStop) (bool, error)
 }
 
 type WorkspaceRunner struct {
@@ -56,16 +56,16 @@ func (r WorkspaceRunner) Run(ctx context.Context, in AttemptInput) (outcome Outc
 	}
 	calledWorkspace = true
 	env := commandEnvironment(ctx, in, r.ControlAddress, span != nil)
-	result, err := r.Workspace.Launch(ctx, workspace.TrackedLaunch{
+	result, err := r.Workspace.Launch(ctx, command.TrackedLaunch{
 		Target: auth.TrackedTarget{Namespace: owner.Namespace, Workspace: workspaceID, Attempt: attempt}, Grant: grant, Bearer: token, Argv: in.Spec.Argv, Env: env,
 	})
 	if err != nil {
 		return Outcome{}, err
 	}
 	switch result.Refusal {
-	case workspace.LaunchDenied:
+	case command.LaunchDenied:
 		return notSubmitted(AttemptAdmissionDenied)
-	case workspace.LaunchUnavailable:
+	case command.LaunchUnavailable:
 		return notSubmitted(AttemptAdmissionUnavailable)
 	default:
 		return Outcome{ExitCode: result.ExitCode}, nil
@@ -80,35 +80,9 @@ func (r WorkspaceRunner) StopClaim(ctx context.Context, claim CommandStopClaim) 
 	if err != nil {
 		return false, err
 	}
-	return r.Workspace.Stop(ctx, workspace.TrackedStop{
+	return r.Workspace.Stop(ctx, command.TrackedStop{
 		Target: auth.TrackedTarget{Namespace: claim.Owner.Namespace, Workspace: claim.WorkspaceID, Attempt: claim.AttemptID}, Grant: grant,
 	})
-}
-
-type WorkspaceCommands interface {
-	Run(context.Context, identity.Actor, string, workspace.Command) (workspace.RunResult, error)
-	StopAttempt(context.Context, identity.Actor, string, string) (bool, error)
-}
-
-// ConfiguredWorkspaceRunner retains the configured roles' attempt contract.
-type ConfiguredWorkspaceRunner struct {
-	Workspace      WorkspaceCommands
-	ControlAddress string
-	Tracer         trace.Tracer
-}
-
-func (r ConfiguredWorkspaceRunner) Run(ctx context.Context, in AttemptInput) (outcome Outcome, err error) {
-	ctx, span := startAttemptSpan(ctx, r.Tracer, "execution.program.run", in.Run.ID, in.Attempt.ID)
-	if span != nil {
-		defer func() { finishProgramSpan(span, true, outcome, err) }()
-	}
-	env := commandEnvironment(ctx, in, r.ControlAddress, span != nil)
-	result, err := r.Workspace.Run(ctx, in.Run.Owner, in.Spec.WorkspaceID, workspace.Command{AttemptID: in.Attempt.ID, Argv: in.Spec.Argv, Env: env})
-	return Outcome{ExitCode: result.ExitCode}, err
-}
-
-func (r ConfiguredWorkspaceRunner) StopAttempt(ctx context.Context, owner identity.Actor, workspaceID, attemptID string) (bool, error) {
-	return r.Workspace.StopAttempt(ctx, owner, workspaceID, attemptID)
 }
 
 func commandEnvironment(ctx context.Context, in AttemptInput, address string, traced bool) map[string]string {

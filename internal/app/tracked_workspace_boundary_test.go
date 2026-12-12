@@ -25,6 +25,7 @@ import (
 	"github.com/miinhho/agent-board/internal/app/config"
 	"github.com/miinhho/agent-board/internal/execution"
 	"github.com/miinhho/agent-board/internal/platform/auth"
+	"github.com/miinhho/agent-board/internal/platform/command"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	grpctransport "github.com/miinhho/agent-board/internal/transport/grpc"
 	"github.com/miinhho/agent-board/internal/workspace"
@@ -197,12 +198,12 @@ func testTrackedWorkspacePeerBoundary(t *testing.T, split bool) {
 	target := auth.TrackedTarget{Namespace: ns, Workspace: space.ID, Attempt: "complete"}
 	grant, err := grants.IssueRun(actor, worker.SubjectID, space.ID, target.Attempt, time.Now())
 	mustWork(t, err)
-	launch := workspace.TrackedLaunch{Target: target, Grant: grant, Bearer: token.Bearer, Argv: []string{"program"}}
-	for name, change := range map[string]func(*workspace.TrackedLaunch){
-		"wrong namespace": func(r *workspace.TrackedLaunch) { r.Target.Namespace = "blue" },
-		"wrong attempt":   func(r *workspace.TrackedLaunch) { r.Target.Attempt = "different" },
-		"wrong workspace": func(r *workspace.TrackedLaunch) { r.Target.Workspace = "different" },
-		"invalid grant":   func(r *workspace.TrackedLaunch) { r.Grant = "invalid" },
+	launch := command.TrackedLaunch{Target: target, Grant: grant, Bearer: token.Bearer, Argv: []string{"program"}}
+	for name, change := range map[string]func(*command.TrackedLaunch){
+		"wrong namespace": func(r *command.TrackedLaunch) { r.Target.Namespace = "blue" },
+		"wrong attempt":   func(r *command.TrackedLaunch) { r.Target.Attempt = "different" },
+		"wrong workspace": func(r *command.TrackedLaunch) { r.Target.Workspace = "different" },
+		"invalid grant":   func(r *command.TrackedLaunch) { r.Grant = "invalid" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			changed := launch
@@ -216,7 +217,7 @@ func testTrackedWorkspacePeerBoundary(t *testing.T, split bool) {
 	wrong := launch
 	wrong.Bearer = wrongToken.Bearer
 	result, err := peer.Launch(ctx, wrong)
-	if err != nil || result.Refusal != workspace.LaunchDenied || posts.Load() != 0 {
+	if err != nil || result.Refusal != command.LaunchDenied || posts.Load() != 0 {
 		t.Fatalf("mismatched workload: result=%+v error=%v posts=%d", result, err, posts.Load())
 	}
 	isolation := &commandProbe{received: make(chan struct{}), mutated: make(chan struct{})}
@@ -349,7 +350,7 @@ func splitTrackedWorkspace(t *testing.T, ctx context.Context, commands *workspac
 		t.Cleanup(func() { mustWork(t, conn.Close()) })
 		return grpctransport.NewTrackedWorkspaceClient(conn)
 	}
-	_, err := dial(alternate).Stop(ctx, workspace.TrackedStop{})
+	_, err := dial(alternate).Stop(ctx, command.TrackedStop{})
 	if status.Code(err) != codes.Unavailable {
 		t.Fatalf("unenrolled peer reached Workspace receiver: %v", err)
 	}
@@ -358,7 +359,7 @@ func splitTrackedWorkspace(t *testing.T, ctx context.Context, commands *workspac
 	badRoot := worker.Clone()
 	badRoot.RootCAs = x509.NewCertPool()
 	for _, bad := range []*tls.Config{badName, badRoot} {
-		_, err := dial(bad).Stop(ctx, workspace.TrackedStop{})
+		_, err := dial(bad).Stop(ctx, command.TrackedStop{})
 		if status.Code(err) != codes.Unavailable {
 			t.Fatalf("peer with wrong server identity or trust reached Workspace receiver: %v", err)
 		}
@@ -411,7 +412,7 @@ func TestJoinedTrackedWorkspaceDrainsBeforeObservers(t *testing.T) {
 	call := make(chan error, 1)
 	go func() {
 		peer := grpctransport.NewTrackedWorkspaceClient(conn)
-		_, err := peer.Launch(ctx, workspace.TrackedLaunch{Argv: []string{strings.Repeat("a", argSize)}})
+		_, err := peer.Launch(ctx, command.TrackedLaunch{Argv: []string{strings.Repeat("a", argSize)}})
 		call <- err
 	}()
 	select {

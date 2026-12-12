@@ -8,6 +8,7 @@ import (
 	workspacev1 "github.com/miinhho/agent-board/gen/go/workspace/v1"
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/platform/auth"
+	"github.com/miinhho/agent-board/internal/platform/command"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/miinhho/agent-board/internal/platform/rpcauth"
 	"github.com/miinhho/agent-board/internal/platform/rpcwire"
@@ -52,7 +53,7 @@ func (s *ApprovedCommandServer) InvokeApprovedCommand(ctx context.Context, req *
 	if err != nil {
 		return nil, rpcwire.PublicError(err,
 			rpcwire.ErrorCode{Err: workspace.ErrNotFound, Code: codes.NotFound},
-			rpcwire.ErrorCode{Err: workspace.ErrInvalidCommandInput, Code: codes.InvalidArgument},
+			rpcwire.ErrorCode{Err: command.ErrInvalidCommandInput, Code: codes.InvalidArgument},
 			rpcwire.ErrorCode{Err: workspace.ErrCommandOutputOverflow, Code: codes.ResourceExhausted},
 			rpcwire.ErrorCode{Err: workspace.ErrCommandNonzeroExit, Code: codes.Aborted},
 			rpcwire.ErrorCode{Err: workspace.ErrCommandDeadline, Code: codes.DeadlineExceeded},
