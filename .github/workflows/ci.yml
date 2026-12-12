@@ -61,8 +61,6 @@ jobs:
         run: make tidy-check
       - name: Check generated query freshness
         run: make sqlc-check
-      - name: Enforce Go package boundaries
-        run: make arch-lint
       - name: Check Go formatting and lint
         run: make lint
       - name: Build the database fixture runner
@@ -102,3 +100,5 @@ jobs:
           path: ${{ runner.temp }}/rapid-histories
           if-no-files-found: error
           retention-days: 7
+      - name: Enforce Go package boundaries
+        run: make arch-lint
