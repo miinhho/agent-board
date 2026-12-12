@@ -173,7 +173,12 @@ func TestApprovedCommandReturnsNoPartialResultAndRequestsDeletion(t *testing.T) 
 		{"provider deadline", approvedEvents(`{"type":"error","error":{"ename":"CommandTimeout","exit_code":-1}}`), workspace.ErrCommandDeadline},
 		{"invalid stdout", approvedEvents(`{"type":"stdout","text":"not JSON"}`, `{"type":"execution_complete","exit_code":0}`), workspace.ErrInvalidCommandOutput},
 		{"not stdout", approvedEvents(`{"type":"result","text":"{}"}`, `{"type":"execution_complete","exit_code":0}`), workspace.ErrInvalidCommandOutput},
-		{"late output in compatibility mode", approvedEvents(`{"type":"execution_complete","exit_code":0}`, `{"type":"stdout","text":"late"}`), workspace.ErrInvalidCommandOutput},
+		{"late native output without opt-in", func(t *testing.T, w http.ResponseWriter) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, "{\"type\":\"stdout\",\"text\":\"{}\"}\n\n{\"type\":\"execution_complete\",\"exit_code\":0}\n\n")
+			w.(http.Flusher).Flush()
+			_, _ = io.WriteString(w, "{\"type\":\"stdout\",\"text\":\"late\"}\n\n")
+		}, workspace.ErrInvalidCommandOutput},
 		{"missing terminal event", approvedEvents(), workspace.ErrInvalidCommandOutput},
 		{"unproven exit", approvedEvents(`{"type":"execution_complete"}`), workspace.ErrInvalidCommandOutput},
 		{"decoded output limit", approvedEvents(fmt.Sprintf(`{"type":"stderr","text":%q}`, strings.Repeat("x", 128)), `{"type":"execution_complete","exit_code":0}`), workspace.ErrCommandOutputOverflow},
@@ -234,7 +239,8 @@ func TestApprovedCommandNativeCompletionRejectsInvalidOutput(t *testing.T) {
 		{"nonzero exit", stdout + "\n" + `{"type":"execution_complete","exit_code":7}` + "\n", false, workspace.ErrCommandNonzeroExit},
 		{"incomplete JSON", `{"type":"stdout","text":"{"}` + "\n" + complete + "\n", false, workspace.ErrInvalidCommandOutput},
 		{"mixed framing", stdout + "\n\ndata: not-json\n" + complete + "\n\n", false, workspace.ErrInvalidCommandOutput},
-		{"read error with terminal bytes", stdout + "\n\n" + complete, true, workspace.ErrCommandUnavailable},
+		{"truncated response with unterminated line", stdout + "\n\n" + complete, true, workspace.ErrCommandUnavailable},
+		{"truncated response after terminal event", stdout + "\n\n" + complete + "\n\n", true, workspace.ErrCommandUnavailable},
 		{"decoded output overflow", fmt.Sprintf(`{"type":"stderr","text":%q}`, strings.Repeat("x", 129)) + "\n" + complete + "\n", false, workspace.ErrCommandOutputOverflow},
 		{"native frame overflow", fmt.Sprintf(`{"type":"ping","text":%q}`, strings.Repeat("x", 8192)) + "\n" + stdout + "\n" + complete + "\n", false, workspace.ErrCommandOutputOverflow},
 		{"native stream overflow", strings.Repeat(fmt.Sprintf(`{"type":"ping","text":%q}`, strings.Repeat("x", 1024))+"\n", 96) + stdout + "\n" + complete + "\n", false, workspace.ErrCommandOutputOverflow},

@@ -268,7 +268,12 @@ func (t *commandTransport) RoundTrip(request *http.Request) (*http.Response, err
 			if response.StatusCode < http.StatusBadRequest {
 				body.remaining = t.streamLimit
 				body.frameLimit = t.frameLimit
-				body.canStopAtExit = t.canStopAtExit
+				// A declared length must still be verified through EOF.
+				if response.ContentLength < 0 {
+					body.canStopAtExit = t.canStopAtExit
+				} else if t.canStopAtExit != nil {
+					*t.canStopAtExit = false
+				}
 			}
 			body.overflow = &t.overflow
 		}
