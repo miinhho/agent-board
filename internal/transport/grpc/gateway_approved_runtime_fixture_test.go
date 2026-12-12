@@ -2,17 +2,20 @@ package grpctransport_test
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"path/filepath"
 	"testing"
 
-	"github.com/miinhho/agent-board/internal/app"
 	"github.com/miinhho/agent-board/internal/app/config"
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/gateway/mcphttp"
 	gatewaystore "github.com/miinhho/agent-board/internal/gateway/storage"
+	"github.com/miinhho/agent-board/internal/platform/command"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/miinhho/agent-board/internal/platform/rpcauth"
 	"github.com/miinhho/agent-board/internal/toolruntime"
+	"github.com/miinhho/agent-board/internal/toolruntime/catalog"
 	grpctransport "github.com/miinhho/agent-board/internal/transport/grpc"
 )
 
@@ -31,19 +34,35 @@ func approvedRuntimeGateway(t *testing.T, router *gateway.CommandRouter) (*grpct
 	return grpctransport.NewGatewayServer(service, router, mcphttp.NewAdapter(nil), nil), store
 }
 
-func activateApprovedRuntimeFixture(t *testing.T, items []config.RegisteredRuntimeSettings, grants map[string]toolruntime.Grant, observe func(toolruntime.Binding)) *gateway.CommandRouter {
+func activateApprovedRuntimeFixture(t *testing.T, items []config.RegisteredRuntimeSettings, grants map[string]catalog.Grant, observe func(catalog.Binding)) *gateway.CommandRouter {
 	t.Helper()
 	router := gateway.NewCommandRouter(len(items), true)
 	for _, item := range items {
 		spec, err := item.Prepare(grants)
 		mustWork(t, err)
-		program, err := spec.Prepared.Activate(t.Context())
+		program, err := toolruntime.Activate(t.Context(), spec.Prepared, observe)
 		mustWork(t, err)
 		t.Cleanup(func() { mustWork(t, program.Close(context.Background())) })
-		if observe != nil {
-			program.SetInvocationObserver(observe)
-		}
-		app.BindRegisteredRuntime(router, spec.CommandPolicy, program)
+		binding, route := program.Binding(), spec.RegisteredRoute
+		router.BindRuntime(route.Policy, gateway.RegisteredRuntime{
+			Approval: gateway.CommandApprovalKey{
+				Namespace: binding.Namespace,
+				Binding: gateway.CommandBinding{
+					Target:             route.Policy.Target,
+					CapabilityID:       binding.CapabilityID,
+					CapabilityRevision: binding.CapabilityRevision,
+				},
+			},
+			Mode: route.Pin.Mode, ArtifactSHA256: route.Pin.Digest,
+			Permits: func(actor identity.Actor) bool { return program.Permits(binding, actor) },
+			Invoke: func(ctx context.Context, actor identity.Actor, input json.RawMessage) (json.RawMessage, error) {
+				output, err := program.Invoke(ctx, binding, actor, input)
+				if errors.Is(err, command.ErrRegisteredDenied) {
+					return nil, gateway.ErrNotFound
+				}
+				return output, err
+			},
+		})
 	}
 	return router
 }

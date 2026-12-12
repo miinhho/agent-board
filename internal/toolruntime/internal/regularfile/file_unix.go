@@ -1,6 +1,6 @@
 //go:build unix
 
-package toolruntime
+package regularfile
 
 import "syscall"
 

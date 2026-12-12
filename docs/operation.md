@@ -39,18 +39,78 @@ Each selected role, including Access, needs its own
 
 ### Publish an approved command from a manifest
 
-For a Workspace command, run Gateway and Workspace in the same deployment.
-Declare the approved command in [Workspace's manifest section](../internal/app/config/manifest/workspace.go)
+For an approved Workspace command that runs in a sandbox, run Gateway and
+Workspace in the same deployment. Declare the command in
+[Workspace's manifest section](../internal/app/config/manifest/workspace.go)
 and bind it to the exact namespace and capability revision in
-[Gateway's manifest section](../internal/app/config/manifest/gateway.go). For a
-WebAssembly command, register the pinned artifact and exact capability revision
-in Gateway. If the guest needs an upstream credential, grant it a broker
-operation and reference the credential file; do not pass a bearer to the guest.
+[Gateway's manifest section](../internal/app/config/manifest/gateway.go).
 
-Run the offline check before startup. Then publish the capability and its
-versioned tool alias, grant use to the intended caller, and invoke it. Revoke
-the caller's credential and verify that both the Gateway RPC and MCP route
-refuse another invocation.
+For a registered WebAssembly command, use the configuration for your topology:
+
+- **Joined Gateway and Workspace:** Keep `gateway.registered_runtimes` and,
+  if needed, `gateway.runtime_credentials`. Existing joined manifests do not
+  need to move these fields or add a peer listener.
+- **Gateway without Workspace in its process:** Configure a separate Workspace
+  process. Move the runtime definitions to
+  `workspace.registered_listener.registered_runtimes` and any broker
+  credential references to `workspace.registered_listener.runtime_credentials`.
+  Mount the artifact and any broker credential files only on Workspace.
+  In `gateway.registered_workspace.routes`, declare only the route projection:
+  the command policy and the exact namespace, capability and command
+  revisions, runtime mode, and artifact digest. For a brokered command, copy
+  the broker grant's user allowlist into the projection's `subjects` so users
+  outside that list do not see the command in Gateway discovery. Remove the old
+  `gateway.registered_runtimes` and `gateway.runtime_credentials` fields.
+
+See the [split manifest definition](../internal/app/config/manifest/registered.go)
+for the peer and credential inputs and the
+[runtime and route definitions](../internal/app/config/commands.go) for their
+exact fields. Use the same Agent Board executable for both roles. If a guest
+needs an upstream credential, authorize the broker operation and reference
+the credential file on the executing side; never pass the bearer to the guest.
+
+#### Set up the split registered runtime peer
+
+1. Give `workspace.registered_listener.receiver` a private address distinct
+   from public listeners and other peers. Configure `gateway.registered_workspace.peer`
+   to dial that address and trust the Workspace server certificate. Use a
+   dedicated Gateway client key pair in `gateway.registered_workspace.tls`
+   and enroll its client certificate on the Workspace receiver. Restrict
+   network access to the private listener; it is not a Gateway RPC or MCP
+   endpoint.
+2. In Access, create a dedicated Gateway workload, admit it to each namespace
+   served by the route, and issue its bearer. Set the same `workload_id` on
+   both ends, put the workload credential in Gateway's `bearer_file`, and
+   supply both ends with the same authority-bound `grant_key_file` for the
+   `registered_runtime` purpose. The workload bearer is not the caller's
+   bearer or the guest's broker credential. Workspace uses live Access
+   decisions to verify the workload's namespace admission and the exact
+   originating user credential on each delegation. If Access runs separately
+   from Workspace, configure Workspace's private Access decision peer as
+   described in [Secure split roles](#secure-split-roles).
+3. Run `agent-board config check` on both manifests under their service
+   accounts. Bring up Access and the Workspace receiver before admitting
+   registered runtime traffic through Gateway. The offline check does not
+   verify peer reachability or live admission. Keep Workspace's normal
+   [database](db-storage.md) and [provider configuration](#connect-workspace-to-opensandbox);
+   moving the runtime does not replace those role dependencies.
+   Use separate process or container CPU budgets if Workspace guests must not
+   compete with Gateway for the host's CPU.
+
+Publish the capability and its versioned tool alias, grant use to the
+intended caller, and invoke it through Gateway. Workspace executes only the
+matching pin; it does not substitute another revision or digest, and Gateway
+does not fall back to local execution when the peer fails. A Workspace outage
+reports `approved command unavailable`; a full runtime reports
+`approved command capacity exhausted` rather than queuing more invocations.
+Check Workspace reachability and its Access decision path for unavailability;
+reduce concurrent requests for capacity exhaustion.
+
+Revoke the caller's credential and verify that both the Gateway RPC and MCP
+route refuse another invocation. After editing manifests, changing pins, or
+rotating peer credentials, restart the affected processes. Coordinate changes
+on both ends when their pins or trust inputs must match, then verify an
+authenticated invocation before restoring traffic.
 
 ### View metrics in Grafana
 

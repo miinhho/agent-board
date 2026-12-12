@@ -14,7 +14,7 @@ import (
 	"github.com/miinhho/agent-board/internal/app/config"
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/platform/identity"
-	"github.com/miinhho/agent-board/internal/toolruntime"
+	"github.com/miinhho/agent-board/internal/toolruntime/catalog"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -33,33 +33,33 @@ func TestInspectExactCommandRuntime(t *testing.T) {
 	}
 	credentialFile := filepath.Join(t.TempDir(), "private-token-file")
 	mustWork(t, os.WriteFile(credentialFile, []byte(secret), 0600))
-	bindings := make(map[string]toolruntime.Binding)
-	artifacts := make(map[string]toolruntime.Artifact)
+	bindings := make(map[string]catalog.Binding)
+	artifacts := make(map[string]catalog.Artifact)
 	var runtimes []config.RegisteredRuntimeSettings
 	for _, revision := range []string{"r1", "r2"} {
 		file, err := filepath.Abs(filepath.Join("..", "..", "toolruntime", "testdata", "inspection-"+revision+".wasm"))
 		mustWork(t, err)
 		source, err := os.ReadFile(file)
 		mustWork(t, err)
-		artifact := toolruntime.Artifact{Path: filepath.Join(t.TempDir(), "private-guest-path.wasm"), SHA256: fmt.Sprintf("%x", sha256.Sum256(source)), Runtime: toolruntime.HandlerRuntime, Handler: "fixed_marker"}
+		artifact := catalog.Artifact{Path: filepath.Join(t.TempDir(), "private-guest-path.wasm"), SHA256: fmt.Sprintf("%x", sha256.Sum256(source)), Runtime: catalog.HandlerRuntime, Handler: "fixed_marker"}
 		mustWork(t, os.WriteFile(artifact.Path, source, 0600))
 		if revision == "r1" {
 			artifact.Credential = grantRef
 		}
-		binding := toolruntime.Binding{Namespace: namespace, CapabilityID: capability, CapabilityRevision: revision, CommandID: "registered-marker", CommandRevision: artifact.Revision()}
+		binding := catalog.Binding{Namespace: namespace, CapabilityID: capability, CapabilityRevision: revision, CommandID: "registered-marker", CommandRevision: artifact.Revision()}
 		runtimes = append(runtimes, config.RegisteredRuntimeSettings{
 			Namespace: namespace, CapabilityID: capability, CapabilityRevision: revision, Artifact: artifact,
 			Policy: config.ApprovedCommandPolicy{ID: binding.CommandID, Revision: binding.CommandRevision, Namespaces: []string{namespace}, Description: privateDescription, InputSchema: []byte(input), OutputSchema: []byte(output)},
 		})
 		bindings[revision], artifacts[revision] = binding, artifact
 	}
-	grants := map[string]toolruntime.Grant{
-		grantRef: {Binding: bindings["r1"], Destination: destination, TokenFile: credentialFile, Subjects: []toolruntime.Subject{
+	grants := map[string]catalog.Grant{
+		grantRef: {Binding: bindings["r1"], Destination: destination, TokenFile: credentialFile, Subjects: []catalog.Subject{
 			{User: "operator"}, {User: "no-gateway-grant"}, {User: "member"},
 		}},
 	}
-	handoffs := make(chan toolruntime.Binding, 8)
-	router := activateApprovedRuntimeFixture(t, runtimes, grants, func(binding toolruntime.Binding) { handoffs <- binding })
+	handoffs := make(chan catalog.Binding, 8)
+	router := activateApprovedRuntimeFixture(t, runtimes, grants, func(binding catalog.Binding) { handoffs <- binding })
 	client, store := approvedRuntimeGateway(t, router)
 	// The serving router must report the activated bytes, not reread the locator.
 	for _, artifact := range artifacts {
@@ -96,9 +96,9 @@ func TestInspectExactCommandRuntime(t *testing.T) {
 	invoke := func(n int, revision string) (*gatewayv1.InvokeCapabilityResponse, error) {
 		return client.InvokeCapability(ctx(n), &gatewayv1.InvokeCapabilityRequest{Namespace: namespace, CapabilityId: capability, Revision: revision, InputJson: []byte(`{}`)})
 	}
-	checkHandoffs := func(t *testing.T, want ...toolruntime.Binding) {
+	checkHandoffs := func(t *testing.T, want ...catalog.Binding) {
 		t.Helper()
-		var got []toolruntime.Binding
+		var got []catalog.Binding
 		for len(handoffs) > 0 {
 			got = append(got, <-handoffs)
 		}

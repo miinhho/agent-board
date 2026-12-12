@@ -322,7 +322,7 @@ func (d liveSandboxDeployment) serve(t *testing.T) {
 	t.Helper()
 	ctx, stop := context.WithCancel(context.Background())
 	done := make(chan string, 1)
-	go func() { done <- app.StartManifest(ctx, d.main) }()
+	go func() { done <- app.StartManifest(ctx, d.main, nil) }()
 	t.Cleanup(func() {
 		stop()
 		if category := <-done; category != "" {

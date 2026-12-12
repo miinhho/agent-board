@@ -42,7 +42,7 @@ func TestBootstrapInstalledCardRestart(t *testing.T) {
 			_, _ = io.Copy(io.Discard, os.Stdin)
 			cancel()
 		}()
-		if failure := app.StartManifest(ctx, path); failure != "" {
+		if failure := app.StartManifest(ctx, path, nil); failure != "" {
 			t.Fatalf("start Gateway manifest: %s", failure)
 		}
 		return

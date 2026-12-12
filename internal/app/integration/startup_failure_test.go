@@ -55,7 +55,7 @@ func TestLockedPostgresDatabaseFailsRoleStartupAndAllowsRetry(t *testing.T) {
 			mustWork(t, err)
 			mustWork(t, store.Close())
 			f.write(t)
-			if got := app.CheckManifest(f.path); got != "" {
+			if got := app.CheckManifest(f.path, nil); got != "" {
 				t.Fatalf("valid installed manifest: %q", got)
 			}
 			if tc.role == config.Workspace {
@@ -82,7 +82,7 @@ func TestLockedPostgresDatabaseFailsRoleStartupAndAllowsRetry(t *testing.T) {
 			startup, stop := context.WithTimeout(t.Context(), 3*time.Second)
 			defer stop()
 			failed := make(chan string, 1)
-			go func() { failed <- app.StartManifest(startup, f.path) }()
+			go func() { failed <- app.StartManifest(startup, f.path, nil) }()
 			// The public outcome is sanitized. Identify the failing startup
 			// stage independently, at the database lock we actually hold.
 			tick := time.NewTicker(10 * time.Millisecond)
@@ -142,7 +142,7 @@ func TestLockedPostgresDatabaseFailsRoleStartupAndAllowsRetry(t *testing.T) {
 
 			serving, shutdown := context.WithCancel(t.Context())
 			done := make(chan string, 1)
-			go func() { done <- app.StartManifest(serving, f.path) }()
+			go func() { done <- app.StartManifest(serving, f.path, nil) }()
 			t.Cleanup(func() {
 				shutdown()
 				select {
@@ -183,7 +183,7 @@ func TestInstalledWorkspaceRejectsInvalidPolicyAndProvider(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newStartupFailureManifest(t, config.Workspace)
 			f.write(t)
-			if got := app.CheckManifest(f.path); got != "" {
+			if got := app.CheckManifest(f.path, nil); got != "" {
 				t.Fatalf("valid Workspace manifest: %q", got)
 			}
 			provider := f.section["provider"].(map[string]string)
@@ -200,7 +200,7 @@ func TestInstalledWorkspaceRejectsInvalidPolicyAndProvider(t *testing.T) {
 				f.section["allow_loopback_http"] = true
 			}
 			f.write(t)
-			if got := app.StartManifest(t.Context(), f.path); got != "manifest-invalid" {
+			if got := app.StartManifest(t.Context(), f.path, nil); got != "manifest-invalid" {
 				t.Fatalf("invalid Workspace manifest startup: %q", got)
 			}
 			for _, dir := range []string{"access", "workspace"} {

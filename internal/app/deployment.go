@@ -9,6 +9,7 @@ import (
 	"github.com/miinhho/agent-board/internal/access"
 	"github.com/miinhho/agent-board/internal/app/config/manifest"
 	"github.com/miinhho/agent-board/internal/platform/sqlitestate"
+	"github.com/miinhho/agent-board/internal/toolruntime/catalog"
 	"github.com/miinhho/agent-board/internal/workspace"
 	"go.uber.org/fx"
 )
@@ -19,13 +20,13 @@ var errManifestCleanup = errors.New("manifest cleanup failed")
 
 // CheckManifest verifies only the files selected by the manifest. It neither
 // opens state nor activates any listener, provider, peer, or exporter.
-func CheckManifest(path string) string {
+func CheckManifest(path string, activate catalog.Activator) string {
 	ready, err := manifest.Prepare(path)
 	if err != nil {
 		return manifest.FailureCategory(err)
 	}
 	ctx := context.Background()
-	programs, err := compileRuntimePrograms(ctx, ready.Runtimes)
+	programs, err := compileRuntimePrograms(ctx, ready.Runtimes, activate)
 	if err != nil {
 		return manifest.FailureCategory(err)
 	}
@@ -33,12 +34,12 @@ func CheckManifest(path string) string {
 }
 
 // StartManifest opens only the services selected by the admitted manifest.
-func StartManifest(ctx context.Context, path string) string {
+func StartManifest(ctx context.Context, path string, activate catalog.Activator) string {
 	ready, err := manifest.Prepare(path)
 	if err != nil {
 		return manifest.FailureCategory(err)
 	}
-	err = serveManifest(ctx, ready)
+	err = serveManifest(ctx, ready, activate)
 	if errors.Is(err, errManifestCleanup) {
 		slog.Error("manifest cleanup failed")
 	}
@@ -62,10 +63,10 @@ func StartManifest(ctx context.Context, path string) string {
 	}
 }
 
-func serveManifest(ctx context.Context, ready manifest.Ready, options ...fx.Option) (err error) {
+func serveManifest(ctx context.Context, ready manifest.Ready, activate catalog.Activator, options ...fx.Option) (err error) {
 	openCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	programs, err := compileRuntimePrograms(openCtx, ready.Runtimes)
+	programs, err := compileRuntimePrograms(openCtx, ready.Runtimes, activate)
 	if err != nil {
 		return errors.Join(errManifestRuntime, err)
 	}

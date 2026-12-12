@@ -19,6 +19,7 @@ import (
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/gateway/mcphttp"
 	"github.com/miinhho/agent-board/internal/toolruntime"
+	"github.com/miinhho/agent-board/internal/toolruntime/catalog"
 )
 
 func TestManifestCheckPreservesCaseSensitiveGatewayKeys(t *testing.T) {
@@ -60,7 +61,7 @@ func TestManifestCheckPreservesCaseSensitiveGatewayKeys(t *testing.T) {
 	mustWork(t, err)
 	listeners["gateway"] = json.RawMessage(`{"grpc":"127.0.0.1:43001","tls":{"cert":"gateway.pem","key_file":"gateway-key.pem"}}`)
 	write(t, "127.0.0.1:0")
-	if got := app.CheckManifest(path); got != "" {
+	if got := app.CheckManifest(path, toolruntime.Activate); got != "" {
 		t.Fatalf("case-sensitive keys rejected: %s", got)
 	}
 	ready, err := manifest.Prepare(path)
@@ -70,7 +71,7 @@ func TestManifestCheckPreservesCaseSensitiveGatewayKeys(t *testing.T) {
 			t.Fatalf("MCP path %q resolved to %+v, want %+v", path, got, want)
 		}
 	}
-	policy := ready.Runtimes[0].CommandPolicy
+	policy := ready.Runtimes[0].RegisteredRoute.Policy
 	valid, swapped := []byte(`{"id":1,"ID":"one"}`), []byte(`{"id":"one","ID":1}`)
 	if !policy.InputAllowed(valid) || !policy.OutputAllowed(valid) || policy.InputAllowed(swapped) || policy.OutputAllowed(swapped) {
 		t.Fatal("prepared runtime schemas did not preserve the distinct id and ID contracts")
@@ -79,7 +80,7 @@ func TestManifestCheckPreservesCaseSensitiveGatewayKeys(t *testing.T) {
 	for _, address := range []string{"127.0.0.1:43001", "localhost:43001"} {
 		t.Run(address, func(t *testing.T) {
 			write(t, address)
-			if got := app.CheckManifest(path); got != "manifest-invalid" {
+			if got := app.CheckManifest(path, nil); got != "manifest-invalid" {
 				t.Fatalf("conflicting HTTP and gRPC addresses: got %q, want manifest-invalid", got)
 			}
 			configtest.AssertGatewayRuntimeStateUntouched(t, path)
@@ -100,9 +101,9 @@ func TestManifestRejectsUnavailableRuntimeArtifact(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			path := configtest.WriteGatewayRuntimeManifest(t, tc.options)
 			if tc.name == "empty path" {
-				editManifestRuntimeArtifact(t, path, func(artifact *toolruntime.Artifact) { artifact.Path = "" })
+				editManifestRuntimeArtifact(t, path, func(artifact *catalog.Artifact) { artifact.Path = "" })
 			}
-			if got := app.CheckManifest(path); got != tc.want {
+			if got := app.CheckManifest(path, toolruntime.Activate); got != tc.want {
 				t.Fatalf("check result = %q; want %q", got, tc.want)
 			}
 			configtest.AssertGatewayRuntimeStateUntouched(t, path)
@@ -112,24 +113,24 @@ func TestManifestRejectsUnavailableRuntimeArtifact(t *testing.T) {
 		source, err := os.ReadFile(filepath.Join("..", "..", "toolruntime", "testdata", "inspection-r1.wasm"))
 		mustWork(t, err)
 		path := configtest.WriteGatewayRuntimeManifest(t, configtest.GatewayRuntimeOptions{Source: source})
-		editManifestRuntimeArtifact(t, path, func(artifact *toolruntime.Artifact) {
-			artifact.Runtime, artifact.Handler = toolruntime.HandlerRuntime, "absent"
+		editManifestRuntimeArtifact(t, path, func(artifact *catalog.Artifact) {
+			artifact.Runtime, artifact.Handler = catalog.HandlerRuntime, "absent"
 		})
 		_, err = manifest.Prepare(path)
 		mustWork(t, err)
-		if got := app.CheckManifest(path); got != "preflight-input" {
+		if got := app.CheckManifest(path, toolruntime.Activate); got != "preflight-input" {
 			t.Fatalf("offline check accepted missing guest handler: %q", got)
 		}
 		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 		defer cancel()
-		if got := app.StartManifest(ctx, path); got != "preflight-input" {
+		if got := app.StartManifest(ctx, path, toolruntime.Activate); got != "preflight-input" {
 			t.Fatalf("startup accepted missing guest handler: %q", got)
 		}
 		configtest.AssertGatewayRuntimeStateUntouched(t, path)
 	})
 }
 
-func editManifestRuntimeArtifact(t *testing.T, path string, edit func(*toolruntime.Artifact)) {
+func editManifestRuntimeArtifact(t *testing.T, path string, edit func(*catalog.Artifact)) {
 	t.Helper()
 	raw, err := os.ReadFile(path)
 	mustWork(t, err)
@@ -139,7 +140,7 @@ func editManifestRuntimeArtifact(t *testing.T, path string, edit func(*toolrunti
 	mustWork(t, json.Unmarshal(doc["gateway"], &gatewayJSON))
 	var runtimes []config.RegisteredRuntimeSettings
 	mustWork(t, json.Unmarshal(gatewayJSON["registered_runtimes"], &runtimes))
-	var grants map[string]toolruntime.Grant
+	var grants map[string]catalog.Grant
 	mustWork(t, json.Unmarshal(gatewayJSON["runtime_credentials"], &grants))
 	item := &runtimes[0]
 	edit(&item.Artifact)

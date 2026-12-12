@@ -8,8 +8,9 @@ import (
 
 	"github.com/miinhho/agent-board/internal/app/config/internal/input"
 	"github.com/miinhho/agent-board/internal/gateway"
+	"github.com/miinhho/agent-board/internal/platform/command"
 	"github.com/miinhho/agent-board/internal/platform/identity"
-	"github.com/miinhho/agent-board/internal/toolruntime"
+	"github.com/miinhho/agent-board/internal/toolruntime/catalog"
 	"github.com/miinhho/agent-board/internal/workspace"
 )
 
@@ -91,36 +92,99 @@ type RegisteredRuntimeSettings struct {
 	Policy             ApprovedCommandPolicy `json:"policy"`
 	CapabilityID       string                `json:"capability_id"`
 	CapabilityRevision string                `json:"capability_revision"`
-	Artifact           toolruntime.Artifact  `json:"artifact"`
+	Artifact           catalog.Artifact      `json:"artifact"`
 	Timeout            string                `json:"timeout"`
 }
 
+type RegisteredRouteSettings struct {
+	Namespace          string                `json:"namespace"`
+	Policy             ApprovedCommandPolicy `json:"policy"`
+	CapabilityID       string                `json:"capability_id"`
+	CapabilityRevision string                `json:"capability_revision"`
+	Mode               string                `json:"mode"`
+	Digest             string                `json:"digest"`
+	Subjects           []string              `json:"subjects,omitzero"`
+}
+
+type RegisteredRoute struct {
+	Policy   *gateway.CommandPolicy
+	Pin      command.RegisteredPin
+	subjects map[string]struct{}
+}
+
+func (item RegisteredRouteSettings) Compile() (RegisteredRoute, error) {
+	pin := command.RegisteredPin{
+		Namespace: item.Namespace, CapabilityID: item.CapabilityID, CapabilityRevision: item.CapabilityRevision,
+		CommandID: item.Policy.ID, CommandRevision: item.Policy.Revision, Mode: item.Mode, Digest: item.Digest,
+	}
+	if err := pin.Validate(); err != nil {
+		return RegisteredRoute{}, err
+	}
+	if len(item.Policy.Namespaces) != 1 || item.Policy.Namespaces[0] != item.Namespace {
+		return RegisteredRoute{}, errors.New("registered command policy must allow exactly its pinned namespace")
+	}
+	policy, err := compileCommandPolicy(item.Policy)
+	if err != nil {
+		return RegisteredRoute{}, err
+	}
+	route := RegisteredRoute{Policy: policy, Pin: pin}
+	if item.Subjects != nil {
+		if len(item.Subjects) == 0 {
+			return RegisteredRoute{}, errors.New("registered route subjects must be omitted or nonempty")
+		}
+		route.subjects = make(map[string]struct{}, len(item.Subjects))
+		for _, user := range item.Subjects {
+			actor := identity.Actor{Namespace: pin.Namespace, Principal: identity.Principal{Kind: identity.User, SubjectID: user}}
+			_, duplicate := route.subjects[user]
+			if duplicate || gateway.ValidatePrincipal(actor) != nil {
+				return RegisteredRoute{}, errors.New("registered route subjects must be valid and unique")
+			}
+			route.subjects[user] = struct{}{}
+		}
+	}
+	return route, nil
+}
+
+func (r RegisteredRoute) Permits(actor identity.Actor) bool {
+	if !r.Policy.Permits(actor) {
+		return false
+	}
+	_, allowed := r.subjects[actor.SubjectID]
+	return r.subjects == nil || allowed
+}
+
 type RuntimeSpec struct {
-	*gateway.CommandPolicy
-	Prepared *toolruntime.Registration
+	RegisteredRoute RegisteredRoute
+	Prepared        *catalog.Registration
 }
 
 // Prepare validates a runtime binding and prepares its artifact without activating it.
-func (item RegisteredRuntimeSettings) Prepare(grants map[string]toolruntime.Grant) (RuntimeSpec, error) {
-	policy, err := compileCommandPolicy(item.Policy)
+func (item RegisteredRuntimeSettings) Prepare(grants map[string]catalog.Grant) (RuntimeSpec, error) {
+	route, err := (RegisteredRouteSettings{
+		Namespace: item.Namespace, Policy: item.Policy, CapabilityID: item.CapabilityID, CapabilityRevision: item.CapabilityRevision,
+		Mode: item.Artifact.Runtime, Digest: item.Artifact.SHA256,
+	}).Compile()
 	if err != nil {
 		return RuntimeSpec{}, err
-	}
-	if _, ok := policy.Allowed[item.Namespace]; !ok || len(policy.Allowed) != 1 ||
-		gateway.ValidateID(item.CapabilityID) != nil || gateway.ValidateID(item.CapabilityRevision) != nil {
-		return RuntimeSpec{}, errors.New("registered runtime requires one allowed namespace and a valid capability revision")
 	}
 	timeout, err := input.PositiveDuration(item.Timeout, 30*time.Second)
 	if err != nil || timeout > 5*time.Minute {
 		return RuntimeSpec{}, errors.New("registered runtime timeout must be positive and at most 5m")
 	}
-	binding := toolruntime.Binding{
+	binding := catalog.Binding{
 		Namespace: item.Namespace, CapabilityID: item.CapabilityID, CapabilityRevision: item.CapabilityRevision,
-		CommandID: policy.Target.ID, CommandRevision: policy.Target.Revision,
+		CommandID: route.Pin.CommandID, CommandRevision: route.Pin.CommandRevision,
 	}
-	prepared, err := toolruntime.PrepareRegistration(binding, item.Artifact, grants, timeout, gateway.MaxCommandInput, gateway.MaxCommandOutput)
+	prepared, err := catalog.PrepareRegistration(binding, item.Artifact, grants, timeout, gateway.MaxCommandInput, gateway.MaxCommandOutput)
 	if err != nil {
 		return RuntimeSpec{}, err
 	}
-	return RuntimeSpec{CommandPolicy: policy, Prepared: prepared}, nil
+	if item.Artifact.Credential != "" {
+		subjects := grants[item.Artifact.Credential].Subjects
+		route.subjects = make(map[string]struct{}, len(subjects))
+		for _, subject := range subjects {
+			route.subjects[subject.User] = struct{}{}
+		}
+	}
+	return RuntimeSpec{RegisteredRoute: route, Prepared: prepared}, nil
 }

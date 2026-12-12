@@ -10,6 +10,7 @@ import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
+	sync "sync"
 	unsafe "unsafe"
 )
 
@@ -20,28 +21,174 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+type AdmitRegisteredRuntimeRequest struct {
+	state              protoimpl.MessageState `protogen:"open.v1"`
+	Namespace          string                 `protobuf:"bytes,1,opt,name=namespace,proto3" json:"namespace,omitempty"`
+	OwnerId            string                 `protobuf:"bytes,2,opt,name=owner_id,json=ownerId,proto3" json:"owner_id,omitempty"`
+	CredentialId       string                 `protobuf:"bytes,3,opt,name=credential_id,json=credentialId,proto3" json:"credential_id,omitempty"`
+	ExpectedWorkloadId string                 `protobuf:"bytes,4,opt,name=expected_workload_id,json=expectedWorkloadId,proto3" json:"expected_workload_id,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
+}
+
+func (x *AdmitRegisteredRuntimeRequest) Reset() {
+	*x = AdmitRegisteredRuntimeRequest{}
+	mi := &file_internal_transport_grpc_wire_decisionv1_workspace_proto_msgTypes[0]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AdmitRegisteredRuntimeRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AdmitRegisteredRuntimeRequest) ProtoMessage() {}
+
+func (x *AdmitRegisteredRuntimeRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_transport_grpc_wire_decisionv1_workspace_proto_msgTypes[0]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AdmitRegisteredRuntimeRequest.ProtoReflect.Descriptor instead.
+func (*AdmitRegisteredRuntimeRequest) Descriptor() ([]byte, []int) {
+	return file_internal_transport_grpc_wire_decisionv1_workspace_proto_rawDescGZIP(), []int{0}
+}
+
+func (x *AdmitRegisteredRuntimeRequest) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
+	}
+	return ""
+}
+
+func (x *AdmitRegisteredRuntimeRequest) GetOwnerId() string {
+	if x != nil {
+		return x.OwnerId
+	}
+	return ""
+}
+
+func (x *AdmitRegisteredRuntimeRequest) GetCredentialId() string {
+	if x != nil {
+		return x.CredentialId
+	}
+	return ""
+}
+
+func (x *AdmitRegisteredRuntimeRequest) GetExpectedWorkloadId() string {
+	if x != nil {
+		return x.ExpectedWorkloadId
+	}
+	return ""
+}
+
+type AdmitRegisteredRuntimeResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	AuthorityId   string                 `protobuf:"bytes,1,opt,name=authority_id,json=authorityId,proto3" json:"authority_id,omitempty"`
+	Admitted      bool                   `protobuf:"varint,2,opt,name=admitted,proto3" json:"admitted,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AdmitRegisteredRuntimeResponse) Reset() {
+	*x = AdmitRegisteredRuntimeResponse{}
+	mi := &file_internal_transport_grpc_wire_decisionv1_workspace_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AdmitRegisteredRuntimeResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AdmitRegisteredRuntimeResponse) ProtoMessage() {}
+
+func (x *AdmitRegisteredRuntimeResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_transport_grpc_wire_decisionv1_workspace_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AdmitRegisteredRuntimeResponse.ProtoReflect.Descriptor instead.
+func (*AdmitRegisteredRuntimeResponse) Descriptor() ([]byte, []int) {
+	return file_internal_transport_grpc_wire_decisionv1_workspace_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *AdmitRegisteredRuntimeResponse) GetAuthorityId() string {
+	if x != nil {
+		return x.AuthorityId
+	}
+	return ""
+}
+
+func (x *AdmitRegisteredRuntimeResponse) GetAdmitted() bool {
+	if x != nil {
+		return x.Admitted
+	}
+	return false
+}
+
 var File_internal_transport_grpc_wire_decisionv1_workspace_proto protoreflect.FileDescriptor
 
 const file_internal_transport_grpc_wire_decisionv1_workspace_proto_rawDesc = "" +
 	"\n" +
-	"7internal/transport/grpc/wire/decisionv1/workspace.proto\x12&agentboard.internal.access.decision.v1\x1a6internal/transport/grpc/wire/decisionv1/decision.proto2\x8d\x02\n" +
+	"7internal/transport/grpc/wire/decisionv1/workspace.proto\x12&agentboard.internal.access.decision.v1\x1a6internal/transport/grpc/wire/decisionv1/decision.proto\"\xaf\x01\n" +
+	"\x1dAdmitRegisteredRuntimeRequest\x12\x1c\n" +
+	"\tnamespace\x18\x01 \x01(\tR\tnamespace\x12\x19\n" +
+	"\bowner_id\x18\x02 \x01(\tR\aownerId\x12#\n" +
+	"\rcredential_id\x18\x03 \x01(\tR\fcredentialId\x120\n" +
+	"\x14expected_workload_id\x18\x04 \x01(\tR\x12expectedWorkloadId\"_\n" +
+	"\x1eAdmitRegisteredRuntimeResponse\x12!\n" +
+	"\fauthority_id\x18\x01 \x01(\tR\vauthorityId\x12\x1a\n" +
+	"\badmitted\x18\x02 \x01(\bR\badmitted2\xb7\x03\n" +
 	"\x12WorkspaceAdmission\x12t\n" +
 	"\x05Admit\x124.agentboard.internal.access.decision.v1.AdmitRequest\x1a5.agentboard.internal.access.decision.v1.AdmitResponse\x12\x80\x01\n" +
-	"\tAdmitPair\x128.agentboard.internal.access.decision.v1.AdmitPairRequest\x1a9.agentboard.internal.access.decision.v1.AdmitPairResponseBHZFgithub.com/miinhho/agent-board/internal/transport/grpc/wire/decisionv1b\x06proto3"
+	"\tAdmitPair\x128.agentboard.internal.access.decision.v1.AdmitPairRequest\x1a9.agentboard.internal.access.decision.v1.AdmitPairResponse\x12\xa7\x01\n" +
+	"\x16AdmitRegisteredRuntime\x12E.agentboard.internal.access.decision.v1.AdmitRegisteredRuntimeRequest\x1aF.agentboard.internal.access.decision.v1.AdmitRegisteredRuntimeResponseBHZFgithub.com/miinhho/agent-board/internal/transport/grpc/wire/decisionv1b\x06proto3"
 
+var (
+	file_internal_transport_grpc_wire_decisionv1_workspace_proto_rawDescOnce sync.Once
+	file_internal_transport_grpc_wire_decisionv1_workspace_proto_rawDescData []byte
+)
+
+func file_internal_transport_grpc_wire_decisionv1_workspace_proto_rawDescGZIP() []byte {
+	file_internal_transport_grpc_wire_decisionv1_workspace_proto_rawDescOnce.Do(func() {
+		file_internal_transport_grpc_wire_decisionv1_workspace_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_internal_transport_grpc_wire_decisionv1_workspace_proto_rawDesc), len(file_internal_transport_grpc_wire_decisionv1_workspace_proto_rawDesc)))
+	})
+	return file_internal_transport_grpc_wire_decisionv1_workspace_proto_rawDescData
+}
+
+var file_internal_transport_grpc_wire_decisionv1_workspace_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
 var file_internal_transport_grpc_wire_decisionv1_workspace_proto_goTypes = []any{
-	(*AdmitRequest)(nil),      // 0: agentboard.internal.access.decision.v1.AdmitRequest
-	(*AdmitPairRequest)(nil),  // 1: agentboard.internal.access.decision.v1.AdmitPairRequest
-	(*AdmitResponse)(nil),     // 2: agentboard.internal.access.decision.v1.AdmitResponse
-	(*AdmitPairResponse)(nil), // 3: agentboard.internal.access.decision.v1.AdmitPairResponse
+	(*AdmitRegisteredRuntimeRequest)(nil),  // 0: agentboard.internal.access.decision.v1.AdmitRegisteredRuntimeRequest
+	(*AdmitRegisteredRuntimeResponse)(nil), // 1: agentboard.internal.access.decision.v1.AdmitRegisteredRuntimeResponse
+	(*AdmitRequest)(nil),                   // 2: agentboard.internal.access.decision.v1.AdmitRequest
+	(*AdmitPairRequest)(nil),               // 3: agentboard.internal.access.decision.v1.AdmitPairRequest
+	(*AdmitResponse)(nil),                  // 4: agentboard.internal.access.decision.v1.AdmitResponse
+	(*AdmitPairResponse)(nil),              // 5: agentboard.internal.access.decision.v1.AdmitPairResponse
 }
 var file_internal_transport_grpc_wire_decisionv1_workspace_proto_depIdxs = []int32{
-	0, // 0: agentboard.internal.access.decision.v1.WorkspaceAdmission.Admit:input_type -> agentboard.internal.access.decision.v1.AdmitRequest
-	1, // 1: agentboard.internal.access.decision.v1.WorkspaceAdmission.AdmitPair:input_type -> agentboard.internal.access.decision.v1.AdmitPairRequest
-	2, // 2: agentboard.internal.access.decision.v1.WorkspaceAdmission.Admit:output_type -> agentboard.internal.access.decision.v1.AdmitResponse
-	3, // 3: agentboard.internal.access.decision.v1.WorkspaceAdmission.AdmitPair:output_type -> agentboard.internal.access.decision.v1.AdmitPairResponse
-	2, // [2:4] is the sub-list for method output_type
-	0, // [0:2] is the sub-list for method input_type
+	2, // 0: agentboard.internal.access.decision.v1.WorkspaceAdmission.Admit:input_type -> agentboard.internal.access.decision.v1.AdmitRequest
+	3, // 1: agentboard.internal.access.decision.v1.WorkspaceAdmission.AdmitPair:input_type -> agentboard.internal.access.decision.v1.AdmitPairRequest
+	0, // 2: agentboard.internal.access.decision.v1.WorkspaceAdmission.AdmitRegisteredRuntime:input_type -> agentboard.internal.access.decision.v1.AdmitRegisteredRuntimeRequest
+	4, // 3: agentboard.internal.access.decision.v1.WorkspaceAdmission.Admit:output_type -> agentboard.internal.access.decision.v1.AdmitResponse
+	5, // 4: agentboard.internal.access.decision.v1.WorkspaceAdmission.AdmitPair:output_type -> agentboard.internal.access.decision.v1.AdmitPairResponse
+	1, // 5: agentboard.internal.access.decision.v1.WorkspaceAdmission.AdmitRegisteredRuntime:output_type -> agentboard.internal.access.decision.v1.AdmitRegisteredRuntimeResponse
+	3, // [3:6] is the sub-list for method output_type
+	0, // [0:3] is the sub-list for method input_type
 	0, // [0:0] is the sub-list for extension type_name
 	0, // [0:0] is the sub-list for extension extendee
 	0, // [0:0] is the sub-list for field type_name
@@ -59,12 +206,13 @@ func file_internal_transport_grpc_wire_decisionv1_workspace_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_internal_transport_grpc_wire_decisionv1_workspace_proto_rawDesc), len(file_internal_transport_grpc_wire_decisionv1_workspace_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   0,
+			NumMessages:   2,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
 		GoTypes:           file_internal_transport_grpc_wire_decisionv1_workspace_proto_goTypes,
 		DependencyIndexes: file_internal_transport_grpc_wire_decisionv1_workspace_proto_depIdxs,
+		MessageInfos:      file_internal_transport_grpc_wire_decisionv1_workspace_proto_msgTypes,
 	}.Build()
 	File_internal_transport_grpc_wire_decisionv1_workspace_proto = out.File
 	file_internal_transport_grpc_wire_decisionv1_workspace_proto_goTypes = nil

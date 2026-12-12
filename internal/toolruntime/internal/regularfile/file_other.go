@@ -1,5 +1,5 @@
 //go:build !unix
 
-package toolruntime
+package regularfile
 
 const regularOpenFlags = 0

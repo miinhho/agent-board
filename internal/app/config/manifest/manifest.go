@@ -139,11 +139,6 @@ func parseBootstrapManifest(data []byte, dir string) (*manifestPreparation, erro
 		}
 		gatewayHTTP = m.Gateway.HTTP
 	}
-	if err := validateBootstrapListenerSet(&listener, m.Listeners.Inbox, m.Listeners.Workspace, m.Listeners.Execution, m.Listeners.Gateway, gatewayHTTP,
-		access.inboxDecision.tlsListener(), access.workspaceDecision.tlsListener(), access.executionDecision.tlsListener(),
-		access.gatewayDecision.tlsListener(), p.workspaceExecution.tlsListener()); err != nil {
-		return nil, err
-	}
 	if m.Workspace != nil {
 		if err := m.Workspace.validate(dir, &p.ready.Deployment); err != nil {
 			return nil, err
@@ -153,6 +148,16 @@ func parseBootstrapManifest(data []byte, dir string) (*manifestPreparation, erro
 		if err := validateWorkspaceCommandBindings(hasWorkspace, p.ready.WorkspaceCommands, p.ready.Gateway.WorkspaceBindings); err != nil {
 			return nil, err
 		}
+	}
+	listeners := []*bootstrapTLSListener{&listener, m.Listeners.Inbox, m.Listeners.Workspace, m.Listeners.Execution, m.Listeners.Gateway, gatewayHTTP,
+		access.inboxDecision.tlsListener(), access.workspaceDecision.tlsListener(), access.executionDecision.tlsListener(),
+		access.gatewayDecision.tlsListener(), p.workspaceExecution.tlsListener()}
+	if err := p.planRegisteredRuntimes(dir, listeners); err != nil {
+		return nil, err
+	}
+	listeners = append(listeners, p.registeredListener.tlsListener())
+	if err := validateBootstrapListenerSet(listeners[0], listeners[1:]...); err != nil {
+		return nil, err
 	}
 	if m.Telemetry != nil {
 		if err := m.Telemetry.validate(dir); err != nil {

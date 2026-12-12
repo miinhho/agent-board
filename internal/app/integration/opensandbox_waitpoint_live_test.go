@@ -257,7 +257,7 @@ func awaitLiveSignalAck(t *testing.T, ctx context.Context, inbox inboxv1.InboxSe
 
 func startLiveControl(t *testing.T, binary, manifest string) *exec.Cmd {
 	t.Helper()
-	if category := app.CheckManifest(manifest); category != "" {
+	if category := app.CheckManifest(manifest, nil); category != "" {
 		t.Fatalf("check manifest: %s", category)
 	}
 	process := exec.Command(binary, "start", "--manifest", manifest)

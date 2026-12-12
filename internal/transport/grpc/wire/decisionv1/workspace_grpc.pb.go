@@ -19,8 +19,9 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	WorkspaceAdmission_Admit_FullMethodName     = "/agentboard.internal.access.decision.v1.WorkspaceAdmission/Admit"
-	WorkspaceAdmission_AdmitPair_FullMethodName = "/agentboard.internal.access.decision.v1.WorkspaceAdmission/AdmitPair"
+	WorkspaceAdmission_Admit_FullMethodName                  = "/agentboard.internal.access.decision.v1.WorkspaceAdmission/Admit"
+	WorkspaceAdmission_AdmitPair_FullMethodName              = "/agentboard.internal.access.decision.v1.WorkspaceAdmission/AdmitPair"
+	WorkspaceAdmission_AdmitRegisteredRuntime_FullMethodName = "/agentboard.internal.access.decision.v1.WorkspaceAdmission/AdmitRegisteredRuntime"
 )
 
 // WorkspaceAdmissionClient is the client API for WorkspaceAdmission service.
@@ -29,6 +30,7 @@ const (
 type WorkspaceAdmissionClient interface {
 	Admit(ctx context.Context, in *AdmitRequest, opts ...grpc.CallOption) (*AdmitResponse, error)
 	AdmitPair(ctx context.Context, in *AdmitPairRequest, opts ...grpc.CallOption) (*AdmitPairResponse, error)
+	AdmitRegisteredRuntime(ctx context.Context, in *AdmitRegisteredRuntimeRequest, opts ...grpc.CallOption) (*AdmitRegisteredRuntimeResponse, error)
 }
 
 type workspaceAdmissionClient struct {
@@ -59,12 +61,23 @@ func (c *workspaceAdmissionClient) AdmitPair(ctx context.Context, in *AdmitPairR
 	return out, nil
 }
 
+func (c *workspaceAdmissionClient) AdmitRegisteredRuntime(ctx context.Context, in *AdmitRegisteredRuntimeRequest, opts ...grpc.CallOption) (*AdmitRegisteredRuntimeResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AdmitRegisteredRuntimeResponse)
+	err := c.cc.Invoke(ctx, WorkspaceAdmission_AdmitRegisteredRuntime_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // WorkspaceAdmissionServer is the server API for WorkspaceAdmission service.
 // All implementations must embed UnimplementedWorkspaceAdmissionServer
 // for forward compatibility.
 type WorkspaceAdmissionServer interface {
 	Admit(context.Context, *AdmitRequest) (*AdmitResponse, error)
 	AdmitPair(context.Context, *AdmitPairRequest) (*AdmitPairResponse, error)
+	AdmitRegisteredRuntime(context.Context, *AdmitRegisteredRuntimeRequest) (*AdmitRegisteredRuntimeResponse, error)
 	mustEmbedUnimplementedWorkspaceAdmissionServer()
 }
 
@@ -80,6 +93,9 @@ func (UnimplementedWorkspaceAdmissionServer) Admit(context.Context, *AdmitReques
 }
 func (UnimplementedWorkspaceAdmissionServer) AdmitPair(context.Context, *AdmitPairRequest) (*AdmitPairResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method AdmitPair not implemented")
+}
+func (UnimplementedWorkspaceAdmissionServer) AdmitRegisteredRuntime(context.Context, *AdmitRegisteredRuntimeRequest) (*AdmitRegisteredRuntimeResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method AdmitRegisteredRuntime not implemented")
 }
 func (UnimplementedWorkspaceAdmissionServer) mustEmbedUnimplementedWorkspaceAdmissionServer() {}
 func (UnimplementedWorkspaceAdmissionServer) testEmbeddedByValue()                            {}
@@ -138,6 +154,24 @@ func _WorkspaceAdmission_AdmitPair_Handler(srv interface{}, ctx context.Context,
 	return interceptor(ctx, in, info, handler)
 }
 
+func _WorkspaceAdmission_AdmitRegisteredRuntime_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AdmitRegisteredRuntimeRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(WorkspaceAdmissionServer).AdmitRegisteredRuntime(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: WorkspaceAdmission_AdmitRegisteredRuntime_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(WorkspaceAdmissionServer).AdmitRegisteredRuntime(ctx, req.(*AdmitRegisteredRuntimeRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // WorkspaceAdmission_ServiceDesc is the grpc.ServiceDesc for WorkspaceAdmission service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -152,6 +186,10 @@ var WorkspaceAdmission_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "AdmitPair",
 			Handler:    _WorkspaceAdmission_AdmitPair_Handler,
+		},
+		{
+			MethodName: "AdmitRegisteredRuntime",
+			Handler:    _WorkspaceAdmission_AdmitRegisteredRuntime_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

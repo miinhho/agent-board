@@ -29,13 +29,43 @@ func (a assembly) gatewayModule() fx.Option {
 		in.Resources.own(store.Close)
 		return service, nil
 	})
-	return fx.Options(service, fx.Supply(a.programs),
+	return fx.Options(service,
 		fx.Provide(func(in struct {
 			fx.In
-			Commands *workspace.ApprovedCommands `optional:"true"`
-			Programs runtimePrograms
-		}) *gateway.CommandRouter {
-			return newInstalledCommandRouter(in.Commands, a.plan.WorkspaceCommands, a.managed.Gateway.WorkspaceBindings, in.Programs)
+			RoleResources
+			Peers     installedPeers
+			Commands  *workspace.ApprovedCommands `optional:"true"`
+			Workspace managedWorkspace            `optional:"true"`
+		}) (*gateway.CommandRouter, error) {
+			settings := a.managed.RegisteredGateway
+			capacity := len(a.programs)
+			if settings != nil {
+				capacity = len(settings.Routes)
+			}
+			router := newInstalledCommandRouter(in.Commands, a.plan.WorkspaceCommands, a.managed.Gateway.WorkspaceBindings, capacity)
+			authority := a.managed.Access.AuthorityID
+			switch {
+			case settings != nil:
+				conn, err := dialInstalledPeer(settings.Target, settings.TLS, in.Telemetry.dialOptions()...)
+				if err != nil {
+					return nil, err
+				}
+				in.Peers.own(conn.Close)
+				client, err := grpctransport.NewRegisteredRuntimeClient(conn, settings.Grant, settings.WorkloadID,
+					func(context.Context) (string, error) { return settings.Bearer, nil })
+				if err != nil {
+					return nil, err
+				}
+				for _, route := range settings.Routes {
+					bindRegisteredRoute(router, route, authority, client.Invoke)
+				}
+			case in.Workspace.registered != nil:
+				invoke := invokeJoinedRegisteredRuntime(in.Workspace.registered)
+				for _, item := range a.programs {
+					bindRegisteredRoute(router, item.route, authority, invoke)
+				}
+			}
+			return router, nil
 		}),
 		fx.Invoke(a.mountGateway),
 	)
@@ -67,7 +97,14 @@ func (a assembly) workspaceModule() fx.Option {
 			stopObservers()
 			return store.Close()
 		})
-		peer, err := a.mountWorkspace(managed, in.Peers, in.Telemetry)
+		registered, err := a.programs.workspaceCommands()
+		if err != nil {
+			return nil, managedWorkspace{}, err
+		}
+		if registered != nil {
+			in.Resources.own(func() error { return registered.Close(context.Background()) })
+		}
+		peer, err := a.mountWorkspace(managed, registered, in.Peers, in.Telemetry)
 		if err != nil {
 			return nil, managedWorkspace{}, err
 		}

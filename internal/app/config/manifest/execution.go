@@ -27,31 +27,40 @@ func (g *bootstrapGrants) plan(dir string) bool {
 }
 
 func (g *bootstrapGrants) preflight(authority string) (*auth.TrackedGrant, error) {
-	var keys [2]bootstrapGrantKey
-	defer func() {
-		for i := range keys {
-			clear(keys[i].Key)
-		}
-	}()
-	for i, selected := range [...]struct{ file, purpose string }{{g.Run, "run"}, {g.Stop, "stop"}} {
-		if err := decodeExecutionSecret(selected.file, &keys[i]); err != nil {
-			return nil, fmt.Errorf("tracked grants: %w", err)
-		}
-		if keys[i].AuthorityID != authority || keys[i].Purpose != selected.purpose {
-			return nil, errors.New("tracked grant key does not match the authority or purpose")
-		}
+	run, err := loadBootstrapGrantKey(g.Run, authority, "run")
+	if err != nil {
+		return nil, fmt.Errorf("tracked grants: %w", err)
 	}
-	return auth.NewTrackedGrant(authority, keys[0].Key, keys[1].Key)
+	defer clear(run)
+	stop, err := loadBootstrapGrantKey(g.Stop, authority, "stop")
+	if err != nil {
+		return nil, fmt.Errorf("tracked grants: %w", err)
+	}
+	defer clear(stop)
+	return auth.NewTrackedGrant(authority, run, stop)
 }
 
-func decodeExecutionSecret[T any](path string, dst *T) error {
+func loadBootstrapGrantKey(path, authority, purpose string) ([]byte, error) {
+	var key bootstrapGrantKey
+	if err := decodeBootstrapSecret(path, &key); err != nil {
+		clear(key.Key)
+		return nil, err
+	}
+	if key.AuthorityID != authority || key.Purpose != purpose {
+		clear(key.Key)
+		return nil, errors.New("grant key does not match the authority or purpose")
+	}
+	return key.Key, nil
+}
+
+func decodeBootstrapSecret[T any](path string, dst *T) error {
 	value, err := readFile(path, maxCredentialBytes)
 	if err != nil {
 		return err
 	}
 	defer clear(value)
 	if !decodeJSON(value, dst) {
-		return errors.New("invalid Execution secret payload")
+		return errors.New("invalid deployment secret payload")
 	}
 	return nil
 }
@@ -121,7 +130,7 @@ func (m *bootstrapExecutionManifest) preflight(authority string, keys *bootstrap
 	r := &config.ExecutionReady{Bearers: make(map[config.WorkloadScope]string, len(m.Credentials))}
 	for _, c := range m.Credentials {
 		var bearer bootstrapWorkloadBearer
-		if err := decodeExecutionSecret(c.BearerFile, &bearer); err != nil {
+		if err := decodeBootstrapSecret(c.BearerFile, &bearer); err != nil {
 			return nil, fmt.Errorf("execution workload credential: %w", err)
 		}
 		if bearer.AuthorityID != authority || bearer.Scope != c.Scope ||

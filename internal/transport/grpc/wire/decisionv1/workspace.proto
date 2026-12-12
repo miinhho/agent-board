@@ -9,4 +9,17 @@ option go_package = "github.com/miinhho/agent-board/internal/transport/grpc/wire
 service WorkspaceAdmission {
   rpc Admit(AdmitRequest) returns (AdmitResponse);
   rpc AdmitPair(AdmitPairRequest) returns (AdmitPairResponse);
+  rpc AdmitRegisteredRuntime(AdmitRegisteredRuntimeRequest) returns (AdmitRegisteredRuntimeResponse);
+}
+
+message AdmitRegisteredRuntimeRequest {
+  string namespace = 1;
+  string owner_id = 2;
+  string credential_id = 3;
+  string expected_workload_id = 4;
+}
+
+message AdmitRegisteredRuntimeResponse {
+  string authority_id = 1;
+  bool admitted = 2;
 }

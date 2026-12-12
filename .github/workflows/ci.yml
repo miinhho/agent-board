@@ -102,3 +102,11 @@ jobs:
           retention-days: 7
       - name: Enforce Go package boundaries
         run: make arch-lint
+      - name: Check that Gateway composition can omit the WASM engine
+        shell: bash
+        run: |
+          dependencies="$(go list -deps ./internal/app)"
+          if grep -Eq '^github\.com/tetratelabs/wazero(/|$)' <<< "$dependencies"; then
+            echo "Application composition imports wazero without an injected runtime."
+            exit 1
+          fi

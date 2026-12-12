@@ -2,6 +2,9 @@ package app
 
 import (
 	"context"
+	"crypto/tls"
+
+	"google.golang.org/grpc"
 
 	"github.com/miinhho/agent-board/internal/access"
 	"github.com/miinhho/agent-board/internal/app/config"
@@ -62,6 +65,7 @@ func (a assembly) mountGateway(service *gateway.Service, commands *gateway.Comma
 	if err != nil {
 		return err
 	}
+	admission.registered = a.managed.RegisteredGateway != nil || len(a.programs) != 0
 	sockets := a.sockets
 	runtime, err := newInstalledGateway(a.managed.Gateway, a.plan.GatewayRoutes, sockets[manifestGatewayPublic].TLS, service, admission, commands, tel)
 	if err != nil {
@@ -116,16 +120,31 @@ func registerManifestAccess(sockets *manifestSockets, ready config.AccessReady, 
 
 type managedWorkspace struct {
 	peer          execution.TrackedWorkspace
+	registered    *workspace.RegisteredCommands
 	stopObservers func()
 }
 
-func (a assembly) mountWorkspace(service *workspace.PolicyService, peers installedPeers, tel *telemetry) (managedWorkspace, error) {
-	decisions, err := peers.pairAuthority(Workspace)
+func (a assembly) mountWorkspace(service *workspace.PolicyService, registered *workspace.RegisteredCommands, peers installedPeers, tel *telemetry) (managedWorkspace, error) {
+	decisions, err := peers.workspaceAuthority()
 	if err != nil {
 		return managedWorkspace{}, err
 	}
 	ready, sockets := a.managed, a.sockets
-	var mounted managedWorkspace
+	mounted := managedWorkspace{registered: registered}
+	if settings := ready.RegisteredWorkspace; settings != nil {
+		receiver := settings.Receiver
+		configTLS := receiver.TLS.Clone()
+		configTLS.ClientAuth = tls.RequireAndVerifyClientCert
+		configTLS.VerifyConnection = config.VerifyPeerLeaf(receiver.Client)
+		configTLS.SessionTicketsDisabled = true
+		server := roleGRPC(configTLS, append(tel.serverOptions(), grpc.WaitForHandlers(true),
+			grpc.MaxRecvMsgSize(grpctransport.RegisteredRuntimeMaxRequestBytes),
+			grpc.MaxSendMsgSize(grpctransport.RegisteredRuntimeMaxResponseBytes))...)
+		if err := grpctransport.RegisterRegisteredRuntimeServer(server, registered, decisions, settings.Grant, ready.Access.AuthorityID, settings.WorkloadID); err != nil {
+			return managedWorkspace{}, err
+		}
+		sockets[manifestWorkspaceRegistered].receiver = server
+	}
 	server, err := grpctransport.NewManagedWorkspaceReceiver(sockets[manifestWorkspacePublic].TLS, service, ready.Access.AuthorityID, decisions, tel.serverOptions()...)
 	if err != nil {
 		return managedWorkspace{}, err
@@ -154,7 +173,7 @@ func (a assembly) mountWorkspace(service *workspace.PolicyService, peers install
 
 func (a assembly) managedExecution(targets executionTargets, cfg *execution.Config) (installedExecutionAuthority, execution.WorkloadAssignmentAdmission, error) {
 	ready, peers, tel := a.managed, targets.Peers, targets.Telemetry
-	decisions, err := peers.pairAuthority(Execution)
+	decisions, err := peers.executionAuthority()
 	if err != nil {
 		return nil, nil, err
 	}

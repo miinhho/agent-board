@@ -192,6 +192,37 @@ func readSnapshotDuringPolicyChanges(t *testing.T, open func() *testStore) {
 	wantError(t, err, access.ErrUnauthenticated)
 }
 
+func TestRegisteredRuntimeRejectsExpiredOriginCredential(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	s := openStore(t, filepath.Join(t.TempDir(), "access.sqlite"))
+	owner := user("admin")
+	admin, _ := enrollAdmin(t, s, owner)
+	now := time.Date(2026, 12, 11, 0, 0, 0, 1, time.UTC)
+	s.now = func() time.Time { return now }
+	workload := identity.Principal{Kind: identity.Workload, SubjectID: "runtime"}
+	_, err := s.CreatePrincipal(ctx, admin, "create-runtime", workload)
+	mustOK(t, err)
+	_, err = s.CreateNamespace(ctx, admin, "create-red", "red")
+	mustOK(t, err)
+	for _, p := range []identity.Principal{owner, workload} {
+		_, err = s.SetAssignment(ctx, admin, "assign-"+p.SubjectID, p, "red", access.Member)
+		mustOK(t, err)
+	}
+	worker := issue(t, s, admin, "workload-key", workload, access.CredentialSpec{Label: "workload"})
+	expiry := now.Add(time.Nanosecond)
+	origin := issue(t, s, admin, "origin-key", owner, access.CredentialSpec{Label: "origin", ExpiresAt: expiry})
+	request := access.RegisteredRuntimeAdmission{
+		AuthorityID: s.AuthorityID(), Namespace: "red", OwnerID: owner.SubjectID,
+		CredentialID: origin.Receipt.Event.Result.Credential.ID, WorkloadID: workload.SubjectID,
+	}
+	mustOK(t, s.AdmitRegisteredRuntime(ctx, worker.Bearer, request))
+	now = expiry
+	wantError(t, s.AdmitRegisteredRuntime(ctx, worker.Bearer, request), access.ErrPermissionDenied)
+	_, err = s.Admit(ctx, admin, request.Namespace)
+	mustOK(t, err)
+}
+
 func TestCredentialExpiresAtExactBoundary(t *testing.T) {
 	t.Parallel()
 	s := openStore(t, filepath.Join(t.TempDir(), "access.sqlite"))

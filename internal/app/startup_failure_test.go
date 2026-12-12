@@ -87,7 +87,7 @@ func TestManifestClosesAcquiredResourcesAfterGraphConstruction(t *testing.T) {
 			cleanupFailure := errors.New("release witness")
 			var acquired *gateway.Service
 			closes := 0
-			err := serveManifest(ctx, ready, fx.Supply(worker), fx.Invoke(func(svc *gateway.Service, resources *buildResources) error {
+			err := serveManifest(ctx, ready, nil, fx.Supply(worker), fx.Invoke(func(svc *gateway.Service, resources *buildResources) error {
 				acquired = svc
 				if _, err := svc.ListCapabilities(ctx, startupTestActor()); err != nil {
 					return err
@@ -155,7 +155,7 @@ func TestManifestJoinsServingBeforeReleasingResources(t *testing.T) {
 			closes := 0
 			done := make(chan error, 1)
 			go func() {
-				done <- serveManifest(life, ready, fx.Supply(worker), fx.Invoke(func(svc *gateway.Service, resources *buildResources, servers *manifestServers) {
+				done <- serveManifest(life, ready, nil, fx.Supply(worker), fx.Invoke(func(svc *gateway.Service, resources *buildResources, servers *manifestServers) {
 					acquired = svc
 					resources.own(func() error {
 						closes++

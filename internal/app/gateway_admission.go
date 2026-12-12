@@ -11,6 +11,8 @@ import (
 	grpctransport "github.com/miinhho/agent-board/internal/transport/grpc"
 )
 
+type registeredRuntimeOriginKey struct{}
+
 // The composition owner supplies either its joined Access store or a dedicated
 // split Access client. Domain endpoints own neither resource.
 type gatewayAdmission struct {
@@ -19,6 +21,7 @@ type gatewayAdmission struct {
 	caller         func(context.Context, string) (access.CallerSnapshot, error)
 	pushCredential func(context.Context, string, identity.Actor, string) error
 	inventory      access.InventoryAdmitter
+	registered     bool
 }
 
 func (a *gatewayAdmission) admit(ctx context.Context, bearer, namespace string) (context.Context, error) {
@@ -32,6 +35,9 @@ func (a *gatewayAdmission) admit(ctx context.Context, bearer, namespace string) 
 	ctx = grpctransport.WithDecision(ctx, admission)
 	ctx = a2ahttp.WithPushCredential(ctx, gateway.PushCredentialRef{AuthorityID: admission.AuthorityID, CredentialID: admission.CredentialID})
 	ctx = gateway.WithDispatchAdmission(ctx, gateway.LiveDispatch(admission, decide))
+	if a.registered {
+		ctx = context.WithValue(ctx, registeredRuntimeOriginKey{}, admission)
+	}
 	return ctx, nil
 }
 

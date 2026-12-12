@@ -61,6 +61,7 @@ type manifestPreparation struct {
 	access             bootstrapAccessPlan
 	databases          map[config.Role]bootstrapDatabasePlan
 	workspaceExecution *bootstrapDecisionPlan
+	registeredListener *bootstrapDecisionPlan
 	ready              Ready
 }
 
@@ -71,7 +72,7 @@ func (p *manifestPreparation) preflight() (Ready, error) {
 			return Ready{}, fmt.Errorf("%w: %w", errBootstrapAmbient, err)
 		}
 	}
-	var storage [22]crypto.PublicKey
+	var storage [24]crypto.PublicKey
 	keys := bootstrapTLSKeys(storage[:0])
 	if err := prepareManifestDatabases(p.databases, &ready.Deployment, &keys); err != nil {
 		return Ready{}, err
@@ -118,6 +119,9 @@ func (p *manifestPreparation) preflight() (Ready, error) {
 		if err := m.Gateway.preflight(ready, &keys); err != nil {
 			return Ready{}, err
 		}
+	}
+	if err := p.preflightRegisteredRuntimes(&keys); err != nil {
+		return Ready{}, err
 	}
 	ready.Access, err = p.access.preflight(m.Roles, &keys)
 	if err != nil {

@@ -12,6 +12,7 @@ components:
   inbox: {in: internal/inbox}
   workspace: {in: internal/workspace}
   runtime: {in: internal/toolruntime}
+  runtime-catalog: {in: [internal/toolruntime/catalog, internal/toolruntime/internal/regularfile]}
   access-store: {in: [internal/access/storage, internal/access/storage/**]}
   execution-store: {in: [internal/execution/storage, internal/execution/storage/**]}
   gateway-store: {in: [internal/gateway/storage, internal/gateway/storage/**]}
@@ -38,7 +39,8 @@ deps:
   gateway: {mayDependOn: [foundation, gateway-upstream, access]}
   inbox: {mayDependOn: [foundation]}
   workspace: {mayDependOn: [foundation, access]}
-  runtime: {mayDependOn: [foundation]}
+  runtime: {mayDependOn: [foundation, runtime-catalog]}
+  runtime-catalog: {mayDependOn: [foundation, runtime-catalog]}
   access-store: {mayDependOn: [access-store, access, database, foundation]}
   execution-store: {mayDependOn: [execution-store, execution, database, foundation, execution-store-setup]}
   gateway-store: {mayDependOn: [gateway-store, gateway, database, foundation]}
@@ -52,7 +54,7 @@ deps:
   foundation: {mayDependOn: [foundation]}
   private-wire: {mayDependOn: [wire, private-wire]}
   transport: {mayDependOn: [wire, private-wire, foundation, transport-platform, gateway-protocol, access, execution, gateway, inbox, workspace]}
-  manifest: {mayDependOn: [manifest, foundation, database, gateway-protocol, access, gateway, runtime, workspace, workspace-provider]}
+  manifest: {mayDependOn: [manifest, foundation, database, gateway-protocol, access, gateway, runtime-catalog, workspace, workspace-provider]}
   composition: {anyProjectDeps: true}
   fixtures: {anyProjectDeps: true}
   sdk: {mayDependOn: [wire]}
