@@ -3,6 +3,7 @@ package execution
 import (
 	"context"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -31,26 +32,24 @@ func (s *emptyDispatchWake) NextWake(ctx context.Context, _ int, _ bool, _ WakeB
 	return time.Time{}, time.Time{}, ctx.Err()
 }
 
-func blockedDispatchSpan(t *testing.T, ctx context.Context, name string) (trace.Tracer, <-chan struct{}, chan<- struct{}) {
+func blockedDispatchSpan(t *testing.T, name string) (trace.Tracer, <-chan struct{}, func()) {
 	t.Helper()
 	entered, release := make(chan struct{}), make(chan struct{})
 	provider := sdktrace.NewTracerProvider(sdktrace.WithSyncer(traceExportFunc(func(span sdktrace.ReadOnlySpan) {
 		if span.Name() == name {
 			close(entered)
-			select {
-			case <-release:
-			case <-ctx.Done():
-			}
+			<-release
 		}
 	})))
 	t.Cleanup(func() { check(t, provider.Shutdown(context.Background())) })
-	return provider.Tracer("dispatch-observer"), entered, release
+	return provider.Tracer("dispatch-observer"), entered, sync.OnceFunc(func() { close(release) })
 }
 
 func awaitDispatch[T any](t *testing.T, ctx context.Context, ch <-chan T, event string) T {
 	t.Helper()
 	select {
 	case v := <-ch:
+		check(t, ctx.Err())
 		return v
 	case <-ctx.Done():
 		t.Fatalf("waiting for %s: %v", event, ctx.Err())
@@ -64,7 +63,8 @@ func TestCommittedSubmissionWakesDispatcherBeforeOriginEnds(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 			defer cancel()
-			tracer, observing, release := blockedDispatchSpan(t, ctx, "execution.run.origin")
+			tracer, observing, release := blockedDispatchSpan(t, "execution.run.origin")
+			defer release()
 			started := make(chan AttemptInput, 1)
 			runner := programFunc(func(_ context.Context, in AttemptInput) (Outcome, error) {
 				started <- in
@@ -121,7 +121,7 @@ func TestCommittedSubmissionWakesDispatcherBeforeOriginEnds(t *testing.T) {
 			awaitDispatch(t, ctx, observing, "origin span export")
 			close(sleep)
 			attempt := awaitDispatch(t, ctx, started, "committed Run while origin export is blocked")
-			close(release)
+			release()
 			result := awaitDispatch(t, ctx, submitted, "submission result")
 			check(t, result.err)
 			if attempt.Run.ID != result.id {
@@ -134,9 +134,11 @@ func TestCommittedSubmissionWakesDispatcherBeforeOriginEnds(t *testing.T) {
 func TestCommittedParkFreesLocalSlotBeforeSpanEnds(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
-	tracer, observing, release := blockedDispatchSpan(t, ctx, "execution.run.park")
+	tracer, observing, release := blockedDispatchSpan(t, "execution.run.park")
+	defer release()
 	started := make(chan AttemptInput, 3)
 	revoked, unwind, park := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	defer close(unwind)
 	s := testOpen(t, "", func(cfg *Config) {
 		cfg.MaxConcurrent, cfg.Tracer = 1, tracer
 		cfg.Runner = programFunc(func(attempt context.Context, in AttemptInput) (Outcome, error) {
@@ -145,15 +147,12 @@ func TestCommittedParkFreesLocalSlotBeforeSpanEnds(t *testing.T) {
 			case "unwind":
 				<-attempt.Done()
 				close(revoked)
-				select {
-				case <-unwind:
-				case <-ctx.Done():
-				}
+				<-unwind
 			case "park":
 				select {
 				case <-park:
-				case <-ctx.Done():
-					return Outcome{}, ctx.Err()
+				case <-attempt.Done():
+					return Outcome{}, attempt.Err()
 				}
 				if err := in.PrepareWait(attempt, "approval"); err != nil {
 					return Outcome{}, err
@@ -191,6 +190,4 @@ func TestCommittedParkFreesLocalSlotBeforeSpanEnds(t *testing.T) {
 	if got := awaitDispatch(t, ctx, started, "queued runner while park export is blocked"); got.Run.ID != third.ID {
 		t.Fatalf("started Run %q, want %q", got.Run.ID, third.ID)
 	}
-	close(release)
-	close(unwind)
 }

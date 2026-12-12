@@ -116,6 +116,7 @@ func (s *Service) runLoop(ctx context.Context) {
 			workers.Go(func() {
 				parked := s.runProgram(s.runTraceParent(attemptCtx, input.TraceContext), input.AttemptInput)
 				cancel()
+				// Release the runner slot before observation; Stop still joins this goroutine.
 				select {
 				case finished <- id:
 				case <-ctx.Done():
