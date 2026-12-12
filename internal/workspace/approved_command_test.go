@@ -20,6 +20,7 @@ import (
 	"github.com/miinhho/agent-board/internal/platform/command"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/miinhho/agent-board/internal/workspace"
+	"github.com/miinhho/agent-board/internal/workspace/opensandbox"
 )
 
 var approvedDefinition = workspace.ApprovedCommandDefinition{
@@ -172,6 +173,7 @@ func TestApprovedCommandReturnsNoPartialResultAndRequestsDeletion(t *testing.T) 
 		{"provider deadline", approvedEvents(`{"type":"error","error":{"ename":"CommandTimeout","exit_code":-1}}`), workspace.ErrCommandDeadline},
 		{"invalid stdout", approvedEvents(`{"type":"stdout","text":"not JSON"}`, `{"type":"execution_complete","exit_code":0}`), workspace.ErrInvalidCommandOutput},
 		{"not stdout", approvedEvents(`{"type":"result","text":"{}"}`, `{"type":"execution_complete","exit_code":0}`), workspace.ErrInvalidCommandOutput},
+		{"late output in compatibility mode", approvedEvents(`{"type":"execution_complete","exit_code":0}`, `{"type":"stdout","text":"late"}`), workspace.ErrInvalidCommandOutput},
 		{"missing terminal event", approvedEvents(), workspace.ErrInvalidCommandOutput},
 		{"unproven exit", approvedEvents(`{"type":"execution_complete"}`), workspace.ErrInvalidCommandOutput},
 		{"decoded output limit", approvedEvents(fmt.Sprintf(`{"type":"stderr","text":%q}`, strings.Repeat("x", 128)), `{"type":"execution_complete","exit_code":0}`), workspace.ErrCommandOutputOverflow},
@@ -220,6 +222,54 @@ func TestApprovedCommandReturnsNoPartialResultAndRequestsDeletion(t *testing.T) 
 	}
 }
 
+func TestApprovedCommandNativeCompletionRejectsInvalidOutput(t *testing.T) {
+	const complete = `{"type":"execution_complete","exit_code":0}`
+	const stdout = `{"type":"stdout","text":"{}"}`
+	for _, tc := range []struct {
+		name, body string
+		truncated  bool
+		want       error
+	}{
+		{"missing exit code", stdout + "\n" + `{"type":"execution_complete"}` + "\n", false, workspace.ErrInvalidCommandOutput},
+		{"nonzero exit", stdout + "\n" + `{"type":"execution_complete","exit_code":7}` + "\n", false, workspace.ErrCommandNonzeroExit},
+		{"incomplete JSON", `{"type":"stdout","text":"{"}` + "\n" + complete + "\n", false, workspace.ErrInvalidCommandOutput},
+		{"mixed framing", stdout + "\n\ndata: not-json\n" + complete + "\n\n", false, workspace.ErrInvalidCommandOutput},
+		{"read error with terminal bytes", stdout + "\n\n" + complete, true, workspace.ErrCommandUnavailable},
+		{"decoded output overflow", fmt.Sprintf(`{"type":"stderr","text":%q}`, strings.Repeat("x", 129)) + "\n" + complete + "\n", false, workspace.ErrCommandOutputOverflow},
+		{"native frame overflow", fmt.Sprintf(`{"type":"ping","text":%q}`, strings.Repeat("x", 8192)) + "\n" + stdout + "\n" + complete + "\n", false, workspace.ErrCommandOutputOverflow},
+		{"native stream overflow", strings.Repeat(fmt.Sprintf(`{"type":"ping","text":%q}`, strings.Repeat("x", 1024))+"\n", 96) + stdout + "\n" + complete + "\n", false, workspace.ErrCommandOutputOverflow},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mux := http.NewServeMux()
+			mux.HandleFunc("POST "+lifecycleURL, func(w http.ResponseWriter, r *http.Request) {
+				readCreate(t, r, approvedDefinition.Image, 60)
+				writeSandbox(t, w, http.StatusCreated, "Running", time.Now().Add(time.Minute))
+			})
+			approvedExecdFixture(t, mux, providerID, func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				if tc.truncated {
+					w.Header().Set("Content-Length", "1000")
+				}
+				_, _ = io.WriteString(w, tc.body)
+			})
+			var deletes atomic.Int32
+			mux.HandleFunc("DELETE "+lifecycleURL+"/"+providerID, func(w http.ResponseWriter, r *http.Request) {
+				checkControl(t, r)
+				deletes.Add(1)
+				w.WriteHeader(http.StatusNoContent)
+			})
+			provider := fixtureProvider(t, mux, opensandbox.Config{ApprovedCommandOutputCompleteOnExit: true})
+			service, err := workspace.NewService(nil, provider, policy)
+			requireError(t, err, nil)
+			got, err := service.RunApprovedCommand(testContext(t), owner, approvedDefinition, json.RawMessage(approvedInput))
+			requireError(t, err, tc.want)
+			if got != nil || deletes.Load() != 1 {
+				t.Fatalf("failed command returned %q, sent %d deletion requests", got, deletes.Load())
+			}
+		})
+	}
+}
+
 func TestApprovedCommandCancellationRequestsDeletion(t *testing.T) {
 	ctx, cancel := context.WithCancel(testContext(t))
 	defer cancel()
@@ -230,7 +280,8 @@ func TestApprovedCommandCancellationRequestsDeletion(t *testing.T) {
 	})
 	approvedExecdFixture(t, mux, providerID, func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
-		writeEvent(t, w, `{"type":"stdout","text":"{}"}`)
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "{\"type\":\"stdout\",\"text\":\"{}\"}\n\n")
 		w.(http.Flusher).Flush()
 		cancel()
 		<-r.Context().Done()
@@ -241,7 +292,8 @@ func TestApprovedCommandCancellationRequestsDeletion(t *testing.T) {
 		deletes.Add(1)
 		w.WriteHeader(http.StatusNoContent)
 	})
-	service, err := workspace.NewService(nil, newProvider(t, mux), policy)
+	provider := fixtureProvider(t, mux, opensandbox.Config{ApprovedCommandOutputCompleteOnExit: true})
+	service, err := workspace.NewService(nil, provider, policy)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -280,12 +332,14 @@ func TestApprovedCommandReportsLifecycleOutcomeWithoutConfirmingRuntimeExit(t *t
 				writeSandbox(t, w, http.StatusCreated, "Running", time.Now().Add(time.Minute))
 			})
 			approvedExecdFixture(t, mux, providerID, func(w http.ResponseWriter, _ *http.Request) {
-				approvedEvents(`{"type":"execution_complete","exit_code":0}`)(t, w)
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, "{\"type\":\"stdout\",\"text\":\"{}\"}\n\n{\"type\":\"execution_complete\",\"exit_code\":0}\n\n")
 			})
 			mux.HandleFunc("DELETE "+lifecycleURL+"/"+providerID, func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(tc.status)
 			})
-			service, err := workspace.NewService(nil, newProvider(t, mux), policy)
+			provider := fixtureProvider(t, mux, opensandbox.Config{ApprovedCommandOutputCompleteOnExit: true})
+			service, err := workspace.NewService(nil, provider, policy)
 			requireError(t, err, nil)
 			result, err := service.RunApprovedCommand(testContext(t), owner, approvedDefinition, json.RawMessage(approvedInput))
 			requireError(t, err, tc.wantErr)

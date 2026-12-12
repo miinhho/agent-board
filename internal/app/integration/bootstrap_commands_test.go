@@ -124,8 +124,11 @@ func TestInstalledManagedCommands(t *testing.T) {
 		"workspace": map[string]any{
 			"database":      db("workspace"),
 			"create_limits": map[string]any{"approved_images": []string{image}, "max_ttl": "5m"},
-			"provider":      map[string]string{"name": config.WorkspaceProviderName, "origin": provider.URL, "ca": "root.pem", "execd_ca": "root.pem", "api_key_file": providerKeyFile},
-			"commands":      []config.WorkspaceCommandSettings{{Policy: workspacePolicy, Image: image, Argv: []string{"/usr/bin/approved"}}},
+			"provider": map[string]any{
+				"name": config.WorkspaceProviderName, "origin": provider.URL, "ca": "root.pem", "execd_ca": "root.pem", "api_key_file": providerKeyFile,
+				"approved_command_output_complete_on_exit": true,
+			},
+			"commands": []config.WorkspaceCommandSettings{{Policy: workspacePolicy, Image: image, Argv: []string{"/usr/bin/approved"}}},
 		},
 		"gateway": map[string]any{
 			"database": db("gateway"), "upstream_ca": "root.pem", "http": web,
@@ -270,7 +273,10 @@ func installedCommandProvider(t *testing.T, cert tls.Certificate, image, input, 
 			t.Error("execd received missing or mis-scoped credentials")
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = fmt.Fprintf(w, "data: {\"type\":\"stdout\",\"text\":%q}\n\ndata: {\"type\":\"execution_complete\",\"exit_code\":0}\n\n", output)
+		_, _ = fmt.Fprintf(w, "{\"type\":\"stdout\",\"text\":%q}\n\n{\"type\":\"execution_complete\",\"exit_code\":0}\n\n", output)
+		w.(http.Flusher).Flush()
+		// Model an execd that does not send EOF until after the client leaves.
+		<-r.Context().Done()
 	})
 	mux.HandleFunc("DELETE /v1/sandboxes/private", func(w http.ResponseWriter, _ *http.Request) {
 		deletes.Add(1)

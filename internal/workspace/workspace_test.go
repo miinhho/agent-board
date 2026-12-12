@@ -10,7 +10,6 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"reflect"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -372,6 +371,7 @@ func TestRunDistinguishesProgramExitFromProviderFailures(t *testing.T) {
 		{"missing exit code", `{"type":"execution_complete"}`, true, 0},
 		{"malformed terminal then success", "{\"type\":\"execution_complete\",\"exit_code\":\"0\"}\n{\"type\":\"execution_complete\",\"exit_code\":0}", true, 0},
 		{"missing exit then success", "{\"type\":\"execution_complete\"}\n{\"type\":\"execution_complete\",\"exit_code\":0}", true, 0},
+		{"duplicate exit", "{\"type\":\"execution_complete\",\"exit_code\":0}\n{\"type\":\"execution_complete\",\"exit_code\":0}", true, 0},
 		{"missing terminal event", `{"type":"stdout","text":"incomplete output"}`, true, 0},
 		{"failed to start", `{"type":"error","error":{"ename":"CommandStartError","evalue":"17"}}`, true, 0},
 	} {
@@ -381,11 +381,11 @@ func TestRunDistinguishesProgramExitFromProviderFailures(t *testing.T) {
 				writeJSON(t, w, http.StatusOK, map[string]string{"endpoint": "http://" + r.Host + "/execd"})
 			})
 			mux.HandleFunc("POST /execd/command", func(w http.ResponseWriter, r *http.Request) {
-				for _, event := range strings.Split(trial.event, "\n") {
-					writeEvent(t, w, event)
-				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, trial.event+"\n")
 			})
-			result, err := newProvider(t, mux).Run(testContext(t), providerID, workspace.Command{Argv: []string{"app"}})
+			provider := fixtureProvider(t, mux, opensandbox.Config{ApprovedCommandOutputCompleteOnExit: true})
+			result, err := provider.Run(testContext(t), providerID, workspace.Command{Argv: []string{"app"}})
 			if (err != nil) != trial.fail || result.ExitCode != trial.exit {
 				t.Fatalf("run = %+v, %v; want exit %d, provider error: %v", result, err, trial.exit, trial.fail)
 			}
@@ -395,9 +395,15 @@ func TestRunDistinguishesProgramExitFromProviderFailures(t *testing.T) {
 
 func newProvider(t *testing.T, handler http.Handler) *opensandbox.Provider {
 	t.Helper()
+	return fixtureProvider(t, handler, opensandbox.Config{})
+}
+
+func fixtureProvider(t *testing.T, handler http.Handler, cfg opensandbox.Config) *opensandbox.Provider {
+	t.Helper()
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
-	provider, err := opensandbox.New(opensandbox.Config{URL: server.URL, APIKey: providerKey, AllowLoopbackHTTP: true})
+	cfg.URL, cfg.APIKey, cfg.AllowLoopbackHTTP = server.URL, providerKey, true
+	provider, err := opensandbox.New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
