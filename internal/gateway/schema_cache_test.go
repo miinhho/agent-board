@@ -58,22 +58,25 @@ func TestSchemaCacheRetainsHotRevisionsAndRevalidatesEvictedOnes(t *testing.T) {
 	if retained := len(service.schemas.entries); retained != schemaCacheLimit {
 		t.Fatalf("retained %d validators, want a full bounded cache of %d", retained, schemaCacheLimit)
 	}
-	if service.schemas.entries[hot.InputSchema] == nil || service.schemas.entries[old.InputSchema] != nil {
+	if service.schemas.entries[hot.InputSchema] == nil ||
+		service.schemas.entries[old.InputSchema] != nil || service.schemas.entries[old.OutputSchema] != nil {
 		t.Fatal("eviction did not retain the hot revision and evict the inactive one")
 	}
-	invoke(1)
-	if _, err := invoker.InvokeCapability(t.Context(), actor, "example", ids[1], json.RawMessage(`{"n":0}`)); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("historical revision accepted a different input schema: %v", err)
-	}
+	dispatched := false
 	wrong := Invoker{Service: service, Upstream: func(_ context.Context, _ ToolRoute, _ json.RawMessage, admit func() error) (*InvocationResult, error) {
+		dispatched = true
 		if err := admit(); err != nil {
 			return nil, err
 		}
 		return &InvocationResult{Output: json.RawMessage(`{"out":0}`)}, nil
 	}}
-	if _, err := wrong.InvokeCapability(t.Context(), actor, "example", ids[1], json.RawMessage(`{"n":1}`)); !errors.Is(err, ErrUpstream) {
+	if _, err := wrong.InvokeCapability(t.Context(), actor, "example", ids[1], json.RawMessage(`{"n":0}`)); !errors.Is(err, ErrInvalid) || dispatched {
+		t.Fatalf("evicted revision dispatched invalid input: %v", err)
+	}
+	if _, err := wrong.InvokeCapability(t.Context(), actor, "example", ids[1], json.RawMessage(`{"n":1}`)); !errors.Is(err, ErrUpstream) || !dispatched {
 		t.Fatalf("historical revision accepted a different output schema: %v", err)
 	}
+	invoke(1)
 
 	var concurrent sync.WaitGroup
 	for n := range count {
