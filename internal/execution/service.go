@@ -53,15 +53,16 @@ type Store interface {
 }
 
 type Service struct {
-	store        Store
-	managedInbox ManagedInboxStore
-	stopClaim    func(context.Context, CommandStopClaim) (bool, error)
-	config       Config
-	wake         chan struct{}
-	stopWake     chan struct{}
-	lifecycle    sync.Mutex
-	stop         context.CancelFunc
-	done         chan struct{}
+	store            Store
+	managedInbox     ManagedInboxStore
+	stopClaim        func(context.Context, CommandStopClaim) (bool, error)
+	config           Config
+	wake             chan struct{}
+	stopWake         chan struct{}
+	inboxBindingWake chan struct{}
+	lifecycle        sync.Mutex
+	stop             context.CancelFunc
+	done             chan struct{}
 }
 
 // NewService binds the consumers to a store. Close it after Stop succeeds.
@@ -93,6 +94,9 @@ func newService(config Config, installed bool) (*Service, error) {
 		config.Logger = slog.Default()
 	}
 	service := &Service{config: config, wake: make(chan struct{}, 1)}
+	if installed && config.ExclusiveDispatch && hasInbox {
+		service.inboxBindingWake = make(chan struct{}, 1)
+	}
 	if installed {
 		stopper, ok := config.Runner.(CommandClaimStopper)
 		if !ok {

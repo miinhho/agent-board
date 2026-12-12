@@ -159,29 +159,50 @@ func (s *ServerStore) Subscribe(ctx context.Context, actor identity.Actor, req i
 	return tx.Commit()
 }
 
-func lockSubscription(ctx context.Context, q serverQueries, actor identity.Actor, name string) (int64, error) {
-	row, err := q.lockSubscription(ctx, postgresgen.LockSubscriptionParams{
-		NamespaceKey: lookupKey(actor.Namespace), NamespaceID: []byte(actor.Namespace), NameKey: lookupKey(name), Name: []byte(name),
-	})
+func subscriptionLookup(namespace, name string) postgresgen.LockSubscriptionParams {
+	return postgresgen.LockSubscriptionParams{
+		NamespaceKey: lookupKey(namespace), NamespaceID: []byte(namespace), NameKey: lookupKey(name), Name: []byte(name),
+	}
+}
+
+func authorizeServerSubscription(err error, workloadID []byte, owner string) error {
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, inbox.ErrNotFound
+		return inbox.ErrNotFound
 	}
 	if err != nil {
-		return 0, err
+		return err
 	}
-	if string(row.WorkloadID) != actor.SubjectID {
-		return 0, inbox.ErrPermissionDenied
+	if string(workloadID) != owner {
+		return inbox.ErrPermissionDenied
 	}
-	return row.ID, nil
+	return nil
+}
+
+func lockSubscription(ctx context.Context, q serverQueries, key postgresgen.LockSubscriptionParams, owner string) (int64, error) {
+	row, err := q.lockSubscription(ctx, key)
+	return row.ID, authorizeServerSubscription(err, row.WorkloadID, owner)
 }
 
 func (s *ServerStore) Claim(ctx context.Context, actor identity.Actor, name string, duration time.Duration) (inbox.Delivery, bool, error) {
+	key := subscriptionLookup(actor.Namespace, name)
+	read := serverQueries{postgres: s.postgres, mysql: s.mysql}
+	probe, err := read.probeClaim(ctx, postgresgen.ProbeClaimParams{
+		WorkloadID: []byte(actor.SubjectID), NamespaceKey: key.NamespaceKey, NamespaceID: key.NamespaceID, NameKey: key.NameKey, Name: key.Name,
+	})
+	if err := authorizeServerSubscription(err, probe.WorkloadID, actor.SubjectID); err != nil {
+		return inbox.Delivery{}, false, err
+	}
+	if !probe.Eligible {
+		return inbox.Delivery{}, false, nil
+	}
+
+	// A positive probe is advisory; reauthorize and select under the settlement lock.
 	tx, q, err := s.begin(ctx)
 	if err != nil {
 		return inbox.Delivery{}, false, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	sub, err := lockSubscription(ctx, q, actor, name)
+	sub, err := lockSubscription(ctx, q, key, actor.SubjectID)
 	if err != nil {
 		return inbox.Delivery{}, false, err
 	}
@@ -224,7 +245,7 @@ func (s *ServerStore) settle(ctx context.Context, actor identity.Actor, lease in
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	sub, err := lockSubscription(ctx, q, actor, lease.SubscriptionID)
+	sub, err := lockSubscription(ctx, q, subscriptionLookup(actor.Namespace, lease.SubscriptionID), actor.SubjectID)
 	if err != nil {
 		return err
 	}

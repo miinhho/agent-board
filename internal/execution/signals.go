@@ -94,9 +94,17 @@ func (s *Service) inboxLoop(ctx context.Context) {
 	// Every active worker can report completion even after cancellation.
 	finished := make(chan InboxBinding, inboxClaimLimit)
 	active := make(map[InboxBinding]struct{}, inboxClaimLimit)
-	var pending []InboxBinding
+	var snapshot, pending []InboxBinding
+	cache := s.inboxBindingWake != nil
+	dirty, refreshPending := true, false
 	for ctx.Err() == nil {
-		for len(pending) > 0 && len(active) < inboxClaimLimit && ctx.Err() == nil {
+		for len(active) < inboxClaimLimit && ctx.Err() == nil {
+			if len(pending) == 0 {
+				if !refreshPending {
+					break
+				}
+				pending, refreshPending = snapshot, false
+			}
 			binding := pending[0]
 			pending = pending[1:]
 			if _, busy := active[binding]; busy {
@@ -111,20 +119,42 @@ func (s *Service) inboxLoop(ctx context.Context) {
 		select {
 		case binding := <-finished:
 			delete(active, binding)
+			continue
+		case <-s.inboxBindingWake:
+			dirty = true
 		case <-tick.C:
-			// Drain the pending snapshot before adding new work so earlier
-			// bindings cannot repeatedly take the slots of later bindings.
-			if len(pending) == 0 {
-				bindings, err := s.store.InboxBindings(ctx)
-				if err == nil {
-					pending = bindings
-				} else if ctx.Err() == nil {
-					s.config.Logger.Error("poll execution subscriptions", "error", err)
-				}
-			}
-			tick.Reset(s.config.PollInterval)
+			dirty = dirty || (!cache && len(pending) == 0)
 		case <-ctx.Done():
 			return
+		}
+		if dirty {
+			// Only consume cues before reading. A commit during the read
+			// must leave a cue for another refresh.
+			select {
+			case <-s.inboxBindingWake:
+			default:
+			}
+			bindings, err := s.store.InboxBindings(ctx)
+			if err == nil {
+				snapshot, dirty = bindings, false
+				// Finish the current round, then poll the fresh snapshot
+				// without waiting for the next delivery tick.
+				refreshPending = cache && len(pending) != 0 && len(bindings) != 0
+			} else if ctx.Err() == nil {
+				s.config.Logger.Error("poll execution subscriptions", "error", err)
+			}
+		}
+		// A refresh never cuts short a pending round or forgets active workers.
+		if len(pending) == 0 {
+			pending, refreshPending = snapshot, false
+		}
+		if !cache {
+			snapshot = nil
+		}
+		if !cache || dirty || len(snapshot) != 0 {
+			tick.Reset(s.config.PollInterval)
+		} else {
+			tick.Stop()
 		}
 	}
 }

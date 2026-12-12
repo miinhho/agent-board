@@ -23,6 +23,14 @@ ON CONFLICT (namespace, name) DO NOTHING;
 -- name: FindSubscription :one
 SELECT id, topic, workload_id FROM inbox_subscriptions WHERE namespace = ? AND name = ?;
 
+-- name: ProbeClaim :one
+SELECT s.workload_id, CAST(CASE WHEN s.workload_id = sqlc.arg(workload_id) THEN EXISTS (
+    SELECT 1 FROM inbox_deliveries AS d WHERE d.subscription = s.id AND d.state = 'pending'
+        AND (d.expires_seconds IS NULL OR (d.expires_seconds, d.expires_nanos) <=
+            (CAST(sqlc.arg(now_seconds) AS INTEGER), CAST(sqlc.arg(now_nanos) AS INTEGER)))
+) ELSE 0 END AS INTEGER) AS eligible
+FROM inbox_subscriptions AS s WHERE s.namespace = sqlc.arg(namespace) AND s.name = sqlc.arg(name);
+
 -- name: Claim :one
 SELECT d.id, m.message_id, m.publisher_id, m.publisher_kind, m.payload,
        CAST(COALESCE(p.traceparent, '') AS TEXT) AS traceparent

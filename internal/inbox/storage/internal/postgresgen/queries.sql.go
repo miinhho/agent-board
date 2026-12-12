@@ -339,6 +339,45 @@ func (q *Queries) MatchMessage(ctx context.Context, arg MatchMessageParams) (int
 	return matches, err
 }
 
+const probeClaim = `-- name: ProbeClaim :one
+WITH clock AS (SELECT extract(epoch FROM clock_timestamp()) AS epoch)
+SELECT s.workload_id, CASE WHEN s.workload_id = $1 THEN EXISTS (
+    SELECT 1 FROM inbox_deliveries d CROSS JOIN clock
+    WHERE d.subscription_id = s.id AND d.state = 'pending'
+      AND (d.expires_seconds IS NULL OR (d.expires_seconds, d.expires_nanos) <=
+          (floor(clock.epoch)::bigint, ((clock.epoch - floor(clock.epoch)) * 1000000000)::integer))
+) ELSE false END AS eligible
+FROM inbox_subscriptions s JOIN inbox_namespaces n ON n.id = s.namespace
+WHERE n.namespace_key = $2 AND n.namespace_id = $3
+  AND s.name_key = $4 AND s.name = $5
+`
+
+type ProbeClaimParams struct {
+	WorkloadID   []byte
+	NamespaceKey []byte
+	NamespaceID  []byte
+	NameKey      []byte
+	Name         []byte
+}
+
+type ProbeClaimRow struct {
+	WorkloadID []byte
+	Eligible   bool
+}
+
+func (q *Queries) ProbeClaim(ctx context.Context, arg ProbeClaimParams) (ProbeClaimRow, error) {
+	row := q.db.QueryRowContext(ctx, probeClaim,
+		arg.WorkloadID,
+		arg.NamespaceKey,
+		arg.NamespaceID,
+		arg.NameKey,
+		arg.Name,
+	)
+	var i ProbeClaimRow
+	err := row.Scan(&i.WorkloadID, &i.Eligible)
+	return i, err
+}
+
 const publication = `-- name: Publication :one
 SELECT m.seq FROM inbox_messages m JOIN inbox_namespaces n ON n.id = m.namespace
 WHERE n.namespace_key = $1 AND n.namespace_id = $2 AND m.message_key = $3 AND m.message_id = $4

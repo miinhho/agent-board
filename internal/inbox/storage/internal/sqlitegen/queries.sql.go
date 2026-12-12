@@ -247,6 +247,41 @@ func (q *Queries) MatchMessage(ctx context.Context, arg MatchMessageParams) (int
 	return matches, err
 }
 
+const probeClaim = `-- name: ProbeClaim :one
+SELECT s.workload_id, CAST(CASE WHEN s.workload_id = ?1 THEN EXISTS (
+    SELECT 1 FROM inbox_deliveries AS d WHERE d.subscription = s.id AND d.state = 'pending'
+        AND (d.expires_seconds IS NULL OR (d.expires_seconds, d.expires_nanos) <=
+            (CAST(?2 AS INTEGER), CAST(?3 AS INTEGER)))
+) ELSE 0 END AS INTEGER) AS eligible
+FROM inbox_subscriptions AS s WHERE s.namespace = ?4 AND s.name = ?5
+`
+
+type ProbeClaimParams struct {
+	WorkloadID string
+	NowSeconds int64
+	NowNanos   int64
+	Namespace  string
+	Name       string
+}
+
+type ProbeClaimRow struct {
+	WorkloadID string
+	Eligible   int64
+}
+
+func (q *Queries) ProbeClaim(ctx context.Context, arg ProbeClaimParams) (ProbeClaimRow, error) {
+	row := q.db.QueryRowContext(ctx, probeClaim,
+		arg.WorkloadID,
+		arg.NowSeconds,
+		arg.NowNanos,
+		arg.Namespace,
+		arg.Name,
+	)
+	var i ProbeClaimRow
+	err := row.Scan(&i.WorkloadID, &i.Eligible)
+	return i, err
+}
+
 const publication = `-- name: Publication :one
 SELECT m.sequence FROM inbox_messages m WHERE m.namespace = ?1 AND m.message_id = ?2
 `

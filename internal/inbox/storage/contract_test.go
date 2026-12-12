@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"math"
 	"path/filepath"
@@ -25,6 +26,7 @@ func TestInboxStorageContract(t *testing.T) {
 				store := openContractStore(t, driver, contractTarget(t, driver))
 				testInboxRoutesAndAuthorizes(t, contractService(t, store, time.Minute))
 			})
+			t.Run("claim_without_lock", func(t *testing.T) { testClaimWithoutLock(t, driver) })
 			t.Run("competing", func(t *testing.T) { testCompetingStores(t, driver) })
 			t.Run("reopen", func(t *testing.T) { testReopenInbox(t, driver) })
 			t.Run("rollback", func(t *testing.T) { testInboxRollback(t, driver) })
@@ -93,6 +95,75 @@ func fixtureBind(driver, statement string) string {
 		return strings.Replace(statement, "?", "$1", 1)
 	}
 	return statement
+}
+
+func testClaimWithoutLock(t *testing.T, driver string) {
+	t.Helper()
+	ctx := t.Context()
+	target := contractTarget(t, driver)
+	store, blocker := openContractStore(t, driver, target), openContractStore(t, driver, target)
+	actor := identity.Actor{Namespace: "probe", Principal: identity.Principal{SubjectID: "owner", Kind: identity.Workload}}
+	for _, name := range []string{"empty", "held", "settled"} {
+		requireInboxError(t, store.Subscribe(ctx, actor, inbox.SubscribeRequest{Topic: name, SubscriptionID: name}), nil)
+	}
+	s := contractService(t, store, time.Hour)
+	for _, name := range []string{"held", "settled"} {
+		requireInboxError(t, s.Publish(ctx, actor, inbox.PublishRequest{Topic: name, MessageID: name}), nil)
+		delivery := claimTestDelivery(t, s, actor, name)
+		if name == "settled" {
+			requireInboxError(t, s.Ack(ctx, actor, delivery.Lease), nil)
+		}
+	}
+
+	if driver == "sqlite" {
+		// The immediate transaction reserves the writer; fail promptly if Claim tries to take it too.
+		_, err := store.testDB().ExecContext(ctx, `PRAGMA busy_timeout = 0`)
+		requireInboxError(t, err, nil)
+	}
+	tx, err := blocker.testDB().BeginTx(ctx, nil)
+	requireInboxError(t, err, nil)
+	defer func() { _ = tx.Rollback() }()
+	if driver != "sqlite" {
+		rows, err := tx.QueryContext(ctx, `SELECT id FROM inbox_subscriptions FOR UPDATE`)
+		requireInboxError(t, err, nil)
+		for rows.Next() {
+		}
+		requireInboxError(t, rows.Close(), nil)
+		requireInboxError(t, rows.Err(), nil)
+	}
+
+	other := actor
+	other.SubjectID += " "
+	for _, check := range []struct {
+		actor identity.Actor
+		name  string
+		err   error
+	}{
+		{actor, "empty", nil},
+		{actor, "held", nil},
+		{actor, "settled", nil},
+		{other, "empty", inbox.ErrPermissionDenied},
+		{actor, "missing", inbox.ErrNotFound},
+	} {
+		probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		delivery, found, err := s.Claim(probeCtx, check.actor, check.name)
+		cancel()
+		if found {
+			t.Fatalf("claim %q under a held write lock returned %+v", check.name, delivery)
+		}
+		if !errors.Is(err, check.err) {
+			t.Fatalf("claim %q as %q under a held write lock: %v, want %v", check.name, check.actor.SubjectID, err, check.err)
+		}
+	}
+	requireInboxError(t, tx.Rollback(), nil)
+
+	publisher := contractService(t, blocker, time.Hour)
+	requireInboxError(t, publisher.Publish(ctx, other, inbox.PublishRequest{Topic: "empty", MessageID: "peer"}), nil)
+	delivery := claimTestDelivery(t, s, actor, "empty")
+	if delivery.MessageID != "peer" || delivery.Publisher != other.Principal {
+		t.Fatalf("claim did not see the peer's publication: %+v", delivery)
+	}
+	requireInboxError(t, s.Ack(ctx, actor, delivery.Lease), nil)
 }
 
 func testCompetingStores(t *testing.T, driver string) {
@@ -223,7 +294,9 @@ func TestInboxServerMySQLRepeatedHour(t *testing.T) {
 	s := contractService(t, store, time.Hour)
 	requireInboxError(t, s.Subscribe(ctx, actor, sub), nil)
 	requireInboxError(t, s.Publish(ctx, actor, inbox.PublishRequest{Topic: sub.Topic, MessageID: "fall-back"}), nil)
+	requireInboxError(t, s.Publish(ctx, actor, inbox.PublishRequest{Topic: sub.Topic, MessageID: "settle-at-expiry"}), nil)
 	held := claimTestDelivery(t, s, actor, sub.SubscriptionID)
+	expiring := claimTestDelivery(t, s, actor, sub.SubscriptionID)
 	end := start.Add(time.Hour)
 	if !held.ExpiresAt.Equal(end) {
 		t.Fatalf("claimed at %v: expires at %v, want %v", start, held.ExpiresAt, end)
@@ -234,11 +307,12 @@ func TestInboxServerMySQLRepeatedHour(t *testing.T) {
 	if wall != localTime() {
 		t.Fatal("fixture did not exercise the same wall time twice")
 	}
-	requireInboxError(t, s.Ack(ctx, actor, held.Lease), inbox.ErrStaleLease)
 	fresh := claimTestDelivery(t, contractService(t, store, math.MaxInt64), actor, sub.SubscriptionID)
 	if fresh.DeliveryID != held.DeliveryID || fresh.Token == held.Token || !fresh.ExpiresAt.Equal(end.Add(math.MaxInt64)) {
 		t.Fatalf("at expiry %v: original lease %+v, renewed lease %+v", end, held.Lease, fresh.Lease)
 	}
+	requireInboxError(t, s.Ack(ctx, actor, held.Lease), inbox.ErrStaleLease)
+	requireInboxError(t, s.Ack(ctx, actor, expiring.Lease), inbox.ErrStaleLease)
 	requireInboxError(t, s.Ack(ctx, actor, fresh.Lease), nil)
 }
 
@@ -252,6 +326,24 @@ func testReopenInbox(t *testing.T, driver string) {
 	publisher := identity.Actor{Namespace: actor.Namespace, Principal: identity.Principal{SubjectID: long + "user", Kind: identity.User}}
 	sub := inbox.SubscribeRequest{Topic: long + "topic ", SubscriptionID: long + "sink"}
 	requireInboxError(t, store.Subscribe(ctx, actor, sub), nil)
+	if driver != "sqlite" {
+		// Simulate equal lookup hashes with unequal original identifiers.
+		for _, check := range []struct{ update, original string }{
+			{"UPDATE inbox_namespaces SET namespace_id=?", actor.Namespace},
+			{"UPDATE inbox_subscriptions SET name=?", sub.SubscriptionID},
+		} {
+			query := fixtureBind(driver, check.update)
+			_, err := store.testDB().ExecContext(ctx, query, []byte(check.original+" "))
+			requireInboxError(t, err, nil)
+			_, found, err := store.Claim(ctx, actor, sub.SubscriptionID, leaseDuration)
+			requireInboxError(t, err, inbox.ErrNotFound)
+			if found {
+				t.Fatal("claim returned a delivery for a different original identifier")
+			}
+			_, err = store.testDB().ExecContext(ctx, query, []byte(check.original))
+			requireInboxError(t, err, nil)
+		}
+	}
 	other := actor
 	other.Namespace += "\x00"
 	_, _, err := store.Claim(ctx, other, sub.SubscriptionID, leaseDuration)

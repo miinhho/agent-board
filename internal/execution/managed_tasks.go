@@ -16,7 +16,15 @@ type InstalledStore interface {
 	AssignmentStore
 	ManagedInboxStore
 	PrepareManagedTask(ctx context.Context, actor identity.Actor, key string, spec TaskSpec) (prior Task, candidate WorkloadAssignment, err error)
-	ReserveManagedTask(ctx context.Context, actor identity.Actor, key string, spec TaskSpec, candidate WorkloadAssignment, admissionErr error, origin RunOrigin) (task Task, retry bool, err error)
+	ReserveManagedTask(ctx context.Context, actor identity.Actor, key string, spec TaskSpec, candidate WorkloadAssignment, admissionErr error, origin RunOrigin) (ManagedTaskReservation, error)
+}
+
+// ManagedTaskReservation distinguishes an insertion from an exact replay.
+// Retry means the assignment changed and admission must be repeated.
+type ManagedTaskReservation struct {
+	Task    Task
+	Created bool
+	Retry   bool
 }
 
 // NewManagedWorkloadAssignmentServices binds assignment management and fresh
@@ -34,7 +42,7 @@ func NewManagedWorkloadAssignmentServices(store InstalledStore, config Config, o
 	if err != nil {
 		return nil, nil, err
 	}
-	service.store = &managedTaskStore{InstalledStore: store, admit: admit}
+	service.store = &managedTaskStore{InstalledStore: store, admit: admit, bindingWake: service.inboxBindingWake}
 	if config.ManagedInboxFor != nil {
 		service.managedInbox = store
 	}
@@ -43,7 +51,8 @@ func NewManagedWorkloadAssignmentServices(store InstalledStore, config Config, o
 
 type managedTaskStore struct {
 	InstalledStore
-	admit WorkloadAssignmentAdmission
+	admit       WorkloadAssignmentAdmission
+	bindingWake chan<- struct{}
 }
 
 func (s *managedTaskStore) CreateTask(ctx context.Context, actor identity.Actor, key string, spec TaskSpec, origin RunOrigin) (Task, error) {
@@ -56,9 +65,19 @@ func (s *managedTaskStore) CreateTask(ctx context.Context, actor identity.Actor,
 			return Task{}, ErrAssignmentUnavailable
 		}
 		admissionErr := s.admit(ctx, actor.Namespace, actor.SubjectID, candidate.WorkloadID)
-		task, retry, err := s.ReserveManagedTask(ctx, actor, key, spec, candidate, admissionErr, origin)
-		if !retry || err != nil {
-			return task, err
+		reservation, err := s.ReserveManagedTask(ctx, actor, key, spec, candidate, admissionErr, origin)
+		if err != nil {
+			return Task{}, err
 		}
+		if reservation.Retry {
+			continue
+		}
+		if reservation.Created && spec.SignalSubscriptionID != "" {
+			select {
+			case s.bindingWake <- struct{}{}:
+			default:
+			}
+		}
+		return reservation.Task, nil
 	}
 }

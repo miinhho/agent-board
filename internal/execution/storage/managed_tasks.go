@@ -21,10 +21,10 @@ func (s *WorkloadAssignmentStore) PrepareManagedTask(ctx context.Context, actor 
 	return prior, candidate, err
 }
 
-func (s *WorkloadAssignmentStore) ReserveManagedTask(ctx context.Context, actor identity.Actor, key string, spec execution.TaskSpec, candidate execution.WorkloadAssignment, admissionErr error, origin execution.RunOrigin) (execution.Task, bool, error) {
+func (s *WorkloadAssignmentStore) ReserveManagedTask(ctx context.Context, actor identity.Actor, key string, spec execution.TaskSpec, candidate execution.WorkloadAssignment, admissionErr error, origin execution.RunOrigin) (execution.ManagedTaskReservation, error) {
 	reservation, err := prepareTaskReservation(actor, key, spec)
 	if err != nil {
-		return execution.Task{}, false, err
+		return execution.ManagedTaskReservation{}, err
 	}
 	var retry bool
 	prior, err := s.withTaskAssignment(ctx, &reservation, func(q queries, current execution.WorkloadAssignment) error {
@@ -37,13 +37,16 @@ func (s *WorkloadAssignmentStore) ReserveManagedTask(ctx context.Context, actor 
 		}
 		return s.reserveTask(ctx, q, &reservation, candidate.WorkloadID, origin)
 	})
-	if err != nil || retry {
-		return execution.Task{}, retry, err
+	if err != nil {
+		return execution.ManagedTaskReservation{}, err
+	}
+	if retry {
+		return execution.ManagedTaskReservation{Retry: true}, nil
 	}
 	if prior.ID != "" {
-		return prior, false, nil
+		return execution.ManagedTaskReservation{Task: prior}, nil
 	}
-	return reservation.task, false, nil
+	return execution.ManagedTaskReservation{Task: reservation.task, Created: reservation.inserted}, nil
 }
 
 func (s *WorkloadAssignmentStore) withTaskAssignment(ctx context.Context, reservation *taskReservation, fresh func(queries, execution.WorkloadAssignment) error) (execution.Task, error) {

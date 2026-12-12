@@ -349,6 +349,43 @@ func (q *Queries) MatchMessage(ctx context.Context, arg MatchMessageParams) (int
 	return matches, err
 }
 
+const probeClaim = `-- name: ProbeClaim :one
+SELECT s.workload_id, CAST(CASE WHEN s.workload_id = ? THEN EXISTS (
+    SELECT 1 FROM inbox_deliveries d WHERE d.subscription_id = s.id AND d.state = 'pending'
+      AND (d.expires_seconds IS NULL OR d.expires_seconds < CAST(UNIX_TIMESTAMP() AS SIGNED)
+        OR (d.expires_seconds = CAST(UNIX_TIMESTAMP() AS SIGNED) AND d.expires_nanos <= MICROSECOND(CURRENT_TIMESTAMP(6)) * 1000))
+) ELSE 0 END AS SIGNED) AS eligible
+FROM inbox_subscriptions s JOIN inbox_namespaces n ON n.id = s.namespace
+WHERE n.namespace_key = ? AND n.namespace_id = ?
+  AND s.name_key = ? AND s.name = ?
+`
+
+type ProbeClaimParams struct {
+	WorkloadID   []byte
+	NamespaceKey []byte
+	NamespaceID  []byte
+	NameKey      []byte
+	Name         []byte
+}
+
+type ProbeClaimRow struct {
+	WorkloadID []byte
+	Eligible   int64
+}
+
+func (q *Queries) ProbeClaim(ctx context.Context, arg ProbeClaimParams) (ProbeClaimRow, error) {
+	row := q.db.QueryRowContext(ctx, probeClaim,
+		arg.WorkloadID,
+		arg.NamespaceKey,
+		arg.NamespaceID,
+		arg.NameKey,
+		arg.Name,
+	)
+	var i ProbeClaimRow
+	err := row.Scan(&i.WorkloadID, &i.Eligible)
+	return i, err
+}
+
 const publication = `-- name: Publication :one
 SELECT m.seq FROM inbox_messages m JOIN inbox_namespaces n ON n.id = m.namespace
 WHERE n.namespace_key = ? AND n.namespace_id = ? AND m.message_key = ? AND m.message_id = ?

@@ -188,6 +188,31 @@ func TestInboxExpiredTokenStaysStaleAfterClockRollback(t *testing.T) {
 	}
 }
 
+func TestInboxClaimRechecksExpiryAfterProbe(t *testing.T) {
+	ctx := t.Context()
+	now := time.Date(2026, time.January, 1, 0, 0, 0, 123456789, time.UTC)
+	s, store := openTestInbox(t, filepath.Join(t.TempDir(), "events.sqlite"), time.Second, func() time.Time { return now })
+	actor := identity.Actor{Namespace: "scope", Principal: identity.Principal{SubjectID: "worker", Kind: identity.Workload}}
+	sub := inbox.SubscribeRequest{Topic: "topic", SubscriptionID: "subscription"}
+	requireInboxError(t, s.Subscribe(ctx, actor, sub), nil)
+	requireInboxError(t, s.Publish(ctx, actor, inbox.PublishRequest{Topic: sub.Topic, MessageID: "message"}), nil)
+	held := claimTestDelivery(t, s, actor, sub.SubscriptionID)
+
+	// The probe sees expiry at equality, but the locked claim sees time roll back.
+	now = held.ExpiresAt
+	store.now = func() time.Time {
+		at := now
+		now = held.ExpiresAt.Add(-time.Nanosecond)
+		return at
+	}
+	assertNoInboxDelivery(t, s, actor, sub.SubscriptionID)
+
+	// The original token is still valid; an advisory probe must not revoke it.
+	store.now = func() time.Time { return now }
+	requireInboxError(t, s.Ack(ctx, actor, held.Lease), nil)
+	assertNoInboxDelivery(t, s, actor, sub.SubscriptionID)
+}
+
 func TestInboxLongLeaseDoesNotExpireEarly(t *testing.T) {
 	ctx := t.Context()
 	now := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)

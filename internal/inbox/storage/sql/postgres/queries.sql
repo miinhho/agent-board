@@ -35,6 +35,18 @@ WHERE n.namespace_key = sqlc.arg(namespace_key) AND n.namespace_id = sqlc.arg(na
 -- name: Clock :one
 SELECT (extract(epoch FROM clock_timestamp()) * 1000000)::bigint AS micros;
 
+-- name: ProbeClaim :one
+WITH clock AS (SELECT extract(epoch FROM clock_timestamp()) AS epoch)
+SELECT s.workload_id, CASE WHEN s.workload_id = sqlc.arg(workload_id) THEN EXISTS (
+    SELECT 1 FROM inbox_deliveries d CROSS JOIN clock
+    WHERE d.subscription_id = s.id AND d.state = 'pending'
+      AND (d.expires_seconds IS NULL OR (d.expires_seconds, d.expires_nanos) <=
+          (floor(clock.epoch)::bigint, ((clock.epoch - floor(clock.epoch)) * 1000000000)::integer))
+) ELSE false END AS eligible
+FROM inbox_subscriptions s JOIN inbox_namespaces n ON n.id = s.namespace
+WHERE n.namespace_key = sqlc.arg(namespace_key) AND n.namespace_id = sqlc.arg(namespace_id)
+  AND s.name_key = sqlc.arg(name_key) AND s.name = sqlc.arg(name);
+
 -- name: Claim :one
 SELECT d.id, m.message_id, m.publisher_id, m.publisher_kind, m.payload, m.traceparent
 FROM inbox_deliveries d JOIN inbox_messages m ON m.seq = d.message_seq
