@@ -172,6 +172,11 @@ func TestRunTraceMarksRolledBackOrigin(t *testing.T) {
 	if len(runs) != 0 {
 		t.Fatalf("failed publication left persisted Runs: %+v", runs)
 	}
+	select {
+	case <-s.wake:
+		t.Fatal("rolled-back Run announced a dispatch wake")
+	default:
+	}
 	spans := recorder.Ended()
 	if len(spans) != 1 || spans[0].Name() != "execution.run.origin" || spans[0].Status().Code != codes.Error {
 		t.Fatalf("expected one failed Run origin after rollback, got %v", spans)
