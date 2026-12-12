@@ -211,7 +211,7 @@ func testInstalledExecutionReassignment(t *testing.T, split bool) {
 	old, err := exec.StartRun(traceCaller, manual("a"))
 	mustWork(t, err)
 	oldID := old.GetRun().GetId()
-	workDBProbe := openInstalledWorkspaceProbe(t, fixture.dir)
+	workDBProbe := openInstalledSQLiteProbe(t, filepath.Join(fixture.dir, "workspace", "workspace.sqlite"))
 	untilInstalledExecution(t, ctx, func() bool {
 		var handle string
 		return workDBProbe.QueryRowContext(ctx, `SELECT handle FROM workspace_attempt_commands WHERE workspace_id = ?`, id).Scan(&handle) == nil && handle == "handle-a"
@@ -246,8 +246,24 @@ func testInstalledExecutionReassignment(t *testing.T, split bool) {
 	}
 	stopped, err := exec.CancelRun(user, &wire.CancelRunRequest{Namespace: ns, RunId: oldID, SummaryOnly: true})
 	mustWork(t, err)
-	if stopped.GetSummary().GetCommandStop() != "pending" || deletes.Load() == 0 {
-		t.Fatalf("interrupt ACK without exit evidence: %v", stopped)
+	if stopped.GetSummary().GetCommandStop() != "pending" {
+		t.Fatalf("stop was not pending without exit evidence: %v", stopped)
+	}
+	// A background claim may outlive CancelRun. Wait for the interrupt and
+	// durable retry settlement before shutdown cancels the worker.
+	execDBProbe := openInstalledSQLiteProbe(t, filepath.Join(fixture.dir, "execution", "execution.sqlite"))
+	untilInstalledExecution(t, ctx, func() bool {
+		if deletes.Load() == 0 {
+			return false
+		}
+		var settled bool
+		return execDBProbe.QueryRowContext(ctx, `SELECT lease_id = '' AND retry_at > 0
+			FROM execution_command_stop_dispatch WHERE run_id = ?`, oldID).Scan(&settled) == nil && settled
+	})
+	pending, err := exec.GetRunSummary(user, &wire.GetRunSummaryRequest{Namespace: ns, RunId: oldID})
+	mustWork(t, err)
+	if pending.GetSummary().GetCommandStop() != "pending" {
+		t.Fatalf("provider interrupt without exit evidence settled the stop: %v", pending)
 	}
 	if split {
 		stopExec()
@@ -302,9 +318,9 @@ type installedExecutionCommand struct {
 	Env map[string]string `json:"envs"`
 }
 
-func openInstalledWorkspaceProbe(t *testing.T, root string) *sql.DB {
+func openInstalledSQLiteProbe(t *testing.T, path string) *sql.DB {
 	t.Helper()
-	path := filepath.ToSlash(filepath.Join(root, "workspace", "workspace.sqlite"))
+	path = filepath.ToSlash(path)
 	if !strings.HasPrefix(path, "/") {
 		path = "/" + path
 	}
