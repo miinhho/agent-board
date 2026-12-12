@@ -269,6 +269,13 @@ SELECT id, namespace, owner, spec, created_at, initial_run_id FROM execution_tas
 -- name: LockTaskOccurrence :one
 SELECT id, namespace, owner, spec, created_at, initial_run_id FROM execution_tasks WHERE id = ? AND namespace = ? AND next_at = ? FOR UPDATE SKIP LOCKED;
 
+-- name: NextCommandStop :one
+SELECT MIN(CASE WHEN COALESCE(d.lease_until, 0) > COALESCE(d.retry_at, 0)
+	THEN d.lease_until ELSE COALESCE(d.retry_at, 0) END)
+	FROM execution_command_stops cs
+	LEFT JOIN execution_command_stop_dispatch d ON d.run_id = cs.run_id
+	WHERE cs.state = 'pending';
+
 -- name: HasStopDue :one
 SELECT 1 FROM execution_command_stops cs
 	LEFT JOIN execution_command_stop_dispatch d ON d.run_id = cs.run_id

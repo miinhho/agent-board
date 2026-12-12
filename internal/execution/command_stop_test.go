@@ -3,11 +3,264 @@ package execution
 import (
 	"context"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/miinhho/agent-board/internal/platform/identity"
+	"github.com/miinhho/agent-board/internal/platform/sqlitestate"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
+
+type stopWakeProbe struct {
+	Store
+	reads  atomic.Int64
+	before func()
+}
+
+func (s *stopWakeProbe) NextCommandStop(ctx context.Context) (time.Time, time.Time, error) {
+	s.reads.Add(1)
+	if s.before != nil {
+		s.before()
+	}
+	return s.Store.NextCommandStop(ctx)
+}
+
+type stopSpanProbe struct {
+	*tracetest.SpanRecorder
+	onStart func(sdktrace.ReadWriteSpan)
+	onEnd   func(sdktrace.ReadOnlySpan)
+}
+
+func (p stopSpanProbe) OnStart(ctx context.Context, span sdktrace.ReadWriteSpan) {
+	if p.onStart != nil {
+		p.onStart(span)
+	}
+	p.SpanRecorder.OnStart(ctx, span)
+}
+
+func (p stopSpanProbe) OnEnd(span sdktrace.ReadOnlySpan) {
+	if p.onEnd != nil {
+		p.onEnd(span)
+	}
+}
+
+func TestGuardedCommandStopWaitsForRetryDeadline(t *testing.T) {
+	t.Run("stable_clock", func(t *testing.T) { testGuardedCommandStopRetry(t, false) })
+	t.Run("clock_jump", func(t *testing.T) { testGuardedCommandStopRetry(t, true) })
+}
+
+func testGuardedCommandStopRetry(t *testing.T, jump bool) {
+	t.Helper()
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		path := filepath.Join(t.TempDir(), "state", "installed.sqlite")
+		guard, err := sqlitestate.Hold(path)
+		check(t, err)
+		t.Cleanup(func() { check(t, guard.Close()) })
+		store, err := OpenInstalledSQLite(ctx, path)
+		check(t, err)
+		t.Cleanup(func() { check(t, store.Close()) })
+		var offset atomic.Int64
+		store.store.setClock(func() time.Time { return time.Now().Add(time.Duration(offset.Load())) })
+		type stopCall struct {
+			claim CommandStopClaim
+			at    time.Time
+		}
+		calls := make(chan stopCall, 2)
+		var attempts atomic.Int32
+		runner := installedTestRunner{stop: func(claim CommandStopClaim) (bool, error) {
+			confirmed := attempts.Add(1) == 2
+			calls <- stopCall{claim, time.Now()}
+			return confirmed, nil
+		}}
+		observing, release := make(chan struct{}), make(chan struct{})
+		unblock := sync.OnceFunc(func() { close(release) })
+		defer unblock()
+		var exported atomic.Int64
+		tracer := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(stopSpanProbe{
+			SpanRecorder: tracetest.NewSpanRecorder(),
+			onEnd: func(span sdktrace.ReadOnlySpan) {
+				if span.Name() == "execution.command.stop" && exported.Add(1) == 1 {
+					close(observing)
+					<-release
+				}
+			},
+		}))
+		s, assignments := installedServices(t, store, Config{
+			Runner: runner, ExclusiveDispatch: true, Tracer: tracer.Tracer("test"),
+		}, nil)
+		t.Cleanup(func() { check(t, s.Stop(context.Background())) })
+		setInstalledTestAssignment(t, assignments, "assign", "worker-a", 0)
+		task := makeTask(t, s, "manual", spec())
+		run := makeRun(t, s, task, "run", nil)
+		in := claimRun(t, s, run.ID)
+		probe := &stopWakeProbe{Store: s.store}
+		s.store = probe
+		check(t, s.Start(ctx))
+		synctest.Wait()
+		reads := probe.reads.Load()
+		time.Sleep(950 * time.Millisecond)
+		synctest.Wait()
+		if probe.reads.Load() != reads {
+			t.Fatal("idle guarded worker polled the stop queue")
+		}
+
+		canceled := make(chan error, 1)
+		go func() {
+			_, err := s.CancelRun(ctx, testOwner, run.ID)
+			canceled <- err
+		}()
+		first := <-calls
+		assertInstalledStopClaim(t, first.claim, in)
+		<-observing
+		synctest.Wait()
+		if got := readRun(t, s, run.ID); got.Status != RunCanceled || got.CommandStop != "pending" {
+			t.Fatalf("unconfirmed stop: %+v", got)
+		}
+		reads = probe.reads.Load()
+		want := time.Second
+		if jump {
+			offset.Store(int64(time.Second))
+			want = commandStopClockResample
+		}
+		time.Sleep(want - time.Millisecond)
+		synctest.Wait()
+		if len(calls) != 0 || probe.reads.Load()-reads > 1 {
+			t.Fatal("guarded worker retried early or polled a known deadline")
+		}
+		time.Sleep(time.Millisecond)
+		synctest.Wait()
+		select {
+		case got := <-calls:
+			assertInstalledStopClaim(t, got.claim, in)
+			if got.claim.Token == first.claim.Token || got.at.Sub(first.at) != want {
+				t.Fatalf("retry used the old lease or wrong deadline: %v", got.at.Sub(first.at))
+			}
+		default:
+			t.Fatal("persisted retry did not wake the worker")
+		}
+		if got := readRun(t, s, run.ID); got.Status != RunCanceled || got.CommandStop != "confirmed" {
+			t.Fatalf("confirmation changed the Run outcome: %+v", got)
+		}
+		unblock()
+		check(t, <-canceled)
+	})
+}
+
+func TestGuardedCommandStopRecoversStalledForegroundLease(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		observing, release := make(chan struct{}), make(chan struct{})
+		unblock := sync.OnceFunc(func() { close(release) })
+		defer unblock()
+		var spans atomic.Int32
+		tracer := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(stopSpanProbe{
+			SpanRecorder: tracetest.NewSpanRecorder(),
+			onStart: func(span sdktrace.ReadWriteSpan) {
+				if span.Name() == "execution.command.stop" && spans.Add(1) == 1 {
+					close(observing)
+					<-release
+				}
+			},
+		}))
+		calls := make(chan string, 2)
+		s := testOpen(t, "", func(cfg *Config) {
+			cfg.ExclusiveDispatch, cfg.Tracer = true, tracer.Tracer("test")
+			cfg.Runner = stoppingRunner{stop: func(_ identity.Actor, _, attempt string) (bool, error) {
+				calls <- attempt
+				return true, nil
+			}}
+		})
+		task := makeTask(t, s, "manual", spec())
+		run := makeRun(t, s, task, "run", nil)
+		in := claimRun(t, s, run.ID)
+		check(t, s.Start(ctx))
+		synctest.Wait()
+
+		canceled := make(chan error, 1)
+		go func() {
+			_, err := s.CancelRun(ctx, testOwner, run.ID)
+			canceled <- err
+		}()
+		<-observing
+		synctest.Wait()
+		due, sampled, err := s.store.NextCommandStop(ctx)
+		check(t, err)
+		if !due.After(sampled) {
+			t.Fatal("foreground did not commit a lease before observation")
+		}
+		time.Sleep(due.Sub(sampled))
+		synctest.Wait()
+		select {
+		case got := <-calls:
+			if got != in.Attempt.ID {
+				t.Fatalf("expiry stopped attempt %q, want %q", got, in.Attempt.ID)
+			}
+		default:
+			t.Fatal("expired foreground lease left the worker asleep")
+		}
+		if got := readRun(t, s, run.ID); got.Status != RunCanceled || got.CommandStop != "confirmed" {
+			t.Fatalf("reclaimed lease did not settle the original stop: %+v", got)
+		}
+		unblock()
+		wantError(t, <-canceled, context.DeadlineExceeded)
+		if len(calls) != 0 {
+			t.Fatal("expired foreground call sent another stop")
+		}
+	})
+}
+
+func TestSharedStopQueuePausesAfterSlowDiscovery(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := testOpen(t, "")
+		probe := &stopWakeProbe{Store: s.store, before: func() { time.Sleep(120 * time.Millisecond) }}
+		s.store = probe
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			s.commandStopLoop(ctx)
+		}()
+		defer func() { cancel(); <-done }()
+		time.Sleep(200 * time.Millisecond)
+		synctest.Wait()
+		if n := probe.reads.Load(); n != 1 {
+			t.Fatalf("slow idle discovery did not wait before retry: %d reads", n)
+		}
+		time.Sleep(20 * time.Millisecond)
+		synctest.Wait()
+		if n := probe.reads.Load(); n != 2 {
+			t.Fatalf("shared queue did not resume bounded peer discovery: %d reads", n)
+		}
+	})
+}
+
+func TestTimedOutCommandStopCannotConfirm(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := testOpen(t, "")
+		s.stopClaim = func(ctx context.Context, _ CommandStopClaim) (bool, error) {
+			<-ctx.Done()
+			return true, nil
+		}
+		ctx := t.Context()
+		task := makeTask(t, s, "manual", spec())
+		run := makeRun(t, s, task, "run", nil)
+		in := claimRun(t, s, run.ID)
+		_, _, err := s.store.CancelRun(ctx, testOwner, run.ID)
+		check(t, err)
+		claim, err := s.store.ClaimCommandStop(ctx, run.ID, in.Attempt.ID)
+		check(t, err)
+		confirmed, err := s.performCommandStop(ctx, claim)
+		check(t, err)
+		if got := readRun(t, s, run.ID); confirmed || got.Status != RunCanceled || got.CommandStop != "pending" {
+			t.Fatalf("timed-out stop was confirmed: %+v", got)
+		}
+	})
+}
 
 type stoppingRunner struct {
 	programFunc

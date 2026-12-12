@@ -97,6 +97,7 @@ var (
 	qTaskByID                      = engineStatement{sqlitegen.TaskByID, mysqlgen.TaskByID, postgresgen.TaskByID}
 	qLockTaskOccurrence            = engineStatement{"", mysqlgen.LockTaskOccurrence, postgresgen.LockTaskOccurrence}
 	qHasStopDue                    = engineStatement{sqlitegen.HasStopDue, mysqlgen.HasStopDue, postgresgen.HasStopDue}
+	qNextCommandStop               = engineStatement{sqlitegen.NextCommandStop, mysqlgen.NextCommandStop, postgresgen.NextCommandStop}
 	qClaimDueStop                  = engineStatement{sqlitegen.ClaimDueStop, mysqlgen.ClaimDueStop, postgresgen.ClaimDueStop}
 	qClaimExactStop                = engineStatement{sqlitegen.ClaimExactStop, mysqlgen.ClaimExactStop, postgresgen.ClaimExactStop}
 	qLeaseExactStop                = engineStatement{sqlitegen.LeaseExactStop, mysqlgen.LeaseExactStop, postgresgen.LeaseExactStop}

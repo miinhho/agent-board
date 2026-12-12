@@ -1476,6 +1476,21 @@ func (q *Queries) LockTaskOwner(ctx context.Context, arg LockTaskOwnerParams) (i
 	return column_1, err
 }
 
+const NextCommandStop = `-- name: NextCommandStop :one
+SELECT MIN(CASE WHEN COALESCE(d.lease_until, 0) > COALESCE(d.retry_at, 0)
+	THEN d.lease_until ELSE COALESCE(d.retry_at, 0) END)
+	FROM execution_command_stops cs
+	LEFT JOIN execution_command_stop_dispatch d ON d.run_id = cs.run_id
+	WHERE cs.state = 'pending'
+`
+
+func (q *Queries) NextCommandStop(ctx context.Context) (interface{}, error) {
+	row := q.db.QueryRowContext(ctx, NextCommandStop)
+	var min interface{}
+	err := row.Scan(&min)
+	return min, err
+}
+
 const OwnerRun = `-- name: OwnerRun :one
 SELECT r.id, r.task_id, t.namespace, t.owner, r.status, r.created_at, r.ready_at, r.deadline, r.finished_at,
   r.active_attempt, r.attempt_count, r.failures, r.wait_key, r.input, r.checkpoint, r."signal", r.exit_code, r.error, r.attempt_ends, r.trace_context, COALESCE(cs.state, '')

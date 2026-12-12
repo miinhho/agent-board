@@ -9,8 +9,9 @@ import (
 )
 
 const (
-	commandStopTimeout = 5 * time.Second
-	commandStopPoll    = 100 * time.Millisecond
+	commandStopTimeout       = 5 * time.Second
+	commandStopPoll          = 100 * time.Millisecond
+	commandStopClockResample = 500 * time.Millisecond
 )
 
 var ErrStaleCommandStop = errors.New("command stop lease is no longer current")
@@ -25,44 +26,103 @@ type CommandStopClaim struct {
 	TraceContext                  string // Existing Run parent; never authority to stop.
 }
 
+func (s *Service) nudgeCommandStop() {
+	select {
+	case s.stopWake <- struct{}{}:
+	default:
+	}
+}
+
 func (s *Service) commandStopLoop(ctx context.Context) {
-	timer := time.NewTimer(0)
-	defer timer.Stop()
-	for {
+	var timer *time.Timer
+	for ctx.Err() == nil {
+		select {
+		case <-s.stopWake:
+		default:
+		}
+		observed := time.Now()
+		due, sampled, err := s.store.NextCommandStop(ctx)
+		var until time.Time
+		switch {
+		case err != nil:
+			until = time.Now().Add(commandStopPoll)
+		case dispatchDue(due, sampled):
+			var progressed bool
+			progressed, err = s.dispatchCommandStops(ctx)
+			if err == nil && progressed {
+				continue
+			}
+			// A peer can hold every visible stop; avoid spinning on its locks.
+			until = time.Now().Add(commandStopPoll)
+		default:
+			if !due.IsZero() {
+				until = observed.Add(due.Sub(sampled))
+			}
+			if !s.config.ExclusiveDispatch {
+				until = firstDispatchTime(until, time.Now().Add(commandStopPoll))
+			} else if !until.IsZero() {
+				// A stored deadline uses wall time; the process timer does not.
+				// Resample a known deadline, without probing an empty queue.
+				until = firstDispatchTime(until, time.Now().Add(commandStopClockResample))
+			}
+		}
+		if err != nil && ctx.Err() == nil {
+			s.config.Logger.Error("reconcile execution command stop", "error", err)
+		}
+
+		var tick <-chan time.Time
+		if !until.IsZero() {
+			if timer == nil {
+				timer = time.NewTimer(time.Until(until))
+			} else {
+				timer.Reset(time.Until(until))
+			}
+			tick = timer.C
+		}
 		select {
 		case <-ctx.Done():
-			return
-		case <-timer.C:
+		case <-s.stopWake:
+		case <-tick:
 		}
-		// Bound each pass; failed or unconfirmed stops go back to a timed queue.
-		for range 4 {
-			claim, err := s.store.ClaimCommandStop(ctx, "", "")
-			if err == nil && claim.RunID == "" {
-				break
-			}
-			if err == nil {
-				_, err = s.performCommandStop(ctx, claim)
-			}
-			if err != nil && !errors.Is(err, ErrStaleCommandStop) {
-				if ctx.Err() == nil {
-					s.config.Logger.Error("reconcile execution command stop", "error", err)
-				}
-				break
-			}
+		if tick != nil {
+			timer.Stop()
 		}
-		timer.Reset(commandStopPoll)
 	}
+}
+
+func (s *Service) dispatchCommandStops(ctx context.Context) (bool, error) {
+	progressed := false
+	for range 4 {
+		if ctx.Err() != nil {
+			break
+		}
+		claim, err := s.store.ClaimCommandStop(ctx, "", "")
+		if err != nil || claim.RunID == "" {
+			return progressed, err
+		}
+		progressed = true
+		if _, err := s.performCommandStop(ctx, claim); err != nil && !errors.Is(err, ErrStaleCommandStop) {
+			return progressed, err
+		}
+	}
+	return progressed, nil
 }
 
 func (s *Service) performCommandStop(ctx context.Context, claim CommandStopClaim) (bool, error) {
 	call, cancel := context.WithTimeout(ctx, commandStopTimeout)
 	call, span := startAttemptSpan(s.runTraceParent(call, claim.TraceContext), s.config.Tracer, "execution.command.stop", claim.RunID, claim.AttemptID)
-	confirmed, err := s.stopClaim(call, claim)
+	confirmed := false
+	if call.Err() == nil {
+		accepted, err := s.stopClaim(call, claim)
+		confirmed = err == nil && call.Err() == nil && accepted
+	}
 	cancel()
-	confirmed = err == nil && confirmed
 	settle, done := context.WithTimeout(ctx, time.Second)
 	defer done()
-	err = s.store.SettleCommandStop(settle, claim, confirmed)
+	err := s.store.SettleCommandStop(settle, claim, confirmed)
+	// The queue must see a committed cooldown or a remaining lease even if
+	// a foreground stop's span processor is slow.
+	s.nudgeCommandStop()
 	switch {
 	case err != nil:
 		finishAttemptSpan(span, "agent_board.command_stop.outcome", "settlement_failed", true)

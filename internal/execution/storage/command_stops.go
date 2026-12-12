@@ -6,9 +6,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"github.com/miinhho/agent-board/internal/execution"
 	"time"
 
+	"github.com/miinhho/agent-board/internal/execution"
 	"github.com/miinhho/agent-board/internal/platform/identity"
 )
 
@@ -16,6 +16,21 @@ const (
 	commandStopLease    = 10 * time.Second
 	commandStopCooldown = time.Second
 )
+
+func (s *sqlStore) NextCommandStop(ctx context.Context) (due, sampled time.Time, err error) {
+	sampled, err = s.currentTime(ctx, s.queries)
+	if err != nil {
+		return time.Time{}, time.Time{}, err
+	}
+	var next sql.NullInt64
+	if err := s.one(ctx, qNextCommandStop).Scan(&next); err != nil {
+		return time.Time{}, time.Time{}, err
+	}
+	if !next.Valid {
+		return time.Time{}, sampled, nil
+	}
+	return time.UnixMicro(next.Int64).UTC(), sampled, nil
+}
 
 // Empty IDs select the next due stop. A user replay can request its exact
 // pending target before its retry time, but cannot take an unexpired lease.
