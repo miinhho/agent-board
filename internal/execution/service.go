@@ -42,13 +42,12 @@ type Store interface {
 	SettleCommandStop(ctx context.Context, claim CommandStopClaim, confirmed bool) error
 	CommitSignal(context.Context, Task, string, Signal, RunOrigin) (SignalCommit, error)
 	InboxBindings(context.Context) ([]InboxBinding, error)
-	ScheduleOccurrences(context.Context, RunOrigin) error
-	Reconcile(context.Context) error
-	Claim(ctx context.Context, capacity int, commandTracked bool) (ClaimedAttempt, error)
+	ScheduleOccurrences(ctx context.Context, origin RunOrigin, after time.Time) error
+	Reconcile(ctx context.Context, after time.Time) error
+	Claim(ctx context.Context, capacity int, commandTracked bool, after time.Time) (ClaimedAttempt, error)
 	CompleteAttempt(context.Context, AttemptInput, Outcome, error) (RunTrace, error)
 	ActiveAttempts(ctx context.Context, attemptIDs []string) (map[string]struct{}, error)
-	// NextWake returns a deadline and the clock sample used to calculate it.
-	NextWake(ctx context.Context, capacity int, canClaim bool, backoff WakeBackoff) (due, sampled time.Time, err error)
+	DiscoverDispatch(ctx context.Context, capacity int, canClaim bool, backoff WakeBackoff) (DispatchWake, error)
 	Close() error
 }
 

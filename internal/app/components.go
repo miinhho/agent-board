@@ -120,7 +120,7 @@ func (a assembly) executionModule() fx.Option {
 		if err != nil {
 			return nil, err
 		}
-		cfg := execution.Config{Tracer: tracer, ObserveSignal: observe}
+		cfg := execution.Config{Tracer: tracer, ObserveSignal: observe, ExclusiveDispatch: a.exclusiveDispatch}
 		decisions, admission, err := a.managedExecution(targets, &cfg)
 		if err != nil {
 			return nil, err

@@ -86,7 +86,7 @@ func TestPeerReconciliationRevokesOnlyOldLocalAttempt(t *testing.T) {
 
 			leaseEnd := old.input.Attempt.Deadline
 			peer.setTestClock(func() time.Time { return leaseEnd })
-			check(t, peer.store.Reconcile(ctx))
+			check(t, peer.store.Reconcile(ctx, time.Time{}))
 			peer.setTestClock(func() time.Time { return leaseEnd.Add(time.Second) })
 			unrelated := makeRun(t, peer, task, "unrelated", nil)
 			check(t, peer.Start(ctx))

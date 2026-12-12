@@ -106,10 +106,10 @@ INSERT INTO execution_attempts (id, run_id, number, status, started_at, deadline
 UPDATE execution_runs SET status = 'running', active_attempt = $1, attempt_ends = $2, attempt_count = $3, exit_code = NULL, error = '' WHERE id = $4;
 
 -- name: LockTaskOccurrences :many
-SELECT id, next_at FROM execution_tasks WHERE next_at <> 0 AND next_at <= $1 ORDER BY next_at, id LIMIT 32 FOR UPDATE SKIP LOCKED;
+SELECT id, next_at FROM execution_tasks WHERE next_at <> 0 AND next_at <= $1 AND next_at > $2 ORDER BY next_at, id LIMIT 32 FOR UPDATE SKIP LOCKED;
 
 -- name: TaskOccurrenceCandidates :many
-SELECT id, namespace, next_at FROM execution_tasks WHERE next_at <> 0 AND next_at <= $1 ORDER BY next_at, id LIMIT 32;
+SELECT id, namespace, next_at FROM execution_tasks WHERE next_at <> 0 AND next_at <= $1 AND next_at > $2 ORDER BY next_at, id LIMIT 32 FOR UPDATE SKIP LOCKED;
 
 -- name: SetTaskNextOccurrence :exec
 UPDATE execution_tasks SET next_at = $1 WHERE id = $2;
@@ -238,40 +238,32 @@ SELECT r.status, r.ready_at, r.deadline, CAST($1 AS BIGINT) AS sampled_at,
  WHERE r.id = $2 AND t.namespace = $3 AND t.owner = $4 ORDER BY a.number;
 
 -- name: VisibleWake :one
-SELECT min(wake_at) AS wake_at FROM (
- SELECT (SELECT next_at FROM execution_tasks WHERE next_at <> 0 AND next_at > $1 AND next_at <= $2 ORDER BY next_at LIMIT 1) AS wake_at
- UNION ALL
- SELECT (SELECT r.ready_at FROM execution_runs r WHERE r.status = 'queued' AND r.deadline > r.ready_at AND r.deadline > $3
-	AND (SELECT count(*) FROM execution_runs active WHERE active.status = 'running') < $4 AND r.ready_at > $5 AND r.ready_at <= $6 ORDER BY r.ready_at LIMIT 1) WHERE $7
- UNION ALL
- SELECT (SELECT expiry.deadline FROM execution_runs expiry WHERE expiry.status IN ('queued', 'running', 'waiting') AND expiry.deadline > $8 AND expiry.deadline <= $9 ORDER BY expiry.deadline LIMIT 1)
- UNION ALL
- SELECT (SELECT leased.attempt_ends FROM execution_runs leased WHERE leased.status = 'running' AND leased.attempt_ends > $10 AND leased.attempt_ends <= $11 ORDER BY leased.attempt_ends LIMIT 1)
- ) wakes;
+SELECT
+ (SELECT next_at FROM execution_tasks WHERE next_at <> 0 AND next_at > $1 ORDER BY next_at LIMIT 1) AS schedule_at,
+ CASE WHEN $2::boolean THEN (SELECT r.ready_at FROM execution_runs r WHERE r.status = 'queued' AND r.deadline > r.ready_at AND r.deadline > $3
+	AND (SELECT count(*) FROM execution_runs active WHERE active.status = 'running') < $4 AND r.ready_at > $5 ORDER BY r.ready_at LIMIT 1) END AS claim_at,
+ (SELECT expiry.deadline FROM execution_runs expiry WHERE expiry.status IN ('queued', 'running', 'waiting') AND expiry.deadline > $6 ORDER BY expiry.deadline LIMIT 1) AS deadline_at,
+ (SELECT leased.attempt_ends FROM execution_runs leased WHERE leased.status = 'running' AND leased.attempt_ends > $7 ORDER BY leased.attempt_ends LIMIT 1) AS lease_at;
 
 -- name: AvailableWake :one
-SELECT min(wake_at) AS wake_at FROM (
- SELECT (SELECT next_at FROM execution_tasks WHERE next_at <> 0 AND next_at > $1 AND next_at <= $2 ORDER BY next_at LIMIT 1 FOR UPDATE SKIP LOCKED) AS wake_at
- UNION ALL
- SELECT (SELECT r.ready_at FROM execution_runs r WHERE r.status = 'queued' AND r.deadline > r.ready_at AND r.deadline > $3
-	AND (SELECT count(*) FROM execution_runs active WHERE active.status = 'running') < $4 AND r.ready_at > $5 AND r.ready_at <= $6 ORDER BY r.ready_at LIMIT 1 FOR UPDATE SKIP LOCKED) WHERE $7
- UNION ALL
- SELECT (SELECT expiry.deadline FROM execution_runs expiry WHERE expiry.status IN ('queued', 'running', 'waiting') AND expiry.deadline > $8 AND expiry.deadline <= $9 ORDER BY expiry.deadline LIMIT 1 FOR UPDATE SKIP LOCKED)
- UNION ALL
- SELECT (SELECT leased.attempt_ends FROM execution_runs leased WHERE leased.status = 'running' AND leased.attempt_ends > $10 AND leased.attempt_ends <= $11 ORDER BY leased.attempt_ends LIMIT 1 FOR UPDATE SKIP LOCKED)
- ) wakes;
+SELECT
+ CASE WHEN $1::boolean THEN (SELECT next_at FROM execution_tasks WHERE next_at <> 0 AND next_at <= $2 AND next_at > $3 ORDER BY next_at LIMIT 1 FOR UPDATE SKIP LOCKED) END AS schedule_at,
+ CASE WHEN $4::boolean THEN (SELECT r.ready_at FROM execution_runs r WHERE r.status = 'queued' AND r.deadline > r.ready_at AND r.deadline > $5
+	AND (SELECT count(*) FROM execution_runs active WHERE active.status = 'running') < $6 AND r.ready_at <= $7 AND r.ready_at > $8 ORDER BY r.ready_at LIMIT 1 FOR UPDATE SKIP LOCKED) END AS claim_at,
+ CASE WHEN $9::boolean THEN (SELECT expiry.deadline FROM execution_runs expiry WHERE expiry.status IN ('queued', 'running', 'waiting') AND expiry.deadline <= $10 AND expiry.deadline > $11 ORDER BY expiry.deadline LIMIT 1 FOR UPDATE SKIP LOCKED) END AS deadline_at,
+ CASE WHEN $12::boolean THEN (SELECT leased.attempt_ends FROM execution_runs leased WHERE leased.status = 'running' AND leased.attempt_ends <= $13 AND leased.attempt_ends > $14 ORDER BY leased.attempt_ends LIMIT 1 FOR UPDATE SKIP LOCKED) END AS lease_at;
 
 -- name: ClaimRunnableRun :one
 SELECT r.id, r.task_id, t.namespace, t.owner, r.status, r.created_at, r.ready_at, r.deadline, r.finished_at,
   r.active_attempt, r.attempt_count, r.failures, r.wait_key, r.input, r.checkpoint, r."signal", r.exit_code, r.error, r.attempt_ends, r.trace_context, COALESCE(cs.state, '')
   FROM execution_runs r JOIN execution_tasks t ON t.id = r.task_id LEFT JOIN execution_command_stops cs ON cs.run_id = r.id WHERE r.status = 'queued' AND r.deadline > r.ready_at AND r.deadline > $1
-	AND (SELECT count(*) FROM execution_runs active WHERE active.status = 'running') < $2 AND r.ready_at <= $3 ORDER BY r.ready_at, r.id LIMIT 1 FOR UPDATE OF r SKIP LOCKED;
+	AND (SELECT count(*) FROM execution_runs active WHERE active.status = 'running') < $2 AND r.ready_at <= $3 AND r.ready_at > $4 ORDER BY r.ready_at, r.id LIMIT 1 FOR UPDATE OF r SKIP LOCKED;
 
 -- name: ClaimOverdueRuns :many
 SELECT r.id, r.task_id, t.namespace, t.owner, r.status, r.created_at, r.ready_at, r.deadline, r.finished_at,
   r.active_attempt, r.attempt_count, r.failures, r.wait_key, r.input, r.checkpoint, r."signal", r.exit_code, r.error, r.attempt_ends, r.trace_context, COALESCE(cs.state, '')
-  FROM execution_runs r JOIN execution_tasks t ON t.id = r.task_id LEFT JOIN execution_command_stops cs ON cs.run_id = r.id WHERE (r.status IN ('queued', 'running', 'waiting') AND r.deadline <= $1)
-		OR (r.status = 'running' AND r.attempt_ends <= $2)
+  FROM execution_runs r JOIN execution_tasks t ON t.id = r.task_id LEFT JOIN execution_command_stops cs ON cs.run_id = r.id WHERE (r.status IN ('queued', 'running', 'waiting') AND r.deadline <= $1 AND r.deadline > $2)
+		OR (r.status = 'running' AND r.attempt_ends <= $3 AND r.attempt_ends > $4)
 		ORDER BY r.deadline, r.id LIMIT 32 FOR UPDATE OF r SKIP LOCKED;
 
 -- name: TaskByID :one

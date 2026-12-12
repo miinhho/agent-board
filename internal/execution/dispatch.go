@@ -59,18 +59,8 @@ func (s *Service) nudge() {
 }
 
 func (s *Service) runLoop(ctx context.Context) {
-	tick := time.NewTicker(s.config.PollInterval)
-	defer tick.Stop()
-	// A peer may commit after our last read and exit without nudging this
-	// process. Refresh the wake time without taking write locks while idle.
-	const peerDiscoveryInterval = 100 * time.Millisecond
-	var discovery <-chan time.Time
-	if s.config.PollInterval > peerDiscoveryInterval {
-		probe := time.NewTicker(peerDiscoveryInterval)
-		defer probe.Stop()
-		discovery = probe.C
-	}
-	var readyTimer *time.Timer
+	probe := min(s.config.PollInterval, 100*time.Millisecond)
+	var timer *time.Timer
 	var workers sync.WaitGroup
 	defer workers.Wait()
 	finished := make(chan string, s.config.MaxConcurrent)
@@ -78,32 +68,114 @@ func (s *Service) runLoop(ctx context.Context) {
 	inFlight := 0
 	// The extra local slots let revoked calls unwind without reserving leases.
 	callLimit := 2 * s.config.MaxConcurrent
-	for ctx.Err() == nil {
-		var backoff WakeBackoff
-		if err := s.scheduleOccurrences(ctx); err != nil && ctx.Err() == nil {
-			backoff.Schedule = true
-			s.config.Logger.Error("schedule execution occurrences", "error", err)
+	complete := func(id string) {
+		inFlight--
+		delete(cancels, id)
+	}
+	var retry dispatchRetry
+	var nextRevocation time.Time
+	onCue := func() {
+		retry.claim = dispatchRetryAt{}
+		nextRevocation = time.Time{}
+	}
+	refreshRevocations := func(reconciled bool) {
+		if len(cancels) == 0 || ctx.Err() != nil {
+			return
 		}
-		if err := s.store.Reconcile(ctx); err != nil && ctx.Err() == nil {
-			backoff.Reconcile = true
-			s.config.Logger.Error("reconcile execution", "error", err)
-		}
-		if len(cancels) > 0 {
+		if now := time.Now(); reconciled || !now.Before(nextRevocation) {
+			nextRevocation = now.Add(probe)
 			if err := s.cancelRevoked(ctx, cancels); err != nil && ctx.Err() == nil {
 				s.config.Logger.Error("check execution attempt leases", "error", err)
 			}
 		}
-		for inFlight < callLimit && ctx.Err() == nil {
-			input, err := s.claim(ctx)
+	}
+	wait := func(until time.Time) {
+		var tick <-chan time.Time
+		if !until.IsZero() {
+			if timer == nil {
+				timer = time.NewTimer(time.Until(until))
+			} else {
+				timer.Reset(time.Until(until))
+			}
+			tick = timer.C
+		}
+		select {
+		case id := <-finished:
+			complete(id)
+		case <-s.wake:
+			onCue()
+		case <-tick:
+		case <-ctx.Done():
+		}
+		if tick != nil {
+			timer.Stop()
+		}
+	}
+
+	for ctx.Err() == nil {
+		for range len(finished) {
+			complete(<-finished)
+		}
+		select {
+		case <-s.wake:
+			onCue()
+		default:
+		}
+		canClaim := inFlight < callLimit
+		observed := time.Now()
+		retry.clearElapsed(observed)
+		wake, err := s.store.DiscoverDispatch(ctx, s.config.MaxConcurrent, canClaim, retry.backoff())
+		if err != nil {
+			refreshRevocations(false)
+			if ctx.Err() == nil {
+				s.config.Logger.Error("discover execution dispatch", "error", err)
+				wait(time.Now().Add(probe))
+			}
+			continue
+		}
+
+		maintained := false
+		if dispatchDue(wake.Schedule, wake.Sampled) && ctx.Err() == nil {
+			maintained = true
+			if err := s.scheduleOccurrences(ctx, retry.schedule.through); err != nil && ctx.Err() == nil {
+				retry.schedule = dispatchRetryAt{until: time.Now().Add(probe), through: wake.Sampled}
+				s.config.Logger.Error("schedule execution occurrences", "error", err)
+			}
+		}
+		reconcile := dispatchDue(wake.Reconcile, wake.Sampled) && ctx.Err() == nil
+		if reconcile {
+			maintained = true
+			if err := s.store.Reconcile(ctx, retry.reconcile.through); err != nil && ctx.Err() == nil {
+				retry.reconcile = dispatchRetryAt{until: time.Now().Add(probe), through: wake.Sampled}
+				s.config.Logger.Error("reconcile execution", "error", err)
+			}
+		}
+		refreshRevocations(reconcile)
+		// A recurrence can enqueue a Run, and expiry can free a lease. Refresh
+		// claims between bounded maintenance passes, including partial success.
+		if maintained && canClaim && ctx.Err() == nil {
+			updated, err := s.store.DiscoverDispatch(ctx, s.config.MaxConcurrent, true, retry.backoff())
+			if err == nil {
+				wake = updated
+			} else if ctx.Err() == nil {
+				// Keep a known eligible claim. The transaction still checks
+				// capacity, readiness and the exclusive deadline.
+				s.config.Logger.Error("discover execution dispatch after maintenance", "error", err)
+			}
+		}
+		if canClaim && dispatchDue(wake.Claim, wake.Sampled) && ctx.Err() == nil {
+			input, err := s.claim(ctx, retry.claim.through)
 			if err != nil && ctx.Err() == nil {
-				backoff.Claim = true
 				s.config.Logger.Error("claim execution attempt", "error", err)
 			}
 			if err != nil {
-				break
+				retry.claim = dispatchRetryAt{until: time.Now().Add(probe), through: wake.Sampled}
+				continue
 			}
 			if input.Attempt.ID == "" {
-				break
+				// A peer can win between discovery and the write. Rediscover
+				// without suppressing the next Run's claim window.
+				continue
 			}
 			id := input.Attempt.ID
 			deadline := input.LocalDeadline
@@ -123,52 +195,56 @@ func (s *Service) runLoop(ctx context.Context) {
 				}
 				s.observeRunTransition("execution.run.park", parked)
 			})
+			continue
 		}
-		var scheduled time.Time
-		var ready <-chan time.Time
-		for {
-			next, delay, err := s.nextWake(ctx, inFlight < callLimit, backoff)
-			if err != nil && ctx.Err() == nil {
-				s.config.Logger.Error("find next execution wake time", "error", err)
-			}
-			if !next.IsZero() && (scheduled.IsZero() || next.Before(scheduled)) {
-				scheduled = next
-				if readyTimer == nil {
-					readyTimer = time.NewTimer(delay)
-				} else {
-					readyTimer.Reset(delay)
-				}
-				ready = readyTimer.C
-			}
-			select {
-			case id := <-finished:
-				inFlight--
-				delete(cancels, id)
-			case <-s.wake:
-			case <-ready:
-			case <-tick.C:
-			case <-ctx.Done():
-			case <-discovery:
-				continue
-			}
-			break
+		if maintained {
+			continue
 		}
-		if ready != nil {
-			readyTimer.Stop()
+
+		// Keep peer discovery bounded and resample clocks while a known
+		// deadline or a locally active lease can still move.
+		next := wake.localTimer(observed)
+		if !s.config.ExclusiveDispatch || !next.IsZero() {
+			next = firstDispatchTime(next, observed.Add(probe))
+		}
+		if len(cancels) != 0 {
+			next = firstDispatchTime(next, nextRevocation)
+		}
+		wait(firstDispatchTime(next, retry.schedule.until, retry.reconcile.until, retry.claim.until))
+	}
+}
+
+type dispatchRetryAt struct {
+	until, through time.Time
+}
+
+type dispatchRetry struct {
+	schedule, reconcile, claim dispatchRetryAt
+}
+
+func (r *dispatchRetry) clearElapsed(now time.Time) {
+	for _, retry := range []*dispatchRetryAt{&r.schedule, &r.reconcile, &r.claim} {
+		if dispatchDue(retry.until, now) {
+			*retry = dispatchRetryAt{}
 		}
 	}
 }
 
-// Keep database due dates absolute in Store.NextWake, but arm process timers
-// using elapsed time from a local monotonic reading, not the host wall clock.
-func (s *Service) nextWake(ctx context.Context, canClaim bool, backoff WakeBackoff) (time.Time, time.Duration, error) {
-	start := time.Now()
-	due, sampled, err := s.store.NextWake(ctx, s.config.MaxConcurrent, canClaim, backoff)
-	if due.IsZero() {
-		return due, 0, err
+func (r dispatchRetry) backoff() WakeBackoff {
+	return WakeBackoff{Schedule: r.schedule.through, Reconcile: r.reconcile.through, Claim: r.claim.through}
+}
+
+func dispatchDue(at, now time.Time) bool {
+	return !at.IsZero() && !at.After(now)
+}
+
+// Convert store times to a process timer using elapsed monotonic time, not
+// the difference between the store and host wall clocks.
+func (w DispatchWake) localTimer(observed time.Time) time.Time {
+	if next := w.Next(); !next.IsZero() {
+		return observed.Add(next.Sub(w.Sampled))
 	}
-	delay := due.Sub(sampled)
-	return start.Add(delay), delay - time.Since(start), err
+	return time.Time{}
 }
 
 func (s *Service) runProgram(ctx context.Context, input AttemptInput) RunTrace {
@@ -215,13 +291,13 @@ func (s *Service) cancelRevoked(ctx context.Context, cancels map[string]context.
 	return nil
 }
 
-func (s *Service) scheduleOccurrences(ctx context.Context) error {
+func (s *Service) scheduleOccurrences(ctx context.Context, after time.Time) error {
 	var origins runOrigins
-	err := s.store.ScheduleOccurrences(ctx, s.captureOrigins(ctx, &origins))
+	err := s.store.ScheduleOccurrences(ctx, s.captureOrigins(ctx, &origins), after)
 	origins.finish(err)
 	return err
 }
 
-func (s *Service) claim(ctx context.Context) (ClaimedAttempt, error) {
-	return s.store.Claim(ctx, s.config.MaxConcurrent, s.stopClaim != nil)
+func (s *Service) claim(ctx context.Context, after time.Time) (ClaimedAttempt, error) {
+	return s.store.Claim(ctx, s.config.MaxConcurrent, s.stopClaim != nil, after)
 }

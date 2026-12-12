@@ -126,14 +126,16 @@ func (q *Queries) ClaimExactStop(ctx context.Context, arg ClaimExactStopParams) 
 const ClaimOverdueRuns = `-- name: ClaimOverdueRuns :many
 SELECT r.id, r.task_id, t.namespace, t.owner, r.status, r.created_at, r.ready_at, r.deadline, r.finished_at,
   r.active_attempt, r.attempt_count, r.failures, r.wait_key, r.input, r.checkpoint, r."signal", r.exit_code, r.error, r.attempt_ends, r.trace_context, COALESCE(cs.state, '')
-  FROM execution_runs r JOIN execution_tasks t ON t.id = r.task_id LEFT JOIN execution_command_stops cs ON cs.run_id = r.id WHERE (r.status IN ('queued', 'running', 'waiting') AND r.deadline <= ?)
-		OR (r.status = 'running' AND r.attempt_ends <= ?)
+  FROM execution_runs r JOIN execution_tasks t ON t.id = r.task_id LEFT JOIN execution_command_stops cs ON cs.run_id = r.id WHERE (r.status IN ('queued', 'running', 'waiting') AND r.deadline <= ? AND r.deadline > ?)
+		OR (r.status = 'running' AND r.attempt_ends <= ? AND r.attempt_ends > ?)
 		ORDER BY r.deadline, r.id LIMIT 32
 `
 
 type ClaimOverdueRunsParams struct {
-	Deadline    int64
-	AttemptEnds int64
+	Deadline      int64
+	Deadline_2    int64
+	AttemptEnds   int64
+	AttemptEnds_2 int64
 }
 
 type ClaimOverdueRunsRow struct {
@@ -161,7 +163,12 @@ type ClaimOverdueRunsRow struct {
 }
 
 func (q *Queries) ClaimOverdueRuns(ctx context.Context, arg ClaimOverdueRunsParams) ([]ClaimOverdueRunsRow, error) {
-	rows, err := q.db.QueryContext(ctx, ClaimOverdueRuns, arg.Deadline, arg.AttemptEnds)
+	rows, err := q.db.QueryContext(ctx, ClaimOverdueRuns,
+		arg.Deadline,
+		arg.Deadline_2,
+		arg.AttemptEnds,
+		arg.AttemptEnds_2,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -209,13 +216,14 @@ const ClaimRunnableRun = `-- name: ClaimRunnableRun :one
 SELECT r.id, r.task_id, t.namespace, t.owner, r.status, r.created_at, r.ready_at, r.deadline, r.finished_at,
   r.active_attempt, r.attempt_count, r.failures, r.wait_key, r.input, r.checkpoint, r."signal", r.exit_code, r.error, r.attempt_ends, r.trace_context, COALESCE(cs.state, '')
   FROM execution_runs r JOIN execution_tasks t ON t.id = r.task_id LEFT JOIN execution_command_stops cs ON cs.run_id = r.id WHERE r.status = 'queued' AND r.deadline > r.ready_at AND r.deadline > ?
-	AND (SELECT count(*) FROM execution_runs active WHERE active.status = 'running') < ? AND r.ready_at <= ? ORDER BY r.ready_at, r.id LIMIT 1
+	AND (SELECT count(*) FROM execution_runs active WHERE active.status = 'running') < ? AND r.ready_at <= ? AND r.ready_at > ? ORDER BY r.ready_at, r.id LIMIT 1
 `
 
 type ClaimRunnableRunParams struct {
-	Deadline int64
-	Status   string
-	ReadyAt  int64
+	Deadline  int64
+	Status    string
+	ReadyAt   int64
+	ReadyAt_2 int64
 }
 
 type ClaimRunnableRunRow struct {
@@ -243,7 +251,12 @@ type ClaimRunnableRunRow struct {
 }
 
 func (q *Queries) ClaimRunnableRun(ctx context.Context, arg ClaimRunnableRunParams) (ClaimRunnableRunRow, error) {
-	row := q.db.QueryRowContext(ctx, ClaimRunnableRun, arg.Deadline, arg.Status, arg.ReadyAt)
+	row := q.db.QueryRowContext(ctx, ClaimRunnableRun,
+		arg.Deadline,
+		arg.Status,
+		arg.ReadyAt,
+		arg.ReadyAt_2,
+	)
 	var i ClaimRunnableRunRow
 	err := row.Scan(
 		&i.ID,
@@ -1184,16 +1197,21 @@ func (q *Queries) LockPendingStop(ctx context.Context, arg LockPendingStopParams
 }
 
 const LockTaskOccurrences = `-- name: LockTaskOccurrences :many
-SELECT id, next_at FROM execution_tasks WHERE next_at <> 0 AND next_at <= ? ORDER BY next_at, id LIMIT 32
+SELECT id, next_at FROM execution_tasks WHERE next_at <> 0 AND next_at <= ? AND next_at > ? ORDER BY next_at, id LIMIT 32
 `
+
+type LockTaskOccurrencesParams struct {
+	NextAt   int64
+	NextAt_2 int64
+}
 
 type LockTaskOccurrencesRow struct {
 	ID     string
 	NextAt int64
 }
 
-func (q *Queries) LockTaskOccurrences(ctx context.Context, nextAt int64) ([]LockTaskOccurrencesRow, error) {
-	rows, err := q.db.QueryContext(ctx, LockTaskOccurrences, nextAt)
+func (q *Queries) LockTaskOccurrences(ctx context.Context, arg LockTaskOccurrencesParams) ([]LockTaskOccurrencesRow, error) {
+	rows, err := q.db.QueryContext(ctx, LockTaskOccurrences, arg.NextAt, arg.NextAt_2)
 	if err != nil {
 		return nil, err
 	}
@@ -2233,49 +2251,49 @@ func (q *Queries) VerifyAssignmentFormat(ctx context.Context, version int64) (sq
 }
 
 const VisibleWake = `-- name: VisibleWake :one
-SELECT min(wake_at) AS wake_at FROM (
- SELECT (SELECT next_at FROM execution_tasks WHERE next_at <> 0 AND next_at > ? AND next_at <= ? ORDER BY next_at LIMIT 1) AS wake_at
- UNION ALL
- SELECT (SELECT r.ready_at FROM execution_runs r WHERE r.status = 'queued' AND r.deadline > r.ready_at AND r.deadline > ?
-	AND (SELECT count(*) FROM execution_runs active WHERE active.status = 'running') < ? AND r.ready_at > ? AND r.ready_at <= ? ORDER BY r.ready_at LIMIT 1) WHERE ?
- UNION ALL
- SELECT (SELECT expiry.deadline FROM execution_runs expiry WHERE expiry.status IN ('queued', 'running', 'waiting') AND expiry.deadline > ? AND expiry.deadline <= ? ORDER BY expiry.deadline LIMIT 1)
- UNION ALL
- SELECT (SELECT leased.attempt_ends FROM execution_runs leased WHERE leased.status = 'running' AND leased.attempt_ends > ? AND leased.attempt_ends <= ? ORDER BY leased.attempt_ends LIMIT 1)
- ) wakes
+SELECT
+ (SELECT next_at FROM execution_tasks WHERE next_at <> 0 AND next_at > ?1 ORDER BY next_at LIMIT 1) AS schedule_at,
+ (SELECT r.ready_at FROM execution_runs r WHERE CAST(?2 AS INTEGER) = 1 AND r.status = 'queued' AND r.deadline > r.ready_at AND r.deadline > ?3
+	AND (SELECT count(*) FROM execution_runs active WHERE active.status = 'running') < ?4 AND r.ready_at > ?5 ORDER BY r.ready_at LIMIT 1) AS claim_at,
+ (SELECT expiry.deadline FROM execution_runs expiry WHERE expiry.status IN ('queued', 'running', 'waiting') AND expiry.deadline > ?6 ORDER BY expiry.deadline LIMIT 1) AS deadline_at,
+ (SELECT leased.attempt_ends FROM execution_runs leased WHERE leased.status = 'running' AND leased.attempt_ends > ?7 ORDER BY leased.attempt_ends LIMIT 1) AS lease_at
 `
 
 type VisibleWakeParams struct {
-	NextAt        int64
-	NextAt_2      int64
-	Deadline      int64
-	Status        string
-	ReadyAt       int64
-	ReadyAt_2     int64
-	Column7       interface{}
-	Deadline_2    int64
-	Deadline_3    int64
-	AttemptEnds   int64
-	AttemptEnds_2 int64
+	ScheduleAfter int64
+	IncludeClaim  int64
+	Sampled       int64
+	Capacity      string
+	ClaimAfter    int64
+	DeadlineAfter int64
+	LeaseAfter    int64
 }
 
-func (q *Queries) VisibleWake(ctx context.Context, arg VisibleWakeParams) (interface{}, error) {
+type VisibleWakeRow struct {
+	ScheduleAt int64
+	ClaimAt    int64
+	DeadlineAt int64
+	LeaseAt    int64
+}
+
+func (q *Queries) VisibleWake(ctx context.Context, arg VisibleWakeParams) (VisibleWakeRow, error) {
 	row := q.db.QueryRowContext(ctx, VisibleWake,
-		arg.NextAt,
-		arg.NextAt_2,
-		arg.Deadline,
-		arg.Status,
-		arg.ReadyAt,
-		arg.ReadyAt_2,
-		arg.Column7,
-		arg.Deadline_2,
-		arg.Deadline_3,
-		arg.AttemptEnds,
-		arg.AttemptEnds_2,
+		arg.ScheduleAfter,
+		arg.IncludeClaim,
+		arg.Sampled,
+		arg.Capacity,
+		arg.ClaimAfter,
+		arg.DeadlineAfter,
+		arg.LeaseAfter,
 	)
-	var wake_at interface{}
-	err := row.Scan(&wake_at)
-	return wake_at, err
+	var i VisibleWakeRow
+	err := row.Scan(
+		&i.ScheduleAt,
+		&i.ClaimAt,
+		&i.DeadlineAt,
+		&i.LeaseAt,
+	)
+	return i, err
 }
 
 const WaitPreparation = `-- name: WaitPreparation :one

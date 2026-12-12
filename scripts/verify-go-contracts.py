@@ -51,6 +51,9 @@ COMMON = {
         "TestServerStore/{}/locked_signal_lease",
         "TestServerStore/{}/locked_maintenance",
         "TestServerStore/{}/idle_locked_worker",
+        "TestServerStore/{}/dispatch_reasons",
+        "TestServerStore/{}/idle_capacity_lock/empty",
+        "TestServerStore/{}/idle_capacity_lock/future",
         "TestServerStore/{}/locked_signal_deadline",
         "TestServerStore/{}/wait_order",
         "TestServerLeaseClock/{}",
@@ -59,6 +62,7 @@ COMMON = {
         "TestServerWorkloadAssignments/{}/interleaved_writes",
         "TestServerWorkloadAssignments/{}/namespace_gate",
         "TestInstalledServer/{}/refuses_legacy",
+        "TestInstalledServer/{}/locked_occurrence_prefix",
     ],
     "execution": [
         "TestNamespaceWakeIsolation/{}",

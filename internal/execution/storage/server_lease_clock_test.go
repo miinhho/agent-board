@@ -38,17 +38,17 @@ func TestServerLeaseClock(t *testing.T) {
 			check(t, err)
 			run, err := holder.StartRun(ctx, testOwner, task.ID, "clock", nil, nil)
 			check(t, err)
-			first, err := holder.Claim(ctx, 1, false)
+			first, err := holder.Claim(ctx, 1, false, time.Time{})
 			check(t, err)
 			if first.Run.ID != run.ID || !first.Attempt.Deadline.Equal(first.Attempt.StartedAt.Add(req.AttemptTimeout)) {
 				t.Fatalf("first claim: %+v", first)
 			}
-			check(t, worker.Reconcile(ctx))
+			check(t, worker.Reconcile(ctx, time.Time{}))
 			check(t, worker.CheckpointAttempt(ctx, testOwner, run.ID, first.Attempt.ID, []byte("live checkpoint")))
 			for _, store := range []*sqlStore{holder, worker} {
-				due, sampled, err := store.NextWake(ctx, 1, true, execution.WakeBackoff{})
+				wake, err := store.DiscoverDispatch(ctx, 1, true, execution.WakeBackoff{})
 				check(t, err)
-				if delay := due.Sub(sampled); delay <= 0 || delay > req.AttemptTimeout {
+				if delay := wake.Reconcile.Sub(wake.Sampled); delay <= 0 || delay > req.AttemptTimeout {
 					t.Fatalf("lease wake delay after database clock sample: %s", delay)
 				}
 			}
@@ -80,11 +80,11 @@ func TestServerLeaseClock(t *testing.T) {
 			}
 			// Reconciliation must skip a still-locked, genuinely expired row.
 			skipCtx, stop := context.WithTimeout(ctx, time.Second)
-			check(t, holder.Reconcile(skipCtx))
+			check(t, holder.Reconcile(skipCtx, time.Time{}))
 			stop()
 			check(t, lock.Rollback())
 			wantError(t, <-blocked, execution.ErrStaleAttempt)
-			check(t, holder.Reconcile(ctx))
+			check(t, holder.Reconcile(ctx, time.Time{}))
 			attempts, err := worker.ListAttempts(ctx, testOwner, run.ID)
 			check(t, err)
 			if len(attempts) != 1 || attempts[0].Status != execution.AttemptExpired || attempts[0].FinishedAt.Before(first.Attempt.Deadline) {
@@ -102,7 +102,7 @@ func TestServerLeaseClock(t *testing.T) {
 			}
 			claimed := make(chan result, 1)
 			go func() {
-				a, err := worker.Claim(ctx, 1, false)
+				a, err := worker.Claim(ctx, 1, false, time.Time{})
 				claimed <- result{a, err}
 			}()
 			waitForLeaseClockBlock(t, ctx, holder, capacity)
@@ -173,14 +173,14 @@ func TestServerLeaseClockRechecksLockedRows(t *testing.T) {
 			}
 			for _, at := range []time.Time{run.ReadyAt.Add(-time.Microsecond), run.Deadline} {
 				step(run.ReadyAt, at, run.ID)
-				claim, err := worker.Claim(ctx, 1, false)
+				claim, err := worker.Claim(ctx, 1, false, time.Time{})
 				check(t, err)
 				if claim.Attempt.ID != "" {
 					t.Fatalf("claimed a Run outside its window at %s: %+v", at, claim)
 				}
 			}
 			worker.now = func() time.Time { return run.ReadyAt }
-			claim, err := worker.Claim(ctx, 1, false)
+			claim, err := worker.Claim(ctx, 1, false, time.Time{})
 			check(t, err)
 			if claim.Run.ID != run.ID || claim.Attempt.Number != 1 {
 				t.Fatalf("invalid first claim: %+v", claim)
@@ -189,7 +189,7 @@ func TestServerLeaseClockRechecksLockedRows(t *testing.T) {
 			check(t, err)
 			reconciledAt := claim.Attempt.Deadline.Add(-time.Microsecond)
 			step(queued.Deadline, reconciledAt, run.ID, queued.ID)
-			check(t, worker.Reconcile(ctx))
+			check(t, worker.Reconcile(ctx, time.Time{}))
 			// The lock probe is for Reconcile, not the subsequent eligibility read.
 			worker.now = func() time.Time { return reconciledAt }
 			attempts, err := worker.ListAttempts(ctx, testOwner, run.ID)

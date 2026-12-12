@@ -51,8 +51,8 @@ func TestRecurringScheduleModel(t *testing.T) {
 				s = openModelService(rt, path)
 				s.setTestClock(now)
 			}
-			check(rt, s.scheduleOccurrences(ctx))
-			check(rt, s.store.Reconcile(ctx))
+			check(rt, s.scheduleOccurrences(ctx, time.Time{}))
+			check(rt, s.store.Reconcile(ctx, time.Time{}))
 
 			// Enumerate the calendar seconds the scheduler missed. A poll
 			// records only the latest matching slot, not every elapsed slot.

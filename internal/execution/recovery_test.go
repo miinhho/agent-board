@@ -256,7 +256,7 @@ func TestFailedClaimRollsBackAttemptAndPreservesDispatch(t *testing.T) {
 	run := makeRun(t, s, task, "run", []byte("original"))
 	_, err := s.store.(*testSQLStore).db.ExecContext(t.Context(), `CREATE TRIGGER fail_claim BEFORE UPDATE OF status ON execution_runs WHEN NEW.status = 'running' BEGIN SELECT RAISE(ABORT,'claim fault'); END`)
 	check(t, err)
-	_, err = s.claim(t.Context())
+	_, err = s.claim(t.Context(), time.Time{})
 	if err == nil || !strings.Contains(err.Error(), "claim fault") {
 		t.Fatalf("expected injected claim failure, got %v", err)
 	}
@@ -448,7 +448,7 @@ func TestGracefulStopPreservesActiveLeaseUntilRestartRecovery(t *testing.T) {
 	s = testOpen(t, path)
 	now := fixedClock(s)
 	*now = active.Attempt.Deadline.Add(-time.Microsecond)
-	check(t, s.store.Reconcile(t.Context()))
+	check(t, s.store.Reconcile(t.Context(), time.Time{}))
 	held := readRun(t, s, run.ID)
 	attempts, err := s.ListAttempts(t.Context(), testOwner, run.ID)
 	check(t, err)
@@ -513,7 +513,7 @@ func TestSQLiteClaimsShareLimitAndBoundWriterContention(t *testing.T) {
 	for _, svc := range []*Service{a, b} {
 		go func() {
 			<-start
-			in, err := svc.claim(ctx)
+			in, err := svc.claim(ctx, time.Time{})
 			claims <- claim{in, err}
 		}()
 	}
@@ -542,7 +542,7 @@ func TestSQLiteClaimsShareLimitAndBoundWriterContention(t *testing.T) {
 		t.Fatalf("logical cancellation did not revoke the lease: %+v", canceled)
 	}
 	wantError(t, a.finishProgram(ctx, active, Outcome{}, nil), ErrStaleAttempt)
-	next, err := a.claim(ctx)
+	next, err := a.claim(ctx, time.Time{})
 	check(t, err)
 	if next.Attempt.ID == "" || next.Run.ID == active.Run.ID {
 		t.Fatalf("cancellation did not release capacity to the other Run: %+v", next)
@@ -608,7 +608,7 @@ func TestIdleWorkerDiscoversPeerDispatch(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "peer.sqlite")
 		started := make(chan AttemptInput, 1)
 		worker := testOpen(t, path, func(cfg *Config) {
-			cfg.PollInterval = 5 * time.Second
+			cfg.PollInterval = 0 // Exercise the default shared-store probe.
 			cfg.Runner = programFunc(func(_ context.Context, in AttemptInput) (Outcome, error) {
 				started <- in
 				return Outcome{}, nil
@@ -616,8 +616,7 @@ func TestIdleWorkerDiscoversPeerDispatch(t *testing.T) {
 		})
 		check(t, worker.Start(t.Context()))
 		synctest.Wait() // The worker has finished its empty startup pass.
-		// SQLite BEGIN takes the writer lock. Idle discovery must not contend
-		// for it between maintenance passes.
+		// SQLite BEGIN takes the writer lock. Idle discovery must not reserve it.
 		begin := watchSQLTransaction(t, t.Context(), worker, "BEGIN", nil)
 		time.Sleep(350 * time.Millisecond)
 		synctest.Wait()

@@ -66,6 +66,8 @@ func TestServerStore(t *testing.T) {
 			{"locked_signal_lease", func(t *testing.T, f *serverFixture) { serverDelayedSignal(t, f, false) }},
 			{"locked_signal_deadline", func(t *testing.T, f *serverFixture) { serverDelayedSignal(t, f, true) }},
 			{"locked_maintenance", serverLockedMaintenance}, {"idle_locked_worker", serverIdleLockedWorker},
+			{"dispatch_reasons", func(t *testing.T, f *serverFixture) { testDispatchReasons(t, f.stores[1], &f.clock) }},
+			{"idle_capacity_lock", serverIdleCapacityLock},
 		} {
 			t.Run(driver+"/"+tc.name, func(t *testing.T) {
 				f := &serverFixture{driver: driver, dsn: dbtest.DSN(t, driver), clock: time.Date(2030, 1, 7, 9, 0, 0, 0, time.UTC)}
@@ -229,7 +231,7 @@ func serverLeaseRecovery(t *testing.T, f *serverFixture) {
 	db := stores[0].(*sqlStore).db
 	_, err = db.ExecContext(ctx, `ALTER TABLE execution_runs ADD CONSTRAINT test_claim_fault CHECK (status <> 'running')`)
 	check(t, err)
-	_, err = stores[1].Claim(ctx, 1, true)
+	_, err = stores[1].Claim(ctx, 1, true, time.Time{})
 	if err == nil {
 		t.Fatal("faulted claim committed")
 	}
@@ -242,12 +244,12 @@ func serverLeaseRecovery(t *testing.T, f *serverFixture) {
 	}
 	_, err = db.ExecContext(ctx, `ALTER TABLE execution_runs DROP CONSTRAINT test_claim_fault`)
 	check(t, err)
-	wakeAt, _, err := stores[0].NextWake(ctx, 1, true, execution.WakeBackoff{})
+	wake, err := stores[0].DiscoverDispatch(ctx, 1, true, execution.WakeBackoff{})
 	check(t, err)
-	if !wakeAt.Equal(before.ReadyAt) {
-		t.Fatalf("next wake %s; want %s", wakeAt, before.ReadyAt)
+	if !wake.Claim.Equal(before.ReadyAt) {
+		t.Fatalf("claim wake %s; want %s", wake.Claim, before.ReadyAt)
 	}
-	claims := compete(t, func(i int) (execution.ClaimedAttempt, error) { return stores[i].Claim(ctx, 1, true) })
+	claims := compete(t, func(i int) (execution.ClaimedAttempt, error) { return stores[i].Claim(ctx, 1, true, time.Time{}) })
 	a := claims[0]
 	if a.Attempt.ID == "" {
 		a = claims[1]
@@ -266,10 +268,10 @@ func serverLeaseRecovery(t *testing.T, f *serverFixture) {
 	check(t, stores[1].CheckpointAttempt(ctx, owner, eventID, a.Attempt.ID, raw))
 	f.reopen(t)
 	f.clock = a.Attempt.Deadline
-	check(t, stores[0].Reconcile(ctx))
+	check(t, stores[0].Reconcile(ctx, time.Time{}))
 	_, err = stores[1].CompleteAttempt(ctx, a.AttemptInput, execution.Outcome{}, nil)
 	wantError(t, err, execution.ErrStaleAttempt)
-	b, err := stores[0].Claim(ctx, 1, true)
+	b, err := stores[0].Claim(ctx, 1, true, time.Time{})
 	check(t, err)
 	if b.Run.ID != eventID || b.Attempt.Number != 2 || b.Attempt.ID == a.Attempt.ID || !bytes.Equal(b.Run.Checkpoint, raw) || b.TraceContext != parent {
 		t.Fatalf("recovered lease: %+v", b)
@@ -297,7 +299,7 @@ func serverLeaseRecovery(t *testing.T, f *serverFixture) {
 	if replay != (execution.SignalCommit{RunID: eventID}) {
 		t.Fatalf("wake receipt lost: %+v", replay)
 	}
-	c, err := stores[1].Claim(ctx, 1, true)
+	c, err := stores[1].Claim(ctx, 1, true, time.Time{})
 	check(t, err)
 	if c.Attempt.Number != 3 || c.Run.WaitKey != key || !bytes.Equal(c.Run.Signal, raw) || c.TraceContext != parent {
 		t.Fatalf("resumed attempt: %+v", c)
@@ -348,7 +350,7 @@ func serverBufferedWakeAndDeadlineStop(t *testing.T, f *serverFixture) {
 	check(t, err)
 	run, err := stores[0].StartRun(ctx, owner, task.ID, "run", nil, nil)
 	check(t, err)
-	first, err := stores[0].Claim(ctx, 1, true)
+	first, err := stores[0].Claim(ctx, 1, true, time.Time{})
 	check(t, err)
 	signal := execution.Signal{RunID: run.ID, WaitKey: "key", Payload: []byte(binaryPayload)}
 	check(t, stores[0].PrepareWait(ctx, owner, run.ID, first.Attempt.ID, signal.WaitKey))
@@ -360,15 +362,15 @@ func serverBufferedWakeAndDeadlineStop(t *testing.T, f *serverFixture) {
 
 	f.reopen(t)
 	f.clock = first.Attempt.Deadline
-	check(t, stores[0].Reconcile(ctx))
-	replacement, err := stores[1].Claim(ctx, 1, true)
+	check(t, stores[0].Reconcile(ctx, time.Time{}))
+	replacement, err := stores[1].Claim(ctx, 1, true, time.Time{})
 	check(t, err)
 	check(t, stores[1].PrepareWait(ctx, owner, run.ID, replacement.Attempt.ID, signal.WaitKey))
 	_, err = stores[0].ParkAttempt(ctx, owner, run.ID, first.Attempt.ID, signal.WaitKey)
 	wantError(t, err, execution.ErrStaleAttempt)
 	_, err = stores[1].ParkAttempt(ctx, owner, run.ID, replacement.Attempt.ID, signal.WaitKey)
 	check(t, err)
-	resumed, err := stores[0].Claim(ctx, 1, true)
+	resumed, err := stores[0].Claim(ctx, 1, true, time.Time{})
 	check(t, err)
 	if resumed.Run.ID != run.ID || resumed.Attempt.Number != 3 || !bytes.Equal(resumed.Run.Signal, signal.Payload) {
 		t.Fatalf("resumed attempt: %+v", resumed)
@@ -394,7 +396,7 @@ func serverBufferedWakeAndDeadlineStop(t *testing.T, f *serverFixture) {
 
 	untracked, err := stores[0].StartRun(ctx, owner, task.ID, "untracked", nil, nil)
 	check(t, err)
-	claimed, err := stores[0].Claim(ctx, 1, false)
+	claimed, err := stores[0].Claim(ctx, 1, false, time.Time{})
 	check(t, err)
 	if claimed.Run.ID != untracked.ID || claimed.Attempt.ID == "" {
 		t.Fatalf("untracked claim: %+v", claimed)
@@ -419,15 +421,15 @@ func serverCron(t *testing.T, f *serverFixture) {
 	task, err := stores[0].CreateTask(ctx, owner, "cron", cron, nil)
 	check(t, err)
 	f.clock = time.Date(2030, 1, 7, 9, 15, 1, 0, time.UTC)
-	compete(t, func(i int) (int, error) { return i, stores[i].ScheduleOccurrences(ctx, origin) })
+	compete(t, func(i int) (int, error) { return i, stores[i].ScheduleOccurrences(ctx, origin, time.Time{}) })
 	f.reopen(t)
-	check(t, stores[1].ScheduleOccurrences(ctx, origin))
+	check(t, stores[1].ScheduleOccurrences(ctx, origin, time.Time{}))
 	runs, err := stores[0].ListRuns(ctx, owner, task.ID)
 	check(t, err)
 	if len(runs) != 1 || !runs[0].ReadyAt.Equal(f.clock.Truncate(time.Minute)) {
 		t.Fatalf("duplicated or skipped cron occurrence: %+v", runs)
 	}
-	final, err := stores[1].Claim(ctx, 1, false)
+	final, err := stores[1].Claim(ctx, 1, false, time.Time{})
 	check(t, err)
 	if final.Run.ID != runs[0].ID {
 		t.Fatalf("cron not dispatched: %+v", final)
@@ -452,7 +454,7 @@ func serverWaitOrder(t *testing.T, f *serverFixture) {
 		}
 		run, err := stores[0].StartRun(ctx, testOwner, task.ID, name, nil, serverOrigin)
 		check(t, err)
-		a, err := stores[1].Claim(ctx, 1, true)
+		a, err := stores[1].Claim(ctx, 1, true, time.Time{})
 		check(t, err)
 		check(t, stores[1].PrepareWait(ctx, testOwner, run.ID, a.Attempt.ID, "key"))
 		park := func() { _, err := stores[0].ParkAttempt(ctx, testOwner, run.ID, a.Attempt.ID, "key"); check(t, err) }
@@ -480,7 +482,7 @@ func serverWaitOrder(t *testing.T, f *serverFixture) {
 			t.Fatalf("%s: %+v", name, accept)
 		}
 		f.reopen(t)
-		resumed, err := stores[0].Claim(ctx, 1, false)
+		resumed, err := stores[0].Claim(ctx, 1, false, time.Time{})
 		check(t, err)
 		if resumed.Run.ID != run.ID || resumed.Attempt.Number != 2 || !bytes.Equal(resumed.Run.Signal, first.Payload) {
 			t.Fatalf("%s resumed %+v", name, resumed)
@@ -496,7 +498,7 @@ func serverWaitOrder(t *testing.T, f *serverFixture) {
 			}
 			after, err := stores[0].GetRun(ctx, testOwner, run.ID)
 			check(t, err)
-			extra, err := stores[0].Claim(ctx, 1, false)
+			extra, err := stores[0].Claim(ctx, 1, false, time.Time{})
 			check(t, err)
 			attempts, err := stores[0].ListAttempts(ctx, testOwner, run.ID)
 			check(t, err)
@@ -515,7 +517,7 @@ func serverBusyRun(t *testing.T, f *serverFixture) {
 	req.Schedule = execution.Schedule{Kind: execution.ScheduleOnce, At: now.Add(time.Minute)}
 	task, err := stores[0].CreateTask(ctx, testOwner, "once", req, nil)
 	check(t, err)
-	early, err := stores[1].Claim(ctx, 1, false)
+	early, err := stores[1].Claim(ctx, 1, false, time.Time{})
 	check(t, err)
 	if early.Attempt.ID != "" {
 		t.Fatalf("claimed before due: %+v", early)
@@ -531,7 +533,7 @@ func serverBusyRun(t *testing.T, f *serverFixture) {
 	check(t, tx.QueryRowContext(ctx, s.bind(`SELECT id FROM execution_runs WHERE id=? FOR UPDATE`), s.value(task.InitialRunID)).Scan(&id))
 	claimCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	empty, err := stores[1].Claim(claimCtx, 1, false)
+	empty, err := stores[1].Claim(claimCtx, 1, false, time.Time{})
 	check(t, err)
 	if empty.Attempt.ID != "" {
 		t.Fatalf("locked run was claimable: %+v", empty)
@@ -542,10 +544,10 @@ func serverBusyRun(t *testing.T, f *serverFixture) {
 	req.RunTimeout = time.Millisecond
 	future, err := stores[0].CreateTask(ctx, testOwner, "next-timer", req, nil)
 	check(t, err)
-	nextTimer, _, err := stores[1].NextWake(ctx, 1, true, execution.WakeBackoff{})
+	wake, err := stores[1].DiscoverDispatch(ctx, 1, true, execution.WakeBackoff{})
 	check(t, err)
-	if !nextTimer.Equal(req.Schedule.At) {
-		t.Fatalf("future timer %v, want %v", nextTimer, req.Schedule.At)
+	if !wake.Claim.Equal(req.Schedule.At) || !wake.LockedUntil.Equal(f.clock.Add(lockedWorkRetry)) {
+		t.Fatalf("locked due Run hid future claim %v, or lost retry: %+v", req.Schedule.At, wake)
 	}
 	// Both rows are now locked. Releasing only the future one just before it
 	// is due must leave enough time to claim it during its one-millisecond window.
@@ -553,15 +555,15 @@ func serverBusyRun(t *testing.T, f *serverFixture) {
 	check(t, err)
 	defer func() { _ = futureLock.Rollback() }()
 	lockServerRow(t, s, futureLock, "execution_runs", future.InitialRunID)
-	nextTimer, _, err = stores[1].NextWake(ctx, 1, true, execution.WakeBackoff{})
+	wake, err = stores[1].DiscoverDispatch(ctx, 1, true, execution.WakeBackoff{})
 	check(t, err)
-	if !nextTimer.Equal(req.Schedule.At) {
-		t.Fatalf("locked future timer %v, want %v", nextTimer, req.Schedule.At)
+	if !wake.Claim.Equal(req.Schedule.At) || !wake.Next().Equal(req.Schedule.At) {
+		t.Fatalf("locked future claim %v did not take priority over retry: %+v", req.Schedule.At, wake)
 	}
 	f.clock = req.Schedule.At.Add(-time.Microsecond)
 	check(t, futureLock.Rollback())
-	f.clock = nextTimer
-	timed, err := stores[1].Claim(ctx, 1, false)
+	f.clock = wake.Claim
+	timed, err := stores[1].Claim(ctx, 1, false, time.Time{})
 	check(t, err)
 	if timed.Run.ID != future.InitialRunID {
 		t.Fatalf("missed released run's execution window: %+v", timed)
@@ -570,12 +572,12 @@ func serverBusyRun(t *testing.T, f *serverFixture) {
 	check(t, err)
 	next, err := stores[0].StartRun(ctx, testOwner, task.ID, "later", nil, nil)
 	check(t, err)
-	wake, _, err := stores[1].NextWake(ctx, 1, true, execution.WakeBackoff{})
+	wake, err = stores[1].DiscoverDispatch(ctx, 1, true, execution.WakeBackoff{})
 	check(t, err)
-	if !wake.Equal(next.ReadyAt) {
-		t.Fatalf("independent ready run delayed to %v; ready at %v", wake, next.ReadyAt)
+	if !wake.Claim.Equal(next.ReadyAt) || !wake.LockedUntil.IsZero() {
+		t.Fatalf("independent ready run delayed: %+v; ready at %v", wake, next.ReadyAt)
 	}
-	claim, err := stores[1].Claim(claimCtx, 1, false)
+	claim, err := stores[1].Claim(claimCtx, 1, false, time.Time{})
 	check(t, err)
 	if claim.Run.ID != next.ID {
 		t.Fatalf("claimed locked run: %+v", claim)
@@ -583,14 +585,113 @@ func serverBusyRun(t *testing.T, f *serverFixture) {
 	check(t, tx.Rollback())
 	_, err = stores[1].CompleteAttempt(ctx, claim.AttemptInput, execution.Outcome{}, nil)
 	check(t, err)
-	wake, _, err = stores[1].NextWake(ctx, 1, true, execution.WakeBackoff{})
+	wake, err = stores[1].DiscoverDispatch(ctx, 1, true, execution.WakeBackoff{})
 	check(t, err)
-	if !wake.Equal(task.Spec.Schedule.At) {
-		t.Fatalf("released run not visible: %v", wake)
+	if !wake.Claim.Equal(task.Spec.Schedule.At) {
+		t.Fatalf("released run not visible: %+v", wake)
 	}
-	resumed, err := stores[1].Claim(ctx, 1, false)
+	resumed, err := stores[1].Claim(ctx, 1, false, time.Time{})
 	check(t, err)
 	if resumed.Run.ID != task.InitialRunID {
 		t.Fatalf("did not resume unlocked work: %+v", resumed)
+	}
+}
+
+func TestSQLiteDispatchReasons(t *testing.T) {
+	f := testOpen(t, "")
+	testDispatchReasons(t, f.store, fixedClock(f))
+}
+
+func testDispatchReasons(t *testing.T, store execution.Store, clock *time.Time) {
+	t.Helper()
+	ctx := t.Context()
+	base := *clock
+	plain, err := store.CreateTask(ctx, testOwner, "manual", spec(), nil)
+	check(t, err)
+	run, err := store.StartRun(ctx, testOwner, plain.ID, "active", nil, nil)
+	check(t, err)
+	active, err := store.Claim(ctx, 2, false, time.Time{})
+	check(t, err)
+	if active.Run.ID != run.ID {
+		t.Fatalf("leased Run %q; want %q", active.Run.ID, run.ID)
+	}
+
+	recurring := func(key string, at time.Time) execution.Task {
+		t.Helper()
+		req := spec()
+		req.Schedule = execution.Schedule{Kind: execution.ScheduleRecurring, At: at, Every: time.Minute}
+		task, err := store.CreateTask(ctx, testOwner, key, req, nil)
+		check(t, err)
+		return task
+	}
+	scheduleAt, futureSchedule := base.Add(time.Second), base.Add(20*time.Second)
+	oldTask := recurring("recurring", scheduleAt)
+	newTask := recurring("future-recurring", futureSchedule)
+	*clock = base.Add(2 * time.Second)
+	queued, err := store.StartRun(ctx, testOwner, plain.ID, "queued", nil, nil)
+	check(t, err)
+	req := spec()
+	req.Schedule = execution.Schedule{Kind: execution.ScheduleOnce, At: base.Add(30 * time.Second)}
+	future, err := store.CreateTask(ctx, testOwner, "future-claim", req, nil)
+	check(t, err)
+
+	for _, now := range []time.Time{*clock, active.Attempt.Deadline} {
+		*clock = now
+		for _, tc := range []struct {
+			capacity int
+			canClaim bool
+			claim    time.Time
+		}{
+			{2, true, queued.ReadyAt},
+			{1, true, time.Time{}},
+			{2, false, time.Time{}},
+		} {
+			got, err := store.DiscoverDispatch(ctx, tc.capacity, tc.canClaim, execution.WakeBackoff{})
+			check(t, err)
+			want := execution.DispatchWake{
+				Sampled: now, Schedule: scheduleAt, Reconcile: active.Attempt.Deadline, Claim: tc.claim,
+			}
+			if got != want {
+				t.Fatalf("capacity=%d canClaim=%t: discovery = %+v; want %+v", tc.capacity, tc.canClaim, got, want)
+			}
+		}
+	}
+	failedAt := *clock
+	backoff := execution.WakeBackoff{Schedule: failedAt, Reconcile: failedAt, Claim: failedAt}
+	for _, now := range []time.Time{failedAt, req.Schedule.At} {
+		*clock = now
+		got, err := store.DiscoverDispatch(ctx, 2, true, backoff)
+		check(t, err)
+		want := execution.DispatchWake{Sampled: now, Schedule: futureSchedule, Claim: req.Schedule.At, Reconcile: run.Deadline}
+		if got != want {
+			t.Fatalf("backoff hid newer work: discovery = %+v; want %+v", got, want)
+		}
+	}
+	claim, err := store.Claim(ctx, 2, false, failedAt)
+	check(t, err)
+	if claim.Run.ID != future.InitialRunID {
+		t.Fatalf("claim during backoff selected %q; want %q", claim.Run.ID, future.InitialRunID)
+	}
+	check(t, store.ScheduleOccurrences(ctx, nil, failedAt))
+	oldRuns, err := store.ListRuns(ctx, testOwner, oldTask.ID)
+	check(t, err)
+	newRuns, err := store.ListRuns(ctx, testOwner, newTask.ID)
+	check(t, err)
+	if len(oldRuns) != 0 || len(newRuns) != 1 || !newRuns[0].ReadyAt.Equal(futureSchedule) {
+		t.Fatalf("schedule during backoff: older=%+v newer=%+v", oldRuns, newRuns)
+	}
+
+	check(t, store.Reconcile(ctx, failedAt))
+	held, err := store.GetRun(ctx, testOwner, run.ID)
+	check(t, err)
+	if held.Status != execution.RunRunning || held.ActiveAttemptID != active.Attempt.ID {
+		t.Fatalf("lease at cutoff was reconciled during backoff: %+v", held)
+	}
+	*clock = run.Deadline
+	check(t, store.Reconcile(ctx, failedAt))
+	expired, err := store.GetRun(ctx, testOwner, run.ID)
+	check(t, err)
+	if expired.Status != execution.RunDeadlineExceeded {
+		t.Fatalf("newer Run deadline was not reconciled during backoff: %+v", expired)
 	}
 }
