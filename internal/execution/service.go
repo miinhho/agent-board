@@ -325,12 +325,12 @@ func (s *Service) CancelRun(ctx context.Context, actor identity.Actor, id string
 	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), commandStopTimeout+2*time.Second)
 	defer cancel()
 	claim, err := s.store.ClaimCommandStop(stopCtx, run.ID, attemptID)
+	// Discovery must see the persisted lease even if the foreground stop stalls.
+	s.nudgeCommandStop()
 	if err != nil {
-		s.nudgeCommandStop()
 		return Run{}, err
 	}
 	if claim.RunID == "" {
-		s.nudgeCommandStop()
 		return run, nil
 	}
 	confirmed, err := s.performCommandStop(stopCtx, claim)

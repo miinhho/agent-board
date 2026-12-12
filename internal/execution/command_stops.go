@@ -111,12 +111,15 @@ func (s *Service) dispatchCommandStops(ctx context.Context) (bool, error) {
 func (s *Service) performCommandStop(ctx context.Context, claim CommandStopClaim) (bool, error) {
 	call, cancel := context.WithTimeout(ctx, commandStopTimeout)
 	call, span := startAttemptSpan(s.runTraceParent(call, claim.TraceContext), s.config.Tracer, "execution.command.stop", claim.RunID, claim.AttemptID)
-	confirmed, err := s.stopClaim(call, claim)
-	confirmed = err == nil && call.Err() == nil && confirmed
+	confirmed := false
+	if call.Err() == nil {
+		accepted, err := s.stopClaim(call, claim)
+		confirmed = err == nil && call.Err() == nil && accepted
+	}
 	cancel()
 	settle, done := context.WithTimeout(ctx, time.Second)
 	defer done()
-	err = s.store.SettleCommandStop(settle, claim, confirmed)
+	err := s.store.SettleCommandStop(settle, claim, confirmed)
 	// The queue must see a committed cooldown or a remaining lease even if
 	// a foreground stop's span processor is slow.
 	s.nudgeCommandStop()

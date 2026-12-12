@@ -31,10 +31,22 @@ func (s *stopWakeProbe) NextCommandStop(ctx context.Context) (time.Time, time.Ti
 
 type stopSpanProbe struct {
 	*tracetest.SpanRecorder
-	onEnd func(sdktrace.ReadOnlySpan)
+	onStart func(sdktrace.ReadWriteSpan)
+	onEnd   func(sdktrace.ReadOnlySpan)
 }
 
-func (p stopSpanProbe) OnEnd(span sdktrace.ReadOnlySpan) { p.onEnd(span) }
+func (p stopSpanProbe) OnStart(ctx context.Context, span sdktrace.ReadWriteSpan) {
+	if p.onStart != nil {
+		p.onStart(span)
+	}
+	p.SpanRecorder.OnStart(ctx, span)
+}
+
+func (p stopSpanProbe) OnEnd(span sdktrace.ReadOnlySpan) {
+	if p.onEnd != nil {
+		p.onEnd(span)
+	}
+}
 
 func TestGuardedCommandStopWaitsForRetryDeadline(t *testing.T) {
 	t.Run("stable_clock", func(t *testing.T) { testGuardedCommandStopRetry(t, false) })
@@ -136,6 +148,69 @@ func testGuardedCommandStopRetry(t *testing.T, jump bool) {
 		}
 		unblock()
 		check(t, <-canceled)
+	})
+}
+
+func TestGuardedCommandStopRecoversStalledForegroundLease(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		observing, release := make(chan struct{}), make(chan struct{})
+		unblock := sync.OnceFunc(func() { close(release) })
+		defer unblock()
+		var spans atomic.Int32
+		tracer := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(stopSpanProbe{
+			SpanRecorder: tracetest.NewSpanRecorder(),
+			onStart: func(span sdktrace.ReadWriteSpan) {
+				if span.Name() == "execution.command.stop" && spans.Add(1) == 1 {
+					close(observing)
+					<-release
+				}
+			},
+		}))
+		calls := make(chan string, 2)
+		s := testOpen(t, "", func(cfg *Config) {
+			cfg.ExclusiveDispatch, cfg.Tracer = true, tracer.Tracer("test")
+			cfg.Runner = stoppingRunner{stop: func(_ identity.Actor, _, attempt string) (bool, error) {
+				calls <- attempt
+				return true, nil
+			}}
+		})
+		task := makeTask(t, s, "manual", spec())
+		run := makeRun(t, s, task, "run", nil)
+		in := claimRun(t, s, run.ID)
+		check(t, s.Start(ctx))
+		synctest.Wait()
+
+		canceled := make(chan error, 1)
+		go func() {
+			_, err := s.CancelRun(ctx, testOwner, run.ID)
+			canceled <- err
+		}()
+		<-observing
+		synctest.Wait()
+		due, sampled, err := s.store.NextCommandStop(ctx)
+		check(t, err)
+		if !due.After(sampled) {
+			t.Fatal("foreground did not commit a lease before observation")
+		}
+		time.Sleep(due.Sub(sampled))
+		synctest.Wait()
+		select {
+		case got := <-calls:
+			if got != in.Attempt.ID {
+				t.Fatalf("expiry stopped attempt %q, want %q", got, in.Attempt.ID)
+			}
+		default:
+			t.Fatal("expired foreground lease left the worker asleep")
+		}
+		if got := readRun(t, s, run.ID); got.Status != RunCanceled || got.CommandStop != "confirmed" {
+			t.Fatalf("reclaimed lease did not settle the original stop: %+v", got)
+		}
+		unblock()
+		wantError(t, <-canceled, context.DeadlineExceeded)
+		if len(calls) != 0 {
+			t.Fatal("expired foreground call sent another stop")
+		}
 	})
 }
 
