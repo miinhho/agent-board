@@ -8,7 +8,6 @@ import (
 	"fmt"
 
 	"github.com/miinhho/agent-board/internal/platform/identity"
-	jsonschema "github.com/santhosh-tekuri/jsonschema/v6"
 )
 
 // CommandBinding is derived from the grant-checked registry, not caller input.
@@ -211,13 +210,6 @@ func (s *Service) matches(text string, value json.RawMessage) bool {
 	if text == "" {
 		return true
 	} // Unversioned registrations use the backend's native contract.
-	compiled, ok := s.schemas.Load(text)
-	if !ok {
-		schema, err := CompileObjectSchema([]byte(text))
-		if err != nil {
-			return false
-		}
-		compiled, _ = s.schemas.LoadOrStore(text, schema)
-	}
-	return MatchesObject(compiled.(*jsonschema.Schema), value)
+	schema, err := s.schemas.schema(text)
+	return err == nil && MatchesObject(schema, value)
 }
