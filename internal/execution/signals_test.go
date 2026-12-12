@@ -189,9 +189,8 @@ func TestInboxPollerDrainsPendingBindingsBeforeRepeating(t *testing.T) {
 				t.Fatalf("free slot left pending binding %q unpolled", task.Spec.SignalSubscriptionID)
 			}
 		}
-		// Free a slot without releasing the two other original claims.
+		// Free a slot without releasing the other claims or advancing the poll clock.
 		close(release[tasks[inboxClaimLimit].Spec.SignalSubscriptionID])
-		time.Sleep(s.config.PollInterval)
 		synctest.Wait()
 		for len(started) > 0 {
 			if <-started == newTask.Spec.SignalSubscriptionID {
