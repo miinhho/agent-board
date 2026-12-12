@@ -15,7 +15,7 @@ import (
 )
 
 func (a assembly) installedOptions(telemetrySettings *config.OTLPReady, resources *buildResources, servers *manifestServers) fx.Option {
-	base := []fx.Option{fx.NopLogger, fx.Supply(resources), fx.Provide(
+	base := []fx.Option{fx.NopLogger, fx.Supply(resources, servers), fx.Provide(
 		func() (*telemetry, error) {
 			return newExplicitTelemetry(a.open, resources, a.plan.Roles, telemetrySettings)
 		}, a.mountAccess,
@@ -27,7 +27,7 @@ func (a assembly) installedOptions(telemetrySettings *config.OTLPReady, resource
 			Execution *executionProcess `optional:"true"`
 			Workspace managedWorkspace  `optional:"true"`
 			Telemetry *telemetry
-		}) {
+		}, servers *manifestServers) {
 			servers.execution = in.Execution
 			servers.stopObservers = in.Workspace.stopObservers
 		}),

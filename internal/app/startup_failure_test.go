@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,6 +22,9 @@ import (
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/miinhho/agent-board/internal/platform/sqlitestate"
 	"go.uber.org/fx"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
+	healthv1 "google.golang.org/grpc/health/grpc_health_v1"
 )
 
 func startupGatewayReady(t *testing.T, ctx context.Context) manifest.Ready {
@@ -92,13 +96,13 @@ func TestManifestClosesAcquiredResourcesAfterGraphConstruction(t *testing.T) {
 					closes++
 					return cleanupFailure
 				})
-				cancel()
 				if want == buildFailure {
 					return buildFailure
 				}
+				cancel()
 				return nil
 			}))
-			if !errors.Is(err, want) || !errors.Is(err, cleanupFailure) || closes != 1 || started {
+			if !errors.Is(err, want) || !errors.Is(err, cleanupFailure) || !errors.Is(err, errManifestCleanup) || closes != 1 || started {
 				t.Fatalf("startup = %v, resource closes = %d, workers started = %t", err, closes, started)
 			}
 			assertManifestResourcesReleased(t, ready, acquired)
@@ -117,6 +121,11 @@ func TestManifestJoinsServingBeforeReleasingResources(t *testing.T) {
 			life, cancel := context.WithCancel(ctx)
 			defer cancel()
 			ready := startupGatewayReady(t, ctx)
+			path := ready.Databases[Gateway].SQLite
+			health := &startupHealthCall{entered: make(chan struct{}), canceled: make(chan struct{}), release: make(chan struct{})}
+			finishCall := sync.OnceFunc(func() { close(health.release) })
+			defer finishCall()
+			address := make(chan string, 1)
 			starting := make(chan context.Context, 1)
 			draining, released := make(chan struct{}), make(chan struct{})
 			finishDrain := sync.OnceFunc(func() { close(released) })
@@ -135,6 +144,9 @@ func TestManifestJoinsServingBeforeReleasingResources(t *testing.T) {
 				stop: func(stop context.Context) error {
 					close(draining)
 					<-released
+					if !health.exited.Load() {
+						return errors.New("workers stopped before the Gateway handler exited")
+					}
 					return stop.Err()
 				},
 			}
@@ -142,9 +154,15 @@ func TestManifestJoinsServingBeforeReleasingResources(t *testing.T) {
 			closes := 0
 			done := make(chan error, 1)
 			go func() {
-				done <- serveManifest(life, ready, fx.Supply(worker), fx.Invoke(func(svc *gateway.Service, resources *buildResources) {
+				done <- serveManifest(life, ready, fx.Supply(worker), fx.Invoke(func(svc *gateway.Service, resources *buildResources, servers *manifestServers) {
 					acquired = svc
-					resources.own(func() error { closes++; return nil })
+					resources.own(func() error {
+						closes++
+						return assertWriterStillHeld(path)
+					})
+					socket := servers.sockets[manifestGatewayPublic]
+					healthv1.RegisterHealthServer(socket.receiver.(*grpc.Server), health)
+					address <- socket.listener.Addr().String()
 				}))
 			}()
 			open := apptest.Await(t, ctx, starting)
@@ -152,18 +170,29 @@ func TestManifestJoinsServingBeforeReleasingResources(t *testing.T) {
 				// The startup context is released when the service accepts startup.
 				apptest.Await(t, ctx, open.Done())
 			}
-			cancel()
-			apptest.Await(t, ctx, draining)
-
-			_, err := acquired.ListCapabilities(ctx, startupTestActor())
+			tlsConfig := &tls.Config{RootCAs: ready.Gateway.Roots, MinVersion: tls.VersionTLS12}
+			conn, err := grpc.NewClient("passthrough:///"+apptest.Await(t, ctx, address), grpc.WithNoProxy(),
+				grpc.WithTransportCredentials(credentials.NewTLS(tlsConfig)))
 			mustWork(t, err)
-			path := ready.Databases[Gateway].SQLite
-			if guard, err := sqlitestate.Hold(path); err == nil {
-				_ = guard.Close()
-				t.Fatal("SQLite writer ownership released before drain joined")
-			}
+			t.Cleanup(func() { mustWork(t, conn.Close()) })
+			rpc := make(chan error, 1)
+			go func() {
+				_, err := healthv1.NewHealthClient(conn).Check(ctx, &healthv1.HealthCheckRequest{}, grpc.WaitForReady(true))
+				rpc <- err
+			}()
+			apptest.Await(t, ctx, health.entered)
+			cancel()
+			apptest.Await(t, ctx, health.canceled)
+			_, err = acquired.ListCapabilities(ctx, startupTestActor())
+			mustWork(t, err)
+			mustWork(t, assertWriterStillHeld(path))
+			finishCall()
+			apptest.Await(t, ctx, draining)
 			finishDrain()
 			err = apptest.Await(t, ctx, done)
+			if apptest.Await(t, ctx, rpc) == nil {
+				t.Fatal("drained Gateway RPC reported success")
+			}
 			if !errors.Is(err, want) {
 				t.Fatalf("startup/shutdown error = %v, want %v", err, want)
 			}
@@ -173,6 +202,28 @@ func TestManifestJoinsServingBeforeReleasingResources(t *testing.T) {
 			assertManifestResourcesReleased(t, ready, acquired)
 		})
 	}
+}
+
+type startupHealthCall struct {
+	healthv1.UnimplementedHealthServer
+	entered, canceled, release chan struct{}
+	exited                     atomic.Bool
+}
+
+func (c *startupHealthCall) Check(ctx context.Context, _ *healthv1.HealthCheckRequest) (*healthv1.HealthCheckResponse, error) {
+	defer c.exited.Store(true)
+	close(c.entered)
+	<-ctx.Done()
+	close(c.canceled)
+	<-c.release
+	return nil, ctx.Err()
+}
+
+func assertWriterStillHeld(path string) error {
+	if guard, err := sqlitestate.Hold(path); err == nil {
+		return errors.Join(errors.New("SQLite writer ownership released before resources closed"), guard.Close())
+	}
+	return nil
 }
 
 func startupTestActor() identity.Actor {

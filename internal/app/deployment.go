@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/miinhho/agent-board/internal/access"
@@ -13,6 +14,7 @@ import (
 
 var errBootstrapState = errors.New("SQLite state unavailable")
 var errManifestRuntime = errors.New("invalid manifest registered runtime")
+var errManifestCleanup = errors.New("manifest cleanup failed")
 
 // CheckManifest verifies only the files selected by the manifest. It neither
 // opens state nor activates any listener, provider, peer, or exporter.
@@ -35,7 +37,11 @@ func StartManifest(ctx context.Context, path string) string {
 	if err != nil {
 		return manifest.FailureCategory(err)
 	}
-	switch err := serveManifest(ctx, ready); {
+	err = serveManifest(ctx, ready)
+	if errors.Is(err, errManifestCleanup) {
+		slog.Error("manifest cleanup failed")
+	}
+	switch {
 	case err == nil:
 		return ""
 	case errors.Is(err, access.ErrAuthorityMismatch):
@@ -59,10 +65,10 @@ func serveManifest(ctx context.Context, ready manifest.Ready, options ...fx.Opti
 		return errors.Join(errManifestRuntime, err)
 	}
 	var directories, resources buildResources
-	defer func() { err = errors.Join(err, directories.close()) }()
+	defer func() { err = joinManifestCleanup(err, directories.close()) }()
 	sockets := manifestSocketPlan(ready)
 	defer sockets.close()
-	defer func() { err = errors.Join(err, resources.close()) }()
+	defer func() { err = joinManifestCleanup(err, resources.close()) }()
 	if len(programs) != 0 {
 		resources.own(func() error { return programs.close(context.Background()) })
 	}
@@ -94,7 +100,7 @@ func serveManifest(ctx context.Context, ready manifest.Ready, options ...fx.Opti
 
 	// Join serving and workers before closing their dependencies even if
 	// startup stopped partway through.
-	defer func() { err = errors.Join(err, servers.drain()) }()
+	defer func() { err = joinManifestCleanup(err, servers.drain()) }()
 	if err := servers.start(openCtx); err != nil {
 		return err
 	}
@@ -108,4 +114,11 @@ func serveManifest(ctx context.Context, ready manifest.Ready, options ...fx.Opti
 	case err := <-servers.failures:
 		return err
 	}
+}
+
+func joinManifestCleanup(err, cleanup error) error {
+	if cleanup == nil {
+		return err
+	}
+	return errors.Join(err, errManifestCleanup, cleanup)
 }
