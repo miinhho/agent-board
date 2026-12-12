@@ -15,6 +15,7 @@ import (
 	"github.com/miinhho/agent-board/internal/inbox/storage/internal/postgresgen"
 	"github.com/miinhho/agent-board/internal/platform/dbtest"
 	"github.com/miinhho/agent-board/internal/platform/identity"
+	"github.com/miinhho/agent-board/internal/platform/schemainit"
 )
 
 func TestInboxServerClaimPlans(t *testing.T) {
@@ -25,6 +26,16 @@ func TestInboxServerClaimPlans(t *testing.T) {
 			store, err := OpenServerStore(ctx, driver, dsn)
 			requireInboxError(t, err, nil)
 			defer func() { _ = store.Close() }()
+			if driver == "mysql" {
+				_, err := store.db.ExecContext(ctx, `ALTER TABLE inbox_deliveries ALTER INDEX inbox_claim_unleased INVISIBLE`)
+				requireInboxError(t, err, nil)
+				if other, err := OpenServerStore(ctx, driver, dsn); other != nil {
+					_ = other.Close()
+					t.Fatal("open accepted an invisible claim index")
+				} else {
+					requireInboxError(t, err, schemainit.ErrIncompatible)
+				}
+			}
 
 			// Dropping the indexes after installation recreates the prior layout.
 			for _, name := range []string{"inbox_claim_unleased", "inbox_claim_expired"} {

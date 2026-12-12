@@ -124,6 +124,28 @@ func TestInboxSQLiteClaimIndexesUpgradeAndPreserveOrder(t *testing.T) {
 	}
 }
 
+func TestInboxSQLiteClaimRejectsConflictingIndex(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "legacy.sqlite")
+	legacy, err := schemainit.OpenValidatedSQLite(ctx, path, "inbox", sqliteSchema, validateSQLite)
+	requireInboxError(t, err, nil)
+	_, err = legacy.ExecContext(ctx, `CREATE INDEX inbox_claim_unleased ON inbox_deliveries (subscription, message)
+		WHERE state = 'acked' AND expires_seconds IS NULL`)
+	requireInboxError(t, err, nil)
+	version := sqliteClaimSchemaVersion(t, legacy)
+
+	if store, err := OpenSQLite(ctx, path); store != nil {
+		_ = store.Close()
+		t.Fatal("open accepted a claim index for settled deliveries")
+	} else {
+		requireInboxError(t, err, schemainit.ErrIncompatible)
+	}
+	if got := sqliteClaimSchemaVersion(t, legacy); got != version {
+		t.Fatalf("rejected open changed schema version from %d to %d", version, got)
+	}
+	requireInboxError(t, legacy.Close(), nil)
+}
+
 func sqliteClaimSchemaVersion(t *testing.T, db *sql.DB) int {
 	t.Helper()
 	var version int
