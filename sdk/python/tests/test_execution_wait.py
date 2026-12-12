@@ -1,11 +1,50 @@
 from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
 
 import grpc
 import pytest
 
 from agent_board import AgentBoard, RunSizeLimitError
+from agent_board._execution import runs as run_client
 from agent_board.execution.v1 import execution_pb2 as wire
 from agent_board.execution.v1 import execution_pb2_grpc as grpc_wire
+
+
+@pytest.mark.parametrize(
+    ("endpoint_timeout", "rpc_deadlines"),
+    [(None, [0.875, 0.625, 0.375, 0.125]), (0.0078125, [0.0078125] * 4)],
+)
+def test_wait_keeps_poll_cadence_independent_of_rpc_timeout(
+    monkeypatch, endpoint_timeout, rpc_deadlines
+):
+    now = 0.0
+    calls = []
+
+    def sleep(duration):
+        nonlocal now
+        now += duration
+
+    def get_run(request, *, metadata, timeout):
+        calls.append((now, timeout))
+        return wire.GetRunResponse(run=wire.Run(id=request.run_id, state="running"))
+
+    def cancel_run(*args, **kwargs):
+        pytest.fail("a local wait timeout must not cancel the remote Run")
+
+    monkeypatch.setattr(
+        run_client, "time", SimpleNamespace(monotonic=lambda: now, sleep=sleep)
+    )
+    role = SimpleNamespace(
+        timeout=endpoint_timeout,
+        namespace="test",
+        metadata=(),
+        rpc=SimpleNamespace(GetRun=get_run, CancelRun=cancel_run),
+    )
+    with pytest.raises(TimeoutError, match="timed out waiting for Run pending"):
+        run_client.Runs(role).wait("pending", timeout=0.875, poll_interval=0.25)
+
+    assert calls == list(zip([0, 0.25, 0.5, 0.75], rpc_deadlines, strict=True))
+    assert now == 0.875
 
 
 class OversizePeer(grpc_wire.ExecutionServiceServicer):
