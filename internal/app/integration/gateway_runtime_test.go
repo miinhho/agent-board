@@ -6,6 +6,7 @@ import (
 
 	"github.com/miinhho/agent-board/internal/app"
 	"github.com/miinhho/agent-board/internal/app/config/configtest"
+	"github.com/miinhho/agent-board/internal/toolruntime"
 )
 
 func TestBootstrapGatewayRuntimePreflight(t *testing.T) {
@@ -20,7 +21,7 @@ func TestBootstrapGatewayRuntimePreflight(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := configtest.WriteGatewayRuntimeManifest(t, configtest.GatewayRuntimeOptions{Source: tc.source})
-			if got := app.CheckManifest(path); got != tc.want {
+			if got := app.CheckManifest(path, toolruntime.Activate); got != tc.want {
 				t.Fatalf("check result = %q; want %q", got, tc.want)
 			}
 			configtest.AssertGatewayRuntimeStateUntouched(t, path)

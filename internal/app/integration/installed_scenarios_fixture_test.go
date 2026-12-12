@@ -158,7 +158,7 @@ func (f *installedFixture) start(ctx context.Context, path string) func() {
 	f.sockets = nil
 	life, cancel := context.WithCancel(ctx)
 	done := make(chan string, 1)
-	go func() { done <- app.StartManifest(life, path) }()
+	go func() { done <- app.StartManifest(life, path, nil) }()
 	stop := sync.OnceFunc(func() {
 		cancel()
 		if got := <-done; got != "" {

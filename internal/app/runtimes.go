@@ -4,32 +4,38 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
+	"github.com/miinhho/agent-board/internal/access"
 	"github.com/miinhho/agent-board/internal/app/config"
 	"github.com/miinhho/agent-board/internal/gateway"
+	"github.com/miinhho/agent-board/internal/platform/command"
 	"github.com/miinhho/agent-board/internal/platform/identity"
-	"github.com/miinhho/agent-board/internal/toolruntime"
+	"github.com/miinhho/agent-board/internal/toolruntime/catalog"
 	"github.com/miinhho/agent-board/internal/workspace"
 )
 
 type activatedRuntime struct {
-	policy  *gateway.CommandPolicy
-	program *toolruntime.Program
+	route   config.RegisteredRoute
+	program catalog.Program
 }
 
 type runtimePrograms []activatedRuntime
 
-func compileRuntimePrograms(ctx context.Context, runtimes []config.RuntimeSpec) (runtimePrograms, error) {
+func compileRuntimePrograms(ctx context.Context, runtimes []config.RuntimeSpec, activate catalog.Activator) (runtimePrograms, error) {
 	if len(runtimes) == 0 {
 		return nil, nil
 	}
+	if activate == nil {
+		return nil, errManifestRuntime
+	}
 	programs := make(runtimePrograms, 0, len(runtimes))
 	for _, item := range runtimes {
-		program, err := item.Prepared.Activate(ctx)
+		program, err := activate(ctx, item.Prepared, nil)
 		if err != nil {
 			return nil, errors.Join(err, programs.close(ctx))
 		}
-		programs = append(programs, activatedRuntime{policy: item.CommandPolicy, program: program})
+		programs = append(programs, activatedRuntime{route: item.RegisteredRoute, program: program})
 	}
 	return programs, nil
 }
@@ -42,17 +48,36 @@ func (p runtimePrograms) close(ctx context.Context) error {
 	return err
 }
 
-func (p runtimePrograms) router(workspaceRoutes int) *gateway.CommandRouter {
-	router := gateway.NewCommandRouter(len(p)+workspaceRoutes, true)
-	for _, item := range p {
-		BindRegisteredRuntime(router, item.policy, item.program)
+func (p runtimePrograms) workspaceCommands() (*workspace.RegisteredCommands, error) {
+	if len(p) == 0 {
+		return nil, nil
 	}
-	return router
+	runtimes := make(map[command.RegisteredPin]workspace.RegisteredRuntime, len(p))
+	for _, item := range p {
+		binding, policy := item.program.Binding(), item.route.Policy
+		runtimes[item.route.Pin] = workspace.RegisteredRuntime{
+			Permits: func(actor identity.Actor) bool {
+				return policy.Permits(actor) && item.program.Permits(binding, actor)
+			},
+			Invoke: func(ctx context.Context, actor identity.Actor, input json.RawMessage) (json.RawMessage, error) {
+				if !policy.InputAllowed(input) {
+					return nil, command.ErrInvalidCommandInput
+				}
+				result, err := item.program.Invoke(ctx, binding, actor, input)
+				if err == nil && !policy.OutputAllowed(result) {
+					return nil, command.ErrInvalidCommandOutput
+				}
+				return result, err
+			},
+		}
+	}
+	return workspace.NewRegisteredCommands(runtimes, 16, 4, 5*time.Minute)
 }
 
-// BindRegisteredRuntime binds an activated program to its exact published revision.
-func BindRegisteredRuntime(router *gateway.CommandRouter, policy *gateway.CommandPolicy, program *toolruntime.Program) {
-	pin := program.Binding()
+type invokeRegisteredRuntime func(context.Context, identity.Actor, string, command.RegisteredPin, json.RawMessage) (json.RawMessage, error)
+
+func bindRegisteredRoute(router *gateway.CommandRouter, route config.RegisteredRoute, authority string, invoke invokeRegisteredRuntime) {
+	pin := route.Pin
 	approval := gateway.CommandApprovalKey{
 		Namespace: pin.Namespace,
 		Binding: gateway.CommandBinding{
@@ -61,18 +86,37 @@ func BindRegisteredRuntime(router *gateway.CommandRouter, policy *gateway.Comman
 			CapabilityRevision: pin.CapabilityRevision,
 		},
 	}
-	mode, digest := program.RuntimePin()
-	router.BindRuntime(policy, gateway.RegisteredRuntime{
-		Approval: approval, Mode: mode, ArtifactSHA256: digest,
-		Permits: func(actor identity.Actor) bool { return program.Permits(pin, actor) },
+	router.BindRuntime(route.Policy, gateway.RegisteredRuntime{
+		Approval: approval, Mode: pin.Mode, ArtifactSHA256: pin.Digest, Permits: route.Permits,
 		Invoke: func(ctx context.Context, actor identity.Actor, input json.RawMessage) (json.RawMessage, error) {
-			result, err := program.Invoke(ctx, pin, actor, input)
-			if errors.Is(err, toolruntime.ErrDenied) {
+			origin, ok := ctx.Value(registeredRuntimeOriginKey{}).(access.Admission)
+			if !ok || origin.Namespace != actor.Namespace || origin.Principal != actor.Principal ||
+				origin.AuthorityID != authority || origin.CredentialID == "" {
+				return nil, gateway.ErrNotFound
+			}
+			result, err := invoke(ctx, actor, origin.CredentialID, pin, input)
+			if errors.Is(err, command.ErrRegisteredDenied) {
 				return nil, gateway.ErrNotFound
 			}
 			return result, err
 		},
 	})
+}
+
+func invokeJoinedRegisteredRuntime(runtime *workspace.RegisteredCommands) invokeRegisteredRuntime {
+	return func(ctx context.Context, actor identity.Actor, _ string, pin command.RegisteredPin, input json.RawMessage) (json.RawMessage, error) {
+		return runtime.Invoke(ctx, actor, pin, input, func(ctx context.Context) error {
+			admit := gateway.DispatchAdmissionFrom(ctx)
+			if admit == nil {
+				return command.ErrRegisteredDenied
+			}
+			err := admit(ctx, false)
+			if errors.Is(err, gateway.ErrForbidden) {
+				return command.ErrRegisteredDenied
+			}
+			return err
+		})
+	}
 }
 
 // LocalWorkspaceCommands adapts Workspace outcomes only on the local Gateway route.
@@ -107,8 +151,8 @@ func newWorkspaceCommands(service *workspace.Service, commands map[gateway.Comma
 	return workspace.NewApprovedCommands(service, installed)
 }
 
-func newInstalledCommandRouter(local *workspace.ApprovedCommands, commands map[gateway.CommandTarget]config.WorkspaceCommand, approvals map[gateway.CommandApprovalKey]struct{}, programs runtimePrograms) *gateway.CommandRouter {
-	router := programs.router(len(approvals))
+func newInstalledCommandRouter(local *workspace.ApprovedCommands, commands map[gateway.CommandTarget]config.WorkspaceCommand, approvals map[gateway.CommandApprovalKey]struct{}, capacity int) *gateway.CommandRouter {
+	router := gateway.NewCommandRouter(capacity+len(approvals), true)
 	if local != nil {
 		router.BindApprovedWorkspace(LocalWorkspaceCommands{ApprovedCommands: local}, approvals, func(target gateway.CommandTarget) *gateway.CommandPolicy {
 			return commands[target].CommandPolicy

@@ -10,7 +10,7 @@ import (
 	"github.com/miinhho/agent-board/internal/gateway/a2ahttp"
 	"github.com/miinhho/agent-board/internal/gateway/mcphttp"
 	"github.com/miinhho/agent-board/internal/platform/identity"
-	"github.com/miinhho/agent-board/internal/toolruntime"
+	"github.com/miinhho/agent-board/internal/toolruntime/catalog"
 )
 
 type bootstrapGatewayManifest struct {
@@ -23,9 +23,10 @@ type bootstrapGatewayManifest struct {
 	A2AOperator              *a2ahttp.OperatorSettings          `json:"a2a_operator"`
 	InventoryPath            string                             `json:"inventory_path"`
 	Push                     *bootstrapPushManifest             `json:"a2a_push"`
-	WorkspaceCommandBindings []toolruntime.Binding              `json:"workspace_command_bindings"`
+	WorkspaceCommandBindings []catalog.Binding                  `json:"workspace_command_bindings"`
 	RegisteredRuntimes       []config.RegisteredRuntimeSettings `json:"registered_runtimes"`
-	RuntimeCredentials       map[string]toolruntime.Grant       `json:"runtime_credentials"`
+	RuntimeCredentials       map[string]catalog.Grant           `json:"runtime_credentials"`
+	RegisteredWorkspace      *bootstrapRegisteredWorkspacePeer  `json:"registered_workspace"`
 
 	push *bootstrapPushPlan
 }
@@ -92,9 +93,6 @@ func (m *bootstrapGatewayManifest) validate(dir string, plan *Ready) error {
 	if err != nil {
 		return err
 	}
-	if err := planBootstrapRuntimeFiles(dir, m.RegisteredRuntimes, m.RuntimeCredentials); err != nil {
-		return err
-	}
 	m.UpstreamCA = input.ResolvePath(dir, m.UpstreamCA)
 	plan.GatewayRoutes = routes
 	plan.Gateway = &config.GatewayReady{WorkspaceBindings: bindings}
@@ -120,6 +118,5 @@ func (m *bootstrapGatewayManifest) preflight(plan *Ready, keys *bootstrapTLSKeys
 			return fmt.Errorf("gateway.a2a_push: %w", err)
 		}
 	}
-	plan.Runtimes, err = preflightBootstrapRuntimes(m.RegisteredRuntimes, m.RuntimeCredentials, ready.WorkspaceBindings)
-	return err
+	return nil
 }

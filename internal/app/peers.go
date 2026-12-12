@@ -25,6 +25,23 @@ type installedExecutionAuthority interface {
 	access.ExecutionPairSource
 }
 
+type installedWorkspaceAuthority interface {
+	installedExecutionAuthority
+	access.RegisteredRuntimeSource
+}
+
+func (p installedPeers) workspaceAuthority() (installedWorkspaceAuthority, error) {
+	if p.localAccess != nil {
+		return p.localAccess, nil
+	}
+	client, err := grpctransport.NewWorkspaceAdmissionClient(p.access.WorkspaceTarget, p.access.AuthorityID, p.access.Clients[Workspace])
+	if err != nil {
+		return nil, err
+	}
+	p.own(client.Close)
+	return client, nil
+}
+
 func (p installedPeers) trackedWorkspace(mode config.PeerMode, prepared *config.ExecutionReady, local execution.TrackedWorkspace, tel *telemetry) (execution.TrackedWorkspace, error) {
 	if mode == config.PeerJoined {
 		return local, nil
@@ -70,17 +87,11 @@ func (p installedPeers) inboxAuthority() (grpctransport.InboxAuthority, error) {
 	return client, nil
 }
 
-func (p installedPeers) pairAuthority(role Role) (installedExecutionAuthority, error) {
+func (p installedPeers) executionAuthority() (installedExecutionAuthority, error) {
 	if p.localAccess != nil {
 		return p.localAccess, nil
 	}
-	var client *grpctransport.AccessPairClient
-	var err error
-	if role == Workspace {
-		client, err = grpctransport.NewWorkspaceAdmissionClient(p.access.WorkspaceTarget, p.access.AuthorityID, p.access.Clients[Workspace])
-	} else {
-		client, err = grpctransport.NewExecutionAdmissionClient(p.access.ExecutionTarget, p.access.AuthorityID, p.access.Clients[Execution])
-	}
+	client, err := grpctransport.NewExecutionAdmissionClient(p.access.ExecutionTarget, p.access.AuthorityID, p.access.Clients[Execution])
 	if err != nil {
 		return nil, err
 	}

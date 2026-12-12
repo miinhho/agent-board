@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/miinhho/agent-board/internal/platform/command"
 	"github.com/tetratelabs/wazero/experimental"
 )
 
@@ -22,7 +23,7 @@ func TestCredentialFIFORejectedBeforeAllocation(t *testing.T) {
 	var closed atomic.Int32
 	ctx := experimental.WithCloseNotifier(t.Context(), experimental.CloseNotifyFunc(func(context.Context, uint32) { closed.Add(1) }))
 	input := []byte(`{"title":"Field Guide"}`)
-	if out, err := p.Invoke(ctx, b, actor, input); out != nil || !errors.Is(err, ErrDenied) || closed.Load() != 0 {
+	if out, err := p.Invoke(ctx, b, actor, input); out != nil || !errors.Is(err, command.ErrRegisteredDenied) || closed.Load() != 0 {
 		t.Fatalf("FIFO should be rejected without waiting for a writer or allocating a guest: %v; guests %d", err, closed.Load())
 	}
 	if err := os.Remove(path); err != nil {
@@ -32,15 +33,16 @@ func TestCredentialFIFORejectedBeforeAllocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A pending earlier read cannot extend another caller's acquisition deadline.
+	slot := p.(*Program).grant.readSlot
 	select {
-	case p.grant.readSlot <- struct{}{}:
+	case slot <- struct{}{}:
 	case <-time.After(time.Second):
 		t.Fatal("credential read did not release its slot")
 	}
 	short, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
 	out, err := p.Invoke(short, b, actor, input)
 	cancel()
-	<-p.grant.readSlot
+	<-slot
 	if out != nil || !errors.Is(err, context.DeadlineExceeded) || closed.Load() != 0 {
 		t.Fatalf("expired acquisition allocated guest: %v", err)
 	}

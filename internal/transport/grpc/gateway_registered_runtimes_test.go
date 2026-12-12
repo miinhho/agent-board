@@ -18,7 +18,7 @@ import (
 	"github.com/miinhho/agent-board/internal/app/config"
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/platform/identity"
-	"github.com/miinhho/agent-board/internal/toolruntime"
+	runtimecatalog "github.com/miinhho/agent-board/internal/toolruntime/catalog"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -59,16 +59,16 @@ func TestGatewayRuntimeScopedService(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "catalog.token")
 	mustWork(t, os.WriteFile(file, []byte(automation), 0600))
 	var runtimes []config.RegisteredRuntimeSettings
-	grants := make(map[string]toolruntime.Grant)
-	for _, item := range []struct{ id, runtime, entry, file string }{{"catalog-function", toolruntime.HandlerRuntime, "fetch", "handler.wasm"}, {"catalog-cli", toolruntime.CLIRuntime, "_start", "cli.wasm"}} {
+	grants := make(map[string]runtimecatalog.Grant)
+	for _, item := range []struct{ id, runtime, entry, file string }{{"catalog-function", runtimecatalog.HandlerRuntime, "fetch", "handler.wasm"}, {"catalog-cli", runtimecatalog.CLIRuntime, "_start", "cli.wasm"}} {
 		path, err := filepath.Abs(filepath.Join("..", "..", "toolruntime", "testdata", item.file))
 		mustWork(t, err)
 		source, err := os.ReadFile(path)
 		mustWork(t, err)
-		a := toolruntime.Artifact{Path: path, SHA256: fmt.Sprintf("%x", sha256.Sum256(source)), Runtime: item.runtime, Handler: item.entry, Credential: item.id + "-readonly"}
+		a := runtimecatalog.Artifact{Path: path, SHA256: fmt.Sprintf("%x", sha256.Sum256(source)), Runtime: item.runtime, Handler: item.entry, Credential: item.id + "-readonly"}
 		policy := config.ApprovedCommandPolicy{ID: item.id, Revision: a.Revision(), Namespaces: []string{owner.Namespace}, InputSchema: json.RawMessage(`{"type":"object","required":["url"],"properties":{"url":{"type":"string"}},"additionalProperties":false}`), OutputSchema: json.RawMessage(`{"type":"object","required":["title"],"properties":{"title":{"type":"string"}}}`)}
 		runtimes = append(runtimes, config.RegisteredRuntimeSettings{Namespace: owner.Namespace, Policy: policy, CapabilityID: item.id, CapabilityRevision: "v1", Artifact: a})
-		grants[a.Credential] = toolruntime.Grant{Binding: toolruntime.Binding{Namespace: owner.Namespace, CapabilityID: item.id, CapabilityRevision: "v1", CommandID: policy.ID, CommandRevision: policy.Revision}, Subjects: []toolruntime.Subject{{User: owner.SubjectID}}, TokenFile: file, Destination: catalog.URL + "/inventory"}
+		grants[a.Credential] = runtimecatalog.Grant{Binding: runtimecatalog.Binding{Namespace: owner.Namespace, CapabilityID: item.id, CapabilityRevision: "v1", CommandID: policy.ID, CommandRevision: policy.Revision}, Subjects: []runtimecatalog.Subject{{User: owner.SubjectID}}, TokenFile: file, Destination: catalog.URL + "/inventory"}
 	}
 	client, store := approvedRuntimeGateway(t, activateApprovedRuntimeFixture(t, runtimes, grants, nil))
 	ctx := approvedRuntimeActorContext(t.Context(), owner, true)

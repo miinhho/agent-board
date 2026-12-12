@@ -16,11 +16,13 @@ import (
 // ManagedServices carries the live Access and pinned peer inputs used by role
 // assembly, independently of listener reservation and exporter startup.
 type ManagedServices struct {
-	Access             AccessReady
-	Gateway            *GatewayReady
-	Execution          *ExecutionReady
-	TrackedGrants      *auth.TrackedGrant
-	WorkspaceExecution *DecisionReady
+	Access              AccessReady
+	Gateway             *GatewayReady
+	Execution           *ExecutionReady
+	TrackedGrants       *auth.TrackedGrant
+	WorkspaceExecution  *DecisionReady
+	RegisteredGateway   *RegisteredGatewayReady
+	RegisteredWorkspace *RegisteredWorkspaceReady
 }
 
 func (ManagedServices) Format(out fmt.State, _ rune) {
@@ -51,6 +53,24 @@ type GatewayReady struct {
 	Roots             *x509.CertPool
 	Push              *PushReady
 	WorkspaceBindings map[gateway.CommandApprovalKey]struct{}
+}
+
+type RegisteredGatewayReady struct {
+	Target             string
+	TLS                *tls.Config
+	WorkloadID, Bearer string
+	Grant              *auth.RegisteredRuntimeGrant
+	Routes             []RegisteredRoute
+}
+
+func (RegisteredGatewayReady) Format(out fmt.State, _ rune) {
+	_, _ = io.WriteString(out, "[redacted registered Gateway settings]")
+}
+
+type RegisteredWorkspaceReady struct {
+	Receiver   *DecisionReady
+	WorkloadID string
+	Grant      *auth.RegisteredRuntimeGrant
 }
 
 type PushReady struct {

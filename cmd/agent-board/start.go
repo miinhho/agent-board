@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/miinhho/agent-board/internal/app"
+	"github.com/miinhho/agent-board/internal/toolruntime"
 )
 
 func runStartCommand(ctx context.Context, args []string, stdout, stderr io.Writer) int {
@@ -19,7 +20,7 @@ func runStartCommand(ctx context.Context, args []string, stdout, stderr io.Write
 		_, _ = fmt.Fprintln(stderr, "start: arguments-invalid")
 		return 2
 	}
-	if category := app.StartManifest(ctx, args[1]); category != "" {
+	if category := app.StartManifest(ctx, args[1], toolruntime.Activate); category != "" {
 		_, _ = fmt.Fprintf(stderr, "start: %s\n", category)
 		return 2
 	}

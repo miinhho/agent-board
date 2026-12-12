@@ -137,6 +137,7 @@ SQLITE = {
     ("workspace", "TestProviderOriginPin/sqlite"),
     ("workspace", "TestProviderOriginRefusesPopulatedLegacyStore/sqlite"),
     ("app/integration", "TestInstalledWorkspacePinsProviderOriginAcrossRestart"),
+    ("app/integration", "TestInstalledSplitRegisteredRuntime"),
     ("workspace/storage", "TestManagedAttemptWorkspaceLifecycle/sqlite"),
     ("workspace/storage", "TestManagedCreatePolicyReservationRollback/sqlite"),
     ("workspace/storage", "TestManagedCreatePolicySQLiteRefusesIncompatible"),

@@ -5,6 +5,7 @@ import (
 	"io"
 
 	"github.com/miinhho/agent-board/internal/app"
+	"github.com/miinhho/agent-board/internal/toolruntime"
 )
 
 func runConfigCommand(args []string, stdout, stderr io.Writer) int {
@@ -18,7 +19,7 @@ func runConfigCommand(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, usage)
 		return 2
 	}
-	if category := app.CheckManifest(args[2]); category != "" {
+	if category := app.CheckManifest(args[2], toolruntime.Activate); category != "" {
 		_, _ = fmt.Fprintf(stderr, "config check: %s\n", category)
 		return 2
 	}

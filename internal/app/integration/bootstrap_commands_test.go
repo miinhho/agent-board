@@ -29,6 +29,7 @@ import (
 	"github.com/miinhho/agent-board/internal/platform/identity"
 	"github.com/miinhho/agent-board/internal/platform/rpcauth"
 	"github.com/miinhho/agent-board/internal/toolruntime"
+	"github.com/miinhho/agent-board/internal/toolruntime/catalog"
 	grpctransport "github.com/miinhho/agent-board/internal/transport/grpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"google.golang.org/grpc"
@@ -74,7 +75,7 @@ func TestInstalledManagedCommands(t *testing.T) {
 
 	artifactBytes, err := os.ReadFile(filepath.Join("..", "..", "toolruntime", "testdata", "inspection-r1.wasm"))
 	mustWork(t, err)
-	artifact := toolruntime.Artifact{Path: "fixture.wasm", SHA256: fmt.Sprintf("%x", sha256.Sum256(artifactBytes)), Runtime: toolruntime.HandlerRuntime, Handler: "fixed_marker"}
+	artifact := catalog.Artifact{Path: "fixture.wasm", SHA256: fmt.Sprintf("%x", sha256.Sum256(artifactBytes)), Runtime: catalog.HandlerRuntime, Handler: "fixed_marker"}
 	workspacePolicy := config.ApprovedCommandPolicy{ID: "increment", Revision: "v1", Namespaces: []string{namespace},
 		InputSchema:  json.RawMessage(`{"type":"object","properties":{"n":{"type":"integer"}},"required":["n"],"additionalProperties":false}`),
 		OutputSchema: json.RawMessage(`{"type":"object","properties":{"result":{"type":"integer"}},"required":["result"],"additionalProperties":false}`)}
@@ -133,7 +134,7 @@ func TestInstalledManagedCommands(t *testing.T) {
 		"gateway": map[string]any{
 			"database": db("gateway"), "upstream_ca": "root.pem", "http": web,
 			"mcp_paths":                  map[string]mcphttp.Route{"/mcp": {Namespace: namespace, VirtualServerID: "tools"}},
-			"workspace_command_bindings": []toolruntime.Binding{{Namespace: namespace, CapabilityID: "workspace-tool", CapabilityRevision: "r1", CommandID: workspacePolicy.ID, CommandRevision: workspacePolicy.Revision}},
+			"workspace_command_bindings": []catalog.Binding{{Namespace: namespace, CapabilityID: "workspace-tool", CapabilityRevision: "r1", CommandID: workspacePolicy.ID, CommandRevision: workspacePolicy.Revision}},
 			"registered_runtimes":        []config.RegisteredRuntimeSettings{{Namespace: namespace, CapabilityID: "wasm-tool", CapabilityRevision: "r1", Policy: wasmPolicy, Artifact: artifact}},
 		},
 	}
@@ -141,7 +142,9 @@ func TestInstalledManagedCommands(t *testing.T) {
 	configtest.WriteBootstrapFiles(t, dir, files)
 	serving, stop := context.WithCancel(ctx)
 	result := make(chan string, 1)
-	go func() { result <- app.StartManifest(serving, filepath.Join(dir, "manifest.json")) }()
+	go func() {
+		result <- app.StartManifest(serving, filepath.Join(dir, "manifest.json"), toolruntime.Activate)
+	}()
 	t.Cleanup(func() {
 		stop()
 		if got := <-result; got != "" {

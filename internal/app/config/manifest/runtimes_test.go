@@ -1,6 +1,7 @@
 package manifest
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/miinhho/agent-board/internal/app/config/configtest"
@@ -26,6 +27,9 @@ func TestBootstrapGatewayRuntimeInputs(t *testing.T) {
 			_, err := Prepare(path)
 			if got := FailureCategory(err); got != tc.want {
 				t.Fatalf("check result = %q; want %q", got, tc.want)
+			}
+			if tc.options.ShadowedByWorkspace && !strings.Contains(err.Error(), "duplicate registered command target") {
+				t.Fatalf("expected approved Workspace command collision, got %v", err)
 			}
 			configtest.AssertGatewayRuntimeStateUntouched(t, path)
 		})

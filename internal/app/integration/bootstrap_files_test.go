@@ -41,11 +41,11 @@ func TestBootstrapDeploymentCheckAndStart(t *testing.T) {
 	address := bind.Addr().String()
 	t.Cleanup(func() { _ = bind.Close() })
 	configtest.WriteBootstrapFiles(t, dir, map[string][]byte{"deployment.json": document(address, configtest.TestAuthorityID), "public/server.pem": []byte(configtest.BootstrapTestCertificatePEM(leaf))})
-	if check, start := app.CheckManifest(manifest), app.StartManifest(t.Context(), manifest); check != "preflight-input" || start != check {
+	if check, start := app.CheckManifest(manifest, nil), app.StartManifest(t.Context(), manifest, nil); check != "preflight-input" || start != check {
 		t.Fatalf("missing selected key: check=%q start=%q", check, start)
 	}
 	configtest.WriteBootstrapFiles(t, dir, map[string][]byte{keyPath: configtest.BootstrapTestKey(t, key)})
-	if got := app.CheckManifest(manifest); got != "" {
+	if got := app.CheckManifest(manifest, nil); got != "" {
 		t.Fatalf("offline check with occupied address: %s", got)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "access")); !os.IsNotExist(err) {
@@ -58,17 +58,17 @@ func TestBootstrapDeploymentCheckAndStart(t *testing.T) {
 	configtest.WriteBootstrapFiles(t, dir, map[string][]byte{"deployment.json": document(address, authority), "second.json": document("127.0.0.1:0", authority)})
 	wrong := filepath.Join(dir, "wrong-authority.json")
 	configtest.WriteBootstrapFiles(t, dir, map[string][]byte{"wrong-authority.json": document("127.0.0.1:0", configtest.TestAuthorityID)})
-	if category := app.CheckManifest(wrong); category != "" {
+	if category := app.CheckManifest(wrong, nil); category != "" {
 		t.Fatalf("offline check read state or rejected a well-formed pin: %s", category)
 	}
-	if category := app.StartManifest(t.Context(), wrong); category != "authority-mismatch" {
+	if category := app.StartManifest(t.Context(), wrong, nil); category != "authority-mismatch" {
 		t.Fatalf("wrong Access authority: %s", category)
 	}
 	for range 2 {
 		func() {
 			ctx, stop := context.WithTimeout(t.Context(), 5*time.Second)
 			done := make(chan string, 1)
-			go func() { done <- app.StartManifest(ctx, manifest) }()
+			go func() { done <- app.StartManifest(ctx, manifest, nil) }()
 			defer func() {
 				stop()
 				if got := <-done; got != "" {
@@ -86,10 +86,10 @@ func TestBootstrapDeploymentCheckAndStart(t *testing.T) {
 				t.Fatal("administrator credential lost at restart")
 			}
 			second := filepath.Join(dir, "second.json")
-			if got := app.CheckManifest(second); got != "" {
+			if got := app.CheckManifest(second, nil); got != "" {
 				t.Fatalf("check attempted writer exclusion: %s", got)
 			}
-			if got := app.StartManifest(ctx, second); got != "state-unavailable" {
+			if got := app.StartManifest(ctx, second, nil); got != "state-unavailable" {
 				t.Fatalf("second writer: %q", got)
 			}
 		}()

@@ -44,7 +44,7 @@ func TestAccessCLIEnrollAndRestart(t *testing.T) {
 	accessCLI(t, "", "access-server-database-required", "transfer", "--source", filepath.Join(dir, "no-source.sqlite"), "--manifest", manifest)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	if category := app.StartManifest(ctx, manifest); category != "enrollment-required" {
+	if category := app.StartManifest(ctx, manifest, nil); category != "enrollment-required" {
 		t.Fatalf("pristine authority startup = %q, want enrollment-required", category)
 	}
 
@@ -192,7 +192,7 @@ func checkAccessCLIOnRestart(t *testing.T, manifest, address string, tlsConfig *
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	done := make(chan string, 1)
-	go func() { done <- app.StartManifest(ctx, manifest) }()
+	go func() { done <- app.StartManifest(ctx, manifest, nil) }()
 	defer func() {
 		cancel()
 		if category := <-done; category != "" {

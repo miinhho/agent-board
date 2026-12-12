@@ -126,7 +126,7 @@ func TestInstalledWorkspacePinsProviderOriginAcrossRestart(t *testing.T) {
 	assertInstalledRPCCode(t, err, codes.FailedPrecondition)
 	stop()
 
-	if got := app.StartManifest(ctx, pathB); got != "workspace-provider-mismatch" {
+	if got := app.StartManifest(ctx, pathB, nil); got != "workspace-provider-mismatch" {
 		t.Fatalf("foreign provider startup = %q", got)
 	}
 	if foreignCalls.Load() != 0 {

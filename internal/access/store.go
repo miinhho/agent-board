@@ -100,12 +100,16 @@ func (s *Store) CheckPushCredential(ctx context.Context, authority string, owner
 		return ErrInvalidArgument
 	}
 	return s.backend.Read(ctx, func(r Reader) error {
-		expires, err := r.PushCredentialExpiry(ctx, owner, credentialID)
-		if errors.Is(err, ErrNotFound) || (err == nil && !expires.IsZero() && !s.now().Before(expires)) {
-			return ErrPermissionDenied
-		}
-		return err
+		return s.checkExactCredential(ctx, r, owner, credentialID)
 	})
+}
+
+func (s *Store) checkExactCredential(ctx context.Context, r Reader, owner identity.Actor, credentialID string) error {
+	expires, err := r.PushCredentialExpiry(ctx, owner, credentialID)
+	if errors.Is(err, ErrNotFound) || (err == nil && !expires.IsZero() && !s.now().Before(expires)) {
+		return ErrPermissionDenied
+	}
+	return err
 }
 
 func namespaceRole(ctx context.Context, r Reader, namespace string, p identity.Principal) (Role, error) {

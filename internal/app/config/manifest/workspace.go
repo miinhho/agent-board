@@ -27,7 +27,8 @@ type bootstrapWorkspaceManifest struct {
 		APIKeyFile                          string `json:"api_key_file"`
 		ApprovedCommandOutputCompleteOnExit bool   `json:"approved_command_output_complete_on_exit"`
 	} `json:"provider"`
-	Commands []config.WorkspaceCommandSettings `json:"commands"`
+	Commands           []config.WorkspaceCommandSettings   `json:"commands"`
+	RegisteredListener *bootstrapRegisteredRuntimeListener `json:"registered_listener"`
 
 	providerHost string
 }

@@ -58,6 +58,42 @@ func ReadExecutionPair(ctx context.Context, source ExecutionPairSource, authorit
 	}
 	return nil
 }
+
+type RegisteredRuntimeAdmission struct {
+	AuthorityID, Namespace, OwnerID, CredentialID, WorkloadID string
+}
+
+type RegisteredRuntimeSource interface {
+	AdmitRegisteredRuntime(context.Context, string, RegisteredRuntimeAdmission) error
+}
+
+// AdmitRegisteredRuntime checks the delegated workload and exact originating
+// user credential together without returning a principal or credential.
+func (s *Store) AdmitRegisteredRuntime(ctx context.Context, bearer string, request RegisteredRuntimeAdmission) error {
+	if request.AuthorityID != s.AuthorityID() {
+		return ErrAuthorityMismatch
+	}
+	owner := identity.Actor{
+		Namespace: request.Namespace,
+		Principal: identity.Principal{Kind: identity.User, SubjectID: request.OwnerID},
+	}
+	workload := identity.Principal{Kind: identity.Workload, SubjectID: request.WorkloadID}
+	if !identity.ValidNamespace(owner.Namespace) || !validPrincipal(owner.Principal) ||
+		!validPrincipal(workload) || !validText(request.CredentialID, 128) {
+		return ErrInvalidArgument
+	}
+	_, err := readSnapshot(ctx, s, bearer, false, func(r Reader, caller Caller) (struct{}, error) {
+		if caller.Principal != workload {
+			return struct{}{}, ErrPermissionDenied
+		}
+		if _, err := namespaceRole(ctx, r, owner.Namespace, workload); err != nil {
+			return struct{}{}, err
+		}
+		return struct{}{}, s.checkExactCredential(ctx, r, owner, request.CredentialID)
+	})
+	return err
+}
+
 func (a Admission) MatchesScope(authority, namespace string) bool {
 	return a.AuthorityID == authority && a.Namespace == namespace && a.Principal.Valid() &&
 		a.CredentialID != "" && (a.Role == Member || a.Role == Operator)

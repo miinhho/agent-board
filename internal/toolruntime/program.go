@@ -3,109 +3,45 @@ package toolruntime
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/miinhho/agent-board/internal/platform/command"
 	"github.com/miinhho/agent-board/internal/platform/identity"
+	"github.com/miinhho/agent-board/internal/toolruntime/catalog"
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/api"
 	"github.com/tetratelabs/wazero/imports/wasi_snapshot_preview1"
 	"github.com/tetratelabs/wazero/sys"
 )
 
-const (
-	HandlerRuntime = "wasm-handler-v1"
-	CLIRuntime     = "wasi-cli-v1"
-)
-
-// Artifact is deployment configuration. Path is a locator, never its identity.
-type Artifact struct {
-	Path       string `json:"path"`
-	SHA256     string `json:"sha256"`
-	Runtime    string `json:"runtime"`
-	Handler    string `json:"handler"`
-	Credential string `json:"credential"`
-}
-
-// Revision binds execution semantics even across a restart or a replacement file.
-func (a Artifact) Revision() string {
-	h := sha256.Sum256([]byte(a.Runtime + "\x00" + a.Handler + "\x00" + a.SHA256 + "\x00" + a.Credential))
-	return hex.EncodeToString(h[:])
-}
-
 type Program struct {
 	engine              wazero.Runtime
 	code                wazero.CompiledModule
-	binding             Binding
+	binding             catalog.Binding
 	runtime, handler    string
-	artifactSHA256      string
-	grant               *Grant
+	grant               *credentialGrant
 	timeout             time.Duration
 	maxInput, maxOutput int
-	observeInvocation   func(Binding)
+	observeInvocation   func(catalog.Binding)
 }
 
-// Registration retains digest-verified bytes until startup compiles them.
-type Registration struct {
-	program Program
-	source  []byte
-}
-
-func PrepareRegistration(binding Binding, a Artifact, grants map[string]Grant, timeout time.Duration, maxInput, maxOutput int) (*Registration, error) {
-	var expected [sha256.Size]byte
-	if a.Path == "" || len(a.SHA256) != sha256.Size*2 || a.SHA256 != strings.ToLower(a.SHA256) {
-		return nil, errors.New("registered runtime requires a path and a lowercase SHA-256 digest")
+// Activate compiles a registration's verified bytes and fixes its observer before serving.
+func Activate(ctx context.Context, registration *catalog.Registration, observer func(catalog.Binding)) (catalog.Program, error) {
+	spec, err := registration.Take()
+	if err != nil {
+		return nil, err
 	}
-	if _, err := hex.Decode(expected[:], []byte(a.SHA256)); err != nil {
-		return nil, errors.New("registered runtime requires a valid SHA-256 digest")
+	p := &Program{
+		binding: spec.Binding, runtime: spec.Runtime, handler: spec.Handler,
+		timeout: spec.Timeout, maxInput: spec.MaxInput, maxOutput: spec.MaxOutput,
+		observeInvocation: observer,
 	}
-	if !identity.ValidNamespace(binding.Namespace) || binding.CommandRevision != a.Revision() || !validName(binding.CommandID) || !validName(binding.CapabilityID) || !validName(binding.CapabilityRevision) || !validName(a.Handler) || (a.Credential != "" && !validName(a.Credential)) {
-		return nil, errors.New("invalid registered runtime binding or revision")
+	if spec.Grant != nil {
+		p.grant = &credentialGrant{Grant: spec.Grant, readSlot: make(chan struct{}, 1)}
 	}
-	if a.Runtime != HandlerRuntime && a.Runtime != CLIRuntime || a.Runtime == CLIRuntime && a.Handler != "_start" {
-		return nil, errors.New("unsupported registered runtime or handler")
-	}
-	if timeout <= 0 || timeout > 5*time.Minute || maxInput <= 0 || maxInput > 64<<10 || maxOutput <= 0 || maxOutput > 256<<10 {
-		return nil, errors.New("invalid registered runtime limits")
-	}
-	var grant *Grant
-	if a.Credential != "" {
-		g, exists := grants[a.Credential]
-		if !exists || g.validate(binding) != nil {
-			return nil, ErrDenied
-		}
-		grant = &g
-	}
-	source, err := readLimitedFile(a.Path, 16<<20)
-	if err != nil || len(source) == 0 {
-		return nil, errors.New("registered runtime requires a readable nonempty regular artifact file")
-	}
-	if sha256.Sum256(source) != expected {
-		return nil, errors.New("registered artifact digest mismatch")
-	}
-	return &Registration{program: Program{
-		binding: binding, runtime: a.Runtime, handler: a.Handler, grant: grant, artifactSHA256: a.SHA256,
-		timeout: timeout, maxInput: maxInput, maxOutput: maxOutput,
-	}, source: source}, nil
-}
-
-func (r *Registration) Activate(ctx context.Context) (*Program, error) {
-	source := r.source
-	if source == nil {
-		return nil, errors.New("registered runtime was already activated")
-	}
-	r.source = nil
-	p := &r.program
-	if p.grant != nil {
-		p.grant.readSlot = make(chan struct{}, 1)
-	}
-	var err error
 	p.engine = wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfigInterpreter().WithMemoryLimitPages(512).WithCloseOnContextDone(true))
 	ready := false
 	defer func() {
@@ -113,7 +49,7 @@ func (r *Registration) Activate(ctx context.Context) (*Program, error) {
 			_ = p.Close(context.Background())
 		}
 	}()
-	if p.runtime == CLIRuntime {
+	if p.runtime == catalog.CLIRuntime {
 		if _, err = wasi_snapshot_preview1.Instantiate(ctx, p.engine); err != nil {
 			return nil, err
 		}
@@ -121,7 +57,7 @@ func (r *Registration) Activate(ctx context.Context) (*Program, error) {
 	if _, err = p.engine.NewHostModuleBuilder("agent_board").NewFunctionBuilder().WithFunc(authenticatedGet).Export("authenticated_get").Instantiate(ctx); err != nil {
 		return nil, err
 	}
-	p.code, err = p.engine.CompileModule(ctx, source)
+	p.code, err = p.engine.CompileModule(ctx, spec.Source)
 	if err != nil {
 		return nil, errors.New("invalid registered WebAssembly module")
 	}
@@ -129,7 +65,7 @@ func (r *Registration) Activate(ctx context.Context) (*Program, error) {
 	if _, ok := p.code.ExportedMemories()["memory"]; !ok {
 		return nil, errors.New("registered artifact must export memory")
 	}
-	if p.runtime == HandlerRuntime {
+	if p.runtime == catalog.HandlerRuntime {
 		if !signature(funcs[p.handler], []byte{api.ValueTypeI32, api.ValueTypeI32}, []byte{api.ValueTypeI64}) || !signature(funcs["alloc"], []byte{api.ValueTypeI32}, []byte{api.ValueTypeI32}) {
 			return nil, errors.New("invalid registered handler or allocator signature")
 		}
@@ -159,16 +95,9 @@ func signature(f api.FunctionDefinition, params, results []byte) bool {
 }
 func (p *Program) Close(ctx context.Context) error { return p.engine.Close(ctx) }
 
-func (p *Program) RuntimePin() (mode, sha256 string) { return p.runtime, p.artifactSHA256 }
+func (p *Program) Binding() catalog.Binding { return p.binding }
 
-func (p *Program) Binding() Binding { return p.binding }
-
-// SetInvocationObserver installs a handoff observer before the program is served.
-func (p *Program) SetInvocationObserver(observe func(Binding)) {
-	p.observeInvocation = observe
-}
-
-func (p *Program) Permits(b Binding, actor identity.Actor) bool {
+func (p *Program) Permits(b catalog.Binding, actor identity.Actor) bool {
 	return b == p.binding && actor.Kind == identity.User && actor.SubjectID != "" && actor.Namespace == b.Namespace && (p.grant == nil || p.grant.permits(actor))
 }
 
@@ -186,12 +115,12 @@ func (w *boundedOutput) Write(b []byte) (int, error) {
 	return w.Buffer.Write(b)
 }
 
-func (p *Program) Invoke(ctx context.Context, binding Binding, actor identity.Actor, input json.RawMessage) (json.RawMessage, error) {
+func (p *Program) Invoke(ctx context.Context, binding catalog.Binding, actor identity.Actor, input json.RawMessage) (json.RawMessage, error) {
 	if p.observeInvocation != nil {
 		p.observeInvocation(binding)
 	}
 	if !p.Permits(binding, actor) {
-		return nil, ErrDenied
+		return nil, command.ErrRegisteredDenied
 	}
 	if err := command.ValidateObject(input, p.maxInput); err != nil {
 		return nil, err
@@ -209,7 +138,7 @@ func (p *Program) Invoke(ctx context.Context, binding Binding, actor identity.Ac
 	ctx = context.WithValue(ctx, invocationKey{}, scoped)
 	out := boundedOutput{limit: p.maxOutput}
 	cfg := wazero.NewModuleConfig().WithName("").WithStartFunctions()
-	if p.runtime == CLIRuntime {
+	if p.runtime == catalog.CLIRuntime {
 		cfg = cfg.WithArgs("command").WithStdin(bytes.NewReader(input)).WithStdout(&out)
 	}
 	// An anonymous instance gets fresh globals, linear memory, and a fresh WASI
@@ -220,7 +149,7 @@ func (p *Program) Invoke(ctx context.Context, binding Binding, actor identity.Ac
 	}
 	defer func() { _ = instance.Close(context.Background()) }()
 	var result []byte
-	if p.runtime == CLIRuntime {
+	if p.runtime == catalog.CLIRuntime {
 		_, err = instance.ExportedFunction(p.handler).Call(ctx)
 		var exit *sys.ExitError
 		if errors.As(err, &exit) && exit.ExitCode() == 0 {
@@ -244,7 +173,7 @@ func (p *Program) Invoke(ctx context.Context, binding Binding, actor identity.Ac
 		return nil, command.ErrInvalidCommandOutput
 	}
 	if scoped.reflectsCredential(result) {
-		return nil, ErrDenied
+		return nil, command.ErrRegisteredDenied
 	}
 	return result, nil
 }

@@ -46,7 +46,7 @@ func TestBootstrapLastListenerConflictDoesNotActivateTelemetryOrStores(t *testin
 			HTTP: config.ListenerReady{Address: httpSocket.Addr().String()}}},
 		Telemetry: &config.OTLPReady{Signals: config.ParseOTLPSignals([]string{"traces"}),
 			Endpoints: [3]string{collector.URL + "/v1/traces"}, TLS: &tls.Config{RootCAs: roots, ServerName: "127.0.0.1", MinVersion: tls.VersionTLS12}}}
-	err = serveManifest(t.Context(), ready)
+	err = serveManifest(t.Context(), ready, nil)
 	for _, path := range []string{ready.Databases[config.Access].SQLite, ready.Databases[Gateway].SQLite} {
 		if _, err := os.Stat(filepath.Dir(path)); !os.IsNotExist(err) {
 			t.Fatalf("reserved storage before all binds succeeded: %v", err)

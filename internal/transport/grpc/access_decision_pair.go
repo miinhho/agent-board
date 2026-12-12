@@ -48,13 +48,36 @@ func NewExecutionAdmissionServer(source accessPairSource, config *tls.Config, le
 	return &AccessReceiver{rpc: rpc}, nil
 }
 
-func NewWorkspaceAdmissionServer(source accessPairSource, config *tls.Config, leaf *x509.Certificate) (*AccessReceiver, error) {
+type workspaceAdmissionSource interface {
+	accessPairSource
+	access.RegisteredRuntimeSource
+}
+
+type workspaceAdmissionServer struct {
+	*accessPairServer
+	runtime access.RegisteredRuntimeSource
+}
+
+func NewWorkspaceAdmissionServer(source workspaceAdmissionSource, config *tls.Config, leaf *x509.Certificate) (*AccessReceiver, error) {
 	rpc, err := newAccessDecisionRPC(source.AuthorityID(), config, leaf)
 	if err != nil {
 		return nil, err
 	}
-	decisionv1.RegisterWorkspaceAdmissionServer(rpc, &accessPairServer{source: source})
+	decisionv1.RegisterWorkspaceAdmissionServer(rpc, &workspaceAdmissionServer{
+		accessPairServer: &accessPairServer{source: source}, runtime: source,
+	})
 	return &AccessReceiver{rpc: rpc}, nil
+}
+
+func (s *workspaceAdmissionServer) AdmitRegisteredRuntime(ctx context.Context, req *decisionv1.AdmitRegisteredRuntimeRequest) (*decisionv1.AdmitRegisteredRuntimeResponse, error) {
+	request := access.RegisteredRuntimeAdmission{
+		AuthorityID: s.source.AuthorityID(), Namespace: req.GetNamespace(), OwnerID: req.GetOwnerId(),
+		CredentialID: req.GetCredentialId(), WorkloadID: req.GetExpectedWorkloadId(),
+	}
+	if err := s.runtime.AdmitRegisteredRuntime(ctx, accessCredential(ctx), request); err != nil {
+		return nil, accessWireError(err)
+	}
+	return &decisionv1.AdmitRegisteredRuntimeResponse{AuthorityId: request.AuthorityID, Admitted: true}, nil
 }
 
 type accessPairRPC interface {
@@ -86,6 +109,30 @@ func newAccessPairClient(target, authority string, config *tls.Config, wire func
 	}
 	rpc := wire(link.conn)
 	return &AccessPairClient{accessScopeClient: accessScopeClient{accessDecisionClient: link, admit: rpc.Admit}, rpc: rpc}, nil
+}
+
+func (c *AccessPairClient) AdmitRegisteredRuntime(ctx context.Context, bearer string, request access.RegisteredRuntimeAdmission) error {
+	if request.AuthorityID != c.authority {
+		return access.ErrAuthorityMismatch
+	}
+	rpc, ok := c.rpc.(decisionv1.WorkspaceAdmissionClient)
+	if !ok {
+		return errAccessUnavailable
+	}
+	res, err := rpc.AdmitRegisteredRuntime(c.requestContext(ctx, bearer), &decisionv1.AdmitRegisteredRuntimeRequest{
+		Namespace: request.Namespace, OwnerId: request.OwnerID, CredentialId: request.CredentialID,
+		ExpectedWorkloadId: request.WorkloadID,
+	}, grpc.MaxCallSendMsgSize(2048), grpc.MaxCallRecvMsgSize(256))
+	if err != nil {
+		return DecodeAccessDecisionError(err)
+	}
+	if res.GetAuthorityId() != c.authority {
+		return access.ErrAuthorityMismatch
+	}
+	if !res.GetAdmitted() {
+		return access.ErrPermissionDenied
+	}
+	return nil
 }
 
 func (c *AccessPairClient) AdmitExecutionPair(ctx context.Context, bearer, namespace, owner, workload string) (access.ExecutionPairAdmission, error) {

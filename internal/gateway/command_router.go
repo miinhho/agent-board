@@ -210,6 +210,8 @@ func commandToolFailure(err error) (*InvocationResult, error) {
 		return nil, context.Canceled
 	case errors.Is(err, context.DeadlineExceeded):
 		message = "approved command exceeded its deadline"
+	case errors.Is(err, command.ErrRegisteredOverload):
+		message = "approved command capacity exhausted"
 	case errors.Is(err, ErrCommandExit), errors.Is(err, command.ErrCommandNonzeroExit):
 		message = ErrCommandExit.Error()
 	case errors.Is(err, ErrCommandOverflow), errors.Is(err, command.ErrCommandOutputOverflow):

@@ -1,0 +1,29 @@
+syntax = "proto3";
+
+package agentboard.internal.workspace.registeredruntime.v1;
+
+option go_package = "github.com/miinhho/agent-board/internal/transport/grpc/wire/registeredruntimev1";
+
+service RegisteredRuntime {
+  rpc Invoke(InvokeRequest) returns (InvokeResponse);
+}
+
+message RegisteredPin {
+  string namespace = 1;
+  string capability_id = 2;
+  string capability_revision = 3;
+  string command_id = 4;
+  string command_revision = 5;
+  string mode = 6;
+  string digest = 7;
+}
+
+message InvokeRequest {
+  RegisteredPin pin = 1;
+  bytes arguments_json = 2;
+  string grant = 3;
+}
+
+message InvokeResponse {
+  bytes result_json = 1;
+}

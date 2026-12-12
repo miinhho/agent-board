@@ -31,6 +31,7 @@ const (
 	manifestExecutionDecision
 	manifestGatewayDecision
 	manifestWorkspaceExecution
+	manifestWorkspaceRegistered
 	manifestGatewayHTTP
 	manifestSocketCount
 )
@@ -110,6 +111,9 @@ func manifestSocketPlan(r manifest.Ready) manifestSockets {
 		if entry.decision != nil {
 			sockets[entry.id] = manifestSocket{ListenerReady: entry.decision.ListenerReady, role: entry.role}
 		}
+	}
+	if peer := r.RegisteredWorkspace; peer != nil {
+		sockets[manifestWorkspaceRegistered] = manifestSocket{ListenerReady: peer.Receiver.ListenerReady, role: Workspace}
 	}
 	if r.Gateway != nil && r.Gateway.HTTP.Address != "" {
 		sockets[manifestGatewayHTTP] = manifestSocket{ListenerReady: r.Gateway.HTTP, role: Gateway}
