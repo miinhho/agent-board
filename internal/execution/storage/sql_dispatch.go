@@ -5,27 +5,48 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"errors"
-	"github.com/miinhho/agent-board/internal/execution"
 	"math"
+	"slices"
 	"strconv"
 	"time"
+
+	"github.com/miinhho/agent-board/internal/execution"
 )
 
-func (s *sqlStore) ActiveAttempts(ctx context.Context) (map[string]struct{}, error) {
-	rows, err := s.many(ctx, qActiveAttempts)
+func (s *sqlStore) ActiveAttempts(ctx context.Context, attemptIDs []string) (map[string]struct{}, error) {
+	if len(attemptIDs) == 0 {
+		return nil, nil
+	}
+	const batchSize = 256
+	active := make(map[string]struct{}, len(attemptIDs))
+	args := make([]any, 0, min(batchSize, len(attemptIDs)))
+	for batch := range slices.Chunk(attemptIDs, batchSize) {
+		args = args[:0]
+		for _, id := range batch {
+			args = append(args, s.value(id))
+		}
+		stmt := expandIDList(s.statement(qActiveAttempts), s.driver, 1, len(args))
+		if err := s.collectActiveAttempts(ctx, stmt, args, active); err != nil {
+			return nil, err
+		}
+	}
+	return active, nil
+}
+
+func (s *sqlStore) collectActiveAttempts(ctx context.Context, stmt string, args []any, active map[string]struct{}) error {
+	rows, err := s.conn.QueryContext(ctx, stmt, args...)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer func() { _ = rows.Close() }()
-	active := make(map[string]struct{})
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
-			return nil, err
+			return err
 		}
 		active[id] = struct{}{}
 	}
-	return active, rows.Err()
+	return rows.Err()
 }
 
 func (s *sqlStore) NextWake(ctx context.Context, capacity int, canClaim bool, backoff execution.WakeBackoff) (time.Time, time.Time, error) {
