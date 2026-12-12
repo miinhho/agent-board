@@ -246,8 +246,15 @@ func testInstalledExecutionReassignment(t *testing.T, split bool) {
 	}
 	stopped, err := exec.CancelRun(user, &wire.CancelRunRequest{Namespace: ns, RunId: oldID, SummaryOnly: true})
 	mustWork(t, err)
-	if stopped.GetSummary().GetCommandStop() != "pending" || deletes.Load() == 0 {
-		t.Fatalf("interrupt ACK without exit evidence: %v", stopped)
+	if stopped.GetSummary().GetCommandStop() != "pending" {
+		t.Fatalf("stop was not pending without exit evidence: %v", stopped)
+	}
+	// The background worker can claim the stop before CancelRun does.
+	untilInstalledExecution(t, ctx, func() bool { return deletes.Load() > 0 })
+	pending, err := exec.GetRunSummary(user, &wire.GetRunSummaryRequest{Namespace: ns, RunId: oldID})
+	mustWork(t, err)
+	if pending.GetSummary().GetCommandStop() != "pending" {
+		t.Fatalf("provider interrupt without exit evidence settled the stop: %v", pending)
 	}
 	if split {
 		stopExec()
