@@ -13,6 +13,7 @@ import (
 	"github.com/miinhho/agent-board/internal/gateway/storage/internal/mysqlgen"
 	"github.com/miinhho/agent-board/internal/gateway/storage/internal/postgresgen"
 	"github.com/miinhho/agent-board/internal/platform/identity"
+	"github.com/miinhho/agent-board/internal/platform/serverdb"
 )
 
 func (s *ServerStore) transact(ctx context.Context, apply func(*sql.Tx) error) error {
@@ -250,7 +251,7 @@ func (s *ServerStore) writeVirtualServer(ctx context.Context, namespace string, 
 			}
 		case *tag == "":
 			if err := create(); err != nil {
-				if uniqueViolation(err) {
+				if serverdb.IsUniqueViolation(err) {
 					return gateway.ErrConflict
 				}
 				return err

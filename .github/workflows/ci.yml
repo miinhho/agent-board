@@ -63,6 +63,14 @@ jobs:
         run: make sqlc-check
       - name: Check Go formatting and lint
         run: make lint
+      - name: Verify the SQLite-only distribution
+        run: |
+          deps=$(go list -deps -tags sqlite_only ./cmd/agent-board)
+          if grep -E '^(github.com/(go-sql-driver/mysql|jackc/pgx)(/|$)|go.opentelemetry.io/otel/(sdk|exporters)(/|$))' <<< "$deps"; then
+            echo "SQLite-only distribution links optional database or telemetry packages" >&2
+            exit 1
+          fi
+          go test -tags sqlite_only ./cmd/agent-board ./internal/app/integration -run 'Test(SQLiteOnlyRejectsOmittedFeatures|BootstrapDeploymentCheckAndStart)$' -count=1
       - name: Build the database fixture runner
         run: go build -o "$RUNNER_TEMP/database-fixtures" ./internal/testharness/database
       - name: Run Go tests with the race detector and database fixtures

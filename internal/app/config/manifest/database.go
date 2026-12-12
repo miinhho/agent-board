@@ -160,6 +160,9 @@ func (d bootstrapDatabasePlan) preflight(keys *bootstrapTLSKeys) (config.Databas
 }
 
 func (s *bootstrapServerDatabasePlan) preflight(keys *bootstrapTLSKeys) (*serverdb.Prepared, error) {
+	if err := serverdb.CheckDriver(s.destination.Driver); err != nil {
+		return nil, err
+	}
 	roots, err := bootstrapRoots(s.ca)
 	if err != nil {
 		return nil, fmt.Errorf("CA: %w", err)

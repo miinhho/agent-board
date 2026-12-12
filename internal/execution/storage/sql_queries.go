@@ -4,12 +4,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
-	"errors"
 
-	"github.com/go-sql-driver/mysql"
 	"github.com/miinhho/agent-board/internal/execution/storage/internal/mysqlgen"
 	"github.com/miinhho/agent-board/internal/execution/storage/internal/postgresgen"
 	"github.com/miinhho/agent-board/internal/execution/storage/internal/sqlitegen"
+	"github.com/miinhho/agent-board/internal/platform/serverdb"
 )
 
 type sqlExecutor = sqlitegen.DBTX
@@ -58,8 +57,7 @@ func (q queries) key(s string) any {
 func (q queries) insertUnique(ctx context.Context, statement engineStatement, args ...any) (bool, error) {
 	res, err := q.exec(ctx, statement, args...)
 	if err != nil {
-		var duplicate *mysql.MySQLError
-		if q.driver == "mysql" && errors.As(err, &duplicate) && duplicate.Number == 1062 {
+		if q.driver == "mysql" && serverdb.IsMySQLDuplicate(err) {
 			return false, nil
 		}
 		return false, err

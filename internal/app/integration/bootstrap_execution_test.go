@@ -31,6 +31,9 @@ import (
 )
 
 func TestBootstrapInstalledExecutionReassignmentAndCleanup(t *testing.T) {
+	if !config.OTLPIncluded {
+		t.Skip("requires the full build")
+	}
 	for _, split := range []bool{false, true} {
 		name := "joined"
 		if split {

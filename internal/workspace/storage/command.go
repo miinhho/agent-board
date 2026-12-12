@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 
+	"github.com/miinhho/agent-board/internal/platform/serverdb"
 	"github.com/miinhho/agent-board/internal/workspace/storage/internal/mysqlgen"
 	"github.com/miinhho/agent-board/internal/workspace/storage/internal/postgresgen"
 	"github.com/miinhho/agent-board/internal/workspace/storage/internal/sqlitegen"
@@ -18,7 +19,7 @@ func (s *baseStore) ReserveCommand(ctx context.Context, workspaceID, attemptID s
 	p := mysqlgen.ReserveCommandParams{WorkspaceID: []byte(workspaceID), AttemptKey: key[:]}
 	if s.mysql != nil {
 		n, err := s.mysql.ReserveCommand(ctx, p)
-		if mysqlDuplicate(err) {
+		if serverdb.IsMySQLDuplicate(err) {
 			return false, nil
 		}
 		return n == 1, err

@@ -37,6 +37,9 @@ type installedSpan struct {
 }
 
 func TestInstalledOTLPConfiguredSampling(t *testing.T) {
+	if !config.OTLPIncluded {
+		t.Skip("requires the full build")
+	}
 	zero, quarter := 0.0, .25
 	for _, tc := range []struct {
 		name  string

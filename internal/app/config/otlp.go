@@ -2,6 +2,7 @@ package config
 
 import (
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -12,6 +13,9 @@ var otlpSignalNames = [...]string{"traces", "metrics", "logs"}
 
 // OTLPSignalName is the wire path suffix for an explicit OTLP signal index.
 func OTLPSignalName(index int) string { return otlpSignalNames[index] }
+
+// ErrOTLPNotInBuild reports telemetry requested in a build without OTLP.
+var ErrOTLPNotInBuild = errors.New("OTLP telemetry is not included in the sqlite_only build; use the full build")
 
 // OTLPSignals identifies the explicitly selected exporter protocols.
 type OTLPSignals uint8

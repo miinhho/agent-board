@@ -8,8 +8,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/go-sql-driver/mysql"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/miinhho/agent-board/internal/gateway"
 	"github.com/miinhho/agent-board/internal/platform/schemainit"
 	"github.com/miinhho/agent-board/internal/platform/serverdb"
@@ -135,17 +133,9 @@ func classifyLookup(err error) error {
 	return err
 }
 
-func uniqueViolation(err error) bool {
-	var my *mysql.MySQLError
-	var pg *pgconn.PgError
-	return errors.As(err, &my) && my.Number == 1062 || errors.As(err, &pg) && pg.Code == "23505"
-}
-
 func foreignKeyError(err error) error {
-	var my *mysql.MySQLError
-	var pg *pgconn.PgError
 	var sq *sqlite.Error
-	if errors.As(err, &my) && my.Number == 1452 || errors.As(err, &pg) && pg.Code == "23503" || errors.As(err, &sq) && sq.Code() == sqlite3.SQLITE_CONSTRAINT_FOREIGNKEY {
+	if serverdb.IsForeignKeyViolation(err) || errors.As(err, &sq) && sq.Code() == sqlite3.SQLITE_CONSTRAINT_FOREIGNKEY {
 		return gateway.ErrNotFound
 	}
 	return err

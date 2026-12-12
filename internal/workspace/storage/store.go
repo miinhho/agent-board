@@ -11,8 +11,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/go-sql-driver/mysql"
 	"github.com/miinhho/agent-board/internal/platform/identity"
+	"github.com/miinhho/agent-board/internal/platform/serverdb"
 	"github.com/miinhho/agent-board/internal/workspace"
 	"github.com/miinhho/agent-board/internal/workspace/storage/internal/mysqlgen"
 	"github.com/miinhho/agent-board/internal/workspace/storage/internal/postgresgen"
@@ -103,11 +103,6 @@ func operationKey(actor identity.Actor, operationID string) [sha256.Size]byte {
 	var key [sha256.Size]byte
 	h.Sum(key[:0])
 	return key
-}
-
-func mysqlDuplicate(err error) bool {
-	var duplicate *mysql.MySQLError
-	return errors.As(err, &duplicate) && duplicate.Number == 1062
 }
 
 func (s *baseStore) FindOperation(ctx context.Context, actor identity.Actor, operationID string) (workspace.Record, error) {
@@ -202,7 +197,7 @@ func (s *baseStore) Reserve(ctx context.Context, record workspace.Record) (bool,
 	}
 	p := mysqlWorkspaceParams(record, key[:])
 	err := s.mysql.InsertWorkspace(ctx, p)
-	if mysqlDuplicate(err) {
+	if serverdb.IsMySQLDuplicate(err) {
 		// Do not quietly retry a workspace ID collision as an operation replay.
 		existing, readErr := s.mysql.FindOperationKeyByID(ctx, p.ID)
 		switch {

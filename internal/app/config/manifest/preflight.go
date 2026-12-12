@@ -67,6 +67,9 @@ type manifestPreparation struct {
 func (p *manifestPreparation) preflight() (Ready, error) {
 	m, ready := p.input, &p.ready
 	if m.Telemetry != nil {
+		if !config.OTLPIncluded {
+			return Ready{}, config.ErrOTLPNotInBuild
+		}
 		if err := m.Telemetry.signals.RejectAmbient(); err != nil {
 			return Ready{}, fmt.Errorf("%w: %w", errBootstrapAmbient, err)
 		}

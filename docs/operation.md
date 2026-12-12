@@ -28,6 +28,12 @@ admitting traffic. To check a credential rotation, use the new credential
 against the receiving service. See the [Inbox quickstart](quickstart.md)
 for a complete local deployment.
 
+If you build from source for a deployment that uses only SQLite and does not
+export telemetry via OTLP, you can build with
+`go build -tags sqlite_only -o agent-board ./cmd/agent-board`. Check the manifest
+with the binary you intend to deploy: this build rejects PostgreSQL, MySQL, and
+OTLP in both `config check` and `start`. Build without the tag for those features.
+
 Execution and Workspace must agree on their tracked-command signing keys.
 Supply separate `run_key_file` and `stop_key_file` inputs. Each file binds
 its key to one Access authority and one purpose (`run` or `stop`); swapping

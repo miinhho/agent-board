@@ -1,4 +1,5 @@
-// Package serverdb opens the connection pools used by server-backed stores.
+//go:build !sqlite_only
+
 package serverdb
 
 import (
@@ -16,6 +17,9 @@ import (
 
 // ValidateDSN checks driver configuration without opening a database pool.
 func ValidateDSN(driver, dsn string) error {
+	if err := CheckDriver(driver); err != nil {
+		return err
+	}
 	if dsn == "" {
 		return errors.New("server database requires a DSN")
 	}
@@ -25,8 +29,6 @@ func ValidateDSN(driver, dsn string) error {
 		_, err = pgx.ParseConfig(dsn)
 	case "mysql":
 		_, err = mysql.ParseDSN(dsn)
-	default:
-		return errors.New("unsupported server database driver: expected mysql or postgres")
 	}
 	if err != nil {
 		return errors.New("invalid server database configuration")
@@ -38,10 +40,8 @@ func ValidateDSN(driver, dsn string) error {
 // use UTF8. Driver errors can include DSN values, so do not surface them in
 // startup errors or logs.
 func Open(ctx context.Context, driver, dsn string) (*sql.DB, error) {
-	switch driver {
-	case "postgres", "mysql":
-	default:
-		return nil, errors.New("unsupported server database driver: expected mysql or postgres")
+	if err := CheckDriver(driver); err != nil {
+		return nil, err
 	}
 	if dsn == "" {
 		return nil, errors.New("server database requires a DSN")
@@ -100,4 +100,20 @@ func openPostgres(dsn string) (*sql.DB, error) {
 		return conn.Exec(ctx, "SET client_encoding = 'UTF8'").Close()
 	}
 	return stdlib.OpenDB(*config), nil
+}
+
+func IsMySQLDuplicate(err error) bool {
+	var my *mysql.MySQLError
+	return errors.As(err, &my) && my.Number == 1062
+}
+
+func IsUniqueViolation(err error) bool {
+	var pg *pgconn.PgError
+	return IsMySQLDuplicate(err) || errors.As(err, &pg) && pg.Code == "23505"
+}
+
+func IsForeignKeyViolation(err error) bool {
+	var my *mysql.MySQLError
+	var pg *pgconn.PgError
+	return errors.As(err, &my) && my.Number == 1452 || errors.As(err, &pg) && pg.Code == "23503"
 }

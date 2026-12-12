@@ -39,6 +39,9 @@ func TestExecutionWaitpointAcrossBindings(t *testing.T) {
 			name += "/signal-first"
 		}
 		t.Run(name, func(t *testing.T) {
+			if tc.tracing && !config.OTLPIncluded {
+				t.Skip("requires the full build")
+			}
 			ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
 			defer cancel()
 			const namespace = "waitpoint"

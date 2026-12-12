@@ -1,3 +1,5 @@
+//go:build !sqlite_only
+
 package integration
 
 import (

@@ -85,6 +85,9 @@ func TestBootstrapOTLPPreflightBindsSelectedExportersOffline(t *testing.T) {
 			roles := []string{"inbox", "workspace"}
 			manifest := workspaceBootstrapDocument(t, roles, bind.Addr().String(), "tls://"+access.Addr().String(), providerOrigin)
 			keepTelemetry := tc.name != "telemetry disabled"
+			if keepTelemetry && !config.OTLPIncluded {
+				t.Skip("requires the full build")
+			}
 			if keepTelemetry {
 				manifest = strings.Replace(manifest, `"version":`, fmt.Sprintf(`"telemetry":{"origin":%q,"signals":["metrics","traces"],"ca":"collector.pem",
 							"trace_sample_ratio":0.25,"header_file":"header.json","client_tls":{"cert":"collector-client.pem","key_file":"collector-key.json"}},"version":`, origin), 1)
