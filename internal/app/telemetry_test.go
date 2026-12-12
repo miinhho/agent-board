@@ -13,7 +13,6 @@ import (
 
 	"github.com/miinhho/agent-board/internal/app/config"
 	tracepb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
-	"go.uber.org/fx"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -47,23 +46,12 @@ func TestTelemetryExportsSpanOnShutdown(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	application := fx.New(fx.NopLogger,
-		fx.Provide(func(lc fx.Lifecycle) (*telemetry, error) {
-			resources := new(buildResources)
-			instrumentation, err := newExplicitTelemetry(ctx, lc, resources, []Role{Gateway}, settings)
-			resources.useLifecycle(lc)
-			return instrumentation, err
-		}),
-		fx.Invoke(func(lc fx.Lifecycle, instrumentation *telemetry) {
-			lc.Append(fx.Hook{OnStop: func(ctx context.Context) error {
-				_, span := instrumentation.traceProvider.Tracer("test").Start(ctx, "finished work")
-				span.End()
-				return nil
-			}})
-		}),
-	)
-	mustWork(t, application.Start(ctx))
-	mustWork(t, application.Stop(ctx))
+	var resources buildResources
+	instrumentation, err := newExplicitTelemetry(ctx, &resources, []Role{Gateway}, settings)
+	mustWork(t, err)
+	_, span := instrumentation.traceProvider.Tracer("test").Start(ctx, "finished work")
+	span.End()
+	mustWork(t, resources.close())
 	if !exported.Load() {
 		t.Fatal("shutdown did not export the completed span")
 	}

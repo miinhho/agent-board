@@ -1,41 +1,21 @@
 package app
 
-import (
-	"context"
-	"errors"
-	"log/slog"
-	"time"
+import "errors"
 
-	"go.uber.org/fx"
-)
-
-// Fx skips lifecycle hooks when graph construction fails. Until startup,
-// those same cleanup functions are also owned by the graph error hook.
+// The deployment owns resources from acquisition until serving has drained.
 type buildResources struct {
-	pending []func(context.Context) error
+	pending []func() error
 }
 
-func (r *buildResources) own(lc fx.Lifecycle, closeResource func(context.Context) error) {
+func (r *buildResources) own(closeResource func() error) {
 	r.pending = append(r.pending, closeResource)
-	lc.Append(fx.Hook{OnStop: closeResource})
 }
 
-func (r *buildResources) useLifecycle(lc fx.Lifecycle) {
-	lc.Append(fx.Hook{OnStart: func(context.Context) error {
-		r.pending = nil
-		return nil
-	}})
-}
-
-func (r *buildResources) HandleError(buildErr error) {
-	var cleanupErr error
+func (r *buildResources) close() error {
+	var err error
 	for i := len(r.pending) - 1; i >= 0; i-- {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		cleanupErr = errors.Join(cleanupErr, r.pending[i](ctx))
-		cancel()
+		err = errors.Join(err, r.pending[i]())
 	}
 	r.pending = nil
-	if cleanupErr != nil {
-		slog.Error("close resources after graph failure", "build_error", buildErr, "cleanup_error", cleanupErr)
-	}
+	return err
 }

@@ -20,7 +20,6 @@ import (
 	"go.opentelemetry.io/otel/sdk/trace"
 	oteltrace "go.opentelemetry.io/otel/trace"
 	tracenoop "go.opentelemetry.io/otel/trace/noop"
-	"go.uber.org/fx"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/stats"
@@ -126,15 +125,15 @@ func (t *telemetry) signalObserver() (func(context.Context, string, string, bool
 	}, nil
 }
 
-func newExplicitTelemetry(ctx context.Context, lc fx.Lifecycle, resources *buildResources, roles []Role, settings *config.OTLPReady) (*telemetry, error) {
+func newExplicitTelemetry(ctx context.Context, resources *buildResources, roles []Role, settings *config.OTLPReady) (*telemetry, error) {
 	exports, err := newBootstrapOTLPExporters(ctx, settings)
 	if err != nil || exports == nil {
 		return nil, err
 	}
 	tel := startInstalledTelemetry(exports, roles, settings)
-	resources.own(lc, func(ctx context.Context) error {
+	resources.own(func() error {
 		defer exports.transport.CloseIdleConnections()
-		return tel.stop(ctx)
+		return tel.stop(context.Background())
 	})
 	return tel, nil
 }

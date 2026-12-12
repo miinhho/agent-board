@@ -35,7 +35,6 @@ import (
 	otelcodes "go.opentelemetry.io/otel/codes"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
-	"go.uber.org/fx"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -396,18 +395,20 @@ func TestJoinedTrackedWorkspaceDrainsBeforeObservers(t *testing.T) {
 	defer sockets.close()
 	observersStopped := make(chan struct{})
 	done := make(chan error, 1)
-	application := fx.New(fx.NopLogger, fx.Invoke(func(lc fx.Lifecycle) {
-		sockets.register(lc, nil, func() {
+	servers := manifestServers{
+		sockets: &sockets,
+		stopObservers: func() {
 			if !handlerExited.Load() {
 				t.Error("Workspace observer cleanup ran before the private handler returned")
 			}
 			close(observersStopped)
-		}, done)
-	}))
-	mustWork(t, application.Start(ctx))
+		},
+		failures: done,
+	}
+	mustWork(t, servers.start(ctx))
 	go func() {
 		<-appCtx.Done()
-		done <- application.Stop(context.Background())
+		done <- servers.drain()
 	}()
 	call := make(chan error, 1)
 	go func() {

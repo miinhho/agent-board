@@ -14,25 +14,29 @@ import (
 	"go.uber.org/fx"
 )
 
-func (a assembly) installedOptions(telemetrySettings *config.OTLPReady, failures chan<- error) fx.Option {
-	return fx.Options(roleGraph(a.plan.Roles, a.modules(), a.programs, fx.NopLogger,
-		fx.Provide(func(lc fx.Lifecycle, resources *buildResources) (*telemetry, error) {
-			return newExplicitTelemetry(a.open, lc, resources, a.plan.Roles, telemetrySettings)
-		}, a.mountAccess)),
-		fx.Invoke(func(in manifestLifecycle, _ *telemetry) {
-			var stopObservers func()
-			if in.Workspace != nil {
-				stopObservers = in.Workspace.StopObservers
-			}
-			a.sockets.register(in.Lifecycle, in.Execution, stopObservers, failures)
-		}))
+func (a assembly) installedOptions(telemetrySettings *config.OTLPReady, resources *buildResources, servers *manifestServers) fx.Option {
+	base := []fx.Option{fx.NopLogger, fx.Supply(resources), fx.Provide(
+		func() (*telemetry, error) {
+			return newExplicitTelemetry(a.open, resources, a.plan.Roles, telemetrySettings)
+		}, a.mountAccess,
+	)}
+	return fx.Options(
+		fx.Options(assembleRoles(a.plan.Roles, a.modules(), base)...),
+		fx.Invoke(func(in struct {
+			fx.In
+			Execution *executionProcess `optional:"true"`
+			Workspace managedWorkspace  `optional:"true"`
+			Telemetry *telemetry
+		}) {
+			servers.execution = in.Execution
+			servers.stopObservers = in.Workspace.stopObservers
+		}),
+	)
 }
 
-func (a assembly) mountAccess(lc fx.Lifecycle, resources *buildResources) (installedPeers, error) {
+func (a assembly) mountAccess(resources *buildResources) (installedPeers, error) {
 	ready := a.managed
-	peers := installedPeers{access: ready.Access, own: func(close func() error) {
-		resources.own(lc, func(context.Context) error { return close() })
-	}}
+	peers := installedPeers{access: ready.Access, own: resources.own}
 	db := a.plan.Databases[config.Access]
 	if !db.Selected() {
 		return peers, nil
@@ -111,7 +115,8 @@ func registerManifestAccess(sockets *manifestSockets, ready config.AccessReady, 
 }
 
 type managedWorkspace struct {
-	peer execution.TrackedWorkspace
+	peer          execution.TrackedWorkspace
+	stopObservers func()
 }
 
 func (a assembly) mountWorkspace(service *workspace.PolicyService, peers installedPeers, tel *telemetry) (managedWorkspace, error) {

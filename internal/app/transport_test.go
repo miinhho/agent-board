@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/miinhho/agent-board/internal/app/config"
-	"go.uber.org/fx"
 	"google.golang.org/grpc"
 )
 
@@ -34,23 +33,24 @@ func TestManifestShutdownKeepsDependenciesAliveUntilWorkersStop(t *testing.T) {
 			_ = listener.Close()
 		}}}
 	}
-	workers := &executionProcess{workers: fx.Hook{OnStop: func(context.Context) error {
-		record("workers")
-		return nil
-	}}}
-	failures := make(chan error, len(sockets))
-	app := fx.New(fx.NopLogger, fx.Invoke(func(lc fx.Lifecycle) {
-		sockets.register(lc, workers, func() { record("observers") }, failures)
-	}))
+	servers := manifestServers{
+		sockets: &sockets,
+		execution: &executionProcess{stop: func(context.Context) error {
+			record("workers")
+			return nil
+		}},
+		stopObservers: func() { record("observers") },
+		failures:      make(chan error, 1),
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	mustWork(t, app.Start(ctx))
-	mustWork(t, app.Stop(ctx))
+	mustWork(t, servers.start(ctx))
+	mustWork(t, servers.drain())
 	if want := []Role{Gateway, Execution, "workers", Workspace, "observers", Inbox, config.Access}; !slices.Equal(stopped, want) {
 		t.Fatalf("shutdown order = %v, want %v", stopped, want)
 	}
 	select {
-	case err := <-failures:
+	case err := <-servers.failures:
 		t.Fatalf("shutdown reported a listener failure: %v", err)
 	default:
 	}

@@ -51,21 +51,21 @@ func StartManifest(ctx context.Context, path string) string {
 	}
 }
 
-func serveManifest(ctx context.Context, ready manifest.Ready) error {
+func serveManifest(ctx context.Context, ready manifest.Ready, options ...fx.Option) (err error) {
 	openCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	programs, err := compileRuntimePrograms(openCtx, ready.Runtimes)
 	if err != nil {
 		return errors.Join(errManifestRuntime, err)
 	}
-	transferred := false
-	defer func() {
-		if !transferred {
-			_ = programs.close(context.Background())
-		}
-	}()
+	var directories, resources buildResources
+	defer func() { err = errors.Join(err, directories.close()) }()
 	sockets := manifestSocketPlan(ready)
 	defer sockets.close()
+	defer func() { err = errors.Join(err, resources.close()) }()
+	if len(programs) != 0 {
+		resources.own(func() error { return programs.close(context.Background()) })
+	}
 	if err := sockets.reserve(openCtx); err != nil {
 		return err
 	}
@@ -79,20 +79,33 @@ func serveManifest(ctx context.Context, ready manifest.Ready) error {
 		if err != nil {
 			return errors.Join(errBootstrapState, err)
 		}
-		defer func() { _ = namespace.Close() }()
+		directories.own(namespace.Close)
 	}
 
-	failures := make(chan error, 1)
+	servers := manifestServers{sockets: &sockets, failures: make(chan error, 1)}
 	graph := assembly{plan: ready.Deployment, managed: &ready.ManagedServices, sockets: &sockets, open: openCtx, programs: programs}
-	transferred = true
-	application := fx.New(graph.installedOptions(ready.Telemetry, failures))
-	if err := application.Start(openCtx); err != nil {
+	application := fx.New(graph.installedOptions(ready.Telemetry, &resources, &servers), fx.Options(options...))
+	if err := application.Err(); err != nil {
+		return err
+	}
+	if err := openCtx.Err(); err != nil {
+		return err
+	}
+
+	// Join serving and workers before closing their dependencies even if
+	// startup stopped partway through.
+	defer func() { err = errors.Join(err, servers.drain()) }()
+	if err := servers.start(openCtx); err != nil {
+		return err
+	}
+	if err := openCtx.Err(); err != nil {
 		return err
 	}
 	cancel()
 	select {
 	case <-ctx.Done():
-	case err = <-failures:
+		return nil
+	case err := <-servers.failures:
+		return err
 	}
-	return errors.Join(err, application.Stop(context.Background()))
 }
