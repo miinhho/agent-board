@@ -31,9 +31,13 @@ import (
 	"github.com/miinhho/agent-board/internal/toolruntime/catalog"
 	grpctransport "github.com/miinhho/agent-board/internal/transport/grpc"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 )
 
-const registeredManifestEnv = "AGENT_BOARD_TEST_REGISTERED_RUNTIME_MANIFEST"
+const (
+	registeredManifestEnv = "AGENT_BOARD_TEST_REGISTERED_RUNTIME_MANIFEST"
+	spinEntry             = "registered guest entered: spin\n"
+)
 
 func TestInstalledSplitRegisteredRuntime(t *testing.T) {
 	if path := os.Getenv(registeredManifestEnv); path != "" {
@@ -42,7 +46,13 @@ func TestInstalledSplitRegisteredRuntime(t *testing.T) {
 		go func() { _, _ = io.Copy(io.Discard, os.Stdin); cancel() }()
 		var activate catalog.Activator
 		if os.Getenv(registeredManifestEnv+"_ENGINE") == "1" {
-			activate = toolruntime.Activate
+			activate = func(ctx context.Context, registration *catalog.Registration, _ func(catalog.Binding)) (catalog.Program, error) {
+				return toolruntime.Activate(ctx, registration, func(binding catalog.Binding) {
+					if binding.CapabilityID == "spin" {
+						_, _ = io.WriteString(os.Stdout, spinEntry)
+					}
+				})
+			}
 		}
 		if failure := app.StartManifest(ctx, path, activate); failure != "" {
 			t.Fatalf("start registered runtime manifest: %s", failure)
@@ -56,6 +66,8 @@ func TestInstalledSplitRegisteredRuntime(t *testing.T) {
 	store, admin := openAccessFixture(t, ctx, f.dir)
 	createInstalledNamespaces(t, ctx, store, admin, ns)
 	user := addInstalledPrincipal(t, ctx, store, admin, "operator", identity.User, ns, access.Operator)
+	excluded := addInstalledPrincipal(t, ctx, store, admin, "excluded", identity.User, ns, access.Member)
+	excludedBearer := issueInstalledBearer(t, ctx, store, admin, "excluded-runtime", excluded)
 	worker := addInstalledPrincipal(t, ctx, store, admin, workerID, identity.Workload, ns, access.Member)
 	workerBearer := issueInstalledBearer(t, ctx, store, admin, "runtime-workload", worker)
 	issue := func(label string) access.Issuance {
@@ -73,16 +85,26 @@ func TestInstalledSplitRegisteredRuntime(t *testing.T) {
 	_, workspace := f.workspaceProvider(func(*http.ServeMux) {})
 	artifactBytes, err := os.ReadFile(filepath.Join("..", "..", "toolruntime", "testdata", "handler.wasm"))
 	mustWork(t, err)
-	configtest.WriteBootstrapFiles(t, f.dir, map[string][]byte{"guest.wasm": artifactBytes})
+	configtest.WriteBootstrapFiles(t, f.dir, map[string][]byte{"guest.wasm": artifactBytes, "broker-token": []byte("synthetic-runtime-broker-fixture-token")})
+	runtimeCredentials := make(map[string]catalog.Grant, 1)
 	var runtimeSettings []config.RegisteredRuntimeSettings
 	var projections []config.RegisteredRouteSettings
 	pins := map[string]command.RegisteredPin{}
 	for _, handler := range []string{"echo", "spin"} {
 		artifact := catalog.Artifact{Path: "guest.wasm", Runtime: catalog.HandlerRuntime, Handler: handler, SHA256: fmt.Sprintf("%x", sha256.Sum256(artifactBytes))}
+		var subjects []string
+		if handler == "echo" {
+			artifact.Credential = "echo-broker"
+			subjects = []string{user.SubjectID}
+			runtimeCredentials[artifact.Credential] = catalog.Grant{
+				Binding:  catalog.Binding{Namespace: ns, CapabilityID: handler, CapabilityRevision: "r1", CommandID: handler, CommandRevision: artifact.Revision()},
+				Subjects: []catalog.Subject{{User: user.SubjectID}}, Destination: "https://unused.example/echo", TokenFile: "broker-token",
+			}
+		}
 		policy := config.ApprovedCommandPolicy{ID: handler, Revision: artifact.Revision(), Namespaces: []string{ns},
 			InputSchema: json.RawMessage(`{"type":"object"}`), OutputSchema: json.RawMessage(`{"type":"object"}`)}
 		runtimeSettings = append(runtimeSettings, config.RegisteredRuntimeSettings{Namespace: ns, CapabilityID: handler, CapabilityRevision: "r1", Artifact: artifact, Policy: policy, Timeout: "5s"})
-		projections = append(projections, config.RegisteredRouteSettings{Namespace: ns, CapabilityID: handler, CapabilityRevision: "r1", Policy: policy, Mode: artifact.Runtime, Digest: artifact.SHA256})
+		projections = append(projections, config.RegisteredRouteSettings{Namespace: ns, CapabilityID: handler, CapabilityRevision: "r1", Policy: policy, Mode: artifact.Runtime, Digest: artifact.SHA256, Subjects: subjects})
 		pins[handler] = command.RegisteredPin{Namespace: ns, CapabilityID: handler, CapabilityRevision: "r1", CommandID: handler, CommandRevision: policy.Revision, Mode: artifact.Runtime, Digest: artifact.SHA256}
 	}
 	key := bytes.Repeat([]byte{29}, 32)
@@ -95,21 +117,24 @@ func TestInstalledSplitRegisteredRuntime(t *testing.T) {
 		"registered_workspace": installedFields{"peer": handoff.targetFields(), "tls": handoff.client, "workload_id": workerID, "bearer_file": "registered-bearer.json", "grant_key_file": "registered-key.json", "routes": projections}}
 	workspaceDoc := newInstalledDocument(workspaceRPC, decisions.accessFields(authority, "workspace"), "workspace")
 	workspaceDoc.Workspace = workspace
-	workspace["registered_listener"] = installedFields{"receiver": handoff.listenerFields(), "workload_id": workerID, "grant_key_file": "registered-key.json", "registered_runtimes": runtimeSettings}
+	workspace["registered_listener"] = installedFields{"receiver": handoff.listenerFields(), "workload_id": workerID, "grant_key_file": "registered-key.json",
+		"registered_runtimes": runtimeSettings, "runtime_credentials": runtimeCredentials}
 	gatewayPath, workspacePath := f.writeJSON("gateway-runtime.json", gatewayDoc), f.writeJSON("workspace-runtime.json", workspaceDoc)
 	for _, socket := range f.sockets {
 		mustWork(t, socket.Close())
 	}
 	f.sockets = nil
 	startRegisteredManifestProcess(t, ctx, gatewayPath, false)
-	stopWorkspace := startRegisteredManifestProcess(t, ctx, workspacePath, true)
+	stopWorkspace, spinEntered := startRegisteredManifestProcess(t, ctx, workspacePath, true)
 	gateway := gatewayv1.NewGatewayServiceClient(dialInstalledRPC(t, gatewayRPC.GRPC, f.clientTLS()))
 	accessClient := accessv1.NewAccessManagementServiceClient(dialInstalledRPC(t, accessRPC.GRPC, f.clientTLS()))
 	workspaceClient := workspacev1.NewWorkspaceServiceClient(dialInstalledRPC(t, workspaceRPC.GRPC, f.clientTLS()))
 	originalCtx, otherCtx := rpcauth.Outgoing(ctx, original.Bearer), rpcauth.Outgoing(ctx, other.Bearer)
 	awaitWorkspace := func() {
 		t.Helper()
-		_, err := workspaceClient.ListWorkspaces(otherCtx, &workspacev1.ListWorkspacesRequest{Namespace: ns}, grpc.WaitForReady(true))
+		call, cancel := context.WithTimeout(otherCtx, 5*time.Second)
+		defer cancel()
+		_, err := workspaceClient.ListWorkspaces(call, &workspacev1.ListWorkspacesRequest{Namespace: ns}, grpc.WaitForReady(true))
 		mustWork(t, err)
 	}
 	awaitWorkspace()
@@ -120,8 +145,22 @@ func TestInstalledSplitRegisteredRuntime(t *testing.T) {
 		}}, grpc.WaitForReady(true))
 		mustWork(t, err)
 	}
-	_, err = gateway.SetGrant(otherCtx, &gatewayv1.SetGrantRequest{Namespace: ns, Allowed: true, Grant: &gatewayv1.Grant{PrincipalKind: "user", SubjectId: user.SubjectID, Permission: "run.command"}})
+	for _, subject := range []identity.Principal{user, excluded} {
+		_, err = gateway.SetGrant(otherCtx, &gatewayv1.SetGrantRequest{Namespace: ns, Allowed: true, Grant: &gatewayv1.Grant{PrincipalKind: "user", SubjectId: subject.SubjectID, Permission: "run.command"}})
+		mustWork(t, err)
+	}
+	_, err = gateway.PutVirtualServer(otherCtx, &gatewayv1.PutVirtualServerRequest{Namespace: ns, VirtualServer: &gatewayv1.VirtualServer{
+		Id: "tools", Tools: []*gatewayv1.ToolBinding{{Alias: "echo", CapabilityId: "echo", Revision: "r1"}, {Alias: "spin", CapabilityId: "spin", Revision: "r1"}},
+	}})
 	mustWork(t, err)
+	excludedCtx := rpcauth.Outgoing(ctx, excludedBearer)
+	visible, err := gateway.ListTools(excludedCtx, &gatewayv1.ListToolsRequest{Namespace: ns, VirtualServerId: "tools"})
+	mustWork(t, err)
+	if tools := visible.GetTools(); len(tools) != 1 || tools[0].GetAlias() != "spin" {
+		t.Fatalf("broker-excluded user should see only the unrestricted tool: %v", tools)
+	}
+	_, err = gateway.InvokeCapability(excludedCtx, &gatewayv1.InvokeCapabilityRequest{Namespace: ns, CapabilityId: "echo", Revision: "r1", InputJson: []byte(`[]`)})
+	assertInstalledRPCCode(t, err, codes.NotFound)
 	invoke := func(call context.Context, capability string) (*gatewayv1.InvokeCapabilityResponse, error) {
 		return gateway.InvokeCapability(call, &gatewayv1.InvokeCapabilityRequest{Namespace: ns, CapabilityId: capability, Revision: "r1", InputJson: []byte(`{"n":42}`)})
 	}
@@ -188,8 +227,21 @@ func TestInstalledSplitRegisteredRuntime(t *testing.T) {
 	case <-deadline.C:
 		t.Fatal("Workspace did not report CPU guest saturation")
 	}
+	for range cap(spinDone) - 1 {
+		select {
+		case <-spinEntered:
+		case done := <-spinDone:
+			t.Fatalf("guest finished before all Workspace instances reached entry: %s %v", done.output, done.err)
+		case <-deadline.C:
+			t.Fatal("Workspace did not enter all guest instances")
+		}
+	}
 	loaded := checkRegistry()
 	t.Logf("8 Gateway registry requests: idle %s; four Workspace spin guests %s", unloaded, loaded)
+	// Relative guard with slack for short samples on a shared test host.
+	if loaded > 3*unloaded+40*time.Millisecond {
+		t.Fatalf("Gateway registry slowed during Workspace guest CPU load: idle %s, loaded %s", unloaded, loaded)
+	}
 	select {
 	case done := <-spinDone:
 		t.Fatalf("guest ended before unrelated Gateway request completed: %s %v", done.output, done.err)
@@ -198,10 +250,33 @@ func TestInstalledSplitRegisteredRuntime(t *testing.T) {
 	stopSpin()
 	for range cap(spinDone) - 1 {
 		select {
-		case <-spinDone:
+		case done := <-spinDone:
+			assertInstalledRPCCode(t, done.err, codes.Canceled)
 		case <-ctx.Done():
 			t.Fatal(ctx.Err())
 		}
+	}
+	recovered, cancelRecovery := context.WithTimeout(otherCtx, time.Second)
+	defer cancelRecovery()
+	for {
+		out, err := invoke(recovered, "echo")
+		mustWork(t, err)
+		switch string(out.GetOutputJson()) {
+		case `{"n":42}`:
+			if out.GetFailed() {
+				t.Fatalf("canceled guests did not release capacity: %v", out)
+			}
+		case `"approved command capacity exhausted"`:
+			select {
+			case <-recovered.Done():
+				t.Fatal("Workspace slots stayed occupied after cancellation")
+			case <-time.After(10 * time.Millisecond):
+				continue
+			}
+		default:
+			t.Fatalf("unexpected Workspace response after canceling guests: %v", out)
+		}
+		break
 	}
 	stopWorkspace()
 	out, err := invoke(otherCtx, "echo")
@@ -214,7 +289,7 @@ func TestInstalledSplitRegisteredRuntime(t *testing.T) {
 	assertEcho(otherCtx)
 }
 
-func startRegisteredManifestProcess(t *testing.T, ctx context.Context, path string, workspace bool) func() {
+func startRegisteredManifestProcess(t *testing.T, ctx context.Context, path string, workspace bool) (func(), <-chan struct{}) {
 	t.Helper()
 	binary, err := os.Executable()
 	mustWork(t, err)
@@ -224,16 +299,33 @@ func startRegisteredManifestProcess(t *testing.T, ctx context.Context, path stri
 		engine = "1"
 	}
 	cmd.Env = append(cmd.Environ(), registeredManifestEnv+"="+path, registeredManifestEnv+"_ENGINE="+engine, "GOMAXPROCS=2", "OTEL_SDK_DISABLED=true")
-	var output bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &output, &output
+	output := &registeredProcessOutput{entered: make(chan struct{}, 4)}
+	cmd.Stdout, cmd.Stderr = output, output
 	in, err := cmd.StdinPipe()
 	mustWork(t, err)
 	mustWork(t, cmd.Start())
 	stop := sync.OnceFunc(func() {
 		if err := errors.Join(in.Close(), cmd.Wait()); err != nil {
-			t.Errorf("manifest %s: %v\n%s", filepath.Base(path), err, &output)
+			t.Errorf("manifest %s: %v\n%s", filepath.Base(path), err, output.buffer.String())
 		}
 	})
 	t.Cleanup(stop)
-	return stop
+	return stop, output.entered
+}
+
+type registeredProcessOutput struct {
+	buffer  bytes.Buffer
+	entered chan struct{}
+	count   int
+}
+
+func (o *registeredProcessOutput) Write(p []byte) (int, error) {
+	n, err := o.buffer.Write(p)
+	for total := bytes.Count(o.buffer.Bytes(), []byte(spinEntry)); o.count < total; o.count++ {
+		select {
+		case o.entered <- struct{}{}:
+		default:
+		}
+	}
+	return n, err
 }

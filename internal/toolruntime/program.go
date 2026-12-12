@@ -116,9 +116,6 @@ func (w *boundedOutput) Write(b []byte) (int, error) {
 }
 
 func (p *Program) Invoke(ctx context.Context, binding catalog.Binding, actor identity.Actor, input json.RawMessage) (json.RawMessage, error) {
-	if p.observeInvocation != nil {
-		p.observeInvocation(binding)
-	}
 	if !p.Permits(binding, actor) {
 		return nil, command.ErrRegisteredDenied
 	}
@@ -148,6 +145,9 @@ func (p *Program) Invoke(ctx context.Context, binding catalog.Binding, actor ide
 		return nil, runError(ctx, err)
 	}
 	defer func() { _ = instance.Close(context.Background()) }()
+	if p.observeInvocation != nil {
+		p.observeInvocation(binding)
+	}
 	var result []byte
 	if p.runtime == catalog.CLIRuntime {
 		_, err = instance.ExportedFunction(p.handler).Call(ctx)

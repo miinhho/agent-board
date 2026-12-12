@@ -69,6 +69,31 @@ func TestBootstrapRegisteredRuntimeTopology(t *testing.T) {
 	}
 	assertRejected(joined)     // Joined cannot expose a competing split receiver.
 	assertRejected(gatewayDoc) // Legacy artifact settings cannot replace a missing Workspace.
+	legacyGrants := gateway["runtime_credentials"]
+	gateway["registered_runtimes"], gateway["runtime_credentials"] = []any{}, map[string]any{}
+	write(gatewayDoc)
+	if _, err := Prepare(path); err != nil {
+		t.Fatalf("Gateway without a runtime must not require Workspace: %v", err)
+	}
+	gateway["registered_runtimes"], gateway["runtime_credentials"] = runtimes, legacyGrants
+	splitListener := workspace["registered_listener"]
+	delete(workspace, "registered_listener")
+	workspace["commands"] = []any{map[string]any{
+		"policy": item["policy"], "image": "test.invalid/image@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		"argv": []string{"approved"},
+	}}
+	write(joined)
+	if _, err := Prepare(path); err != nil {
+		t.Fatalf("an unbound Workspace command must not shadow a joined runtime: %v", err)
+	}
+	policy := item["policy"].(map[string]any)
+	gateway["workspace_command_bindings"] = []any{map[string]any{
+		"namespace": item["namespace"], "capability_id": item["capability_id"], "capability_revision": item["capability_revision"],
+		"command_id": policy["id"], "command_revision": policy["revision"],
+	}}
+	assertRejected(joined)
+	delete(gateway, "workspace_command_bindings")
+	workspace["registered_listener"] = splitListener
 	write(workspaceDoc)
 	workspaceReady, err := Prepare(path)
 	mustWork(t, err)

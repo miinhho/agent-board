@@ -40,11 +40,11 @@ func (p *manifestPreparation) planRegisteredRuntimes(dir string, listeners []*bo
 	var targetCount int
 	if m.Gateway != nil {
 		split := m.Gateway.RegisteredWorkspace
-		legacy := m.Gateway.RegisteredRuntimes != nil || m.Gateway.RuntimeCredentials != nil
+		legacy := len(m.Gateway.RegisteredRuntimes)+len(m.Gateway.RuntimeCredentials) != 0
 		if legacy && (m.Workspace == nil || split != nil) || split != nil && m.Workspace != nil {
 			return fmt.Errorf("%w: Gateway registered runtimes require exactly one joined or split Workspace topology", errBootstrapManifest)
 		}
-		if legacy && len(m.Gateway.RegisteredRuntimes) == 0 && len(m.Gateway.RuntimeCredentials) != 0 {
+		if len(m.Gateway.RegisteredRuntimes) == 0 && len(m.Gateway.RuntimeCredentials) != 0 {
 			return fmt.Errorf("%w: orphan gateway.runtime_credentials", errBootstrapManifest)
 		}
 		if split != nil {
@@ -67,20 +67,17 @@ func (p *manifestPreparation) planRegisteredRuntimes(dir string, listeners []*bo
 		}
 		p.registeredListener = receiver
 		return planBootstrapRuntimeFiles(dir, "workspace.registered_listener", listener.RegisteredRuntimes, listener.RuntimeCredentials,
-			p.registeredTargets(len(listener.RegisteredRuntimes)))
+			make(map[gateway.CommandTarget]struct{}, len(listener.RegisteredRuntimes)))
 	}
 	if targetCount > 0 {
-		return planBootstrapRuntimeFiles(dir, "gateway", m.Gateway.RegisteredRuntimes, m.Gateway.RuntimeCredentials, p.registeredTargets(targetCount))
+		bindings := p.ready.Gateway.WorkspaceBindings
+		targets := make(map[gateway.CommandTarget]struct{}, len(bindings)+targetCount)
+		for key := range bindings {
+			targets[key.Binding.Target] = struct{}{}
+		}
+		return planBootstrapRuntimeFiles(dir, "gateway", m.Gateway.RegisteredRuntimes, m.Gateway.RuntimeCredentials, targets)
 	}
 	return nil
-}
-
-func (p *manifestPreparation) registeredTargets(extra int) map[gateway.CommandTarget]struct{} {
-	targets := make(map[gateway.CommandTarget]struct{}, len(p.ready.WorkspaceCommands)+extra)
-	for target := range p.ready.WorkspaceCommands {
-		targets[target] = struct{}{}
-	}
-	return targets
 }
 
 func (m *bootstrapRegisteredWorkspacePeer) plan(dir string, p *manifestPreparation, listeners []*bootstrapTLSListener) error {
@@ -112,7 +109,7 @@ func (m *bootstrapRegisteredWorkspacePeer) plan(dir string, p *manifestPreparati
 		config.ListenConflict(e.ControlAddress, peer.target) || e.WorkspaceClient != nil && e.WorkspaceClient.KeyFile == m.TLS.KeyFile) {
 		return fmt.Errorf("%w: gateway.registered_workspace requires a dedicated address and TLS client key", errBootstrapManifest)
 	}
-	targets := p.registeredTargets(len(m.Routes))
+	targets := make(map[gateway.CommandTarget]struct{}, len(m.Routes))
 	m.peer = peer
 	m.routes = make([]config.RegisteredRoute, 0, len(m.Routes))
 	for i, item := range m.Routes {

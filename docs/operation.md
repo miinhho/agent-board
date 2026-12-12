@@ -57,7 +57,9 @@ For a registered WebAssembly command, use the configuration for your topology:
   Mount the artifact and any broker credential files only on Workspace.
   In `gateway.registered_workspace.routes`, declare only the route projection:
   the command policy and the exact namespace, capability and command
-  revisions, runtime mode, and artifact digest. Remove the old
+  revisions, runtime mode, and artifact digest. For a brokered command, copy
+  the broker grant's user allowlist into the projection's `subjects` so users
+  outside that list do not see the command in Gateway discovery. Remove the old
   `gateway.registered_runtimes` and `gateway.runtime_credentials` fields.
 
 See the [split manifest definition](../internal/app/config/manifest/registered.go)
@@ -92,6 +94,8 @@ the credential file on the executing side; never pass the bearer to the guest.
    verify peer reachability or live admission. Keep Workspace's normal
    [database](db-storage.md) and [provider configuration](#connect-workspace-to-opensandbox);
    moving the runtime does not replace those role dependencies.
+   Use separate process or container CPU budgets if Workspace guests must not
+   compete with Gateway for the host's CPU.
 
 Publish the capability and its versioned tool alias, grant use to the
 intended caller, and invoke it through Gateway. Workspace executes only the
