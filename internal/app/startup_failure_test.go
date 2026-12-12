@@ -142,9 +142,10 @@ func TestManifestJoinsServingBeforeReleasingResources(t *testing.T) {
 					return nil
 				},
 				stop: func(stop context.Context) error {
+					handlerExited := health.exited.Load()
 					close(draining)
 					<-released
-					if !health.exited.Load() {
+					if !handlerExited {
 						return errors.New("workers stopped before the Gateway handler exited")
 					}
 					return stop.Err()
@@ -188,13 +189,15 @@ func TestManifestJoinsServingBeforeReleasingResources(t *testing.T) {
 			mustWork(t, assertWriterStillHeld(path))
 			finishCall()
 			apptest.Await(t, ctx, draining)
+			_, err = acquired.ListCapabilities(ctx, startupTestActor())
+			mustWork(t, err)
 			finishDrain()
 			err = apptest.Await(t, ctx, done)
 			if apptest.Await(t, ctx, rpc) == nil {
 				t.Fatal("drained Gateway RPC reported success")
 			}
-			if !errors.Is(err, want) {
-				t.Fatalf("startup/shutdown error = %v, want %v", err, want)
+			if !errors.Is(err, want) || errors.Is(err, errManifestCleanup) {
+				t.Fatalf("startup/shutdown error = %v, want %v with no cleanup failure", err, want)
 			}
 			if closes != 1 {
 				t.Fatalf("resource closed %d times", closes)
