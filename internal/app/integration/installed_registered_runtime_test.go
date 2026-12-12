@@ -204,38 +204,69 @@ func TestInstalledSplitRegisteredRuntime(t *testing.T) {
 	}
 	unloaded := checkRegistry()
 
-	spinCtx, stopSpin := context.WithCancel(otherCtx)
-	defer stopSpin()
+	const guestSlots = 4
+	const overloaded = `"approved command capacity exhausted"`
 	type spinResult struct {
 		output []byte
 		err    error
 	}
-	spinDone := make(chan spinResult, 5)
-	for range cap(spinDone) {
-		go func() {
-			out, err := invoke(spinCtx, "spin")
-			spinDone <- spinResult{out.GetOutputJson(), err}
-		}()
+	startSpins := func(call context.Context, count int, retryOverload bool) <-chan spinResult {
+		done := make(chan spinResult, count)
+		for range count {
+			go func() {
+				for {
+					out, err := invoke(call, "spin")
+					if !retryOverload || err != nil || string(out.GetOutputJson()) != overloaded {
+						done <- spinResult{out.GetOutputJson(), err}
+						return
+					}
+					select {
+					case <-call.Done():
+					case <-time.After(10 * time.Millisecond):
+					}
+				}
+			}()
+		}
+		return done
 	}
+	awaitGuestEntries := func(done <-chan spinResult, deadline <-chan time.Time) {
+		t.Helper()
+		for range guestSlots {
+			select {
+			case <-spinEntered:
+			case result := <-done:
+				t.Fatalf("guest finished before all Workspace instances reached entry: %s %v", result.output, result.err)
+			case <-deadline:
+				t.Fatal("Workspace did not enter all guest instances")
+			}
+		}
+	}
+	cancelSpins := func(cancel context.CancelFunc, done <-chan spinResult) {
+		t.Helper()
+		cancel()
+		for range guestSlots {
+			select {
+			case result := <-done:
+				assertInstalledRPCCode(t, result.err, codes.Canceled)
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+		}
+	}
+	spinCtx, stopSpin := context.WithCancel(otherCtx)
+	defer stopSpin()
+	spinDone := startSpins(spinCtx, guestSlots+1, false)
 	deadline := time.NewTimer(2 * time.Second)
 	defer deadline.Stop()
 	select {
 	case done := <-spinDone:
-		if done.err != nil || string(done.output) != `"approved command capacity exhausted"` {
+		if done.err != nil || string(done.output) != overloaded {
 			t.Fatalf("Workspace did not reject excess guest work: %s %v", done.output, done.err)
 		}
 	case <-deadline.C:
 		t.Fatal("Workspace did not report CPU guest saturation")
 	}
-	for range cap(spinDone) - 1 {
-		select {
-		case <-spinEntered:
-		case done := <-spinDone:
-			t.Fatalf("guest finished before all Workspace instances reached entry: %s %v", done.output, done.err)
-		case <-deadline.C:
-			t.Fatal("Workspace did not enter all guest instances")
-		}
-	}
+	awaitGuestEntries(spinDone, deadline.C)
 	loaded := checkRegistry()
 	t.Logf("8 Gateway registry requests: idle %s; four Workspace spin guests %s", unloaded, loaded)
 	// Relative guard with slack for short samples on a shared test host.
@@ -247,37 +278,20 @@ func TestInstalledSplitRegisteredRuntime(t *testing.T) {
 		t.Fatalf("guest ended before unrelated Gateway request completed: %s %v", done.output, done.err)
 	default:
 	}
-	stopSpin()
-	for range cap(spinDone) - 1 {
-		select {
-		case done := <-spinDone:
-			assertInstalledRPCCode(t, done.err, codes.Canceled)
-		case <-ctx.Done():
-			t.Fatal(ctx.Err())
-		}
+	// Refill every slot in the same Workspace, before the first guest deadline.
+	const recoveryLimit = time.Second
+	recoveryStarted := time.Now()
+	recoveryDeadline := time.NewTimer(recoveryLimit)
+	defer recoveryDeadline.Stop()
+	cancelSpins(stopSpin, spinDone)
+	replacements, stopReplacements := context.WithCancel(otherCtx)
+	defer stopReplacements()
+	replacementDone := startSpins(replacements, guestSlots, true)
+	awaitGuestEntries(replacementDone, recoveryDeadline.C)
+	if time.Since(recoveryStarted) >= recoveryLimit {
+		t.Fatal("Workspace did not release every canceled guest slot promptly")
 	}
-	recovered, cancelRecovery := context.WithTimeout(otherCtx, time.Second)
-	defer cancelRecovery()
-	for {
-		out, err := invoke(recovered, "echo")
-		mustWork(t, err)
-		switch string(out.GetOutputJson()) {
-		case `{"n":42}`:
-			if out.GetFailed() {
-				t.Fatalf("canceled guests did not release capacity: %v", out)
-			}
-		case `"approved command capacity exhausted"`:
-			select {
-			case <-recovered.Done():
-				t.Fatal("Workspace slots stayed occupied after cancellation")
-			case <-time.After(10 * time.Millisecond):
-				continue
-			}
-		default:
-			t.Fatalf("unexpected Workspace response after canceling guests: %v", out)
-		}
-		break
-	}
+	cancelSpins(stopReplacements, replacementDone)
 	stopWorkspace()
 	out, err := invoke(otherCtx, "echo")
 	mustWork(t, err)

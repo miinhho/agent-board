@@ -33,7 +33,6 @@ type GatewayRuntimeOptions struct {
 	Source                                     []byte
 	ArtifactPath, Digest, Timeout              string
 	GrantRevision, GrantDestination, GrantFile string
-	ShadowedByWorkspace                        bool
 }
 
 func WriteGatewayRuntimeManifest(t *testing.T, options GatewayRuntimeOptions) string {
@@ -87,11 +86,6 @@ func WriteGatewayRuntimeManifest(t *testing.T, options GatewayRuntimeOptions) st
 		"create_limits": map[string]any{"approved_images": []string{"sandbox:test"}, "max_ttl": "10m"},
 		"provider": map[string]string{"name": config.WorkspaceProviderName, "origin": "https://provider.test",
 			"ca": "trust/ca.pem", "execd_ca": "trust/ca.pem", "api_key_file": "keys/provider"},
-	}
-	if options.ShadowedByWorkspace {
-		workspace["commands"] = []config.WorkspaceCommandSettings{{
-			Policy: item.Policy, Image: "sandbox@sha256:" + fmt.Sprintf("%064x", 1), Argv: []string{"/bin/true"},
-		}}
 	}
 	workspaceJSON, err := json.Marshal(workspace)
 	MustWork(t, err)
